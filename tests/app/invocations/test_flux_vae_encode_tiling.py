@@ -1,9 +1,7 @@
 """Tiling on the FLUX.1 image-to-latents node, and the OOM fallback that makes it worth having.
 
-An untiled encode of the frame an upscale graph produces is not merely large, it is quadratic: the
-FLUX autoencoder's mid-block attention is a single head over the whole latent grid, so at 3072px it
-reserves 18.8 GiB on a 4090 where a tiled encode reserves 0.81 GiB and finishes faster. On a 16 GiB
-card the untiled pass does not complete at all.
+An untiled encode grows with the frame an upscale graph produces: at 3072px it takes 4.8 GiB on a
+4090 in strips, and 18.8 GiB as the whole pass that other devices run, where a tiled one takes 0.81 GiB.
 
 The node had no tiling of any kind before the FLUX.1 VAE became a diffusers `AutoencoderKL` -- the
 hand-rolled class implemented a tiled decode and never a tiled encode, and `encode()` did not so
@@ -22,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
+from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 
 from invokeai.app.invocations.vae.flux_vae_encode import FluxVaeEncodeInvocation
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE
@@ -185,6 +184,11 @@ class TestOomFallback:
         after_retry = retry_context.tensors.save.call_args.kwargs["tensor"]
         directly_tiled = direct_context.tensors.save.call_args.kwargs["tensor"]
         assert torch.equal(after_retry, directly_tiled)
+
+        # Two encodes that draw nothing agree as well, so the noise has to be in the result.
+        with patch.object(DiagonalGaussianDistribution, "sample", lambda self, generator: self.mode()):
+            _invoke(direct_context, image, tiled=True, tile_size=0)
+        assert not torch.equal(after_retry, direct_context.tensors.save.call_args.kwargs["tensor"])
 
     def test_an_oom_while_already_tiled_reraises(self, flux_shaped_vae):
         vae = flux_shaped_vae()

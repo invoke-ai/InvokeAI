@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
+from diffusers.models.modeling_outputs import AutoencoderKLOutput
 
 from invokeai.app.invocations.vae.cogview4_image_to_latents import CogView4ImageToLatentsInvocation
 from invokeai.app.invocations.vae.flux_vae_decode import FluxVaeDecodeInvocation
@@ -54,9 +56,7 @@ def _sdnq_vae(flux_shaped_vae):
 
     def encode(x, return_dict=True):
         seen["encode"] = x.dtype
-        dist = MagicMock()
-        dist.sample.return_value = dist.mode.return_value = torch.zeros(1, 16, 8, 8)
-        return MagicMock(latent_dist=dist)
+        return AutoencoderKLOutput(latent_dist=DiagonalGaussianDistribution(torch.zeros(1, 32, 8, 8)))
 
     def decode(z, return_dict=True):
         seen["decode"] = z.dtype

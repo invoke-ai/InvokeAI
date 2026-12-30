@@ -20,6 +20,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
+from invokeai.backend.util import vae_strips
 from invokeai.backend.util.vae_working_memory import (
     SD_VAE_TILE_OVERLAP_FACTOR,
     estimate_vae_working_memory_sd15_sdxl,
@@ -58,6 +59,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         latents = context.tensors.load(self.latents.latents_name)[:1]
 
         use_tiling = self.tiled or context.config.get().force_tiled_decode
+        seamless = bool(self.vae.seamless_axes)
 
         vae_info = context.models.load(self.vae.vae)
         assert isinstance(vae_info.model, (AutoencoderKL, AutoencoderTiny))
@@ -68,6 +70,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             tile_size=self.tile_size if use_tiling else None,
             fp32=self.fp32,
             device=vae_info.compute_device,
+            seamless=seamless,
         )
         with (
             SeamlessExt.static_patch_model(vae_info.model, self.vae.seamless_axes),
@@ -106,7 +109,7 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             with torch.inference_mode(), tiling_context:
                 # copied from diffusers pipeline
                 latents = latents / vae.config.scaling_factor
-                image = vae.decode(latents, return_dict=False)[0]
+                image = vae_strips.decode(vae, latents, seamless=seamless)
                 image = (image / 2 + 0.5).clamp(0, 1)  # denormalize
                 # we always cast to float32 as this does not cause significant overhead and is compatible with bfloat16
                 np_image = image.cpu().permute(0, 2, 3, 1).float().numpy()

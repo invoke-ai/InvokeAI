@@ -906,6 +906,17 @@
     },
     {
       "category": "GENERATION",
+      "default": true,
+      "description": "Run untiled VAE decodes and encodes of SD 1.5, SDXL, SD 3, FLUX.1, FLUX.2 and the models that share their VAEs (Z-Image, FLUX.3, ERNIE-Image, MOSS-Image, and Ideogram 4 with a standalone VAE) in row strips on NVIDIA and AMD GPUs: the same image up to rounding, at about half of the memory or less. Turn off only if strips cause a problem: the whole image then runs in one pass, which needs about two to seven times the memory. That can push the model out of VRAM and slow generations down, and large FLUX.1, FLUX.2 and Z-Image decodes are tiled much sooner, on NVIDIA GPUs large FLUX.3 reference images too. Tiling changes the result slightly.",
+      "env_var": "INVOKEAI_VAE_STRIPS",
+      "literal_values": [],
+      "name": "vae_strips",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "GENERATION",
       "default": 1,
       "description": "The compress_level setting of PIL.Image.save(), used for PNG encoding. All settings are lossless. 0 = no compression, 1 = fastest with slightly larger filesize, 9 = slowest with smallest filesize. 1 is typically the best setting.",
       "env_var": "INVOKEAI_PIL_COMPRESS_LEVEL",

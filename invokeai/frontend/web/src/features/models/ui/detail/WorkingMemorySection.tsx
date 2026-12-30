@@ -23,7 +23,7 @@ import {
 } from '@features/models/core/workingMemory';
 import { useModelsSelector } from '@features/models/data/modelsStore';
 import {
-  attachWorkingMemoryRealtime,
+  watchWorkingMemory,
   compileWorkingMemoryPlan,
   fetchCurrentWorkingMemoryPlan,
   calibrationOnGpuNow,
@@ -55,6 +55,8 @@ import { useTranslation } from 'react-i18next';
 import { WorkingMemoryCalibrateDialog } from './WorkingMemoryCalibrateDialog';
 import { LineMeasurements, LineStateBadge, SharedModelsList, useCaseLabel } from './WorkingMemoryParts';
 
+const NO_DECODE_LINES: readonly string[] = [];
+
 const INDICATOR_OPEN_STYLES = { transform: 'rotate(90deg)' } as const;
 const EMPTY_LIVE_REGION = { position: 'absolute' } as const;
 /** How long a Calibrate that found this model's own attempt running waits for Stop to render, in frames. */
@@ -75,10 +77,10 @@ export const WorkingMemorySection = ({ modelKey }: { modelKey: string }) => {
   const summary = useQuery(
     workingMemorySummaryQueryOptions(modelKey, { isConnected, isSubmitting: local?.submitting ?? false })
   );
-  const status = useQuery(workingMemoryStatusQueryOptions());
+  const status = useQuery(workingMemoryStatusQueryOptions({ isConnected }));
   const activityCaption = useActivityCaption();
 
-  useMountEffect(() => attachWorkingMemoryRealtime(queryClient));
+  useMountEffect(() => watchWorkingMemory(queryClient));
 
   const progress = deriveCalibrationProgress({
     local,
@@ -495,7 +497,10 @@ const WorkingMemoryBody = ({
         <Stack gap="4">
           {lines.map((line) => (
             <LineMeasurements
-              key={`${line.estimator}\u0000${line.line}\u0000${line.env_id}`}
+              currentEnvId={summary?.current_env_id ?? null}
+              decodeLines={summary?.decode_lines ?? NO_DECODE_LINES}
+              decodesOnCpu={summary?.decodes_on_cpu ?? false}
+              key={`${line.estimator}\u0000${line.version}\u0000${line.line}\u0000${line.env_id}`}
               line={line}
               modelKey={modelKey}
             />
