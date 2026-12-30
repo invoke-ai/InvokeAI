@@ -21,12 +21,15 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.app.invocations.model import is_self_contained_sdnq_pipeline
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
 from invokeai.backend.model_manager.configs.main import (
     Main_SDNQ_Diffusers_Flux2_Config,
     Main_SDNQ_Diffusers_ZImage_Config,
 )
 from invokeai.backend.model_manager.taxonomy import Flux2VariantType, SubModelType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
+from tests.fixtures.unreadable_json import INVALID_JSON_FILES
 
 _REQUIRED_FIELDS = {
     "hash": "blake3:fakehash",
@@ -408,6 +411,36 @@ def test_sdnq_pipeline_with_a_weight_bearing_component_that_names_no_class_is_no
     assert config.submodels is not None
     assert submodel not in config.submodels
     assert not is_self_contained_sdnq_pipeline(config)
+
+
+@pytest.mark.parametrize("content", INVALID_JSON_FILES)
+def test_sdnq_pipeline_with_a_weight_bearing_component_whose_config_is_unreadable_is_not_self_contained(
+    tmp_path: Path, content: bytes
+):
+    root = _make_flux2_pipeline(tmp_path / "flux2-unreadable-encoder", "Qwen3ForCausalLM")
+    (root / "text_encoder" / "config.json").write_bytes(content)
+
+    config = Main_SDNQ_Diffusers_Flux2_Config.from_model_on_disk(
+        _mod(root), {**_REQUIRED_FIELDS, "path": root.as_posix()}
+    )
+
+    assert config.submodels is not None
+    assert SubModelType.TextEncoder not in config.submodels
+    assert not is_self_contained_sdnq_pipeline(config)
+
+
+@pytest.mark.parametrize(
+    "file",
+    ["transformer/quantization_config.json", "text_encoder/config.json", "tokenizer/tokenizer_config.json"],
+)
+def test_a_pipeline_file_nested_too_deep_is_not_passed_over(tmp_path: Path, file: str) -> None:
+    """Read as if it were not there, the pipeline would be installed: with a marker or component it cannot load."""
+    root = _make_flux2_pipeline(tmp_path / "flux2-deep", "Qwen3ForCausalLM")
+    intact = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+    assert isinstance(intact, Main_SDNQ_Diffusers_Flux2_Config)
+    (root / file).write_text(JSON_NESTED_TOO_DEEP)
+
+    assert ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config is None
 
 
 @pytest.mark.parametrize(

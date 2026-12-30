@@ -1,4 +1,3 @@
-import json
 from typing import Any, Iterable, Literal, Self
 
 from pydantic import Field
@@ -14,6 +13,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
 from invokeai.backend.model_manager.configs.qwen3_encoder import _has_qwen3_specific_keys
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_index
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.util.json_file import read_json_object
 
 _RECOGNIZED_TEXT_ENCODER_CLASSES = {
     "Qwen2_5_VLForConditionalGeneration",
@@ -87,9 +87,8 @@ class QwenVLEncoder_Diffusers_Config(Config_Base):
             raise NotAMatchError(f"missing {config_path}")
 
         try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        except (OSError, json.JSONDecodeError) as e:
+            cfg = read_json_object(config_path)
+        except (OSError, ValueError, RecursionError) as e:
             raise NotAMatchError(f"could not read text_encoder/config.json: {e}") from e
 
         class_name = cfg.get("_class_name")

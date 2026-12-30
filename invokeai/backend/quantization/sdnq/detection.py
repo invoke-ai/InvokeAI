@@ -9,11 +9,11 @@ loader then calls `from_pretrained()` on packed SDNQ weights, which either fails
 misreads them.
 """
 
-import json
 from collections.abc import Iterable
 from pathlib import Path
 
 from invokeai.backend.model_manager.model_on_disk import read_safetensors_index
+from invokeai.backend.util.json_file import read_json_object
 
 _QUANTIZATION_CONFIG_FILENAME = "quantization_config.json"
 
@@ -77,9 +77,8 @@ def folder_has_sdnq_marker(folder_path: Path) -> bool:
     if not marker.is_file():
         return False
     try:
-        with open(marker, "r", encoding="utf-8") as f:
-            return json.load(f).get("quant_method") == "sdnq"
-    except (json.JSONDecodeError, OSError):
+        return read_json_object(marker).get("quant_method") == "sdnq"
+    except (OSError, ValueError):
         return False
 
 

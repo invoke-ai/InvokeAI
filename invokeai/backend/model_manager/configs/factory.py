@@ -1,4 +1,3 @@
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -267,6 +266,7 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.quantization.fp8_scaled import header_is_mxfp8
 from invokeai.backend.quantization.gguf.loaders import COMFY_QUANT_KEY_PREFIX, parse_gguf_convrot_markers
+from invokeai.backend.util.json_file import read_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -427,7 +427,7 @@ _PINNED_MODEL_CLASS_MARKERS = {
 }
 
 
-def _is_known_model_marker(config_name: str, config: Any) -> bool:
+def _is_known_model_marker(config_name: str, config: dict[str, Any]) -> bool:
     """Return whether a root config names a class/model type provided by our model libraries."""
     import diffusers
     import transformers
@@ -436,9 +436,6 @@ def _is_known_model_marker(config_name: str, config: Any) -> bool:
     from diffusers.pipelines.pipeline_utils import DiffusionPipeline
     from transformers import PretrainedConfig, PreTrainedModel
     from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES
-
-    if not isinstance(config, dict):
-        return False
 
     def has_model_export(module: Any, name: Any, expected_bases: tuple[type, ...]) -> bool:
         if not isinstance(name, str) or not name:
@@ -940,7 +937,7 @@ class ModelConfigFactory:
             path: The path to validate
 
         Raises:
-            ValueError: If the path doesn't look like a model
+            ValueError: If the path doesn't look like a model, or a root config file is nested too deeply to read
         """
         if path.is_file():
             # For files, just check the extension
@@ -958,15 +955,14 @@ class ModelConfigFactory:
                 if not config_path.exists():
                     continue
                 try:
-                    # Model config.json files are UTF-8; read explicitly so a non-ASCII value does not
-                    # raise UnicodeDecodeError under a cp1252 (Windows) locale and get mis-treated as
-                    # "unrecognized", which would wrongly reject a valid model directory.
-                    config = json.loads(config_path.read_text(encoding="utf-8"))
+                    config = read_json_object(config_path)
                 except (OSError, ValueError):
                     continue
-                recognized_root_config = _is_known_model_marker(config_name, config)
-                if recognized_root_config:
-                    break
+                except RecursionError as e:
+                    # Not skipped: without its root config a pipeline folder is claimed by one of its components.
+                    raise ValueError(f"{config_path} is not valid JSON: it is nested too deeply to read") from e
+                # Every root config is read, so that which one is unreadable does not depend on the set's order.
+                recognized_root_config = recognized_root_config or _is_known_model_marker(config_name, config)
             if recognized_root_config:
                 return
 

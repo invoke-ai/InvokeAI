@@ -10,7 +10,11 @@ from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError
-from invokeai.backend.model_manager.configs.main import Main_Checkpoint_QwenImage_Config, Main_GGUF_QwenImage_Config
+from invokeai.backend.model_manager.configs.main import (
+    Main_Checkpoint_QwenImage_Config,
+    Main_Diffusers_QwenImage_Config,
+    Main_GGUF_QwenImage_Config,
+)
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import QwenImageVariantType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -138,3 +142,14 @@ def test_a_header_entry_that_does_not_say_whether_the_weight_was_rotated_is_refu
 
     with pytest.raises(InvalidMatchError, match="does not say whether the weight was rotated"):
         Main_Checkpoint_QwenImage_Config.from_model_on_disk(ModelOnDisk(path, "random"), {})
+
+
+def test_an_edit_folder_with_utf8_text_in_its_model_index_installs_as_the_edit_variant(tmp_path: Path) -> None:
+    """Without reading UTF-8 explicitly this fails only where the default encoding is another one, as on Windows."""
+    model_index = {"_class_name": "QwenImageEditPlusPipeline", "_note": "\u00dd \u6a21\u578b"}
+    (tmp_path / "model_index.json").write_bytes(json.dumps(model_index, ensure_ascii=False).encode("utf-8"))
+
+    config = ModelConfigFactory.from_model_on_disk(tmp_path, allow_unknown=False).config
+
+    assert isinstance(config, Main_Diffusers_QwenImage_Config)
+    assert config.variant is QwenImageVariantType.Edit

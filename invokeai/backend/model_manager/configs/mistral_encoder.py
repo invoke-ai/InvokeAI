@@ -1,4 +1,3 @@
-import json
 from collections.abc import Mapping
 from typing import Any, Literal, Self
 
@@ -17,6 +16,7 @@ from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, MistralVariantType, ModelFormat, ModelType
 from invokeai.backend.model_manager.util.llamacpp_keys import is_llamacpp_decoder_state_dict
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.util.json_file import read_json_object
 
 # Mistral Small 3 family hidden_size — both the 40-layer encoder BFL ships
 # (``black-forest-labs/FLUX.2-dev/text_encoder``) and the 30-layer "cow" build, its
@@ -345,9 +345,8 @@ def _unrecognized_geometry(state_dict: dict[str | int, Any]) -> str:
 def _get_mistral_variant_from_config(config_path) -> MistralVariantType | None:
     """Return the Mistral variant for a HF ``config.json``, or ``None`` if unrecognized."""
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = json.load(f)
-    except (json.JSONDecodeError, OSError):
+        config = read_json_object(config_path)
+    except (OSError, ValueError):
         return None
 
     # Mistral3ForConditionalGeneration nests the LM config under text_config.
