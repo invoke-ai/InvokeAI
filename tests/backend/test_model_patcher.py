@@ -5,6 +5,7 @@ from time import monotonic
 import pytest
 import torch
 from accelerate import init_empty_weights
+from compel import Compel
 from torch.multiprocessing.reductions import StorageWeakRef
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
 from transformers.modeling_utils import PreTrainedModel
@@ -334,3 +335,20 @@ def test_ti_skips_unused_initialization_and_releases_lock_across_yield(tokenizer
         torch.testing.assert_close(
             model.get_input_embeddings().weight[: len(tokenizer)], original_weights[: len(tokenizer)], rtol=0, atol=0
         )
+
+
+@torch.no_grad()
+def test_long_prompt_with_ti_keeps_the_text_after_the_first_window(tokenizer, text_encoder, ti):
+    ti.embedding = torch.ones(2, 8)
+    with ModelPatcher.apply_ti(tokenizer, text_encoder, [("ti", ti)]) as (ti_tokenizer, ti_manager):
+        compel = Compel(
+            tokenizer=ti_tokenizer,
+            text_encoder=text_encoder,
+            textual_inversion_manager=ti_manager,
+            truncate_long_prompts=False,
+        )
+        ending_in_b, ending_in_c = (compel("<ti>" + " a" * 16 + end) for end in (" b", " c"))
+
+    # 2 embedding and 17 text tokens need two windows of 16.
+    assert ending_in_b.shape == (1, 32, 8)
+    assert not torch.allclose(ending_in_b, ending_in_c)
