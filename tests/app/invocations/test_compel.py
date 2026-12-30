@@ -1,5 +1,6 @@
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
+from functools import lru_cache
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -337,27 +338,33 @@ _TI_TOKENS = ["<|startoftext|>", "<|endoftext|>"] + [
 _TI_VOCAB = {token: i for i, token in enumerate(_TI_TOKENS)}
 
 
+@lru_cache
+def _tiny_text_encoder(width: int) -> CLIPTextModel | CLIPTextModelWithProjection:
+    """A real tiny CLIP-L (width 768) or CLIP-G (width 1280). Built once: at these widths each weighs tens of MB."""
+    config = CLIPTextConfig(
+        vocab_size=len(_TI_VOCAB),
+        hidden_size=width,
+        intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        projection_dim=8,
+        bos_token_id=0,
+        eos_token_id=1,
+        pad_token_id=1,
+    )
+    encoder_type = CLIPTextModelWithProjection if width == 1280 else CLIPTextModel
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        return encoder_type(config).eval()
+
+
 def _sdxl_context(embeddings, base=BaseModelType.StableDiffusionXL):
     """A context with a real tiny CLIP-L (width 768), CLIP-G (width 1280), their CLIP fields and embeddings by name."""
     tokenizer = CLIPTokenizer(vocab=_TI_VOCAB, merges=[], model_max_length=16)
     models = {"tokenizer": FakeLoadedModel(tokenizer)}
     clips = {}
-    for width, encoder_type in ((768, CLIPTextModel), (1280, CLIPTextModelWithProjection)):
-        config = CLIPTextConfig(
-            vocab_size=len(_TI_VOCAB),
-            hidden_size=width,
-            intermediate_size=16,
-            num_hidden_layers=2,
-            num_attention_heads=2,
-            projection_dim=8,
-            bos_token_id=0,
-            eos_token_id=1,
-            pad_token_id=1,
-        )
-        with torch.random.fork_rng(devices=[]):
-            torch.default_generator.manual_seed(0)
-            encoder = encoder_type(config).eval()
-        info = FakeLoadedModel(encoder, config=SimpleNamespace(base=base))
+    for width in (768, 1280):
+        info = FakeLoadedModel(_tiny_text_encoder(width), config=SimpleNamespace(base=base))
         info.temporary_host_allocation = lambda estimate: nullcontext()
         models[f"encoder-{width}"] = info
         clips[width] = SimpleNamespace(
