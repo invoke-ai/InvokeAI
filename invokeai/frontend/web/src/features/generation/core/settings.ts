@@ -681,6 +681,16 @@ export const moveReferenceImage = (
   return next;
 };
 
+export const setReferenceImagesEnabled = (
+  referenceImages: GenerateReferenceImage[],
+  isEnabled: boolean
+): GenerateReferenceImage[] =>
+  referenceImages.some((referenceImage) => referenceImage.isEnabled !== isEnabled)
+    ? referenceImages.map((referenceImage) =>
+        referenceImage.isEnabled === isEnabled ? referenceImage : { ...referenceImage, isEnabled }
+      )
+    : referenceImages;
+
 export const getDefaultLoraWeight = (model: LoraModelConfig): number => {
   const weight = model.default_settings?.weight;
 

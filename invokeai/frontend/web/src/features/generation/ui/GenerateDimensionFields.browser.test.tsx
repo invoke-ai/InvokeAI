@@ -186,6 +186,28 @@ describe('GenerateDimensionFields size preview handle', () => {
     expect(host?.textContent).toContain('512×512');
     expect(onCommit).not.toHaveBeenCalled();
   });
+
+  it('sizes the stage to the panel and drags at the stage scale it renders', async () => {
+    const { onCommit } = await render({ aspectRatioIsLocked: false, height: 512, width: 512 });
+    const handle = host!.querySelector<HTMLButtonElement>('button[aria-label="Resize"]')!;
+    const stage = handle.parentElement!.parentElement!;
+    const stageAt = (width: number) => {
+      host!.style.width = `${width}px`;
+      const { height, width: side } = stage.getBoundingClientRect();
+      return { height, width: side };
+    };
+
+    expect(stageAt(420)).toEqual({ height: 88, width: 88 });
+    expect(stageAt(220)).toEqual({ height: 64, width: 64 });
+
+    // The 1024px recommended ghost spans the 64px stage's 42px inner box: 7px of centred drag adds 14 × 1024 / 42 px.
+    const rect = handle.getBoundingClientRect();
+    await settle(() => handle.dispatchEvent(pointer('pointerdown', rect.x, rect.y)));
+    await settle(() => handle.dispatchEvent(pointer('pointermove', rect.x + 7, rect.y + 7)));
+    await settle(() => handle.dispatchEvent(pointer('pointerup', rect.x + 7, rect.y + 7)));
+
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ height: 856, width: 856 });
+  });
 });
 
 describe('GenerateDimensionFields provider size', () => {

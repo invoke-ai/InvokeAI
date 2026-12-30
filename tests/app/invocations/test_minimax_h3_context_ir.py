@@ -291,9 +291,9 @@ def test_proxy_and_ca_settings_apply_without_netrc_overriding_the_key(transport,
     netrc = tmp_path / "netrc"
     netrc.write_text("machine api.minimax.io login other password other-key\n")
     monkeypatch.setenv("NETRC", str(netrc))
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example")
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", "private-ca.pem")
     monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example")
     monkeypatch.delenv("no_proxy", raising=False)
     monkeypatch.setenv("NO_PROXY", "localhost")
 
