@@ -67,12 +67,6 @@ export interface StoredGeneratePreset {
   values: Record<string, unknown>;
 }
 
-export const HOTKEY_LAYOUTS = {
-  us: 'US QWERTY',
-  de: 'German QWERTZ',
-  fr: 'French AZERTY',
-} satisfies Record<KeyboardLayout, string>;
-
 export interface WorkbenchPreferences {
   whatsNewSeenVersion: string | null;
   themeId: WorkbenchThemeId;

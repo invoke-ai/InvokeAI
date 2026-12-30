@@ -7,12 +7,18 @@ import { Button } from '@platform/ui/Button';
 import { Select } from '@platform/ui/Select';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { getHotkeyPlan } from '@workbench/hotkeys/hotkeyPlan';
+import { isKeyboardLayout } from '@workbench/hotkeys/physical';
 import { encodeShortcut } from '@workbench/hotkeys/shortcutCodec';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { HOTKEY_LAYOUTS } from './contracts';
 import { patchWorkbenchPreferences, useWorkbenchSettingsSelector } from './store';
+
+const HOTKEY_LAYOUTS = {
+  us: 'US QWERTY',
+  de: 'German QWERTZ',
+  fr: 'French AZERTY',
+} satisfies Record<KeyboardLayout, string>;
 
 const LAYOUT_OPTIONS = createListCollection({
   items: Object.entries(HOTKEY_LAYOUTS).map(([value, label]) => ({ value, label })),
@@ -61,8 +67,8 @@ export const HotkeyLayoutSelector = ({ catalog, label, onConflicts, trailingActi
   const canApply = ready && (plan.needsMigration || layout !== saved);
   const change = useCallback(({ value }: { value: string[] }) => {
     const next = value[0];
-    if (next && Object.hasOwn(HOTKEY_LAYOUTS, next)) {
-      setDraft(next as KeyboardLayout);
+    if (isKeyboardLayout(next)) {
+      setDraft(next);
     }
   }, []);
   const apply = useCallback(() => {

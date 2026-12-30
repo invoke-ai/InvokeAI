@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 691098,
+        "brotliBytes": 692529,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 690799,
+        "gzipBytes": 692317,
         "imageRawBytes": 44398,
-        "initialRawBytes": 1951787,
-        "largestAssetRawBytes": 690471,
+        "initialRawBytes": 1956014,
+        "largestAssetRawBytes": 690480,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118736,
+        "ownedRawBytes": 118759,
         "requestCount": 27,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -295,7 +295,9 @@
           "source:src/workbench/hotkeys/catalog.ts",
           "source:src/workbench/hotkeys/keyGlyphs.tsx",
           "source:src/workbench/hotkeys/keys.ts",
+          "source:src/workbench/hotkeys/physical.ts",
           "source:src/workbench/hotkeys/resolve.ts",
+          "source:src/workbench/hotkeys/shortcutCodec.ts",
           "source:src/workbench/launchpad/HelpMenu.tsx",
           "source:src/workbench/launchpad/KnownBrowserIssuesAlert.tsx",
           "source:src/workbench/launchpad/Launchpad.tsx",
@@ -367,15 +369,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1177345,
+        "brotliBytes": 1182339,
         "cssRawBytes": 1730,
         "fontRawBytes": 94620,
-        "gzipBytes": 1170504,
+        "gzipBytes": 1175575,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3447840,
-        "largestAssetRawBytes": 690471,
+        "initialRawBytes": 3461822,
+        "largestAssetRawBytes": 690480,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 184295,
+        "ownedRawBytes": 181526,
         "requestCount": 63,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -955,7 +957,9 @@
           "source:src/workbench/hotkeys/hintSources.tsx",
           "source:src/workbench/hotkeys/keyGlyphs.tsx",
           "source:src/workbench/hotkeys/keys.ts",
+          "source:src/workbench/hotkeys/physical.ts",
           "source:src/workbench/hotkeys/resolve.ts",
+          "source:src/workbench/hotkeys/shortcutCodec.ts",
           "source:src/workbench/hotkeys/shortcutHints.ts",
           "source:src/workbench/hotkeys/targetWidget.ts",
           "source:src/workbench/hotkeys/useShortcutBinding.ts",
@@ -1204,7 +1208,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-12-15",
+  "capturedAt": "2026-12-30",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

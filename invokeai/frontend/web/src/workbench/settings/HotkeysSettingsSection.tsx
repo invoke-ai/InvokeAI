@@ -16,13 +16,9 @@ import {
   mergeHotkeyCatalog,
   useExtensionHotkeyDefinitions,
 } from '@workbench/hotkeys';
+import { canScopesOverlap } from '@workbench/hotkeys/hotkeyPlan';
 import { ShortcutKeyGlyph } from '@workbench/hotkeys/keyGlyphs';
-import {
-  canScopesOverlap,
-  profileShortcut,
-  recordPhysicalShortcut,
-  shortcutIdentity,
-} from '@workbench/hotkeys/physical';
+import { profileShortcut, recordPhysicalShortcut, shortcutIdentity } from '@workbench/hotkeys/physical';
 import { decodeShortcut, encodeShortcut } from '@workbench/hotkeys/shortcutCodec';
 import { patchWorkbenchPreferences, useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { CheckIcon, PlusIcon, RotateCcwIcon, SearchIcon, Trash2Icon, XIcon } from 'lucide-react';

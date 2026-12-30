@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { HotkeyDefinition, HotkeyScope } from './types';
 
 import { firstPartyHotkeyCatalog } from './catalog';
-import { planHotkeys, profileShortcut, recordPhysicalShortcut, shortcutIdentity } from './physical';
+import { planHotkeys } from './hotkeyPlan';
+import { profileShortcut, recordPhysicalShortcut, shortcutIdentity } from './physical';
 
 const command = (
   id: string,

@@ -24,9 +24,10 @@ import { createExternalStore } from '@platform/state/externalStore';
 import { createSingleFlight } from '@platform/state/singleFlight';
 import { isPromptFontSize } from '@theme/scale';
 import { DEFAULT_THEME_ID, resolveWorkbenchThemeId } from '@theme/themes';
+import { isKeyboardLayout } from '@workbench/hotkeys/physical';
 import { deleteClientStateValue, getClientStateValue, setClientStateValue } from '@workbench/projects/api';
 import { fetchSessionBlob } from '@workbench/projects/session';
-import { DEFAULT_SELECT_OBJECT_AUTO_UPDATE, HOTKEY_LAYOUTS } from '@workbench/settings/contracts';
+import { DEFAULT_SELECT_OBJECT_AUTO_UPDATE } from '@workbench/settings/contracts';
 import { getLayeredKeys } from '@workbench/settings/projectSettings';
 
 export { WORKBENCH_LANGUAGES } from '@platform/i18n/languages';
@@ -443,9 +444,7 @@ type WorkbenchPreferencesInput = Omit<
 };
 
 const normalizeHotkeyLayout = (value: unknown): WorkbenchPreferences['hotkeyLayout'] => {
-  return typeof value === 'string' && Object.hasOwn(HOTKEY_LAYOUTS, value)
-    ? (value as keyof typeof HOTKEY_LAYOUTS)
-    : 'us';
+  return isKeyboardLayout(value) ? value : 'us';
 };
 
 export const normalizeWorkbenchPreferences = (preferences?: WorkbenchPreferencesInput): WorkbenchPreferences => ({
