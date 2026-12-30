@@ -82,8 +82,10 @@ def test_a_pruned_image_file_is_identified(tmp_path: Path) -> None:
         '{"transformer": {"pdd_sigmas": [1.0, 0.5]}, "unrelated": ' + JSON_NESTED_TOO_DEEP + "}",
         "[]",
         '{"transformer": 4}',
+        "",
+        " ",
     ],
-    ids=["text", "too-deep", "foreign-grid-beside-too-deep", "array", "transformer-not-an-object"],
+    ids=["text", "too-deep", "foreign-grid-beside-too-deep", "array", "transformer-not-an-object", "empty", "blank"],
 )
 def test_a_header_config_that_cannot_be_read_is_refused(tmp_path: Path, declared: str) -> None:
     with pytest.raises(InvalidMatchError, match="sampling grid cannot be checked"):

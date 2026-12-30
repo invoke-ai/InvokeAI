@@ -16,7 +16,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
+from transformers import Qwen3Config, Qwen3ForCausalLM, Qwen3MoeConfig, Qwen3MoeForCausalLM
 
 from invokeai.app.invocations.flux2.flux2_klein_model_loader import Flux2KleinModelLoaderInvocation
 from invokeai.app.invocations.z_image.z_image_model_loader import ZImageModelLoaderInvocation
@@ -30,6 +31,7 @@ from invokeai.backend.model_manager.configs.qwen3_encoder import (
     _has_gemma2_keys,
     _has_qwen_vl_visual_tower,
 )
+from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderSDNQLoader
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import Flux2VariantType, Qwen3VariantType
 from invokeai.backend.quantization.sdnq.loaders import (
@@ -279,7 +281,7 @@ class TestShardedQwen3EncoderFolder:
 
 
 def _pack_the_embedding(root: Path) -> None:
-    """A 4096-wide embedding stored two values to the byte: the header's width names no Qwen3 size."""
+    """An embedding whose stored width names no Qwen3 size, with no scale beside it to say that it is packed."""
     save_file(
         {"model.embed_tokens.weight": torch.zeros(8, 2048, dtype=torch.uint8)},
         str(root / "text_encoder" / "model-00001-of-00002.safetensors"),
@@ -441,7 +443,7 @@ class TestSdnqQwen3EncoderFolder:
 
         assert read_sdnq_quantization_config(tmp_path / "model.safetensors") == {"name": "M\u00fcller"}
 
-    def test_a_packed_embedding_leaves_the_size_to_the_config(self, tmp_path: Path) -> None:
+    def test_an_embedding_of_no_known_width_leaves_the_size_to_the_config(self, tmp_path: Path) -> None:
         root = self._make_sdnq_encoder(tmp_path / "sdnq-packed", architecture="Qwen3ForCausalLM")
         _pack_the_embedding(root)
 
@@ -497,6 +499,153 @@ class TestSdnqQwen3EncoderFolder:
 
         config = Qwen3Encoder_SDNQ_Folder_Config.from_model_on_disk(ModelOnDisk(root), dict(_OVERRIDE_FIELDS))
         assert config.format.value == "sdnq_quantized"
+
+
+def _tiny_qwen3_state_dict(config_class: type, model_class: type, **settings: object) -> dict[str, torch.Tensor]:
+    """A whole one-layer 8B-wide causal LM with a few tokens, under the tensor names a saved model has on disk and
+    without the head the SDNQ Qwen3 loader does not want."""
+    config = config_class(
+        vocab_size=8,
+        hidden_size=4096,
+        intermediate_size=16,
+        num_hidden_layers=1,
+        num_attention_heads=1,
+        num_key_value_heads=1,
+        head_dim=128,
+        **settings,
+    )
+    with TemporaryDirectory() as saved:
+        model_class(config).save_pretrained(saved)
+        state_dict = load_file(Path(saved) / "model.safetensors")
+        # Copied out of the file, which is mapped and could not be removed otherwise.
+        state_dict = {name: value.to(torch.float16) for name, value in state_dict.items() if name != "lm_head.weight"}
+    return state_dict
+
+
+def _packed_embedding(groups: int) -> dict[str, torch.Tensor]:
+    """An 8 x 4096 embedding in SDNQ's uint4: two values to the byte, one scale and zero point per group of a row."""
+    return {
+        "model.embed_tokens.weight": torch.zeros(8, 2048, dtype=torch.uint8),
+        "model.embed_tokens.scale": torch.ones(8, groups),
+        "model.embed_tokens.zero_point": torch.zeros(8, groups),
+    }
+
+
+def _write_packed_encoder(folder: Path, *, groups: int) -> None:
+    """The packed embedding's weight and the rest, its scale among it, in two shards."""
+    folder.mkdir(parents=True, exist_ok=True)
+    state_dict = _tiny_qwen3_state_dict(Qwen3Config, Qwen3ForCausalLM) | _packed_embedding(groups)
+    weight = {"model.embed_tokens.weight": state_dict.pop("model.embed_tokens.weight")}
+    save_file(weight, str(folder / "model-00001-of-00002.safetensors"))
+    save_file(state_dict, str(folder / "model-00002-of-00002.safetensors"))
+
+
+def _loaded_width(config: Qwen3Encoder_SDNQ_Folder_Config) -> int:
+    loader = object.__new__(Qwen3EncoderSDNQLoader)
+    loader._ram_cache = MagicMock()
+    return loader._load_from_sdnq(config).config.hidden_size
+
+
+def _assert_only_klein_9b_takes(config: Qwen3Encoder_SDNQ_Folder_Config) -> None:
+    context = MagicMock()
+    context.models.get_config.return_value = config
+    klein_9b = MagicMock(variant=Flux2VariantType.Klein9B)
+    Flux2KleinModelLoaderInvocation._validate_qwen3_encoder_variant(MagicMock(), context, klein_9b, MagicMock())
+    with pytest.raises(ValueError, match="Z-Image conditions on the Qwen3 4B encoder"):
+        ZImageModelLoaderInvocation._validate_qwen3_encoder_variant(MagicMock(), context, MagicMock())
+
+
+_ARCHITECTURE_ONLY = json.dumps({"architectures": ["Qwen3ForCausalLM"]})
+_UNPACKED_SHAPE_RECORDED = {"quant_method": "sdnq", "shapes": {"model.embed_tokens.weight": [8, 4096]}}
+# For a row in one group, whose size is none the loader takes for packed on the shapes alone.
+_PACKED_BY_THE_SETTINGS = {"quant_method": "sdnq", "weights_dtype": "uint4"}
+_PACKED_BY_THE_TENSORS_OWN_DTYPE = {
+    "quant_method": "sdnq",
+    "modules_dtype_dict": {"uint4": ["model.embed_tokens.weight"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("encoder_config", "root_config", "settings", "groups"),
+    [
+        (_ARCHITECTURE_ONLY, None, None, 32),
+        (json.dumps({"architectures": ["Qwen3ForCausalLM"], "hidden_size": 2560}), None, {"quant_method": "sdnq"}, 32),
+        (_ARCHITECTURE_ONLY, None, _UNPACKED_SHAPE_RECORDED, 32),
+        (JSON_NESTED_TOO_DEEP, {"hidden_size": 2560}, {"quant_method": "sdnq"}, 32),
+        (_ARCHITECTURE_ONLY, None, _PACKED_BY_THE_SETTINGS, 1),
+        (_ARCHITECTURE_ONLY, None, _PACKED_BY_THE_TENSORS_OWN_DTYPE, 1),
+    ],
+    ids=[
+        "no-size",
+        "another-size",
+        "unpacked-shape-recorded",
+        "nested-too-deep-beside-another-size",
+        "packed-by-the-settings",
+        "packed-by-the-tensors-own-dtype",
+    ],
+)
+def test_a_packed_embedding_is_identified_by_the_width_the_loader_builds(
+    tmp_path: Path,
+    encoder_config: str,
+    root_config: dict[str, object] | None,
+    settings: dict[str, object] | None,
+    groups: int,
+) -> None:
+    root = tmp_path / "encoder"
+    _write_packed_encoder(root / "text_encoder", groups=groups)
+    (root / "text_encoder" / "config.json").write_text(encoder_config)
+    if root_config is not None:
+        (root / "config.json").write_text(json.dumps(root_config))
+    if settings is not None:
+        (root / "text_encoder" / "quantization_config.json").write_text(json.dumps(settings))
+
+    config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+    assert isinstance(config, Qwen3Encoder_SDNQ_Folder_Config)
+    assert config.variant is Qwen3VariantType.Qwen3_8B
+    assert _loaded_width(config) == 4096
+    _assert_only_klein_9b_takes(config)
+
+
+@pytest.mark.parametrize("encoder_config", ["readable", "nested-too-deep"])
+@pytest.mark.parametrize(
+    ("config_class", "model_class", "settings", "is_encoder"),
+    [
+        (Qwen3Config, Qwen3ForCausalLM, {}, True),
+        (
+            Qwen3MoeConfig,
+            Qwen3MoeForCausalLM,
+            {"num_experts": 2, "num_experts_per_tok": 1, "moe_intermediate_size": 16},
+            False,
+        ),
+    ],
+    ids=["dense", "mixture-of-experts"],
+)
+def test_only_dense_qwen3_weights_are_an_sdnq_encoder(
+    tmp_path: Path,
+    config_class: type,
+    model_class: type,
+    settings: dict[str, object],
+    is_encoder: bool,
+    encoder_config: str,
+) -> None:
+    """The loader builds the dense model, and the expert layers have none of its feed-forward weights."""
+    text_encoder = tmp_path / "encoder" / "text_encoder"
+    text_encoder.mkdir(parents=True)
+    declared = json.dumps({"architectures": [model_class.__name__], "hidden_size": 4096})
+    (text_encoder / "config.json").write_text(declared if encoder_config == "readable" else JSON_NESTED_TOO_DEEP)
+    state_dict = _tiny_qwen3_state_dict(config_class, model_class, **settings)
+    state_dict["model.embed_tokens.weight"] = torch.zeros(8, 4096, dtype=torch.int8)
+    state_dict["model.embed_tokens.scale"] = torch.ones(1)
+    save_file(state_dict, str(text_encoder / "model.safetensors"))
+
+    config = ModelConfigFactory.from_model_on_disk(tmp_path / "encoder", allow_unknown=False).config
+
+    if is_encoder:
+        assert isinstance(config, Qwen3Encoder_SDNQ_Folder_Config)
+        assert config.variant is Qwen3VariantType.Qwen3_8B
+    else:
+        assert config is None
 
 
 class TestSdnqEncoderIdentificationMatchesTheLoader:
