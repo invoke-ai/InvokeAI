@@ -179,7 +179,8 @@ describe('architecture-driven validation', () => {
     inputImage: { height: 64, image_name: 'in.png', width: 64 },
   });
 
-  it('loads projects saved before CFG rescale with it off', () => {
+  it('keeps a stored CFG rescale and loads projects saved before it with it off', () => {
+    expect(normalizeUpscaleWidgetValues({ cfgRescaleMultiplier: 0.7 })?.cfgRescaleMultiplier).toBe(0.7);
     expect(normalizeUpscaleWidgetValues({ clipSkip: 0 })?.cfgRescaleMultiplier).toBe(0);
   });
 
