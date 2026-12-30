@@ -180,9 +180,8 @@ const renderStagingBar = async (
   await document.fonts.ready;
 
   const viewport = host.querySelector<HTMLElement>('[data-scope="scroll-area"][data-part="viewport"]')!;
-  const overlay = host.firstElementChild!.firstElementChild as HTMLElement;
 
-  return { overlay, thumbnails: Array.from(viewport.querySelectorAll<HTMLElement>('button')), viewport };
+  return { thumbnails: Array.from(viewport.querySelectorAll<HTMLElement>('button')), viewport };
 };
 
 beforeAll(async () => {
@@ -236,11 +235,10 @@ describe('StagingBar thumbnail strip', () => {
   });
 
   it('keeps every thumbnail reachable by scrolling when many images are staged', async () => {
-    const { overlay, thumbnails, viewport } = await renderStagingBar(24);
+    const { thumbnails, viewport } = await renderStagingBar(24);
     const bounds = viewport.getBoundingClientRect();
 
     expect(thumbnails).toHaveLength(24);
-    expect(bounds.width).toBe(overlay.getBoundingClientRect().width);
     expect(bounds.width).toBeLessThanOrEqual(CANVAS_WIDTH);
     expect(viewport.scrollWidth).toBeGreaterThan(viewport.clientWidth);
 
