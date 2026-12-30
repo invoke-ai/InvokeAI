@@ -101,6 +101,7 @@ vi.mock('@workbench/WorkbenchContext', async () => {
     useOptionalWorkbenchCommands: () => null,
     useWorkbenchCommands: () => commands,
     useWorkbenchQueries: () => queries,
+    useWorkbenchSubscription: () => subscribe,
   };
 });
 vi.mock('@workbench/useCanvasProjectMutationDispatch', () => ({
@@ -112,17 +113,16 @@ vi.mock('@workbench/canvas-operations/api', async (importOriginal) => ({
   getCanvasEngine: () => harness.engine,
 }));
 
-import { revealLayerSection } from '@workbench/widgets/layers/revealLayerProperties';
-
 import type { LayerEditorPaneLayout } from './editorPaneLayout';
 
 import { ColorPane } from './ColorPane';
 import { LAYER_EDITOR_PANE_DEFAULTS } from './editorPaneLayout';
 import { HistoryPane } from './HistoryPane';
 import { LayerEditorPanes } from './LayerEditorPanes';
+import { LayerPane } from './LayerSection';
 import { OverviewPane } from './OverviewPane';
-import { PropertiesPane } from './PropertiesPane';
 import { SwatchesPane } from './SwatchesPane';
+import { ToolPane } from './ToolPane';
 import { TransformPane } from './TransformPane';
 
 const i18n = createInstance();
@@ -206,6 +206,7 @@ const createFakeOperations = () => {
     commitFilterOperation: vi.fn(),
     getFilterSessionState: () => filter,
     getOperationState: () => state,
+    getPickedTool: () => (harness.engine as CanvasEngine).interaction.get('activeTool'),
     getSamSessionState: () => sam,
     processFilterOperation: vi.fn(),
     processSelectObjectSession: vi.fn(() => Promise.resolve('completed' as const)),
@@ -242,6 +243,8 @@ const createFakeOperations = () => {
     },
     subscribeFilterSession: subscribe,
     subscribeOperation: subscribe,
+    subscribePickedTool: (listener: () => void) =>
+      (harness.engine as CanvasEngine).interaction.subscribe('activeTool', listener),
     subscribeSamSession: subscribe,
     updateFilterOperation: vi.fn(),
     getControlDetectionStatus: () => IDLE_CONTROL_DETECTION_STATUS,
@@ -300,7 +303,7 @@ const GRADIENT_SOURCE = {
 } satisfies Extract<CanvasLayerSourceContract, { type: 'gradient' }>;
 
 const mount = async (
-  View: typeof PropertiesPane,
+  View: typeof ToolPane,
   selection: Selection = 'none',
   {
     extraNodes = [],
@@ -396,14 +399,14 @@ const LayerEditorPanesHarness = () => {
   return <LayerEditorPanes layout={layout} onLayoutChange={setLayout} />;
 };
 
-describe('Properties pane', () => {
+describe('Layer and Tool panes', () => {
   // Collapse overrides persist in localStorage, which the browser session shares across test FILES; reset around every
   // test so no order dependence leaks in either direction.
   beforeEach(() => resetPropertyGroupCollapse());
   afterEach(() => resetPropertyGroupCollapse());
 
   it('shows the active tool as a grouped form and swaps it with the tool', async () => {
-    await mount(PropertiesPane);
+    await mount(ToolPane);
     await act(() => engine!.tools.setTool('brush'));
     await settle();
     expect(host!.textContent).toContain('Brush');
@@ -433,13 +436,12 @@ describe('Properties pane', () => {
     expect(page.getByRole('slider', { exact: true, name: 'Brush size' }).query()).toBeNull();
     expect(host!.textContent).not.toContain('Pan the canvas.');
     expect(host!.textContent).not.toContain('Hold Space');
-    expect(host!.textContent).not.toContain('Tool');
-    expect(host!.textContent).toContain('Layer');
+    expect(host!.textContent).toBe('');
   });
 
   it('edits only the selected shape appearance, with one undo step per gesture', async () => {
     harness.appliesMutations = true;
-    await mount(PropertiesPane, 'stroked-shape');
+    await mount(LayerPane, 'stroked-shape');
     await act(() => engine!.tools.setTool('view'));
     const optionsBefore = engine!.interaction.get('shapeOptions');
     const colorsBefore = harness.project!.widgetInstances.canvas!.state.values;
@@ -482,7 +484,7 @@ describe('Properties pane', () => {
   });
 
   it('remembers a group collapse per user across remounts', async () => {
-    await mount(PropertiesPane);
+    await mount(ToolPane);
     await act(() => engine!.tools.setTool('brush'));
     await settle();
     await act(() => userEvent.click(page.getByRole('button', { exact: true, name: 'Dynamics' })));
@@ -491,7 +493,7 @@ describe('Properties pane', () => {
       .toHaveAttribute('aria-expanded', 'true');
 
     await act(() => root?.unmount());
-    await mount(PropertiesPane);
+    await mount(ToolPane);
     await act(() => engine!.tools.setTool('brush'));
     await settle();
     await expect
@@ -503,7 +505,7 @@ describe('Properties pane', () => {
   });
 
   it('puts a running operation first with Cancel, locks the tool rows in place and hands them focus over', async () => {
-    await mount(PropertiesPane);
+    await mount(ToolPane);
     await act(() => engine!.tools.setTool('brush'));
     await settle();
     const slider = page.getByRole('slider', { exact: true, name: 'Brush size' }).element();
@@ -537,7 +539,7 @@ describe('Properties pane', () => {
 describe('Select Object properties', () => {
   beforeEach(() => resetPropertyGroupCollapse());
   const startSam = async (patch: Partial<SamSessionSnapshot> = {}, width?: number) => {
-    await mount(PropertiesPane, 'none', width ? { width } : undefined);
+    await mount(ToolPane, 'none', width ? { width } : undefined);
     await act(() => operations!.startSam(patch));
     await settle();
   };
@@ -571,46 +573,6 @@ describe('Select Object properties', () => {
     await act(() => operations!.setSam({ autoProcess: false }));
     await userEvent.click(page.getByRole('button', { name: 'Find object' }));
     expect(operations!.processSelectObjectSession).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('Layer section reveal', () => {
-  it('scrolls the Layer section below the tool settings into view', async () => {
-    await mount(PropertiesPane, 'control', { height: 240 });
-    await act(() => engine!.tools.setTool('brush'));
-    await settle();
-    const section = host!.querySelector<HTMLElement>('[data-properties-section="layer"]')!;
-    const inView = () => section.getBoundingClientRect().top < host!.getBoundingClientRect().bottom;
-    expect(inView()).toBe(false);
-
-    revealLayerSection();
-
-    await expect.poll(inView).toBe(true);
-    await expect.element(page.getByRole('combobox', { exact: true, name: 'Type' })).toBeInViewport();
-  });
-
-  it('brings the start of a tall Layer section back into view after the user scrolled down within it', async () => {
-    await mount(PropertiesPane, 'control', { height: 160 });
-    await act(() => engine!.tools.setTool('brush'));
-    await settle();
-    const section = host!.querySelector<HTMLElement>('[data-properties-section="layer"]')!;
-    let scroller = section.parentElement;
-    while (scroller && scroller.scrollHeight <= scroller.clientHeight) {
-      scroller = scroller.parentElement;
-    }
-    const viewTop = () => scroller!.getBoundingClientRect().top;
-    const startInView = () => Math.abs(section.getBoundingClientRect().top - viewTop()) < 2;
-    expect(section.getBoundingClientRect().height).toBeGreaterThan(scroller!.clientHeight);
-
-    revealLayerSection();
-    await expect.poll(startInView).toBe(true);
-
-    scroller!.scrollTop += 80;
-    expect(section.getBoundingClientRect().top).toBeLessThan(viewTop());
-
-    revealLayerSection();
-    await expect.poll(startInView).toBe(true);
-    await expect.element(page.getByRole('combobox', { exact: true, name: 'Type' })).toBeInViewport();
   });
 });
 
@@ -683,7 +645,7 @@ describe('Tool property scrubbers', () => {
   ] as const)(
     'shows draft steps and commits once per drag or held key (%s, %s)',
     async (selection, name, optionsKey) => {
-      await mount(PropertiesPane, selection);
+      await mount(selection === 'stroked-shape' ? LayerPane : ToolPane, selection);
       await act(() => engine!.tools.setTool(selection === 'stroked-shape' ? 'shape' : selection));
       await settle();
       const { commits, previews } = observe(optionsKey);
@@ -705,7 +667,7 @@ describe('Tool property scrubbers', () => {
   );
 
   it('keeps an undone colour in the font-size commit when the undo lands mid-drag', async () => {
-    await mount(PropertiesPane, 'text');
+    await mount(ToolPane, 'text');
     await act(() => engine!.tools.setTool('text'));
     await settle();
     const { committedSources, setLiveSource } = observe('textOptions');
@@ -723,7 +685,7 @@ describe('Tool property scrubbers', () => {
 
 describe('Gradient angle', () => {
   it('previews a dial drag, records one step, and leaves an equivalent stored angle alone', async () => {
-    await mount(PropertiesPane, 'gradient');
+    await mount(ToolPane, 'gradient');
     harness.appliesMutations = true;
     const source = () => {
       const layer = getDocumentLayer(engine!.document.getDocument()!, 'l0');
@@ -760,7 +722,7 @@ describe('Gradient angle', () => {
 
 describe('Transform tool options', () => {
   const selectPixelLayer = async (width = 450) => {
-    await mount(PropertiesPane, 'layer', { width });
+    await mount(ToolPane, 'layer', { width });
     await act(() => {
       harness.project = applyCanvasProjectMutation(harness.project!, {
         type: 'updateCanvasLayerSource',
@@ -856,7 +818,7 @@ describe('Transform tool options', () => {
   });
 
   it('disables numeric and Fit edits while a Transform session is pending', async () => {
-    await mount(PropertiesPane, 'layer');
+    await mount(ToolPane, 'layer');
     await act(() => {
       engine!.tools.setTool('transform');
       engine!.stores.pendingTransformLayerId.set('l0');
@@ -885,7 +847,7 @@ describe('Transform tool options', () => {
   });
 
   it('fits a native shape in its tool preview and preserves its editable source on Apply', async () => {
-    await mount(PropertiesPane, 'shape');
+    await mount(ToolPane, 'shape');
     harness.appliesMutations = true;
     await act(() => engine!.tools.setTool('transform'));
     await settle();
@@ -1044,24 +1006,27 @@ describe('Transform pane', () => {
 });
 
 describe('Layer editor panes host', () => {
-  it('preserves a running operation draft across pane tab switches', async () => {
+  it('leads both the Layer and Tool panes with a running operation and keeps its draft across tab switches', async () => {
     paneHarnessLayout = { ...LAYER_EDITOR_PANE_DEFAULTS };
-    await mount(LayerEditorPanesHarness);
+    await mount(LayerEditorPanesHarness, 'layer');
     await act(() => engine!.tools.setTool('brush'));
     await act(() => operations!.start(true));
     await settle();
     const draft = operations!.getFilterSessionState()!.draft;
+    const inertSection = () => host!.querySelector('[role="group"][inert]')?.getAttribute('aria-label');
     expect(host!.querySelector('[role="group"][aria-label="Operation"]')).not.toBeNull();
+    expect(inertSection()).toBe('Layer');
 
     await act(async () => {
       await userEvent.click(page.getByRole('tab', { exact: true, name: 'Overview' }));
     });
     await settle();
     await act(async () => {
-      await userEvent.click(page.getByRole('tab', { exact: true, name: 'Properties' }));
+      await userEvent.click(page.getByRole('tab', { exact: true, name: 'Tool' }));
     });
     await settle();
 
+    expect(inertSection()).toBe('Tool');
     expect(operations!.getFilterSessionState()!.draft).toBe(draft);
     expect(operations!.resetFilterOperation).not.toHaveBeenCalled();
     expect(operations!.cancelFilterOperation).not.toHaveBeenCalled();

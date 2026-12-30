@@ -2,6 +2,7 @@
 import type { EffectiveProjectSettings, ProjectSettings, ViewerAutoSwitchMode } from '@workbench/settings/contracts';
 
 export const BUILT_IN_PROJECT_SETTINGS: EffectiveProjectSettings = {
+  applyModelDefaultsOnSwitch: false,
   useCpuNoise: true,
   useNsfwChecker: false,
   useWatermark: false,
@@ -10,7 +11,12 @@ export const BUILT_IN_PROJECT_SETTINGS: EffectiveProjectSettings = {
 };
 
 /** The project settings that layer over the user's `scopedDefaults.generate`; `viewerAutoSwitch` is project-only. */
-export const LAYERED_PROJECT_SETTING_KEYS = ['useCpuNoise', 'useNsfwChecker', 'useWatermark'] as const;
+export const LAYERED_PROJECT_SETTING_KEYS = [
+  'applyModelDefaultsOnSwitch',
+  'useCpuNoise',
+  'useNsfwChecker',
+  'useWatermark',
+] as const;
 export type LayeredProjectSettingKey = (typeof LAYERED_PROJECT_SETTING_KEYS)[number];
 
 /** Its defaults layer over `ProjectSettings`, never over the Generate widget's own values. */
@@ -46,6 +52,7 @@ let layeredSettingsV1: LayeredSettingsTable | undefined;
 export const getLayeredSettings = (): LayeredSettingsTable =>
   (layeredSettingsV1 ??= {
     projectSettings: {
+      applyModelDefaultsOnSwitch: typedBoolean(false),
       useCpuNoise: typedBoolean(true),
       useNsfwChecker: typedBoolean(false),
       useWatermark: typedBoolean(false),

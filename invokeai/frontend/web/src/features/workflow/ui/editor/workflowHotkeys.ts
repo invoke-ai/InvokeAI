@@ -2,7 +2,14 @@
  * The editor's commands and the default keys it registers for them. Object entries so the translation-key scan checks
  * each `titleKey`; the defaults mirror the Workbench hotkey catalog, which the parity test holds them to.
  */
-export const WORKFLOW_HOTKEYS = [
+interface WorkflowHotkey {
+  defaultKeys: readonly string[];
+  id: string;
+  ignoreRepeat?: boolean;
+  titleKey: string;
+}
+
+export const WORKFLOW_HOTKEYS: readonly WorkflowHotkey[] = [
   { defaultKeys: ['shift+a'], id: 'workflows.addNode', titleKey: 'widgets.workflow.commands.addNode' },
   { defaultKeys: ['h'], id: 'workflows.panTool', titleKey: 'widgets.workflow.commands.panTool' },
   { defaultKeys: ['m'], id: 'workflows.boxSelectTool', titleKey: 'widgets.workflow.commands.boxSelectTool' },
@@ -28,4 +35,16 @@ export const WORKFLOW_HOTKEYS = [
   },
   { defaultKeys: ['mod+z'], id: 'workflows.undo', titleKey: 'widgets.workflow.commands.undo' },
   { defaultKeys: ['mod+shift+z', 'mod+y'], id: 'workflows.redo', titleKey: 'widgets.workflow.commands.redo' },
-] as const;
+  {
+    defaultKeys: ['mod+0'],
+    id: 'workflows.fitView',
+    ignoreRepeat: true,
+    titleKey: 'widgets.workflow.commands.fitView',
+  },
+  {
+    defaultKeys: ['shift+m'],
+    id: 'workflows.toggleMinimap',
+    ignoreRepeat: true,
+    titleKey: 'widgets.workflow.commands.toggleMinimap',
+  },
+];

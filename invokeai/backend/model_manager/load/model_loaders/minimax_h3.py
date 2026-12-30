@@ -1,21 +1,20 @@
 """Loader registrations for MiniMax H3 (Hailuo 3.0) audio-video generation models.
 
-Currently covers the diffusers-format Modular Diffusers layout only (the layout at the root of
-the ``MiniMaxAI/MiniMax-H3`` HF repo). The model classes are vendored under
-``invokeai.backend.minimax_h3`` because they only exist in an unreleased diffusers branch, so this
-loader dispatches submodels explicitly instead of subclassing ``GenericDiffusersLoader`` (whose
-``get_hf_load_class`` resolves class names against the installed diffusers and would fail).
+Covers the Modular Diffusers folder (the layout at the root of the ``MiniMaxAI/MiniMax-H3`` HF repo)
+and single-file transformers and text encoders. The model classes are diffusers' own. The folder
+loader dispatches submodels explicitly instead of subclassing ``GenericDiffusersLoader``: dtypes,
+class patches and missing-weight messages differ per submodel.
 
-Submodel map (subfolder == ``SubModelType`` value):
-- ``transformer``  -> vendored ``MiniMaxH3Transformer3DModel`` (33B DiT, bf16)
+Submodel map of the folder (subfolder == ``SubModelType`` value):
+- ``transformer``  -> ``MiniMaxH3Transformer3DModel`` (33B DiT, bf16)
 - ``text_encoder`` -> ``transformers.Qwen3VLForConditionalGeneration`` (Qwen3-VL-32B, bf16; H3
   conditions on layer-50 hidden states and never uses the LM head, but the checkpoint is the full
   model per the repo's modular_model_index.json)
 - ``tokenizer``    -> ``AutoTokenizer`` (Qwen2TokenizerFast)
 - ``processor``    -> ``AutoProcessor`` (Qwen3VLProcessor; needed even for text-only encoding,
   which uses its multimodal token-type ids)
-- ``vae``          -> vendored ``AutoencoderKLMiniMaxH3`` (video VAE, bf16)
-- ``audio_vae``    -> vendored ``AutoencoderKLMiniMaxH3Audio`` (kept fp32: it is ~0.6 GB and
+- ``vae``          -> ``AutoencoderKLMiniMaxH3`` (video VAE, fp32)
+- ``audio_vae``    -> ``AutoencoderKLMiniMaxH3Audio`` (kept fp32: it is ~0.6 GB and
   half-precision artifacts in decoded audio are audible)
 
 The two ``MiniMaxH3Scheduler`` instances (video shift 12.0, audio shift 3.0) are constructed
@@ -70,7 +69,7 @@ def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> N
 
 
 def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp32_modules: list[str]) -> torch.dtype:
-    """The dtype of the packed sequence, which the vendored forward takes from the text projection's weight.
+    """The dtype of the packed sequence, which the forward takes from the text projection's weight.
 
     A quantized text projection is decoded, so the dtype is chosen here, from what would refuse any other: the
     dense linears of the token refiner, which reads the text projection's output first, and of the block stack.
@@ -159,8 +158,8 @@ def load_minimax_h3_text_submodel(
     type=ModelType.Main,
     format=ModelFormat.Diffusers,
     fp8_storage=Unimplemented(
-        "the transformer reads `context_embedder.weight.dtype` and the AdaLN `linear.weight.dtype` to cast "
-        "its inputs, so an fp8 weight would turn those inputs into fp8 before the cast hook widens it"
+        "the transformer aligns its inputs with the dtype of `context_embedder` and the AdaLN projections "
+        "(`get_parameter_dtype`), so an fp8 weight would turn those inputs into fp8 before the cast hook widens it"
     ),
 )
 class MiniMaxH3DiffusersModel(ModelLoader):
@@ -199,7 +198,8 @@ class MiniMaxH3DiffusersModel(ModelLoader):
             case SubModelType.Transformer:
                 raise_if_no_weight_shards(submodel_path, "transformer", _video_remedy("transformer"))
 
-                from invokeai.backend.minimax_h3 import MiniMaxH3Transformer3DModel
+                from diffusers import MiniMaxH3Transformer3DModel
+
                 from invokeai.backend.minimax_h3.contiguous_attention import (
                     patch_minimax_h3_attention_contiguous_qkv,
                 )
@@ -212,16 +212,21 @@ class MiniMaxH3DiffusersModel(ModelLoader):
                     submodel_path, torch_dtype=dtype, local_files_only=True
                 )
             case SubModelType.VAE:
-                from invokeai.backend.minimax_h3 import AutoencoderKLMiniMaxH3
+                from diffusers import AutoencoderKLMiniMaxH3
+
                 from invokeai.backend.minimax_h3.rocm_causal_conv3d import patch_minimax_h3_causal_conv3d_for_rocm
 
                 # The convolutional encoder hits MIOpen's Im3d2Col conv3d fallback on ROCm
                 # (~48x, same failure as the Wan VAE); decompose to per-temporal-tap conv2d.
                 # The ViT decoder is unaffected either way.
                 patch_minimax_h3_causal_conv3d_for_rocm()
-                return AutoencoderKLMiniMaxH3.from_pretrained(submodel_path, torch_dtype=dtype, local_files_only=True)
+                # float32 whatever the compute dtype: the decode recipe is fp16 autocast over float32 weights, and
+                # `_keep_in_fp32_modules` leaves the decoder's block stack out.
+                return AutoencoderKLMiniMaxH3.from_pretrained(
+                    submodel_path, torch_dtype=torch.float32, local_files_only=True
+                )
             case SubModelType.AudioVAE:
-                from invokeai.backend.minimax_h3 import AutoencoderKLMiniMaxH3Audio
+                from diffusers import AutoencoderKLMiniMaxH3Audio
 
                 return AutoencoderKLMiniMaxH3Audio.from_pretrained(
                     submodel_path, torch_dtype=torch.float32, local_files_only=True
@@ -268,9 +273,9 @@ class MiniMaxH3CheckpointModel(ModelLoader):
 
     def _load_transformer_from_singlefile(self, config: Main_Checkpoint_MiniMaxH3_Config) -> AnyModel:
         import accelerate
+        from diffusers import MiniMaxH3Transformer3DModel
         from safetensors.torch import load_file
 
-        from invokeai.backend.minimax_h3 import MiniMaxH3Transformer3DModel
         from invokeai.backend.minimax_h3.contiguous_attention import (
             patch_minimax_h3_attention_contiguous_qkv,
         )
@@ -291,7 +296,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         model_path = Path(config.path)
 
         # Same attention-layout patch as the diffusers-folder path (the pruned subclass reuses
-        # the vendored attention classes); see contiguous_attention for the measurements.
+        # the same attention classes); see contiguous_attention for the measurements.
         patch_minimax_h3_attention_contiguous_qkv()
 
         _reject_formats_declared_in_the_header(model_path, "MiniMax H3 checkpoint", self._logger)
@@ -365,10 +370,11 @@ class MiniMaxH3CheckpointModel(ModelLoader):
             )
             sd.update(dense)
 
-        # The vendored forwards cast the input of these modules, and of the float32 islands below, to the weight's
-        # dtype. Kept packed that is int8, so a marked one is decoded, at the packed sequence's dtype. They are
-        # ~60 MB each in bf16. The full model's block AdaLN has the same problem but is 13 GB, so it stays packed
-        # behind its own forward (see stream_adaln).
+        # The forwards cast the input of these modules, and of the float32 islands below, to the module's dtype.
+        # Kept packed, that reads as int8 (`weight.dtype`) or as the float32 of its scales (`get_parameter_dtype`),
+        # and the latter would run the whole packed sequence float32. So a marked one is decoded, at the packed
+        # sequence's dtype. They are ~60 MB each in bf16. The full model's block AdaLN has the same problem but is
+        # 13 GB, so it stays packed behind its own forward (see stream_adaln).
         fp32_modules = model._keep_in_fp32_modules
         stream_dtype = _stream_dtype(sd, quant_markers, fp32_modules)
         stream_modules = [m for m in ("context_embedder", "norm_out") if m not in fp32_modules]

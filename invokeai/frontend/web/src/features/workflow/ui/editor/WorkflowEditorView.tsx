@@ -987,6 +987,10 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     }
   };
 
+  const fitView = useCallback(() => {
+    void flowInstance?.fitView({ duration: reduceMotion ? 0 : 300, padding: WORKFLOW_FIT_PADDING });
+  }, [flowInstance, reduceMotion]);
+
   const executeWorkflowHotkey = useEffectEvent((commandId: string) => {
     switch (commandId) {
       case 'workflows.addNode': {
@@ -1041,16 +1045,24 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         redo();
         return;
       }
+      case 'workflows.fitView': {
+        fitView();
+        return;
+      }
+      case 'workflows.toggleMinimap': {
+        ui.setPreferences({ workflowShowMinimap: !workflowShowMinimap });
+        return;
+      }
     }
   });
 
   useEffect(() => {
-    const disposers = WORKFLOW_HOTKEYS.flatMap(({ defaultKeys, id, titleKey }) => {
+    const disposers = WORKFLOW_HOTKEYS.flatMap(({ defaultKeys, id, ignoreRepeat, titleKey }) => {
       const title = t(titleKey);
 
       return [
         runtime.commands.register({ handler: () => executeWorkflowHotkey(id), id, title }),
-        runtime.hotkeys.register({ commandId: id, defaultKeys: [...defaultKeys], id, title }),
+        runtime.hotkeys.register({ commandId: id, defaultKeys: [...defaultKeys], id, ignoreRepeat, title }),
       ];
     });
 
@@ -1668,6 +1680,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           tool={tool}
           updatableNodeCount={updatableNodeCount}
           onArrangeNodes={onArrangeNodes}
+          onFitView={fitView}
           onToolChange={setTool}
           onUpdateNodes={onUpdateNodes}
         />

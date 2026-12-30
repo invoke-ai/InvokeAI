@@ -46,7 +46,12 @@ import {
 } from '@workbench/settings/store';
 import { useNotify } from '@workbench/useNotify';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
-import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
+import {
+  useActiveProjectSelector,
+  useActiveProjectSettingsSelector,
+  useWorkbenchCommands,
+  useWorkbenchInternalStore,
+} from '@workbench/WorkbenchContext';
 import { lazy, useCallback, useMemo } from 'react';
 
 export const getGenerationSelectedGalleryImage = getSelectedGalleryImageFromValues;
@@ -232,9 +237,17 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
   const showPromptSyntaxHighlighting = useWorkbenchPreferenceSelector(
     (preferences) => preferences.showPromptSyntaxHighlighting
   );
+  const applyModelDefaultsOnSwitch = useActiveProjectSettingsSelector(
+    (settings) => settings.applyModelDefaultsOnSwitch
+  );
   const project = useMemo<GenerationUiAdapter['project']>(
-    () => ({ ...projectState, showPromptSyntaxHighlighting }),
-    [projectState, showPromptSyntaxHighlighting]
+    () => ({
+      ...projectState,
+      applyModelDefaultsOnSwitch,
+      readActiveProjectId: () => store.getSnapshot().activeProject.id,
+      showPromptSyntaxHighlighting,
+    }),
+    [applyModelDefaultsOnSwitch, projectState, showPromptSyntaxHighlighting, store]
   );
   const promptHistoryItems = useActiveProjectSelector((activeProject) => activeProject.promptHistory);
   const selectedGalleryImageStore = useMemo(

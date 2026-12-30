@@ -354,7 +354,7 @@ const GalleryStarredSection = ({
               style={getGridRowStyle(columnCount, cellSizePx)}
               w="full"
             >
-              {row.cells.map(renderCell)}
+              {row.cells.map((item) => renderCell(item))}
             </Box>
           ))}
         </Box>
@@ -538,6 +538,7 @@ export const GalleryImageGrid = ({
   const {
     actionSelectionRefs,
     activeContextMenuTarget,
+    contextMenuItemKeys,
     handleCloseContextMenu,
     handleThumbnailClick,
     handleThumbnailContextMenu,
@@ -1805,6 +1806,7 @@ export const GalleryImageGrid = ({
   const renderCell = useCallback(
     (item: GalleryItem, slotKey: string = toGalleryItemKey(item), selectionPage?: number) => {
       const itemKey = toGalleryItemKey(item);
+      const isSelected = !isFollowingLive && selectedItemKeys.has(itemKey);
 
       return (
         <GalleryThumbnailCell
@@ -1822,8 +1824,10 @@ export const GalleryImageGrid = ({
           dragSelection={actionSelectionRefs.length > 1 && selectedItemKeys.has(itemKey) ? actionSelectionRefs : null}
           fit={thumbnailFit}
           getItemLabel={getReadyItemLabel}
+          // A menu on a shown selection is marked by the selection itself.
+          isMenuTarget={!isSelected && contextMenuItemKeys?.has(itemKey) === true}
           isPrimary={!isFollowingLive && itemKey === gallery.selectedItemKey}
-          isSelected={!isFollowingLive && selectedItemKeys.has(itemKey)}
+          isSelected={isSelected}
           isTabStop={itemKey === tabStopKey}
           item={item}
           onClick={handleThumbnailClick}
@@ -1840,6 +1844,7 @@ export const GalleryImageGrid = ({
     },
     [
       actionSelectionRefs,
+      contextMenuItemKeys,
       gallery.compareImageKey,
       gallery.selectedItemKey,
       getReadyItemLabel,

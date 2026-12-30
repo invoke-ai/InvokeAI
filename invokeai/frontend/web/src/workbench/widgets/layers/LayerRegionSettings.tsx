@@ -21,7 +21,7 @@ interface LayerRegionSettingsProps {
   layer: CanvasRasterLayerContractV2;
 }
 
-/** The regenerate region's dedicated Properties editor: its overlay fill color and style. */
+/** The regenerate region's dedicated Layer pane editor: its overlay fill color and style. */
 export const LayerRegionSettings = ({ engine, layer }: LayerRegionSettingsProps) => {
   const { t } = useTranslation();
   const { commit: commitPrepared, preview: previewStructural } = useStructuralPreview(engine);

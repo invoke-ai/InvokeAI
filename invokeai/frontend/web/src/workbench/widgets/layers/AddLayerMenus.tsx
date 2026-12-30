@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { IconButton } from '@platform/ui/Button';
-import { MenuContent } from '@platform/ui/Menu';
+import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { PlusIcon } from 'lucide-react';
 import { Fragment, useCallback, useMemo } from 'react';
@@ -83,10 +83,7 @@ export const AddLayerMenuButton = ({ disabled }: { disabled: boolean }) => {
 
 /** The same add-layer menu opened at a right-click in the tree's empty space. */
 export const AddLayerContextMenu = ({ anchor, onClose }: { anchor: LayerSurfaceAnchor; onClose: () => void }) => {
-  const positioning = useMemo<MenuPositioning>(
-    () => ({ getAnchorRect: () => anchor, placement: 'bottom-start' }),
-    [anchor]
-  );
+  const positioning = useMemo<MenuPositioning>(() => pointMenuPositioning(() => anchor), [anchor]);
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => {
       if (!details.open) {

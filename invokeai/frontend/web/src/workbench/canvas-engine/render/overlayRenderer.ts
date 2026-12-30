@@ -67,18 +67,19 @@ const LABEL_EDGE_MARGIN_PX = 4;
 const LABEL_RING_MAX_PX = 60;
 const LABEL_GAP_PX = 8;
 
-/** Odd, so the sampled pixel sits at the center, and at least three. */
-export const colorLoupePixels = (zoom: number): number => {
+/** Odd, so the sampled pixel sits at the center, with at least a one-pixel ring around the averaged square. */
+export const colorLoupePixels = (zoom: number, sampleSize = 1): number => {
   const cell = Math.max(COLOR_LOUPE_MIN_CELL_PX, zoom * 2);
   const count = Math.floor(COLOR_LOUPE_DIAMETER_PX / cell);
-  return Math.max(3, count % 2 === 0 ? count - 1 : count);
+  return Math.max(sampleSize + 2, count % 2 === 0 ? count - 1 : count);
 };
 
 export interface ColorLoupeOverlay {
   point: Vec2;
   pixels: RasterSurface;
-  /** Null over empty canvas. */
+  /** The pick, averaged over `sampleSize`; null over empty canvas. */
   color: RgbaSample | null;
+  sampleSize: number;
   checker: RasterSurface;
 }
 
@@ -285,7 +286,7 @@ const drawCursorLabel = (ctx: Ctx, state: OverlayState): void => {
   ctx.restore();
 };
 
-/** The picker hides the system cursor, so the center pixel is boxed as the target. */
+/** The picker hides the system cursor, so the averaged center square is boxed as the target. */
 const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   const loupe = state.colorLoupe;
   if (!loupe) {
@@ -313,7 +314,8 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   ctx.save();
   ctx.setLineDash([]);
   ctx.beginPath();
-  ctx.rect(center.x - cell / 2, center.y - cell / 2, cell, cell);
+  const box = cell * loupe.sampleSize;
+  ctx.rect(center.x - box / 2, center.y - box / 2, box, box);
   strokeOutlined(ctx, CURSOR_LIGHT, 1);
   ctx.beginPath();
   ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
@@ -321,7 +323,7 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
 
   if (loupe.color) {
     const label = `${loupe.color.r} ${loupe.color.g} ${loupe.color.b}`;
-    drawLabel(ctx, label, measureLabel(ctx, label), center.x, center.y + cell / 2 + 12 + LABEL_HEIGHT_PX / 2);
+    drawLabel(ctx, label, measureLabel(ctx, label), center.x, center.y + box / 2 + 12 + LABEL_HEIGHT_PX / 2);
   }
   ctx.restore();
 };

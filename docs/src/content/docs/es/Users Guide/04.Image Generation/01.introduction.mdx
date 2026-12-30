@@ -1,7 +1,7 @@
 ---
 title: Generar y modificar imágenes fijas
 description: Empieza a usar el panel Generate — elige un modelo, escribe un prompt, genera una primera imagen y envía los resultados a la galería o al Canvas.
-lastUpdated: 2026-09-30
+lastUpdated: 2026-12-20
 sidebar:
   order: 0
 ---
@@ -25,7 +25,7 @@ El panel se divide en secciones: el selector de modelo y los prompts en la parte
 
 El selector **Model** de la parte superior del panel enumera los modelos de generación de imágenes que tienes instalados, agrupados por familia de modelos. Escribe en **Search models…** para encontrar uno por nombre, familia o descripción, o usa los chips de familia para acotar la lista. Si la lista está vacía, instala primero un modelo; consulta [Gestionar los modelos de generación de medios](/users-guide/models/introduction/).
 
-Cuando cambias de modelo, el panel conserva tu prompt y tus ajustes y adapta solo lo que el nuevo modelo no puede usar. Ajusta el tamaño a la cuadrícula del nuevo modelo y desactiva los conceptos y las imágenes de referencia que el modelo no puede usar. Siguen en la lista, marcados como **Incompatible**, y vuelven a ejecutarse cuando cambias de nuevo a un modelo que pueda usarlos. Un cambio que no pierde nada se aplica de inmediato, y una notificación con **Undo** enumera lo que desactivó. Si el cambio eliminaría un componente o restablecería una opción que el nuevo modelo no tiene, un diálogo **Switch model?** enumera lo que se elimina, se restablece o se desactiva antes de que confirmes; ese cambio también se puede deshacer. Si tu modelo ya no está instalado, el selector lo indica y la generación espera hasta que elijas otro modelo; reinstalar el mismo archivo lo vuelve a seleccionar. Cambiar de modelo no carga los ajustes recomendados del nuevo modelo; usa [Apply model defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) para eso.
+Cuando cambias de modelo, el panel conserva tu prompt y tus ajustes y adapta solo lo que el nuevo modelo no puede usar. Ajusta el tamaño a la cuadrícula del nuevo modelo y desactiva los conceptos y las imágenes de referencia que el modelo no puede usar. Siguen en la lista, marcados como **Incompatible**, y vuelven a ejecutarse cuando cambias de nuevo a un modelo que pueda usarlos. Un cambio que no pierde nada se aplica de inmediato, y una notificación con **Undo** enumera lo que desactivó. Si el cambio eliminaría un componente o restablecería una opción que el nuevo modelo no tiene, un diálogo **Switch model?** enumera lo que se elimina, se restablece o se desactiva antes de que confirmes; ese cambio también se puede deshacer. Si tu modelo ya no está instalado, el selector lo indica y la generación espera hasta que elijas otro modelo; reinstalar el mismo archivo lo vuelve a seleccionar. Al cambiar de modelo, los componentes y el VAE predeterminados del nuevo modelo se colocan en las ranuras vacías o incompatibles, pero no se cargan sus demás ajustes recomendados; usa [Apply model defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) para eso, o activa **Apply model defaults when switching models** en los ajustes del widget Generate para aplicarlos, salvo el tamaño, en cada cambio.
 
 ### Componentes del modelo
 

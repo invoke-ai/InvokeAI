@@ -293,7 +293,7 @@ Configs identify a model on disk. Every non-abstract subclass of `Config_Base` r
 
    If GGUF files exist, add a `Main_GGUF_NewModel_Config` with `format: Literal[ModelFormat.GGUFQuantized]` that *requires* `_has_ggml_tensors`.
 
-   Use the pinned `diffusers` classes directly when it ships them: MiniMax-H3-Image imports its transformer, VAE and pipeline helpers from `diffusers` 0.43 and vendors nothing. Vendor only what the pinned release lacks. InvokeAI vendors MOSS-Image (remote code upstream) and the MiniMax H3 video classes, which predate the diffusers release that carries them. If the pinned `diffusers` does not export the pipeline class, or an older interpreter may still run against the folder, add its `_class_name` to `_PINNED_MODEL_CLASS_MARKERS` in `configs/factory.py`. Before any config runs, `_validate_path_looks_like_model` accepts a folder whose root config names a known class; any other folder with more than 50 files is refused as a general-purpose directory.
+   Use the pinned `diffusers` classes directly when it ships them: both MiniMax H3 families import their transformers and VAEs from `diffusers` 0.43. Vendor only what the pinned release lacks. InvokeAI vendors MOSS-Image, which is remote code upstream. If the pinned `diffusers` does not export the pipeline class, add its `_class_name` to `_PINNED_MODEL_CLASS_MARKERS` in `configs/factory.py`. Before any config runs, `_validate_path_looks_like_model` accepts a folder whose root config names a known class; any other folder with more than 50 files is refused as a general-purpose directory.
 
    The identification helpers are in `configs/identification_utils.py`:
    - `NotAMatchError`: "not this config"

@@ -24,7 +24,6 @@ import {
 } from '@workbench/canvas-engine/api';
 import { useNotify } from '@workbench/useNotify';
 import {
-  useCanvasActiveTool,
   useCanvasDocumentEditingLocked,
   useCanvasHasFloatingSelection,
   useTransformOptions,
@@ -32,6 +31,7 @@ import {
 } from '@workbench/widgets/canvas/engineStoreHooks';
 import { FormNumberField, useNumberCommit } from '@workbench/widgets/canvas/tool-presentation/FormControls';
 import { PropertyControlRow, PropertyRowLabel } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import { usePickedTool } from '@workbench/widgets/canvas/tool-presentation/usePickedTool';
 import {
   baselinePatch,
   reportFlipLayer,
@@ -93,7 +93,7 @@ export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKe
   const notify = useNotify();
   const session = useTransformSession(engine);
   const options = useTransformOptions(engine);
-  const activeTool = useCanvasActiveTool(engine);
+  const pickedTool = usePickedTool(engine);
   const hasFloat = useCanvasHasFloatingSelection(engine);
   const locked = useCanvasDocumentEditingLocked(engine);
   const selected = useActiveProjectSelector(
@@ -130,7 +130,7 @@ export const useLayerTransformEditor = (engine: ToolFormProps['engine'], labelKe
     !session?.processing &&
     selected !== null &&
     !selected.locked &&
-    (activeTool !== 'transform' || hasFloat || session?.layerId === selected.layer.id);
+    (pickedTool !== 'transform' || hasFloat || session?.layerId === selected.layer.id);
   const local = rect ? localHandlePoint(rect, options.referencePoint) : ORIGIN;
   const position = transform ? layerPointToDocument(transform, local) : null;
   const size = transform && rect ? transformedSize(transform, rect) : null;

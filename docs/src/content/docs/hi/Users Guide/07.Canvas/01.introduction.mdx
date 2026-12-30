@@ -1,7 +1,7 @@
 ---
 title: Canvas से इमेज गढ़ना
 description: Canvas का परिचय — layers और masks, जनरेशनों को Canvas पर भेजना, inpainting, outpainting, regional prompts, control layers, drawing और gallery इमेज जोड़ना।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-20
 ---
 
 import { Image } from 'astro:assets';
@@ -18,7 +18,7 @@ import inpaintResult from '../assets/canvas-inpaint-result.webp';
 
 Canvas **Edit** layout (**Alt+2**) में रहता है: Canvas बीच में है, बाईं ओर **Generate** पैनल model, prompt और सेटिंग्स देता है, और दाईं ओर **Layers** पैनल canvas की layers और उनकी सेटिंग्स की सूची दिखाता है।
 
-<Image src={editLayout} alt="Edit layout: बाईं ओर Generate पैनल, बीच में Canvas जिस पर शाम के समय एक शहर के ऊपर चमकती jellyfish है, उसके inpaint masks और regional guidance क्षेत्र दिखाई दे रहे हैं, और दाईं ओर color picker, layer list और Properties वाला Layers पैनल।" />
+<Image src={editLayout} alt="Edit layout: बाईं ओर Generate पैनल, बीच में Canvas जिस पर शाम के समय एक शहर के ऊपर चमकती jellyfish है, उसके inpaint masks और regional guidance क्षेत्र दिखाई दे रहे हैं, और दाईं ओर color picker, layer list और Layer pane वाला Layers पैनल।" />
 
 यह पेज मुख्य विचारों और कामों का परिचय देता है। [Canvas guide](/users-guide/canvas/canvas-guide/) और [Layers panel guide](/users-guide/canvas/layers-panel/) हर tool, मेनू और सेटिंग का वर्णन करते हैं।
 
@@ -41,9 +41,9 @@ Layers पैनल layers को type के अनुसार **Inpaint Masks
 
 हर raster layer row के दाईं ओर एक eye बटन होता है: छिपी हुई raster layer canvas से बाहर होती है और जनरेशन में कोई हिस्सा नहीं लेती। Mask, regional guidance और control layer rows में eye से पहले एक dot भी होता है। Dot तय करता है कि layer जनरेशन में हिस्सा लेती है या नहीं, और eye सिर्फ़ layer को नज़र से हटाता है जबकि वह जनरेशन पर असर डालती रहती है। **Shift+H** यह सभी के लिए एक साथ करता है ताकि आप नीचे की इमेज देख सकें।
 
-### सेटिंग्स Properties pane में रहती हैं
+### सेटिंग्स Layer pane में रहती हैं
 
-हर layer की सेटिंग्स, जैसे regional prompt या control layer का model, Layers पैनल के नीचे **Properties** टैब में होती हैं। Layer चुनें और **Properties** क्लिक करें: टैब के सबसे ऊपर का heading पुष्टि करता है कि आप कौन-सी layer एडिट कर रहे हैं, उदाहरण के लिए *Layer: Regional Guidance 1*। सेटिंग्स उसके **Layer** सेक्शन में हैं। Layer सेक्शन सक्रिय tool की सेटिंग्स के बाद आता है, इसलिए **इसे देखने के लिए आपको Properties pane को नीचे scroll करना पड़ सकता है**। Layer पर राइट-क्लिक करके **Layer properties** चुनने से टैब खुलता है और आपके लिए उस सेक्शन तक scroll हो जाता है। Properties pane के ऊपर के divider को ऊपर खींचने से, या color picker को collapse करने से, उसे ज़्यादा जगह मिलती है।
+हर layer की सेटिंग्स, जैसे regional prompt या control layer का model, Layers पैनल के नीचे **Layer** टैब में होती हैं। Layer चुनें और **Layer** क्लिक करें: सेक्शन का header उस layer का नाम बताता है जिसे आप एडिट कर रहे हैं, उदाहरण के लिए *Layer: Regional Guidance 1*। सक्रिय tool के options उसके बगल वाले **Tool** टैब में होते हैं, जो options वाला कोई tool चुनने पर सामने आ जाता है। जब तक किसी टैब में दिखाने को कुछ न हो, वह उपलब्ध नहीं रहता। Layer पर राइट-क्लिक करके **Layer properties** चुनने से आपके लिए Layer टैब खुल जाता है। टैब्स के ऊपर के divider को ऊपर खींचने से, या color picker को collapse करने से, उन्हें ज़्यादा जगह मिलती है।
 
 ### Generation frame
 
@@ -88,7 +88,7 @@ Inpainting इमेज के एक हिस्से को दोबार�
 
 <Image src={inpaintResult} alt="Sushi की एक plate पर inpainting: बाईं ओर एक टुकड़े पर inpaint mask; दाईं ओर staging area में नतीजा, जहाँ वह टुकड़ा salmon-roe sushi बन गया है, Accept to Layer के लिए तैयार।" />
 
-**Denoising strength** नियंत्रित करता है कि masked क्षेत्र कितना बदल सकता है: कम values उसके रंग और आकार रखती हैं, ज़्यादा values उसे बदल देती हैं। Mask के राइट-क्लिक मेनू से जोड़े जाने वाले दो वैकल्पिक modifiers बारीक नियंत्रण देते हैं: **Add noise** जनरेट करने से पहले mask के अंदर noise जोड़ता है, और **Add denoise limit** सीमित करता है कि उसे कितनी ज़ोर से फिर से paint किया जा सकता है। Mask का **Invert mask** बटन, उसकी Properties में, masked और unmasked क्षेत्रों की अदला-बदली करता है।
+**Denoising strength** नियंत्रित करता है कि masked क्षेत्र कितना बदल सकता है: कम values उसके रंग और आकार रखती हैं, ज़्यादा values उसे बदल देती हैं। Mask के राइट-क्लिक मेनू से जोड़े जाने वाले दो वैकल्पिक modifiers बारीक नियंत्रण देते हैं: **Add noise** जनरेट करने से पहले mask के अंदर noise जोड़ता है, और **Add denoise limit** सीमित करता है कि उसे कितनी ज़ोर से फिर से paint किया जा सकता है। Mask का **Invert mask** बटन, उसकी सेटिंग्स में, masked और unmasked क्षेत्रों की अदला-बदली करता है।
 
 ## Outpainting
 
@@ -100,7 +100,7 @@ Outpainting इमेज को उसके किनारों से आग
 
 1. **Generation frame tool चुनें** (**C** दबाएँ)।
 
-2. उसके handles खींचकर **frame को इमेज के किनारे से आगे बढ़ाएँ**, या Properties pane के **Frame** सेक्शन में नई width और height टाइप करें। अब frame का एक हिस्सा खाली canvas को ढकता है।
+2. उसके handles खींचकर **frame को इमेज के किनारे से आगे बढ़ाएँ**, या Generation frame tool सक्रिय रहते हुए Tool pane के **Frame** सेक्शन में नई width और height टाइप करें। अब frame का एक हिस्सा खाली canvas को ढकता है।
 
 3. **Invoke दबाएँ।** खाली क्षेत्र पहले Generate पैनल के **Compositing** सेक्शन के **Infill method** से भरा जाता है, और फिर इस तरह जनरेट होता है कि वह मौजूदा इमेज में घुल जाए।
 
@@ -112,7 +112,7 @@ Frame में मौजूदा इमेज का कुछ हिस्स
 
 Regional guidance इमेज के एक क्षेत्र को उसका अपना prompt देता है। उदाहरण के लिए, landscape के लिए main prompt रखें और पक्षी सिर्फ़ आसमान में जोड़ें।
 
-<Image src={regional} alt="आसमान के ऊपर हरे रंग में दिखाई गई एक regional guidance layer, Properties pane के Layer सेक्शन में &quot;a flock of birds soaring over the peaks&quot; prompt के साथ।" />
+<Image src={regional} alt="आसमान के ऊपर हरे रंग में दिखाई गई एक regional guidance layer, Layer pane में &quot;a flock of birds soaring over the peaks&quot; prompt के साथ।" />
 
 <Steps>
 
@@ -120,28 +120,28 @@ Regional guidance इमेज के एक क्षेत्र को उस
 
 2. **Brush** से **region paint करें**, या उसे **Shape** tool से बनाएँ। यह एक रंगीन overlay के रूप में दिखता है।
 
-3. **Region का prompt लिखें।** Layer पर राइट-क्लिक करें और **Layer properties** चुनें: **Properties** टैब उसके **Layer** सेक्शन पर खुलता है। **Positive prompt** में टाइप करें। Region से किसी चीज़ को बाहर भी रखने के लिए, **+ Negative prompt…** क्लिक करें और **Negative prompt** में टाइप करें। हर prompt उसके field से दूर क्लिक करने पर सहेजा जाता है।
+3. **Region का prompt लिखें।** Layer पर राइट-क्लिक करें और **Layer properties** चुनें: **Layer** टैब उसकी सेटिंग्स पर खुलता है। **Positive prompt** में टाइप करें। Region से किसी चीज़ को बाहर भी रखने के लिए, **+ Negative prompt…** क्लिक करें और **Negative prompt** में टाइप करें। हर prompt उसके field से दूर क्लिक करने पर सहेजा जाता है।
 
 4. **Invoke दबाएँ।** Main prompt अब भी पूरी इमेज का वर्णन करता है; regional prompt region के अंदर लागू होता है।
 
 </Steps>
 
-किसी region को शब्दों की जगह, या उनके साथ, किसी इमेज से निर्देशित करने के लिए, regional guidance layer के राइट-क्लिक मेनू से **Add reference image** चुनें, या **+** मेनू से एक **Regional reference image** layer जोड़ें। Reference layer के नीचे एक row के रूप में दिखता है; Properties में उसकी इमेज, model और weight चुनने के लिए उस row को चुनें।
+किसी region को शब्दों की जगह, या उनके साथ, किसी इमेज से निर्देशित करने के लिए, regional guidance layer के राइट-क्लिक मेनू से **Add reference image** चुनें, या **+** मेनू से एक **Regional reference image** layer जोड़ें। Reference layer के नीचे एक row के रूप में दिखता है; Layer pane में उसकी इमेज, model और weight चुनने के लिए उस row को चुनें।
 
-Regional guidance, SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image और Ideogram 4 के साथ काम करता है। [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image और Ideogram 4 हर region के prompt को mask करने की जगह उसे JSON prompt में एक box के रूप में रखते हैं। MOSS-Image एक **Region type** देता है (default रूप से Object, Character या Text); [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) और [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4) देखें। Regional negative prompts और auto-negative, SD 1.5, SDXL, Krea-2, Z-Image और Anima के लिए उपलब्ध हैं। Krea-2, Z-Image और Anima के लिए, ये सिर्फ़ 1 से ऊपर के CFG Scale पर असर करते हैं। Regional reference इमेज, SD 1.5, SDXL (IP-Adapter) और FLUX.1 (FLUX Redux) के लिए उपलब्ध हैं। दूसरे models के साथ, regional layers छोड़ दी जाती हैं, और layer की Properties यह बताती हैं। पूरी तस्वीर पर लागू होने वाली reference इमेज के लिए, इसकी जगह Generate पैनल में **Add reference image** इस्तेमाल करें।
+Regional guidance, SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image और Ideogram 4 के साथ काम करता है। [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image और Ideogram 4 हर region के prompt को mask करने की जगह उसे JSON prompt में एक box के रूप में रखते हैं। MOSS-Image एक **Region type** देता है (default रूप से Object, Character या Text); [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) और [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4) देखें। Regional negative prompts और auto-negative, SD 1.5, SDXL, Krea-2, Z-Image और Anima के लिए उपलब्ध हैं। Krea-2, Z-Image और Anima के लिए, ये सिर्फ़ 1 से ऊपर के CFG Scale पर असर करते हैं। Regional reference इमेज, SD 1.5, SDXL (IP-Adapter) और FLUX.1 (FLUX Redux) के लिए उपलब्ध हैं। दूसरे models के साथ, regional layers छोड़ दी जाती हैं, और layer की सेटिंग्स यह बताती हैं। पूरी तस्वीर पर लागू होने वाली reference इमेज के लिए, इसकी जगह Generate पैनल में **Add reference image** इस्तेमाल करें।
 
 ## Control layers का इस्तेमाल
 
 Control layer एक guide इमेज से composition को आकार देती है: किसी sketch के edges, किसी दृश्य की depth, या किसी व्यक्ति का pose। Control model जनरेट की गई इमेज को उसका पालन करवाता है। आप चुनते हैं कि layer क्या नियंत्रित करे, और InvokeAI आपकी इमेज से मेल खाने वाला map पहचानता है और model चुनता है।
 
-<Image src={controlLayer} alt="Properties के Layer सेक्शन में control layer की सेटिंग्स।" width={420} />
+<Image src={controlLayer} alt="Layer pane में control layer की सेटिंग्स।" width={420} />
 
 <Steps>
 
 1. **इमेज के साथ एक control layer जोड़ें।** इनमें से कोई एक करें:
-   * **+ → Control layer** चुनें, फिर कोई इमेज **Upload** करें, **Frame** इस्तेमाल करें (generation frame के अंदर जो दिखाई दे रहा है), या guide खुद **Draw** करें। ये बटन layer की Properties में, उसकी **Image** row में हैं।
+   * **+ → Control layer** चुनें, फिर कोई इमेज **Upload** करें, **Frame** इस्तेमाल करें (generation frame के अंदर जो दिखाई दे रहा है), या guide खुद **Draw** करें। ये बटन layer की सेटिंग्स में, उसकी **Image** row में हैं।
    * Gallery में किसी इमेज पर राइट-क्लिक करें और **Use as Control** चुनें। अगर चुनी गई control layer में अभी कोई इमेज नहीं है तो यह उसे भरता है, वरना एक नई control layer जोड़ता है।
-   * किसी raster layer पर राइट-क्लिक करें और **Use as control layer** चुनें, जो उसके pixels को एक नई control layer में कॉपी करता है।
+   * किसी raster layer पर राइट-क्लिक करें और **Copy to → Copy to control layer** चुनें, जो उसके pixels को एक नई control layer में कॉपी करता है।
    * Gallery से एक इमेज canvas पर खींचें और उसे **Add as control layer** पर drop करें। **Use as Control** की तरह, अगर चुनी गई control layer अभी खाली है तो यह उसे भरता है।
    * अपने computer से एक इमेज फ़ाइल canvas पर खींचें और उसे **Add as control layer** पर drop करें। यह पहले Gallery में अपलोड होती है, फिर Gallery इमेज की तरह, अगर चुनी गई control layer अभी खाली है तो उसे भरती है।
 
@@ -167,7 +167,7 @@ Control layers, SD 1.5, SDXL, FLUX.1, FLUX.2 [dev], Qwen Image, Krea-2, Z-Image 
 
 1. Layers पैनल में **एक raster layer चुनें**, या **+ → Raster layer** से एक जोड़ें। अगर आप बिना कोई उपयुक्त layer चुने paint करना शुरू करते हैं, तो आपके लिए एक नई raster layer बन जाती है।
 2. Layers पैनल के ऊपर color picker में **एक रंग चुनें**। इसके दो chips foreground color हैं, जिसे brush इस्तेमाल करता है, और background color। **X** उनकी अदला-बदली करता है और **D** उन्हें काले और सफ़ेद पर रीसेट करता है। Canvas से रंग चुनने के लिए **Alt** दबाए रखें।
-3. **Brush चुनें** (**B**) और paint करें। इसका **Size**, **Opacity** और **Hardness**, Properties pane में हैं; **[** और **]** size बदलते हैं। **Eraser** (**E**) मिटाता है।
+3. **Brush चुनें** (**B**) और paint करें। इसका **Size**, **Opacity**, **Hardness** और **Smoothing**, Tool pane में हैं; **[** और **]** size बदलते हैं। **Eraser** (**E**) मिटाता है।
 
 Tool strip में shape, gradient और text tools भी हैं, जिनका वर्णन [Canvas guide](/users-guide/canvas/canvas-guide/) में है।
 

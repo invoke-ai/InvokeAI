@@ -153,6 +153,7 @@ describe('color picker loupe', () => {
         color,
         pixels: loupePixels(size),
         point: viewport.screenToDocument({ x: 100, y: 100 }),
+        sampleSize: 1,
       },
       dpr: viewport.getDpr(),
       showBbox: false,

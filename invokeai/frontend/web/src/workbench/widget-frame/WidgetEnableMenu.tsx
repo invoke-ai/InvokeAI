@@ -3,7 +3,7 @@ import type { RegisteredWidget, WidgetIconComponent, WidgetInstanceId, WidgetTyp
 
 import { Flex, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { IconButton } from '@platform/ui/Button';
-import { MenuContent } from '@platform/ui/Menu';
+import { MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { WidgetIcon } from '@workbench/iconResolver';
 import { openWidgetsDialogFrom } from '@workbench/shell/widgetsDialogStore';
@@ -121,10 +121,7 @@ export const WidgetEnableMenu = ({
   );
 
   const contextPositioning = useMemo(
-    () => ({
-      ...positioning,
-      getAnchorRect: () => (contextTarget ? { height: 1, width: 1, x: contextTarget.x, y: contextTarget.y } : null),
-    }),
+    () => ({ ...positioning, ...pointMenuPositioning(() => contextTarget ?? null, positioning.placement) }),
     [contextTarget, positioning]
   );
   const handleOpenChange = useCallback(

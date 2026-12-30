@@ -202,6 +202,7 @@ const GalleryThumbnail = ({
   dragScope,
   fit,
   getItemLabel,
+  isMenuTarget,
   isPrimary,
   isSelected,
   isTabStop,
@@ -221,6 +222,8 @@ const GalleryThumbnail = ({
   dragScope: string;
   fit: GalleryThumbnailFit;
   getItemLabel: ((item: GalleryItemRef) => Promise<string | null>) | null;
+  /** An open context menu acts on this unselected item. */
+  isMenuTarget: boolean;
   isPrimary: boolean;
   isSelected: boolean;
   /** The other thumbnails are reached with the arrow keys. */
@@ -446,6 +449,7 @@ const GalleryThumbnail = ({
       {...dragListeners}
       alwaysShowDimensions={alwaysShowDimensions}
       css={frameCss}
+      data-menu-open={isMenuTarget || undefined}
       item={item}
       opacity={isDragging ? 0.4 : undefined}
       role="listitem"
