@@ -848,6 +848,8 @@ def _write_encoder_of_shape(text_encoder: Path, shape: str) -> None:
         state_dict |= _packed_embedding(32)
     elif shape == "extra-norm-the-loader-ignores":
         state_dict["draft.model.layers.0.self_attn.q_norm.weight"] = torch.ones(256)
+    elif shape == "extra-norm-of-no-layer":
+        state_dict["model.layers.00.self_attn.q_norm.weight"] = torch.ones(256)
     elif shape == "flat-embedding":
         state_dict["model.embed_tokens.weight"] = torch.zeros(8, dtype=torch.int8)
     elif shape in _BUILT_FROM:
@@ -872,6 +874,7 @@ def _write_encoder_of_shape(text_encoder: Path, shape: str) -> None:
         "dense",
         "packed",
         "extra-norm-the-loader-ignores",
+        "extra-norm-of-no-layer",
         *_BUILT_FROM,
         "flat-embedding",
         "prefixed-names",
@@ -896,7 +899,7 @@ def test_tensor_names_speak_for_a_folder_only_where_the_loader_can_build_from_it
 
     result = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False)
 
-    if shape in ("dense", "packed", "extra-norm-the-loader-ignores"):
+    if shape in ("dense", "packed", "extra-norm-the-loader-ignores", "extra-norm-of-no-layer"):
         assert isinstance(result.config, Qwen3Encoder_SDNQ_Folder_Config)
         assert _loaded_width(result.config) == 4096
     else:

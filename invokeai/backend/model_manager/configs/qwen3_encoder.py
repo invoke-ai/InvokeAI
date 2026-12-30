@@ -329,8 +329,9 @@ QWEN3_LAYER0_WEIGHTS = (
 )
 QWEN3_HEAD_DIM = 128
 
-# The QK-normalization weights of that model, which are the ones the loader loads.
-_QWEN3_QK_NORM_WEIGHT = re.compile(r"model\.layers\.\d+\.self_attn\.[qk]_norm\.weight")
+# The QK-normalization weights of that model, which are the ones the loader loads. The layer number is spelled as the
+# model spells it: a tensor under another spelling, such as "00", belongs to no layer and is ignored by the loader.
+_QWEN3_QK_NORM_WEIGHT = re.compile(r"model\.layers\.(?:0|[1-9]\d*)\.self_attn\.[qk]_norm\.weight")
 
 
 def _reject_weights_the_sdnq_loader_cannot_build(folder: Path) -> None:
