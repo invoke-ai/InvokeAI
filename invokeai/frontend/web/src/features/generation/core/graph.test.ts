@@ -1726,8 +1726,11 @@ describe('MOSS-Image graphs', () => {
     const table: ComponentModelConfig = {
       base: 'moss-image',
       format: 'embedding_file',
+      hash: 'blake3:engrams',
       key: 'moss-engrams',
       name: 'MossTard engrams',
+      path: '/models/moss-engrams.safetensors',
+      source: '/models/moss-engrams.safetensors',
       type: 'embedding',
     };
     const engramEdges = (graph: ReturnType<typeof compile>) =>
@@ -1754,14 +1757,19 @@ describe('MOSS-Image graphs', () => {
       expect(getNodeByType(graph, 'core_metadata')).not.toHaveProperty('moss_image_engram_model');
     });
 
-    it('lets a standalone table replace the embedded one and records it', () => {
+    it('lets a standalone table replace the embedded one and records it by identifier without its local path', () => {
       const graph = compile(mossTard, { mossImageEngramModel: table, mossImageEngramStrength: 0.5 });
+      const metadata = getNodeByType(graph, 'core_metadata');
 
       expect(graph.nodes.model_loader).toMatchObject({ engram_model: table, engram_strength: 0.5 });
-      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({
-        moss_image_engram_model: { key: 'moss-engrams' },
-        moss_image_engram_strength: 0.5,
+      expect(metadata?.moss_image_engram_model).toEqual({
+        base: 'moss-image',
+        hash: 'blake3:engrams',
+        key: 'moss-engrams',
+        name: 'MossTard engrams',
+        type: 'embedding',
       });
+      expect(metadata).toMatchObject({ moss_image_engram_strength: 0.5 });
     });
 
     it('connects only the positive encoder when CFG runs no negative branch', () => {
