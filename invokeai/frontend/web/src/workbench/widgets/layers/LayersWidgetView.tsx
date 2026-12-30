@@ -1,9 +1,12 @@
-import type { WidgetViewProps } from '@workbench/widgetContracts';
+import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
+import type { WidgetRuntimeStateApi, WidgetViewProps } from '@workbench/widgetContracts';
 
 import { Flex, Icon, Stack, Text } from '@chakra-ui/react';
 import { isEventFromOwnDom } from '@platform/react/isEventFromOwnDom';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { SegmentTabs, segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
 import { getDocumentIndex } from '@workbench/canvas-engine/api';
+import { getCanvasOperations } from '@workbench/canvas-operations/api';
 import { useCanvasEngine } from '@workbench/canvas-operations/react';
 import { setLayerPanelFilter, useLayerPanelState } from '@workbench/layerPanelState';
 import { useCanvasProjectMutationDispatch } from '@workbench/useCanvasProjectMutationDispatch';
@@ -32,12 +35,14 @@ import { buildLayerStackRows } from './layerTreeRows';
 import {
   areColorPaneLayoutsEqual,
   areLayerEditorPaneLayoutsEqual,
+  layoutAfterToolPick,
   readColorPaneLayout,
   readLayerEditorPaneLayout,
   readLayerTreeTab,
 } from './panes/editorPaneLayout';
 import { HistoryPane } from './panes/HistoryPane';
 import { LayerColorPane, LayerEditorPanes } from './panes/LayerEditorPanes';
+import { toolHasForm } from './panes/ToolPane';
 import { useCanvasCompanionHotkeys } from './useCanvasCompanionHotkeys';
 
 const TREE_TABS_ID_BASE = 'layer-tree';
@@ -101,7 +106,7 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
   const revealProperties = useCallback(
     (layerId: string) => {
       dispatch({ id: layerId, type: 'setCanvasSelectedLayer' });
-      runtime.state.patch({ editorPanes: { ...paneLayout, activePane: 'properties', isCollapsed: false } });
+      runtime.state.patch({ editorPanes: { ...paneLayout, activePane: 'layer', isCollapsed: false } });
     },
     [dispatch, paneLayout, runtime.state]
   );
@@ -196,6 +201,43 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
         )}
       </Flex>
       <LayerEditorPanes layout={paneLayout} onLayoutChange={handlePaneLayout} />
+      {engine ? (
+        <ToolPickFeed
+          key={`${identityKey(engine)}:${identityKey(runtime.state)}`}
+          engine={engine}
+          state={runtime.state}
+        />
+      ) : null}
     </Stack>
   );
+};
+
+/** Keyed by engine and widget-state identity, so each pair subscribes once for its whole life. */
+const ToolPickFeed = ({ engine, state }: { engine: CanvasEngineHandle; state: WidgetRuntimeStateApi }) => {
+  useMountEffect(() => {
+    const operations = getCanvasOperations(engine);
+    return operations.subscribePickedTool(() => {
+      const toolId = operations.getPickedTool();
+      const current = readLayerEditorPaneLayout(state.getSnapshot());
+      const next = layoutAfterToolPick(current, toolId, toolHasForm(toolId));
+      if (next !== current) {
+        state.patch({ editorPanes: next });
+      }
+    });
+  });
+  return null;
+};
+
+// Created on first use: a module-scope global constructor call would make this module side-effectful.
+let identityKeys: WeakMap<object, number> | null = null;
+let nextIdentityKey = 0;
+
+const identityKey = (value: object): number => {
+  identityKeys ??= new WeakMap();
+  let key = identityKeys.get(value);
+  if (key === undefined) {
+    key = nextIdentityKey++;
+    identityKeys.set(value, key);
+  }
+  return key;
 };

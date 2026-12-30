@@ -2,13 +2,19 @@ import type { CanvasToolCapability } from '@workbench/canvas-engine/capabilities
 import type { Tool, ToolContext } from '@workbench/canvas-engine/tools/tool';
 import type { ToolId } from '@workbench/canvas-engine/types';
 
+export interface ToolSwitchOptions {
+  readonly temporary?: boolean;
+  /** Why a real switch happens; absent when the application switches tools for an operation. */
+  readonly cause?: 'pick' | 'sample';
+}
+
 export interface InteractionControllerOptions {
   readonly initialToolId?: ToolId;
   readonly getTool: (toolId: ToolId) => Tool | undefined;
   readonly getToolContext: () => ToolContext;
   /** Cancels an in-flight gesture through the still-active outgoing tool. */
   readonly cancelGesture?: () => void;
-  readonly beforeSwitch?: (from: ToolId, to: ToolId, options?: { temporary?: boolean }) => void | boolean;
+  readonly beforeSwitch?: (from: ToolId, to: ToolId, options?: ToolSwitchOptions) => void | boolean;
   readonly publishActiveTool: (toolId: ToolId) => void;
   readonly updateCursor: () => void;
   readonly invalidateOverlay: () => void;
@@ -41,20 +47,21 @@ export class InteractionController {
     return this.options.getTool(this.activeToolId);
   }
 
-  setTool(toolId: ToolId, switchOptions?: { temporary?: boolean }): void {
+  /** Returns whether the active tool changed. */
+  setTool(toolId: ToolId, switchOptions?: ToolSwitchOptions): boolean {
     if (this.disposed || toolId === this.activeToolId) {
-      return;
+      return false;
     }
     if (!switchOptions?.temporary) {
       this.options.cancelGesture?.();
       // Ending a held temporary tool may already have restored the requested tool.
       if (toolId === this.activeToolId) {
-        return;
+        return false;
       }
     }
     const previous = this.activeToolId;
     if (this.options.beforeSwitch?.(previous, toolId, switchOptions) === false) {
-      return;
+      return false;
     }
     this.options.getTool(previous)?.onDeactivate?.(this.options.getToolContext(), switchOptions);
     this.activeToolId = toolId;
@@ -62,6 +69,7 @@ export class InteractionController {
     this.options.publishActiveTool(toolId);
     this.options.updateCursor();
     this.options.invalidateOverlay();
+    return true;
   }
 
   dispose(): void {

@@ -1082,7 +1082,7 @@
     {
       "category": "MODEL INSTALL",
       "default": true,
-      "description": "Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.",
+      "description": "Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.",
       "env_var": "INVOKEAI_ALLOW_UNKNOWN_MODELS",
       "literal_values": [],
       "name": "allow_unknown_models",
