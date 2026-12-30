@@ -1271,6 +1271,56 @@ describe('Anima IP-Adapter recall', () => {
     expect(adapterNodes(generated)).toHaveLength(1);
     expect(adapterNodes(recalled)).toEqual(adapterNodes(generated));
   });
+
+  it('resolves the reference model from the identifier new records hold and the full config older records hold', () => {
+    const { model } = satisfiedSettingsFor('anima', {
+      label: 'qwen3',
+      overrides: { format: 'checkpoint', variant: 'anima_qwen3' },
+    });
+    const installed: ComponentModelConfig = {
+      base: 'anima',
+      hash: 'blake3:ip',
+      key: 'anima-ip-adapter',
+      name: 'Anima IP-Adapter',
+      path: '/models/ip',
+      type: 'ip_adapter',
+    };
+    const recallReferenceModel = (recorded: unknown) =>
+      buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ model }),
+        image,
+        kind: 'all',
+        metadata: {
+          model: { key: model.key },
+          ref_images: [
+            {
+              config: {
+                beginEndStepPct: [0, 1],
+                clipVisionModel: 'ViT-H',
+                image: { original: { image: { height: 768, image_name: 'character.png', width: 512 } } },
+                method: 'full',
+                model: recorded,
+                type: 'ip_adapter',
+                weight: 1,
+              },
+              id: 'anima-ref',
+              isEnabled: true,
+            },
+          ],
+        },
+        models: [model, installed],
+        supportedModels: [model],
+        vaeModels: [],
+      })?.values.referenceImages[0]?.config;
+    const { path: _path, ...identifier } = installed;
+
+    expect(recallReferenceModel(identifier)).toHaveProperty('model', installed);
+    expect(recallReferenceModel({ ...installed, file_size: 1, source: '/models/ip' })).toHaveProperty(
+      'model',
+      installed
+    );
+  });
 });
 
 describe('anima inpaint adapter', () => {
@@ -1726,6 +1776,21 @@ describe('legacy records', () => {
       expect(result?.values.t5EncoderModel?.key).toBe(t5.key);
       expect(result?.values.vae?.key).toBe(vae.key);
       expect(result?.fields).toEqual(expect.arrayContaining(['components', 'vae']));
+    });
+
+    it('resolves a component from the identifier new records hold and the full config older records hold', () => {
+      const t5: ComponentModelConfig = { base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' };
+      const fullConfig = { ...t5, file_size: 9_000, format: 't5_encoder', path: '/models/t5', source: '/models/t5' };
+      const recallT5 = (recorded: unknown) =>
+        recall(
+          { model: { key: fluxModel.key }, t5_encoder: recorded },
+          { model: fluxModel, modelKey: fluxModel.key },
+          [fluxModel],
+          [fluxModel, t5]
+        )?.values.t5EncoderModel;
+
+      expect(recallT5({ base: 'any', hash: 'blake3:t5', key: 't5', name: 'T5', type: 't5_encoder' })).toEqual(t5);
+      expect(recallT5(fullConfig)).toEqual(t5);
     });
 
     describe("the recalled model's default components", () => {
@@ -3276,7 +3341,7 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(panel.qwenVLEncoderModel && panel.vae).toBeTruthy();
       // The source's own record names every loader selection, so it clears the panel's picks.
       expect(recallOnto(model, panel, source).qwenVLEncoderModel).toBeNull();
-      expect(upscaled).toMatchObject({ generation_mode: source.generation_mode, model: source.model });
+      expect(upscaled).toMatchObject({ generation_mode: source.generation_mode, model: { key: model.key } });
       expect(componentsOf(recallOnto(model, panel, upscaled))).toEqual(componentsOf(panel));
     });
   });

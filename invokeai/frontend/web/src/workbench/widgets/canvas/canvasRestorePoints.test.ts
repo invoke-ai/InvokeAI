@@ -1,9 +1,11 @@
 import type { CanvasProjectMutation } from '@workbench/canvas-engine/api';
 
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
   clearCanvasWithRestorePoint,
+  getClearedCanvasSize,
   restoreFromPoint,
   type RestorePointEngine,
   type RestorePointPorts,
@@ -58,19 +60,34 @@ const createFixture = ({ blank = false, flush, lock = null, open = true, swaps =
   return { applied, engage, engine, order, ports };
 };
 
-const clear = (fixture: ReturnType<typeof createFixture>, stop: string[] = []) => {
+const fitted = { bbox: { height: 64, width: 32, x: 0, y: 0 }, height: 64, width: 32 };
+
+const clear = (fixture: ReturnType<typeof createFixture>, stop: string[] = [], document = fitted) => {
   const cancelQueueItem = vi.fn((id: string) => fixture.order.push(`stop ${id}`));
   const outcome = clearCanvasWithRestorePoint({
     cancelQueueItem,
     name: 'Before clearing the canvas',
     ports: fixture.ports,
-    readTarget: () => ({ document: { height: 64, width: 32 }, stop: [...stop] }),
+    readTarget: () => ({ document, size: { height: 64, width: 32 }, stop: [...stop] }),
   });
   return { cancelQueueItem, outcome };
 };
 
+describe('getClearedCanvasSize', () => {
+  seedArchitectureCapabilities();
+  const sd1 = { base: 'sd-1', key: 'sd1', name: 'SD 1.5', type: 'main' };
+
+  it("takes the catalog model's default size, else its base's, and nothing without a model", () => {
+    const edited = { ...sd1, default_settings: { height: 640, width: 768 } };
+
+    expect(getClearedCanvasSize({ model: sd1 }, new Map([[sd1.key, edited]]))).toEqual({ height: 640, width: 768 });
+    expect(getClearedCanvasSize({ model: sd1 }, new Map())).toEqual({ height: 512, width: 512 });
+    expect(getClearedCanvasSize({}, new Map([[sd1.key, edited]]))).toBeNull();
+  });
+});
+
 describe('clearCanvasWithRestorePoint', () => {
-  it('saves the strokes and a restore point with the staged results, stops what it was asked to, then clears', async () => {
+  it('saves the strokes and a restore point with the staged results, stops what it was asked to, then clears to the size', async () => {
     const fixture = createFixture();
 
     await expect(clear(fixture, ['queue-1']).outcome).resolves.toEqual({
@@ -90,10 +107,7 @@ describe('clearCanvasWithRestorePoint', () => {
       },
     ]);
     expect(fixture.order).toEqual(['flush', 'saveCanvasSnapshot', 'stop queue-1', 'replace']);
-    expect(vi.mocked(fixture.engine.document.replaceDocument).mock.calls[0]![0]).toMatchObject({
-      height: 64,
-      width: 32,
-    });
+    expect(vi.mocked(fixture.engine.document.replaceDocument).mock.calls[0]![0]).toMatchObject(fitted);
   });
 
   it('stops a run enqueued while the strokes save', async () => {
@@ -119,10 +133,19 @@ describe('clearCanvasWithRestorePoint', () => {
     expect(fixture.engine.document.replaceDocument).not.toHaveBeenCalled();
   });
 
-  it('keeps no restore point of a blank canvas', async () => {
+  it('keeps no restore point of a blank canvas unless the clear changes its size or frame', async () => {
     const fixture = createFixture({ blank: true });
     await expect(clear(fixture).outcome).resolves.toEqual({ restorePointId: null, status: 'cleared', stopped: 0 });
     expect(fixture.order).toEqual(['flush', 'replace']);
+
+    for (const document of [
+      { ...fitted, bbox: { ...fitted.bbox, x: 8 } },
+      { bbox: { height: 640, width: 1536, x: 0, y: 0 }, height: 640, width: 1536 },
+    ]) {
+      const resized = createFixture({ blank: true });
+      await expect(clear(resized, [], document).outcome).resolves.toMatchObject({ restorePointId: 'point-1' });
+      expect(resized.order).toEqual(['flush', 'saveCanvasSnapshot', 'replace']);
+    }
   });
 
   it('withdraws the restore point when the canvas does not take the new document', async () => {

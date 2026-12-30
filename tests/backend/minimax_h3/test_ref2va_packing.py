@@ -533,6 +533,7 @@ class TestRef2VADenoiseState:
             device=torch.device("cpu"),
             **TARGET,
         )
-        checksum = math.fsum(state.video_rows.flatten().tolist()) + math.fsum(state.audio_rows.flatten().tolist())
-
-        assert checksum == pytest.approx(-77.11209162930027, rel=1e-6)
+        video, audio = (math.fsum(rows.flatten().tolist()) for rows in (state.video_rows, state.audio_rows))
+        # One checksum per stream: a shared one stays put when the two draws swap places.
+        assert video == pytest.approx(-56.95413809455931, rel=1e-6)
+        assert audio == pytest.approx(-20.157953534740955, rel=1e-6)
