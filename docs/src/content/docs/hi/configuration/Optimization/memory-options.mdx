@@ -98,8 +98,9 @@ unpack होती हैं, इसलिए अलग से चालू क
 GPU पर, `device_working_mem_gb` को 4 तक बढ़ाएँ, या अगर सिर्फ़ बार-बार के जनरेशन विफल होते हैं, तो `clear_vram_after_session: true` सेट करें।
 [लक्षण के अनुसार समस्या निवारण](/configuration/optimization/low-vram-mode/#troubleshooting)।
 </MemoryOption>
-<MemoryOption id="page-file" title="Windows: पेज फ़ाइल को system-managed रखें">
-Invoke को बहुत ज़्यादा virtual memory चाहिए। अगर Invoke error `3221225477` के साथ बंद होता है, तो पेज फ़ाइल खत्म हो गई:
+<MemoryOption id="page-file" title="Windows: पेज फ़ाइल को जगह दें">
+Invoke को बहुत ज़्यादा virtual memory चाहिए। अगर वह बताए कि Windows पर्याप्त memory नहीं दे सकता, या error `3221225477` के साथ बंद हो,
+तो खाली जगह वाली drive पर पेज फ़ाइल को system-managed रखें, या बड़ा custom size सेट करें:
 [Windows page file](/configuration/optimization/low-vram-mode/#windows-page-file)।
 </MemoryOption>
 </MemoryPicker>
