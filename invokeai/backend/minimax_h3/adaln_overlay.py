@@ -42,7 +42,7 @@ from safetensors import safe_open
 from invokeai.backend.util import InvokeAILogger
 from invokeai.backend.util.original_weights_storage import OriginalWeightsStorage
 
-# Checkpoint (remote-code layout) keys of the AdaLN projections, and the vendored diffusers-layout
+# Checkpoint (remote-code layout) keys of the AdaLN projections, and the diffusers-layout
 # parameter paths they map onto (the same renames ``minimax_h3_state_dict_utils`` applies).
 _BLOCK_ADALN_KEY = "blocks.{block}.adaln_proj.linear."
 _FINAL_ADALN_KEY = "final_layer.adaln_proj.linear."
@@ -163,7 +163,7 @@ class MiniMaxH3AdaLNOverlay(torch.nn.Module):
         )
 
     def tensors_for(self, base_curve_table: torch.Tensor | None) -> dict[str, torch.Tensor]:
-        """The overlay tensors keyed by the vendored transformer's parameter paths.
+        """The overlay tensors keyed by the transformer's parameter paths.
 
         ``base_curve_table`` is the target transformer's ``adaln_t_table`` (``None`` for a full
         model). When both sides are AdaLN-pruned and their tables differ, the projection weights

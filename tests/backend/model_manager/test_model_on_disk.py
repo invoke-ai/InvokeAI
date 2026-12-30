@@ -3,21 +3,25 @@
 import builtins
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import gguf
 import pytest
 import torch
+from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.model_on_disk import (
     SAFETENSORS_DTYPES,
     ModelOnDisk,
     read_safetensors_header,
+    read_safetensors_index,
     read_shard_index_weight_map,
     safetensors_meta_state_dict,
     safetensors_payload_bytes,
 )
 from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
+from tests.fixtures.safetensors_files import record_reads
 
 
 def test_gguf_metadata_keeps_scalar_fields_with_their_types_and_leaves_arrays_out(tmp_path: Path) -> None:
@@ -55,6 +59,201 @@ def test_a_safetensors_dtype_without_a_torch_dtype_is_refused_by_name(tmp_path: 
         safetensors_meta_state_dict(path)
 
 
+def test_index_keeps_packed_and_empty_tensor_keys_and_string_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "packed.safetensors"
+    header = json.dumps(
+        {
+            "packed6.weight": {"dtype": "F6_E3M2", "shape": [4], "data_offsets": [1, 4]},
+            "empty": {"dtype": "F32", "shape": [0], "data_offsets": [1, 1]},
+            "packed4.weight": {"dtype": "F4", "shape": [2], "data_offsets": [0, 1]},
+            "packed6_alt.weight": ["F6_E2M3", [4], [4, 7]],
+            "scale": {"dtype": "F8_E8M0", "shape": [], "data_offsets": [7, 8]},
+            "__metadata__": {"hint": "模型"},
+        }
+    ).encode("utf-8")
+    path.write_bytes(len(header).to_bytes(8, "little") + header + bytes(8))
+
+    log = record_reads(monkeypatch, "invokeai.backend.model_manager.model_on_disk")
+    with safe_open(path, framework="pt") as native:
+        entries, metadata = read_safetensors_index(path)
+        assert (
+            set(entries)
+            == set(native.keys())
+            == {"packed6.weight", "packed6_alt.weight", "packed4.weight", "empty", "scale"}
+        )
+        assert metadata == native.metadata() == {"hint": "模型"}
+    model = ModelOnDisk(path)
+    assert model.metadata() == {"hint": "模型"}
+    assert model.metadata_read_error() is None
+    assert log.backends == []
+
+
+@pytest.mark.parametrize(
+    ("header", "metadata", "error"),
+    [
+        (b"{}", None, "AssertionError: "),
+        (b'{"__metadata__": null}', None, "AssertionError: "),
+        (b'{"__metadata__": {}}', {}, None),
+        (b'{"__metadata__": {"hint": "first", "hint": "last"}}', {"hint": "last"}, None),
+    ],
+    ids=["missing", "null", "empty", "duplicate-metadata-entry"],
+)
+def test_metadata_preserves_native_map_semantics(
+    tmp_path: Path, header: bytes, metadata: dict[str, str] | None, error: str | None
+) -> None:
+    path = tmp_path / "tensor.safetensors"
+    path.write_bytes(len(header).to_bytes(8, "little") + header)
+
+    with safe_open(path, framework="pt") as native:
+        assert native.metadata() == metadata
+
+    model = ModelOnDisk(path)
+    assert model.metadata() == (metadata or {})
+    assert model.metadata_read_error() == error
+
+
+def test_repeated_tensor_name_uses_the_last_layout_without_losing_metadata(tmp_path: Path) -> None:
+    path = tmp_path / "repeated.safetensors"
+    header = (
+        b'{"x":["U8",[2],[0,2]],"__metadata__":{"hint":"keep"},'
+        b'"x":{"dtype":"U8","shape":[1],"data_offsets":[0,1],"extra":1,"extra":2}}'
+    )
+    path.write_bytes(len(header).to_bytes(8, "little") + header + b"1")
+
+    entries, metadata = read_safetensors_index(path)
+    with safe_open(path, framework="pt") as native:
+        assert list(entries) == native.keys() == ["x"]
+        assert entries["x"]["shape"] == native.get_slice("x").get_shape() == [1]
+        assert metadata == native.metadata() == {"hint": "keep"}
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b'{"x":{},"x":["U8",[0],[0,0]]}',
+        b'{"x":["U8",[-1],[0,0]],"x":["U8",[0],[0,0]]}',
+        b'{"x":{"dtype":"F32","dtype":"U8","shape":[0],"data_offsets":[0,0]}}',
+        b'{"x":{"dtype":"U8","shape":[1],"shape":[0],"data_offsets":[0,0]}}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[1,2],"data_offsets":[0,0]}}',
+        b'{"__metadata__":null,"__metadata__":{}}',
+        b'{"__metadata__":{"hint":1,"hint":"last"}}',
+        b'{"x":["U8",[-0],[0,0]]}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":NaN}}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":Infinity}}',
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":1e999}}',
+        rb'{"\ud800":["U8",[0],[0,0]]}',
+        rb'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":"\ud800"}}',
+        b'{"x":["U8",[0],[0,0],1]}',
+        b"[]",
+        b'{"x":{"dtype":"U8","shape":[0],"data_offsets":[0,0],"extra":' + b"[" * 10_000 + b"]" * 10_000 + b"}}",
+        b'{"\xff":["U8",[0],[0,0]]}',
+    ],
+    ids=[
+        "missing-fields",
+        "invalid-shape",
+        "dtype",
+        "shape",
+        "offsets",
+        "metadata",
+        "metadata-type",
+        "negative-zero",
+        "nan",
+        "infinity",
+        "float-overflow",
+        "surrogate-key",
+        "surrogate-extra",
+        "long-descriptor",
+        "non-object",
+        "excessive-nesting",
+        "invalid-utf8",
+    ],
+)
+def test_index_rejects_malformed_headers_like_safetensors(tmp_path: Path, header: bytes) -> None:
+    path = tmp_path / "invalid.safetensors"
+    path.write_bytes(len(header).to_bytes(8, "little") + header)
+
+    with pytest.raises(SafetensorError), safe_open(path, framework="pt"):
+        pass
+    with pytest.raises(SafetensorError):
+        read_safetensors_index(path)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "dtype", "shape", "offsets", "payload"),
+    [
+        ({"hint": 1}, "U8", [1], [0, 1], 1),
+        ({"hint": "\ud800"}, "U8", [1], [0, 1], 1),
+        ({"hint": "value"}, "unknown", [1], [0, 1], 1),
+        ({"hint": "value"}, "U8", [True], [0, 1], 1),
+        ({"hint": "value"}, "U8", [-1], [0, 1], 1),
+        ({"hint": "value"}, "U8", [2**63, 2, 0], [0, 0], 0),
+        ({"hint": "value"}, "F4", [1], [0, 0], 0),
+        ({"hint": "value"}, "U8", [1], [False, 1], 1),
+        ({"hint": "value"}, "U8", [1], [1, 2], 2),
+        ({"hint": "value"}, "U8", [1], [0, 2], 2),
+        ({"hint": "value"}, "U8", [2], [0, 2], 1),
+        ({"hint": "value"}, "U8", [1], [0, 1], 2),
+    ],
+    ids=[
+        "metadata-type",
+        "metadata-surrogate",
+        "unknown-dtype",
+        "boolean-dimension",
+        "negative-dimension",
+        "shape-overflow",
+        "sub-byte-misalignment",
+        "boolean-offset",
+        "payload-gap",
+        "shape-size-mismatch",
+        "truncated-payload",
+        "trailing-payload",
+    ],
+)
+def test_unreadable_safetensors_index_does_not_expose_metadata(
+    tmp_path: Path, metadata: object, dtype: str, shape: list[int], offsets: list[int], payload: int
+) -> None:
+    path = tmp_path / "invalid.safetensors"
+    header = json.dumps(
+        {"x": {"dtype": dtype, "shape": shape, "data_offsets": offsets}, "__metadata__": metadata}
+    ).encode("utf-8")
+    path.write_bytes(len(header).to_bytes(8, "little") + header + bytes(payload))
+
+    with pytest.raises(SafetensorError), safe_open(path, framework="pt"):
+        pass
+    with pytest.raises(SafetensorError):
+        read_safetensors_index(path)
+    model = ModelOnDisk(path)
+    assert model.metadata() == {}
+    assert (model.metadata_read_error() or "").startswith("SafetensorError:")
+
+
+def test_single_file_sdnq_dispatch_requires_a_complete_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "paired.safetensors"
+    save_file({"layer.weight": torch.zeros(2, dtype=torch.uint8), "layer.scale": torch.ones(1)}, path)
+    loader = Mock(return_value={"decoded": torch.ones(1)})
+    monkeypatch.setattr("invokeai.backend.model_manager.model_on_disk.sdnq_sd_loader", loader)
+    log = record_reads(monkeypatch, "invokeai.backend.model_manager.model_on_disk")
+
+    assert "decoded" in ModelOnDisk(path).load_state_dict()
+    path.write_bytes(path.read_bytes()[:-1])
+
+    assert ModelOnDisk(path).load_state_dict()["layer.weight"].is_meta
+    assert log.backends == []
+
+
+def test_the_index_refuses_overlapping_tensors_of_valid_individual_sizes(tmp_path: Path) -> None:
+    path = tmp_path / "overlap.safetensors"
+    header = b'{"a": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}, "b": ["U8", [1], [0, 1]]}'
+    path.write_bytes(len(header).to_bytes(8, "little") + header + b"\0")
+
+    with pytest.raises(SafetensorError), safe_open(path, framework="pt"):
+        pass
+    with pytest.raises(SafetensorError, match="offsets"):
+        read_safetensors_index(path)
+
+
 def _torch_dtypes() -> list[torch.dtype]:
     return sorted({value for value in vars(torch).values() if isinstance(value, torch.dtype)}, key=str)
 
@@ -75,6 +274,7 @@ def test_every_dtype_safetensors_writes_reads_back_from_the_header(tmp_path: Pat
         pytest.skip(f"safetensors or torch cannot write {dtype}")
 
     stored_as = read_safetensors_header(path)["tensor"]["dtype"]
+    assert read_safetensors_index(path)[0]["tensor"]["dtype"] == stored_as
     if stored_as in ("F4", "F6_E2M3", "F6_E3M2"):
         with pytest.raises(ValueError, match=f"as {stored_as}"):
             safetensors_meta_state_dict(path)
@@ -149,15 +349,23 @@ def test_header_only_safetensors_keeps_its_marker_blobs_within_the_file(tmp_path
     assert path.stat().st_size == 8 + header_length + marker_end
 
 
-def test_a_header_cannot_request_more_than_the_safetensors_limit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("short_reads", [False, True], ids=["normal", "short"])
+@pytest.mark.parametrize("oversized", [False, True], ids=["valid", "oversized"])
+@pytest.mark.parametrize(
+    ("reader", "error"),
+    [(read_safetensors_header, ValueError), (read_safetensors_index, SafetensorError)],
+    ids=["shapes", "index"],
+)
+def test_header_reads_stop_at_the_header_or_an_oversized_prefix(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reader, error, oversized: bool, short_reads: bool
 ) -> None:
-    """Reject an oversized declared header before attempting to read its bytes."""
-    max_header_length = 100_000_000
-    path = tmp_path / "huge.safetensors"
-    path.write_bytes((max_header_length + 1).to_bytes(8, "little"))
+    path = tmp_path / "tensor.safetensors"
+    header = b'{"x":{"dtype":"U8","shape":[4],"data_offsets":[0,4]}}'
+    declared = 100_000_001 if oversized else len(header)
+    path.write_bytes(declared.to_bytes(8, "little") + header + b"data")
+    limit = 8 if oversized else 8 + len(header)
 
-    reads: list[int] = []
+    positions: list[int] = []
     original_open = builtins.open
 
     class _TrackedFile:
@@ -175,18 +383,22 @@ def test_a_header_cannot_request_more_than_the_safetensors_limit(
             return getattr(self.file, name)
 
         def read(self, size=-1):
-            reads.append(size)
-            if size > 8:
-                return b""
-            return self.file.read(size)
+            assert 0 <= size <= limit - self.file.tell()
+            data = self.file.read(min(size, 3) if short_reads else size)
+            # A buffered stream can report a logical position before bytes it already read from the payload.
+            positions.append(getattr(self.file, "raw", self.file).tell())
+            return data
 
     def tracked_open(*args, **kwargs):
         return _TrackedFile(original_open(*args, **kwargs))
 
     monkeypatch.setattr(builtins, "open", tracked_open)
-    with pytest.raises(ValueError, match="header length exceeds the 100000000-byte limit"):
-        read_safetensors_header(path)
-    assert reads == [8]
+    if oversized:
+        with pytest.raises(error, match="header length exceeds the 100000000-byte limit"):
+            reader(path)
+    else:
+        reader(path)
+    assert max(positions) == limit
 
 
 @pytest.mark.parametrize(

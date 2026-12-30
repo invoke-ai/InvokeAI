@@ -341,6 +341,54 @@ describe('canvas record to recall', () => {
     }
   });
 
+  it('records a regional reference model by identifier and recalls it as the installed model’s identifier', async () => {
+    const identifier = { base: 'sdxl', hash: 'ip-hash', key: 'ip', name: 'IP-Adapter', type: 'ip_adapter' };
+    const files = { file_size: 1, path: '/models/ip', source: '/models/ip', source_type: 'path' };
+    const authored = createEmptyCanvasDocument();
+    authored.stacks.regional_guidance = [
+      {
+        ...base,
+        autoNegative: false,
+        id: 'region',
+        mask: { bitmap: null, fill: { color: 'red', style: 'solid' } },
+        negativePrompt: null,
+        positivePrompt: null,
+        referenceImages: [
+          {
+            config: {
+              beginEndStepPct: [0, 1],
+              clipVisionModel: 'ViT-H',
+              image: null,
+              method: 'full',
+              model: { ...identifier, ...files },
+              type: 'ip_adapter',
+              weight: 1,
+            },
+            id: 'reference',
+            isEnabled: true,
+          },
+        ],
+        type: 'regional_guidance',
+      },
+    ];
+    const recorded = recordCanvasMetadata(authored);
+    const reference = (model: unknown) => ({ referenceImages: [{ config: { model } }] });
+
+    expect(recorded).toMatchObject({ document: { stacks: { regional_guidance: [reference(identifier)] } } });
+    expect(JSON.stringify(recorded)).not.toContain(files.path);
+
+    const plan = await prepareCanvasRecall({
+      metadata: { canvas_v3_metadata: recorded },
+      model: main,
+      models: [{ ...identifier, ...files, key: 'reinstalled' } as ModelConfig],
+      owner: captureAccountScope(),
+    });
+
+    expect(plan.problems).toEqual([]);
+    expect(plan.document?.stacks.regional_guidance).toMatchObject([reference({ ...identifier, key: 'reinstalled' })]);
+    expect(JSON.stringify(plan.document)).not.toContain(files.path);
+  });
+
   it('recalls a schema 8 raster regenerate region with a Diagonal Left fill', async () => {
     const inpaint = { fill: { color: '#e07575', style: 'diagonal_left' as const }, isEnabled: true };
     const canvas = {

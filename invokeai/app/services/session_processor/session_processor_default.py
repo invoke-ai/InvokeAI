@@ -16,7 +16,7 @@ from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
     FastAPIEvent,
-    QueueClearedEvent,
+    QueueItemsCanceledEvent,
     QueueItemStatusChangedEvent,
     UserAccessChangedEvent,
     register_events,
@@ -757,16 +757,19 @@ class DefaultSessionRunner(SessionRunnerBase):
                 )
             self._settled_item = queue_item
 
-            # We'll get a GESStatsNotFoundError if we try to log stats for an untracked graph, but in the processor
-            # we don't care about that - suppress the error.
-            with suppress(GESStatsNotFoundError):
-                self._services.performance_statistics.log_stats(queue_item.session.id)
+        except SessionQueueItemNotFoundError:
+            return
+        finally:
+            # Statistics belong to the executed session, even if its queue item was deleted.
+            try:
+                with suppress(GESStatsNotFoundError):
+                    self._services.performance_statistics.log_stats(queue_item.session.id)
+            finally:
                 self._services.performance_statistics.reset_stats(queue_item.session.id)
 
+        with suppress(SessionQueueItemNotFoundError):
             for callback in self._on_after_run_session_callbacks:
                 callback(queue_item=queue_item)
-        except SessionQueueItemNotFoundError:
-            pass
 
     def _on_before_run_node(self, invocation: BaseInvocation, queue_item: SessionQueueItem):
         """Called before a node is run.
@@ -993,7 +996,7 @@ class DefaultSessionProcessor(SessionProcessorBase):
         self._resume_event = ThreadEvent()
         self._stop_event = ThreadEvent()
 
-        register_events(QueueClearedEvent, self._on_queue_cleared)
+        register_events(QueueItemsCanceledEvent, self._on_queue_items_canceled)
         register_events(BatchEnqueuedEvent, self._on_batch_enqueued)
         register_events(QueueItemStatusChangedEvent, self._on_queue_item_status_changed)
         register_events(UserAccessChangedEvent, self._on_user_access_changed)
@@ -1115,24 +1118,15 @@ class DefaultSessionProcessor(SessionProcessorBase):
         for worker in self._workers:
             worker.poll_now_event.set()
 
-    async def _on_queue_cleared(self, event: FastAPIEvent[QueueClearedEvent]) -> None:
-        # Cancel every worker currently running an item covered by the clear. A user-scoped
-        # clear (event.user_id set) covers only that user's items — other users' workers
-        # must keep running; setting their cancel event would stop a session whose row the
-        # clear didn't touch, abandoning it in_progress. (In-progress items in scope were
-        # also individually canceled by the service before the rows were deleted; this is
-        # the backstop for workers that claimed an item after that pass.)
+    async def _on_queue_items_canceled(self, event: FastAPIEvent[QueueItemsCanceledEvent]) -> None:
+        # Bulk cancellation and deletion identify the affected items after commit.
+        # A later generation in the same queue must not inherit an earlier clear.
         payload = event[1]
+        canceled_ids = set(payload.canceled_item_ids)
         canceled = False
         for worker in self._workers:
-            # Bound to a local for the same reason as in `_on_queue_item_status_changed`:
-            # the worker thread can clear the field between two reads of it.
             queue_item = worker.queue_item
-            if (
-                queue_item
-                and queue_item.queue_id == payload.queue_id
-                and (payload.user_id is None or queue_item.user_id == payload.user_id)
-            ):
+            if queue_item and queue_item.queue_id == payload.queue_id and queue_item.item_id in canceled_ids:
                 worker.cancel_event.set()
                 canceled = True
         if canceled:
