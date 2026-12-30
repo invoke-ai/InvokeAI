@@ -25,6 +25,8 @@ exportaciones de torchao y los GGUF de llama.cpp con la forma de Mistral Small 3
 o una temperatura de atención, como Devstral Small 2.
 Otros se reconocen por los nombres de sus capas y fallan, o se comportan mal, solo al cargarse.
 
+Una carpeta se instala como un solo modelo únicamente cuando Invoke la trata como tal: una carpeta de Diffusers o Hugging Face con un `model_index.json` o `config.json` en el nivel superior, o un formato de carpeta que reconoce, como una carpeta de textual inversion o de LoRA. Cualquier otra carpeta de archivos de modelo, como varios checkpoints, se rechaza al instalarla con un mensaje. Instala los archivos que contiene uno a uno, por ejemplo escaneando la carpeta.
+
 Cualquier GGUF, de cualquier modelo, se rechaza al instalarlo con un mensaje en dos casos. Un GGUF de varias partes (los archivos
 `...-00001-of-00003.gguf` de llama.cpp) hay que unirlo antes en un solo archivo con
 `llama-gguf-split --merge` de llama.cpp, ya que ninguna parte se carga por sí sola. Un GGUF cuya cabecera no se puede leer se rechaza con el
@@ -262,7 +264,7 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 | LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (low-rank simple; LoKR, LoHA y DoRA se rechazan) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; también LoKR y LoHA; DoRA se rechaza) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers, safetensors nativos y GGUF) | ✗ | |
-| Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce) | ✗ | |
+| Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce; se aplica la escala de la cabecera de un archivo de diffusers, y se rechazan las cabeceras con `rank_pattern`/`alpha_pattern`, un `peft_type` que no sea LoRA o JSON mal formado) | ✗ | |
 | MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 

@@ -29,6 +29,9 @@ DENOISE_NODE = {
     BaseModelType.MossImage: "moss_image_denoise",
 }
 
+# They all denoise in `denoise_latents`, which has no width field, so DENOISE_NODE leaves them out.
+SD_BASES = (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion2, BaseModelType.StableDiffusionXL)
+
 
 def test_every_architecture_declares_its_features() -> None:
     undeclared = sorted(b.value for b in generative_bases() if get(b, FeaturesFacet) is None)
@@ -39,8 +42,8 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
     """The declared grid and the node's `multiple_of` are the same number, or the UI offers
     dimensions the graph will reject.
 
-    Two independent sources today: the node's field constraint, and webv2's own `dimensions.grid`.
-    They agree for all thirteen bases webv2 knows; this pins the declaration to the node, which is
+    Two independent sources today: the node's field constraint, and the frontend's own `dimensions.grid`.
+    They agree for all thirteen bases the frontend knows; this pins the declaration to the node, which is
     the one that actually enforces it.
     """
     widths = {
@@ -60,7 +63,7 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
 
 def test_the_sd_family_grid_is_the_vae_compression() -> None:
     """SD has no width field to constrain — its grid follows from the VAE's 8x downscale."""
-    for base in (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion2, BaseModelType.StableDiffusionXL):
+    for base in SD_BASES:
         facet = get(base, FeaturesFacet)
         assert facet is not None and facet.dimension_grid == 8, base.value
 
@@ -78,7 +81,7 @@ def test_the_sd_family_grid_is_the_vae_compression() -> None:
     ],
 )
 def test_control_kinds_match_the_frontend_policy(kind: ControlKind, expected: set[str]) -> None:
-    """Lifted from webv2's `isControlKindSupportedForBase`, which is four nested conditionals."""
+    """Lifted from the frontend's `isControlKindSupportedForBase`, which is four nested conditionals."""
     declared = {
         b.value for b in generative_bases() if (f := get(b, FeaturesFacet)) is not None and kind in f.control_kinds
     }
@@ -131,7 +134,7 @@ def test_reference_images_and_the_conditions_on_them() -> None:
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:
-    """Both are served, and webv2 builds its regional graph from them: `supports_regional_guidance`
+    """Both are served, and the frontend builds its regional graph from them: `supports_regional_guidance`
     decides whether a region reaches the graph at all, `regional_negative` whether its negative
     prompt and auto-negative do. A wrong declaration here is a region silently applied globally.
 
@@ -200,7 +203,7 @@ def test_the_flux_family_labels_its_slider_guidance() -> None:
 
 
 def test_clip_skip_is_an_sd_1_and_2_feature_only() -> None:
-    """SDXL has no `clipSkipMax` in webv2 at all, and legacy's 24 for it was never reachable."""
+    """The frontend offers no clip skip setting for SDXL."""
     with_clip_skip = {
         b.value: (f := get(b, FeaturesFacet)) and f.clip_skip_max
         for b in generative_bases()
@@ -258,6 +261,35 @@ def test_scheduler_applies_to_graph_matches_the_node() -> None:
             disagreements.append(
                 f"{base.value}: {node_type} has scheduler field = {schedulers[node_type]}, "
                 f"facet declares scheduler_applies_to_graph = {features.scheduler_applies_to_graph}"
+            )
+    assert disagreements == []
+
+
+def test_cfg_rescale_is_declared_where_the_denoise_node_reads_it() -> None:
+    """Declaring it False for a node that reads `cfg_rescale_multiplier` hides a control the graph honours and
+    makes webv2 reset it to 0; declaring it True for a node without the field offers a slider that reaches nothing.
+    """
+    reads_rescale = {
+        cls.get_type(): "cfg_rescale_multiplier" in cls.model_json_schema()["properties"]
+        for cls in InvocationRegistry.get_invocation_classes()
+    }
+    denoise_nodes = {
+        **DENOISE_NODE,
+        **dict.fromkeys(SD_BASES, "denoise_latents"),
+        BaseModelType.LTX2: "ltx2_denoise",
+    }
+    # The refiner pass also runs `denoise_latents`, but from the refiner's own settings, which have no CFG rescale.
+    exempt = {BaseModelType.StableDiffusionXLRefiner}
+    assert set(denoise_nodes) | exempt == set(generative_bases()), "map a new base to its denoise node or exempt it"
+
+    disagreements = []
+    for base, node_type in sorted(denoise_nodes.items(), key=lambda item: item[0].value):
+        features = get(base, FeaturesFacet)
+        assert features is not None, base.value
+        if reads_rescale[node_type] != features.supports_cfg_rescale:
+            disagreements.append(
+                f"{base.value}: {node_type} reads cfg_rescale_multiplier = {reads_rescale[node_type]}, "
+                f"facet declares supports_cfg_rescale = {features.supports_cfg_rescale}"
             )
     assert disagreements == []
 

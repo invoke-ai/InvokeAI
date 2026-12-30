@@ -43,6 +43,14 @@ class InvalidMatchError(Exception):
         super().__init__(reason)
 
 
+class FolderOfModelFilesError(InvalidMatchError):
+    """Refusal of a folder that only holds model files, not one model.
+
+    The reason states the fact only. The caller adds what to do next, because the right step depends on
+    where the folder came from.
+    """
+
+
 def get_config_dict_or_raise(config_path: Path | set[Path]) -> dict[str, Any]:
     """Load the diffusers/transformers model config file and return it as a dictionary. The config file is expected
     to be in JSON format.

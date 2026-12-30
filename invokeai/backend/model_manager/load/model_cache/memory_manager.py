@@ -1384,7 +1384,7 @@ class MemoryManager:
             else:
                 raise ValueError(f"Unsupported cached model type: {type(cache_entry.cached_model)}")
         except HostMemoryAdmissionError as e:
-            # The queue and legacy UI recognize the exact torch.OutOfMemoryError class name.
+            # The queue reports the exact torch.OutOfMemoryError class name.
             raise torch.OutOfMemoryError(f"Cannot unload model '{cache_entry.key}' to host memory: {e}") from e
         except Exception:
             # If an exception occurs, the model could be left in a bad state, so we delete it from the cache entirely.
@@ -2254,7 +2254,7 @@ class MemoryManager:
             # The refusal is raised outside the `try` below: nothing has moved, so the model is not
             # in a bad state and its cache entry stays for a later retry. It is a plain
             # torch.OutOfMemoryError because the queue reports the exception's class name as the
-            # item's error type, and the legacy UI keys its out-of-memory help on that name.
+            # item's error type.
             model_bytes_needed = cache_entry.cached_model.total_bytes() - cache_entry.cached_model.cur_vram_bytes()
             device = cache_entry.cached_model.compute_device
             if (
