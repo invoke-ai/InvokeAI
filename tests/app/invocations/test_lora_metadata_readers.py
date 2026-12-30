@@ -900,15 +900,136 @@ def test_metadata_to_sdxl_loras_separates_base_and_refiner_loras() -> None:
     assert [(x.lora.key, x.weight) for x in refiner_clip2_legacy.clip2.loras] == [("refiner-te2-lora", 0.6)]
     ctx.logger.warning.assert_not_called()
 
-    # Mixed ports without UNet (base CLIP 1 + refiner CLIP 2) must not leak refiner_loras onto base CLIP 1.
+    # Mixed ports without UNet (base CLIP 1 + refiner CLIP 2) select loras vs refiner_loras independently.
     mixed_no_unet = MetadataToSDXLLorasInvocation(
         metadata=md,
         clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
         clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
     ).invoke(ctx)
+    assert mixed_no_unet.unet is None
     assert mixed_no_unet.clip is not None
+    assert mixed_no_unet.clip2 is not None
     assert [(x.lora.key, x.weight) for x in mixed_no_unet.clip.loras] == [("base-te1-lora", 0.4)]
+    assert [(x.lora.key, x.weight) for x in mixed_no_unet.clip2.loras] == [("refiner-te2-lora", 0.6)]
     ctx.logger.warning.assert_not_called()
+
+    # Shared untargeted base adapter with refiner_loras: [] must only reach base CLIP 1, not refiner CLIP 2.
+    shared_base_lora = _make_lora_model("shared-base-lora", BaseModelType.StableDiffusionXL)
+    shared_ctx = _make_mock_context({**models, shared_base_lora.key: shared_base_lora})
+    md_shared_empty_refiner = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [_entry(shared_base_lora, 0.5)],
+            "refiner_loras": [],
+        }
+    )
+    mixed_shared_empty = MetadataToSDXLLorasInvocation(
+        metadata=md_shared_empty_refiner,
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(shared_ctx)
+    assert mixed_shared_empty.clip is not None
+    assert mixed_shared_empty.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in mixed_shared_empty.clip.loras] == [("shared-base-lora", 0.5)]
+    assert mixed_shared_empty.clip2.loras == []
+    shared_ctx.logger.warning.assert_not_called()
+
+
+def test_metadata_to_sdxl_loras_per_port_matrix_all_27_combinations() -> None:
+    """Every (unet, clip, clip2) in {None, base, refiner}^3 selects loras vs refiner_loras per port,
+    and legacy standalone refiner fallback merges both groups into one pass without double warnings."""
+    from itertools import product
+
+    shared_base = _make_lora_model("m-base", BaseModelType.StableDiffusionXL)
+    shared_refiner = _make_lora_model("m-refiner", BaseModelType.StableDiffusionXLRefiner)
+    ctx_models = {shared_base.key: shared_base, shared_refiner.key: shared_refiner}
+
+    base_model = ModelIdentifierField(
+        key="sdxl-base", hash="h-b", name="SDXL Base", base=BaseModelType.StableDiffusionXL, type=ModelType.Main
+    )
+    refiner_model = ModelIdentifierField(
+        key="sdxl-refiner",
+        hash="h-r",
+        name="SDXL Refiner",
+        base=BaseModelType.StableDiffusionXLRefiner,
+        type=ModelType.Main,
+    )
+    model_by_kind = {"none": None, "base": base_model, "refiner": refiner_model}
+
+    md_populated = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [_entry(shared_base, 0.4)],
+            "refiner_loras": [_entry(shared_refiner, 0.6)],
+        }
+    )
+    md_empty_refiner = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [_entry(shared_base, 0.4)],
+            "refiner_loras": [],
+        }
+    )
+    md_omitted_base = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [_entry(shared_base, 0.4)],
+        }
+    )
+    md_legacy_with_warn = MetadataField.model_validate(
+        {
+            "model": refiner_model.model_dump(exclude_none=True),
+            "loras": [
+                _entry(shared_refiner, 0.7),
+                _entry(shared_refiner, 0.5, branch="positive"),
+            ],
+        }
+    )
+
+    for u_kind, c1_kind, c2_kind in product(("none", "base", "refiner"), repeat=3):
+        u_model = model_by_kind[u_kind]
+        c1_model = model_by_kind[c1_kind]
+        c2_model = model_by_kind[c2_kind]
+        kwargs: dict[str, Any] = {}
+        if u_model is not None:
+            kwargs["unet"] = UNetField(unet=u_model, scheduler=u_model, loras=[])
+        if c1_model is not None:
+            kwargs["clip"] = CLIPField(tokenizer=c1_model, text_encoder=c1_model, skipped_layers=0, loras=[])
+        if c2_model is not None:
+            kwargs["clip2"] = CLIPField(tokenizer=c2_model, text_encoder=c2_model, skipped_layers=0, loras=[])
+
+        for label, md, exp_base, exp_ref, exp_warns in (
+            ("populated", md_populated, [("m-base", 0.4)], [("m-refiner", 0.6)], 0),
+            ("empty-refiner", md_empty_refiner, [("m-base", 0.4)], [], 0),
+            ("omitted-base", md_omitted_base, [("m-base", 0.4)], [], 0),
+            (
+                "legacy-refiner",
+                md_legacy_with_warn,
+                [("m-refiner", 0.7)],
+                [("m-refiner", 0.7)],
+                1 if (u_kind != "none" or c1_kind != "none" or c2_kind != "none") else 0,
+            ),
+        ):
+            ctx = _make_mock_context(ctx_models)
+            out = MetadataToSDXLLorasInvocation(metadata=md, **kwargs).invoke(ctx)
+            for port_name, kind, field in (
+                ("unet", u_kind, out.unet),
+                ("clip", c1_kind, out.clip),
+                ("clip2", c2_kind, out.clip2),
+            ):
+                if kind == "none":
+                    assert field is None, (label, u_kind, c1_kind, c2_kind, port_name)
+                else:
+                    assert field is not None, (label, u_kind, c1_kind, c2_kind, port_name)
+                    expected = exp_ref if kind == "refiner" else exp_base
+                    assert [(x.lora.key, x.weight) for x in field.loras] == expected, (
+                        label,
+                        u_kind,
+                        c1_kind,
+                        c2_kind,
+                        port_name,
+                    )
+            assert ctx.logger.warning.call_count == exp_warns, (label, u_kind, c1_kind, c2_kind)
 
 
 def test_metadata_to_sdxl_loras_skips_branch_scoped_entries_and_restores_unbranched() -> None:

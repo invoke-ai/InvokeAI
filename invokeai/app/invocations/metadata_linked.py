@@ -1228,24 +1228,6 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
 
     def invoke(self, context: InvocationContext) -> SDXLLoRALoaderOutput:
         data = {} if self.metadata is None else self.metadata.root
-        if self.unet is not None:
-            is_refiner = _is_sdxl_refiner_model(self.unet.unet)
-        else:
-            # SDXLRefinerModelLoaderInvocation outputs only (unet, clip2, vae), never clip.
-            is_refiner = (
-                self.clip is None and self.clip2 is not None and _is_sdxl_refiner_model(self.clip2.text_encoder)
-            )
-        if is_refiner:
-            if "refiner_loras" in data:
-                loras = _extract_raw_lora_list(data, "refiner_loras", context)
-            elif _is_sdxl_refiner_model(data.get("model")):
-                # Pre-refiner_loras (metadata <= 1.5.0) standalone refiner records stored adapters under "loras".
-                loras = _extract_raw_lora_list(data, "loras", context)
-            else:
-                loras = []
-        else:
-            loras = _extract_raw_lora_list(data, "loras", context)
-
         output = SDXLLoRALoaderOutput()
 
         if self.unet is not None:
@@ -1259,84 +1241,108 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
 
         component_fields: dict[str, UNetField | CLIPField] = {}
         existing_keys: dict[str, set[str]] = {}
+        base_comps: list[str] = []
+        refiner_comps: list[str] = []
         if output.unet is not None:
             component_fields["unet"] = output.unet
             existing_keys["unet"] = {existing.lora.key for existing in output.unet.loras}
+            (refiner_comps if _is_sdxl_refiner_model(output.unet.unet) else base_comps).append("unet")
         if output.clip is not None:
             component_fields["clip"] = output.clip
             existing_keys["clip"] = {existing.lora.key for existing in output.clip.loras}
+            (refiner_comps if _is_sdxl_refiner_model(output.clip.text_encoder) else base_comps).append("clip")
         if output.clip2 is not None:
             component_fields["clip2"] = output.clip2
             existing_keys["clip2"] = {existing.lora.key for existing in output.clip2.loras}
+            (refiner_comps if _is_sdxl_refiner_model(output.clip2.text_encoder) else base_comps).append("clip2")
 
-        resolved_entries: list[tuple[str, float, list[str]]] = []
-        weights_by_component_key: dict[tuple[str, str], set[float]] = {}
+        # Select loras vs refiner_loras independently per wired port; merge into a single pass
+        # when a legacy standalone refiner record routes both groups to "loras" to avoid double warnings.
+        uses_legacy_refiner_fallback = "refiner_loras" not in data and _is_sdxl_refiner_model(data.get("model"))
+        pass_groups: list[tuple[list[Any], set[str]]] = []
+        if base_comps and refiner_comps and uses_legacy_refiner_fallback:
+            pass_groups.append((_extract_raw_lora_list(data, "loras", context), set(base_comps) | set(refiner_comps)))
+        else:
+            if base_comps:
+                pass_groups.append((_extract_raw_lora_list(data, "loras", context), set(base_comps)))
+            if refiner_comps:
+                if "refiner_loras" in data:
+                    ref_loras = _extract_raw_lora_list(data, "refiner_loras", context)
+                elif uses_legacy_refiner_fallback:
+                    ref_loras = _extract_raw_lora_list(data, "loras", context)
+                else:
+                    ref_loras = []
+                pass_groups.append((ref_loras, set(refiner_comps)))
 
-        for lora in loras:
-            model_key = _extract_lora_model_key(lora, context)
-            if not model_key:
-                continue
+        for loras, group_comps in pass_groups:
+            resolved_entries: list[tuple[str, float, list[str]]] = []
+            weights_by_component_key: dict[tuple[str, str], set[float]] = {}
 
-            branch = _extract_lora_branch(lora)
-            if branch is not None:
-                _warn(
-                    context,
-                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To SDXL LoRAs '
-                    "(workflow reader cannot route separate positive/negative conditioning branches)",
-                )
-                continue
+            for lora in loras:
+                model_key = _extract_lora_model_key(lora, context)
+                if not model_key:
+                    continue
 
-            scope = _extract_lora_scope(lora)
-            if scope is not None:
-                _warn(
-                    context,
-                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To SDXL LoRAs '
-                    "(cannot reproduce global vs. regional conditioning scope)",
-                )
-                continue
+                branch = _extract_lora_branch(lora)
+                if branch is not None:
+                    _warn(
+                        context,
+                        f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To SDXL LoRAs '
+                        "(workflow reader cannot route separate positive/negative conditioning branches)",
+                    )
+                    continue
 
-            target = _extract_lora_target(lora)
-            if target in _WAN_LORA_TARGETS:
-                _warn(
-                    context,
-                    f'Skipping Wan-targeted LoRA "{model_key}" (target={target!r}) in Metadata To SDXL LoRAs',
-                )
-                continue
+                scope = _extract_lora_scope(lora)
+                if scope is not None:
+                    _warn(
+                        context,
+                        f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To SDXL LoRAs '
+                        "(cannot reproduce global vs. regional conditioning scope)",
+                    )
+                    continue
 
-            apply_unet = target is None or target in _DENOISER_LORA_TARGETS
-            apply_clip = target is None or target in ("text_encoder", "text_encoder_1")
-            apply_clip2 = target is None or target in ("text_encoder", "text_encoder_2")
-            if not apply_unet and not apply_clip and not apply_clip2:
-                _warn(
-                    context,
-                    f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To SDXL LoRAs',
-                )
-                continue
-            components = [
-                comp
-                for comp, applies in (("unet", apply_unet), ("clip", apply_clip), ("clip2", apply_clip2))
-                if applies and comp in existing_keys
-            ]
-            if not components:
-                continue
+                target = _extract_lora_target(lora)
+                if target in _WAN_LORA_TARGETS:
+                    _warn(
+                        context,
+                        f'Skipping Wan-targeted LoRA "{model_key}" (target={target!r}) in Metadata To SDXL LoRAs',
+                    )
+                    continue
 
-            raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
-            weight = _parse_finite_lora_weight(raw_weight, model_key, context)
-            if weight is None:
-                continue
-            resolved_entries.append((model_key, weight, components))
-            for comp in components:
-                if model_key not in existing_keys[comp]:
-                    weights_by_component_key.setdefault((comp, model_key), set()).add(weight)
+                apply_unet = target is None or target in _DENOISER_LORA_TARGETS
+                apply_clip = target is None or target in ("text_encoder", "text_encoder_1")
+                apply_clip2 = target is None or target in ("text_encoder", "text_encoder_2")
+                if not apply_unet and not apply_clip and not apply_clip2:
+                    _warn(
+                        context,
+                        f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To SDXL LoRAs',
+                    )
+                    continue
+                components = [
+                    comp
+                    for comp, applies in (("unet", apply_unet), ("clip", apply_clip), ("clip2", apply_clip2))
+                    if applies and comp in group_comps
+                ]
+                if not components:
+                    continue
 
-        _apply_resolved_component_loras(
-            resolved_entries,
-            component_fields,
-            existing_keys,
-            weights_by_component_key,
-            "Metadata To SDXL LoRAs",
-            context,
-        )
+                raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
+                weight = _parse_finite_lora_weight(raw_weight, model_key, context)
+                if weight is None:
+                    continue
+                resolved_entries.append((model_key, weight, components))
+                for comp in components:
+                    if model_key not in existing_keys[comp]:
+                        weights_by_component_key.setdefault((comp, model_key), set()).add(weight)
+
+            _apply_resolved_component_loras(
+                resolved_entries,
+                component_fields,
+                existing_keys,
+                weights_by_component_key,
+                "Metadata To SDXL LoRAs",
+                context,
+            )
 
         return output
 
