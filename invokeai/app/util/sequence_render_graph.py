@@ -48,10 +48,6 @@ EDGE_FADE_TICKS = TICKS_PER_SECOND // 200
 AUDIO_SEEK_FLOOR = 10 * AUDIO_RATE
 
 RenderMode = Literal["preview", "high_quality"]
-# A frame starting this soon after a sequence frame's time still shows in it: source timestamps stored in
-# milliseconds (MKV, 1/600 .mov) sit up to 0.83 ms past their frame grid. setpts truncates, so the effective
-# allowance is this plus up to one tick of the source's time base.
-_PTS_TOLERANCE = TICKS_PER_SECOND // 1000
 _BLENDS = {"dissolve": "fade", "dip": "fadeblack", "wipe": "wipeleft"}
 _MODES: dict[str, tuple[str, int, str]] = {"preview": ("veryfast", 28, "128k"), "high_quality": ("slow", 18, "192k")}
 
@@ -577,21 +573,26 @@ def _video_graph(
                 for clip in kept:
                     begin, clip_end = max(clip.start, lo), min(clip.end, hi)
                     at = clip.source.in_ + begin - clip.start
-                    # Frame k shows the source frame on screen at at + k*frame (the last with pts <= it, within
-                    # _PTS_TOLERANCE). The input seek drops frames before its point, so read from a second early
-                    # to decode the frame on screen at at (it may start before in); past the source's end, its
-                    # last frame holds.
+                    # Frame k shows the source frame on screen at at + k*frame: the last one starting by then, or up
+                    # to a sixth of a frame later (at least 1 ms, as millisecond and 1/600 s timestamps need), so
+                    # small timestamp jitter repeats and drops nothing.
+                    # The input seek drops frames before its point, so read from at least a second early to decode
+                    # the frame on screen at at (it may start before in); past the source's end, its last frame
+                    # holds. ffmpeg rounds the seek and the length to the source's time base, as coarse as a whole
+                    # frame, so seek to a whole second, exact in every 1/n one, and read a second too long.
                     source_end = ends.get(clip.source.videoName)
                     last = min(at, source_end - TICKS_PER_SECOND) if source_end else at
-                    read_from = max(0, last - TICKS_PER_SECOND)
+                    read_from = max(0, last // TICKS_PER_SECOND - 1) * TICKS_PER_SECOND
                     lead, length = at - read_from, clip_end - begin
-                    index = inputs.add(clip, read_from, lead + length)
-                    # tpad first, so a read wholly before at still yields frames for fps. round=up puts a frame
+                    allowance = max(frame / 6, TICKS_PER_SECOND / 1000)
+                    index = inputs.add(clip, read_from, lead + length + TICKS_PER_SECOND)
+                    # settb first: setpts truncates to the time base, a whole frame in some sources. tpad before
+                    # fps, so a read wholly before at still yields frames for it. round=up puts a frame
                     # in the first slot at or after its pts, so each slot keeps the latest frame at or before
                     # it; start_time=0 fills a late first frame from 0. fps sets the rate xfade needs.
                     graph.append(
-                        f"[{index}:v:0]tpad=stop_mode=clone:stop_duration={_s(lead + length)},"
-                        f"setpts=PTS-{_s(lead + _PTS_TOLERANCE)}/TB,fps={fps}:start_time=0:round=up,"
+                        f"[{index}:v:0]settb=1/{TICKS_PER_SECOND},tpad=stop_mode=clone:stop_duration={_s(lead + length)},"
+                        f"setpts=PTS-{_s(lead + allowance)}/TB,fps={fps}:start_time=0:round=up,"
                         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,"
                         f"trim=duration={_s(length)}[v{index}]"
