@@ -839,6 +839,77 @@ def test_metadata_to_sdxl_loras_separates_base_and_refiner_loras() -> None:
     assert no_unet_out.clip2.loras == []
     ctx.logger.warning.assert_not_called()
 
+    # With only the refiner's CLIP 2 wired (no UNet or CLIP 1), select refiner adapters.
+    refiner_clip2_only = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert refiner_clip2_only.unet is None
+    assert refiner_clip2_only.clip is None
+    assert refiner_clip2_only.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in refiner_clip2_only.clip2.loras] == [("refiner-te2-lora", 0.6)]
+    ctx.logger.warning.assert_not_called()
+
+    # Explicit empty refiner_loras with only refiner CLIP 2 must stay empty (never fall back to base "loras").
+    md_empty_refiner = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [
+                _entry(base_lora, 0.7, "unet"),
+                _entry(base_te1_lora, 0.4, "text_encoder_1"),
+                _entry(refiner_te2_lora, 0.8, "text_encoder_2"),
+            ],
+            "refiner_loras": [],
+        }
+    )
+    refiner_clip2_empty = MetadataToSDXLLorasInvocation(
+        metadata=md_empty_refiner,
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert refiner_clip2_empty.clip2 is not None
+    assert refiner_clip2_empty.clip2.loras == []
+    ctx.logger.warning.assert_not_called()
+
+    # Omitted refiner_loras with a base main model must stay empty for refiner CLIP 2.
+    md_no_refiner_key = MetadataField.model_validate(
+        {
+            "model": base_model.model_dump(exclude_none=True),
+            "loras": [_entry(base_lora, 0.7, "unet"), _entry(refiner_te2_lora, 0.8, "text_encoder_2")],
+        }
+    )
+    refiner_clip2_omitted = MetadataToSDXLLorasInvocation(
+        metadata=md_no_refiner_key,
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert refiner_clip2_omitted.clip2 is not None
+    assert refiner_clip2_omitted.clip2.loras == []
+    ctx.logger.warning.assert_not_called()
+
+    # Legacy standalone refiner record (metadata <= 1.5.0: refiner "model", no refiner_loras) falls back to "loras".
+    md_legacy_refiner = MetadataField.model_validate(
+        {
+            "model": refiner_model.model_dump(exclude_none=True),
+            "loras": [_entry(refiner_lora, 0.5, "unet"), _entry(refiner_te2_lora, 0.6, "text_encoder_2")],
+        }
+    )
+    refiner_clip2_legacy = MetadataToSDXLLorasInvocation(
+        metadata=md_legacy_refiner,
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert refiner_clip2_legacy.clip2 is not None
+    assert [(x.lora.key, x.weight) for x in refiner_clip2_legacy.clip2.loras] == [("refiner-te2-lora", 0.6)]
+    ctx.logger.warning.assert_not_called()
+
+    # Mixed ports without UNet (base CLIP 1 + refiner CLIP 2) must not leak refiner_loras onto base CLIP 1.
+    mixed_no_unet = MetadataToSDXLLorasInvocation(
+        metadata=md,
+        clip=CLIPField(tokenizer=base_model, text_encoder=base_model, skipped_layers=0, loras=[]),
+        clip2=CLIPField(tokenizer=refiner_model, text_encoder=refiner_model, skipped_layers=0, loras=[]),
+    ).invoke(ctx)
+    assert mixed_no_unet.clip is not None
+    assert [(x.lora.key, x.weight) for x in mixed_no_unet.clip.loras] == [("base-te1-lora", 0.4)]
+    ctx.logger.warning.assert_not_called()
+
 
 def test_metadata_to_sdxl_loras_skips_branch_scoped_entries_and_restores_unbranched() -> None:
     pos_lora = _make_lora_model("pos-lora", BaseModelType.StableDiffusionXL)

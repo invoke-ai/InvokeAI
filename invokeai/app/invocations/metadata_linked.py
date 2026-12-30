@@ -1228,8 +1228,14 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
 
     def invoke(self, context: InvocationContext) -> SDXLLoRALoaderOutput:
         data = {} if self.metadata is None else self.metadata.root
-        is_refiner_unet = self.unet is not None and _is_sdxl_refiner_model(self.unet.unet)
-        if is_refiner_unet:
+        if self.unet is not None:
+            is_refiner = _is_sdxl_refiner_model(self.unet.unet)
+        else:
+            # SDXLRefinerModelLoaderInvocation outputs only (unet, clip2, vae), never clip.
+            is_refiner = (
+                self.clip is None and self.clip2 is not None and _is_sdxl_refiner_model(self.clip2.text_encoder)
+            )
+        if is_refiner:
             if "refiner_loras" in data:
                 loras = _extract_raw_lora_list(data, "refiner_loras", context)
             elif _is_sdxl_refiner_model(data.get("model")):
