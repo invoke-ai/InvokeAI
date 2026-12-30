@@ -78,7 +78,7 @@ Modes बदलने पर आपकी Refine सेटिंग्स बन
 
     - **Detail guidance**: prompt, जिसे **Shared** के रूप में चिह्नित किया गया है क्योंकि Generate उसी project prompt का उपयोग करता है, साथ में उसका [prompt template](/users-guide/image-generation/prompting-guide/#prompt-templates) और [dynamic prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) सेटिंग्स। नए content के बजाय medium, texture और style का वर्णन करें। हर फैलाया गया prompt अपना upscale queue करता है।
     - **Generation**: detail pass के लिए **Main model**, **Steps**, **CFG scale**, **Scheduler**, **Seed**, और main model से मेल खाने वाले concepts (LoRAs)।
-    - **Advanced**: main model को ज़रूरी Tile ControlNet और encoders, **Tile size**, **Tile overlap**, **VAE**, **VAE precision**, और SD1.5 के लिए **CLIP skip**।
+    - **Advanced**: main model को ज़रूरी Tile ControlNet और encoders, **Tile size**, **Tile overlap**, **VAE**, **VAE precision**, SD1.5 के लिए **CLIP skip**, और SD1.5 व SDXL के लिए **CFG rescale** (0 का मतलब बंद; zero-terminal SNR के साथ train किए गए models के लिए)।
   </Callout>
 </UpscalePanelSketch>
 
