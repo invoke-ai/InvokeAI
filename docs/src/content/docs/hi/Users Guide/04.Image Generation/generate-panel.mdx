@@ -95,7 +95,8 @@ Negative prompt उन चीज़ों की सूची देता ह�
 **Advanced** सेक्शन अतिरिक्त विकल्पों वाले models के लिए दिखता है। Model के डिफ़ॉल्ट से बदली गई हर सेटिंग reset बिंदु दिखाती है, और सेक्शन समेटा होने पर उसका शीर्षक बताता है कि ऐसी कितनी हैं। Model के अनुसार इसमें ये शामिल हो सकते हैं:
 
 * **VAE** और **VAE precision** — SD 1.5 और SDXL के लिए, कोई दूसरा VAE चुनें या FP32 precision पर decode करें। VAE का बिंदु, **Use the bundled VAE**, model के साथ आए VAE पर लौटा देता है। Model की डिफ़ॉल्ट सेटिंग्स जिस VAE का नाम लेती हैं, उसे बिना बदला हुआ माना जाता है, इसलिए वह कोई बिंदु नहीं दिखाता और कोई override नहीं जोड़ता; इसके बजाय bundled VAE इस्तेमाल करने के लिए, VAE फ़ील्ड को उसके × बटन से खाली करें। दूसरी families अपना VAE, Components सेक्शन में सेट करती हैं।
-* **CLIP skip** और **CFG rescale** — सिर्फ़ SD 1.5 और SD 2.x।
+* **CLIP skip** — सिर्फ़ SD 1.5 और SD 2.x।
+* **CFG rescale** — SD 1.5, SD 2.x और SDXL।
 * **HiDiffusion** — SD 1.5 और SDXL के लिए बड़े sizes पर संरचना सुधारता है; देखें [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/)।
 * **Color compensation** — सिर्फ़ SDXL।
 * **PiD Decode** — इमेज को उसके size के चार गुना तक decode करता है; देखें [PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/)।

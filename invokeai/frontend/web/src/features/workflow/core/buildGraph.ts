@@ -384,13 +384,14 @@ export const compileProjectGraph = (
   };
 };
 
-/** Seed modes need a template-declared scalar seed with the full range. */
+/** Seed modes need a template-declared scalar seed that allows the full range. */
 export const isSeedInputField = (template: FieldInputTemplate): boolean =>
   template.name === 'seed' &&
   template.type.name === 'IntegerField' &&
   template.type.cardinality === 'SINGLE' &&
   // The modes walk 0…SEED_MAX in steps of one, so a tighter range or step keeps its plain control.
-  template.maximum === SEED_MAX &&
+  // An omitted bound is unbounded: most denoise nodes declare none.
+  (template.maximum ?? SEED_MAX) === SEED_MAX &&
   ((template.minimum ?? null) === null || (template.minimum ?? 0) <= 0) &&
   (template.exclusiveMinimum ?? null) === null &&
   (template.exclusiveMaximum ?? null) === null &&

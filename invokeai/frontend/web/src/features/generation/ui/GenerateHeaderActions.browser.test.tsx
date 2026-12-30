@@ -177,7 +177,7 @@ describe('GenerateHeaderActions', () => {
     await expect
       .element(item('Apply model defaults'))
       .toHaveAccessibleDescription(
-        'Steps 30 → 8, CFG 7 → 1. Left as is, not set for this model: Size, Scheduler, VAE, and VAE precision'
+        'Steps 30 → 8, CFG 7 → 1. Left as is, not set for this model: Size, Scheduler, VAE, VAE precision, and CFG rescale'
       );
     await userEvent.click(item('Apply model defaults'));
 
@@ -261,7 +261,7 @@ describe('GenerateHeaderActions', () => {
     await expect
       .element(item('Apply model defaults'))
       .toHaveAccessibleDescription(
-        'Steps 30 → 8. Left as is, not set for this model: Size, CFG, Scheduler, and VAE precision. ' +
+        'Steps 30 → 8. Left as is, not set for this model: Size, CFG, Scheduler, VAE precision, and CFG rescale. ' +
           'VAE is missing, not installed or does not fit this model, so no default is applied for it.'
       );
   });
@@ -274,7 +274,7 @@ describe('GenerateHeaderActions', () => {
     await expect
       .element(item('Apply model defaults'))
       .toHaveAccessibleDescription(
-        'Left as is, not set for this model: Size, Steps, CFG, Scheduler, and VAE precision ' +
+        'Left as is, not set for this model: Size, Steps, CFG, Scheduler, VAE precision, and CFG rescale ' +
           'VAE only sets only VAE, which is missing, not installed or does not fit it, so nothing is applied.'
       );
   });
@@ -287,7 +287,7 @@ describe('GenerateHeaderActions', () => {
     await expect
       .element(item('Apply model defaults'))
       .toHaveAccessibleDescription(
-        'Left as is, not set for this model: Size, CFG, Scheduler, and VAE precision ' +
+        'Left as is, not set for this model: Size, CFG, Scheduler, VAE precision, and CFG rescale ' +
           "Already using Steps only's defaults, except VAE, which is missing, not installed or does not fit it."
       );
   });
