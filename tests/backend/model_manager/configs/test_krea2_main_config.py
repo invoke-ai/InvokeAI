@@ -17,8 +17,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 from safetensors.torch import save_file
+from spandrel import UnsupportedModelError
 
 from invokeai.backend.architectures import resolve_default_settings
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.main import (
     _get_krea2_variant_from_name,
@@ -26,6 +28,7 @@ from invokeai.backend.model_manager.configs.main import (
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType
+from tests.fixtures.safetensors_files import record_reads
 
 # Required fields for the Pydantic config models (mirrors the other config-probe tests).
 _REQUIRED_FIELDS = {
@@ -154,6 +157,27 @@ class TestKrea2GGUFVariantDetection:
         mod = self._make_mock_mod("Krea-2-Raw-Q4_K_M.gguf")
         config = Main_GGUF_Krea2_Config.from_model_on_disk(mod, {**_REQUIRED_FIELDS, "variant": Krea2VariantType.Turbo})
         assert config.variant == Krea2VariantType.Turbo
+
+
+def test_factory_identifies_krea2_without_mapping_the_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Krea2_Config
+
+    path = tmp_path / "weights.safetensors"
+    save_file({"text_fusion.projector.weight": torch.zeros(1, 1), "img_in.weight": torch.zeros(1, 1)}, path)
+    log = record_reads(
+        monkeypatch,
+        "safetensors.torch",
+        "invokeai.backend.model_manager.model_on_disk",
+        "invokeai.backend.model_manager.configs.qwen_vl_encoder",
+        "invokeai.backend.sd3.safetensors_checkpoint",
+    )
+    with patch("spandrel.ModelLoader.load_from_file", side_effect=UnsupportedModelError):
+        result = ModelConfigFactory.from_model_on_disk(path, hash_algo="random")
+
+    assert isinstance(result.config, Main_Checkpoint_Krea2_Config)
+    assert log.backends == []
 
 
 class TestKrea2CheckpointVariantDetection:

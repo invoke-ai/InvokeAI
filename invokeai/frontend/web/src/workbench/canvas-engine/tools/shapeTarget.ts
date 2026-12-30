@@ -1,5 +1,5 @@
 /**
- * Which layers take a finished shape as pixels. A leaf module, so the properties pane can ask without loading the shape
+ * Which layers take a finished shape as pixels. A leaf module, so the Layer pane can ask without loading the shape
  * tool or its rasterizer.
  */
 

@@ -517,16 +517,6 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
   const frames = projectGraph.visualGroups;
-  const fitGroups = useCallback(() => {
-    if (!flowInstance) {
-      return;
-    }
-    const nodes = flowInstance.getNodes();
-    const bounds = withWorkflowGroupBounds(nodes.length ? flowInstance.getNodesBounds(nodes) : null, frames);
-    if (bounds) {
-      void fitWorkflowBounds(flowInstance, bounds, flowStore.getState(), reduceMotion ? 0 : 300);
-    }
-  }, [flowInstance, frames, flowStore, reduceMotion]);
   const [groupMembers, setGroupMembers] = useState<ReturnType<typeof getGroupSelection>>(null);
   const [groupDrag, setGroupDrag] = useState<WorkflowGroupFramesModule.GroupOffset | null>(null);
   const groupableSelection = useMemo(
@@ -962,6 +952,22 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     }
   };
 
+  const fitView = useCallback(() => {
+    if (!flowInstance) {
+      return;
+    }
+    const duration = reduceMotion ? 0 : 300;
+    if (!frames?.length) {
+      void flowInstance.fitView({ duration, padding: WORKFLOW_FIT_PADDING });
+      return;
+    }
+    const nodes = flowInstance.getNodes();
+    const bounds = withWorkflowGroupBounds(nodes.length ? flowInstance.getNodesBounds(nodes) : null, frames);
+    if (bounds) {
+      void fitWorkflowBounds(flowInstance, bounds, flowStore.getState(), duration);
+    }
+  }, [flowInstance, flowStore, frames, reduceMotion]);
+
   const executeWorkflowHotkey = useEffectEvent((commandId: string) => {
     switch (commandId) {
       case 'workflows.addNode': {
@@ -1000,16 +1006,24 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         redo();
         return;
       }
+      case 'workflows.fitView': {
+        fitView();
+        return;
+      }
+      case 'workflows.toggleMinimap': {
+        ui.setPreferences({ workflowShowMinimap: !workflowShowMinimap });
+        return;
+      }
     }
   });
 
   useEffect(() => {
-    const disposers = WORKFLOW_HOTKEYS.flatMap(({ defaultKeys, id, titleKey }) => {
+    const disposers = WORKFLOW_HOTKEYS.flatMap(({ defaultKeys, id, ignoreRepeat, titleKey }) => {
       const title = t(titleKey);
 
       return [
         runtime.commands.register({ handler: () => executeWorkflowHotkey(id), id, title }),
-        runtime.hotkeys.register({ commandId: id, defaultKeys: [...defaultKeys], id, title }),
+        runtime.hotkeys.register({ commandId: id, defaultKeys: [...defaultKeys], id, ignoreRepeat, title }),
       ];
     });
 
@@ -1626,9 +1640,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           getEditorElement={getEditorElement}
           tool={tool}
           updatableNodeCount={updatableNodeCount}
-          onFitGroups={frames?.length ? fitGroups : undefined}
           onGroupSelection={groupableSelection ? openGroup : undefined}
           onArrangeNodes={onArrangeNodes}
+          onFitView={fitView}
           onToolChange={setTool}
           onUpdateNodes={onUpdateNodes}
         />

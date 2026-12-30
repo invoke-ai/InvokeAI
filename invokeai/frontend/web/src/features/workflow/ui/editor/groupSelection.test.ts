@@ -1,5 +1,7 @@
 import type { WorkflowEdge, WorkflowInvocationNode } from '@features/workflow/contracts';
 
+import { buildConnectorNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
+import { getNodesBounds } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 
 import { getGroupBounds, getGroupSelection } from './flowAdapters';
@@ -77,6 +79,56 @@ describe('named group selection', () => {
       expect(getGroupSelection({ ...graph, branches }, ['body'])?.nodeIds.sort()).toEqual(['body', 'end', 'start']);
     }
   });
+
+  it.each(['entry', 'join', 'resize', 'pass'])(
+    'frames and moves the branch and its internal connector from %s',
+    (id) => {
+      const graph = {
+        ...createProjectGraph('branch'),
+        nodes: [
+          node('entry', 'branch'),
+          { ...node('resize', 'img_resize'), position: { x: 300, y: 0 } },
+          { ...buildConnectorNode({ x: 450, y: -250 }), id: 'pass' },
+          { ...node('join', 'branch_return'), position: { x: 600, y: 0 } },
+          { ...node('fallback', 'image'), position: { x: 1000, y: 0 } },
+        ],
+        edges: [
+          { id: 'a', type: 'default', source: 'resize', sourceHandle: 'image', target: 'pass', targetHandle: 'in' },
+          { id: 'b', type: 'default', source: 'pass', sourceHandle: 'out', target: 'join', targetHandle: 'true_input' },
+          {
+            id: 'c',
+            type: 'default',
+            source: 'fallback',
+            sourceHandle: 'image',
+            target: 'join',
+            targetHandle: 'false_input',
+          },
+        ] satisfies WorkflowEdge[],
+        branches: { entry: { return_id: 'join', true_members: ['resize'], false_members: [] } },
+      };
+      const selection = getGroupSelection(graph, [id])!;
+      expect(selection.nodeIds.sort()).toEqual(['entry', 'join', 'pass', 'resize']);
+      expect(selection.boundaryIds).toEqual(['resize']);
+      const bounds = getGroupBounds(selection, (ids) =>
+        getNodesBounds(
+          graph.nodes
+            .filter((n) => ids.includes(n.id))
+            .map(({ id, position }) => ({ id, position, data: {}, width: 100, height: 100 }))
+        )
+      )!;
+      expect(bounds).toEqual({ x: 0, y: -250, width: 700, height: 374 });
+
+      const grouped = projectGraphReducer(graph, {
+        type: 'groupNodes',
+        groupId: 'g',
+        label: 'Select size',
+        nodeIds: selection.nodeIds,
+        bounds,
+      });
+      const moved = projectGraphReducer(grouped, { type: 'moveGroup', groupId: 'g', x: 10, y: 0 });
+      expect(moved.nodes.map((n) => n.position.x)).toEqual([10, 310, 460, 610, 1000]);
+    }
+  );
 
   it('includes both branch arms, their pair and nested loops without absorbing stale references', () => {
     const graph = {

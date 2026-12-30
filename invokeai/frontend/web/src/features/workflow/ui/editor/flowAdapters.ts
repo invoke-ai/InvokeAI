@@ -678,14 +678,7 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
   const { nodesById } = index;
   const ids = new Set(selection);
   const boundaryIds = new Set<string>();
-  // Loop outlines omit connectors. Only selected connectors need to seed the expansion.
-  const connectors = selection.map((id) => nodesById.get(id)).filter((node) => node?.type === 'connector');
-  const bodies = loops.map(({ bodyNodeIds }) => {
-    const members = connectors.length
-      ? [...bodyNodeIds, ...getBridgingConnectorIds(connectors, index, new Set(bodyNodeIds))]
-      : bodyNodeIds;
-    return { members, outlined: bodyNodeIds };
-  });
+  const bodies = loops.map(({ bodyNodeIds }) => ({ members: bodyNodeIds, outlined: bodyNodeIds }));
   // A branch owns both arms, including members with no data edges.
   for (const [owner, pair] of Object.entries(isRecord(branches) ? branches : {})) {
     if (
@@ -710,10 +703,14 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
     bodies.push({ members: [owner, pair.return_id, ...outlined], outlined });
   }
 
-  // Follow shared members transitively, including loops inside branch arms.
+  // Selected connectors can trigger a body even when they lead to an endpoint outside its outline.
+  const connectors = selection.map((id) => nodesById.get(id)).filter((node) => node?.type === 'connector');
   const byNode = new Map<string, typeof bodies>();
   for (const body of bodies) {
-    for (const id of body.members) {
+    const triggers = connectors.length
+      ? [...body.members, ...getBridgingConnectorIds(connectors, index, new Set(body.members))]
+      : body.members;
+    for (const id of triggers) {
       const containing = byNode.get(id);
       if (containing) {
         containing.push(body);
@@ -722,6 +719,8 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
       }
     }
   }
+  // Follow shared members transitively, including loops inside branch arms.
+  const bodyIds = new Set<string>();
   const pending = new Set(bodies);
   for (const id of ids) {
     const node = nodesById.get(id);
@@ -730,7 +729,10 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
     }
     for (const body of byNode.get(id) ?? []) {
       if (pending.delete(body)) {
-        body.members.forEach((member) => ids.add(member));
+        for (const member of body.members) {
+          ids.add(member);
+          bodyIds.add(member);
+        }
         body.outlined.forEach((member) => boundaryIds.add(member));
       }
     }
@@ -740,8 +742,8 @@ export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, select
     return null;
   }
   // Include the remaining bridges after all overlapping bodies have expanded.
-  if (boundaryIds.size) {
-    for (const id of getBridgingConnectorIds(nodes, index, boundaryIds)) {
+  if (bodyIds.size) {
+    for (const id of getBridgingConnectorIds(nodes, index, bodyIds)) {
       if (nodesById.get(id)?.visualGroup) {
         return null;
       }

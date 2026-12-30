@@ -1,5 +1,6 @@
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
+import { sortJsonKeys } from '@features/workflow/core/batch';
 import { createUuid } from '@platform/browser/randomUuid';
 import { isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
@@ -97,29 +98,13 @@ const CONTENT_KEYS = [
   'version',
 ] as const;
 
-const canonicalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(canonicalize);
-  }
-
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonicalize((value as Record<string, unknown>)[key])])
-    );
-  }
-
-  return value;
-};
-
 /** Whether a stored record holds the submitted content, ignoring key order and the record's own id. */
 export const isWorkflowContentEquivalent = (
   submitted: Record<string, unknown>,
   stored: Record<string, unknown>
 ): boolean =>
   CONTENT_KEYS.every(
-    (key) => JSON.stringify(canonicalize(submitted[key] ?? null)) === JSON.stringify(canonicalize(stored[key] ?? null))
+    (key) => JSON.stringify(sortJsonKeys(submitted[key] ?? null)) === JSON.stringify(sortJsonKeys(stored[key] ?? null))
   );
 
 const toPublished = (
