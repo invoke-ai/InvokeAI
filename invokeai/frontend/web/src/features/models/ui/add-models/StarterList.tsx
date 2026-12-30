@@ -55,7 +55,7 @@ const STARTER_ROW_LAYOUT = {
 
 export const StarterList = ({
   configuredExternalProviders,
-  isInstallable,
+  canPull,
   loadError,
   models,
   onConfigureExternalProvider,
@@ -68,7 +68,7 @@ export const StarterList = ({
   status,
 }: {
   configuredExternalProviders: ReadonlySet<string>;
-  isInstallable: boolean;
+  canPull: boolean;
   loadError: string | null;
   models: StarterModel[];
   onConfigureExternalProvider: (providerId: string) => void;
@@ -117,7 +117,7 @@ export const StarterList = ({
   if (models.length === 0) {
     return (
       <Text color="fg.muted" fontSize="xs" py="6" textAlign="center">
-        {isInstallable ? t('models.noStarterModelsPull') : t('models.noStarterModelsSearch')}
+        {canPull ? t('models.noStarterModelsPull') : t('models.noStarterModelsSearch')}
       </Text>
     );
   }

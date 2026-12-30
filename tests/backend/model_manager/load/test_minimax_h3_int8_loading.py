@@ -17,9 +17,9 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3AttnProcessor
 from safetensors.torch import save_file
 
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3AttnProcessor
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_MiniMaxH3_Config
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache

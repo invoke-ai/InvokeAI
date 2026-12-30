@@ -2,7 +2,7 @@
 import type { SelectTriggerProps } from '@chakra-ui/react';
 import type { WeightStorage } from '@features/models/core/types';
 
-import { Checkbox, createListCollection, HStack, VisuallyHidden } from '@chakra-ui/react';
+import { Checkbox, createListCollection, HStack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { Select } from '@platform/ui/Select';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { useId, useMemo, type Ref } from 'react';
@@ -73,7 +73,7 @@ export const WeightStorageSelect = ({
 export const InstallOptions = ({
   fp8Storage,
   inplace,
-  inplaceLocked = false,
+  inplaceLockedIn = null,
   onSetFp8Storage,
   onSetInplace,
   onSetWeightStorage,
@@ -83,8 +83,8 @@ export const InstallOptions = ({
   fp8Storage: boolean;
   /** Omitted, with its setter, for sources that cannot be installed in place (URLs, repos). */
   inplace?: boolean;
-  /** The sources are in the models folder, which always installs in place: shown on and disabled. */
-  inplaceLocked?: boolean;
+  /** The models folder the sources are in, which always installs in place: shown on and disabled, with the reason. */
+  inplaceLockedIn?: string | null;
   onSetFp8Storage: (fp8Storage: boolean) => void;
   onSetInplace?: (inplace: boolean) => void;
   onSetWeightStorage?: (weightStorage: WeightStorage | undefined) => void;
@@ -92,35 +92,30 @@ export const InstallOptions = ({
   weightStorageOptions?: readonly string[] | null;
 }) => {
   const { t } = useTranslation();
-  // A tooltip describes its trigger, the label; the focusable input needs the same text to be announced.
+  const showInplace = inplace !== undefined && onSetInplace !== undefined;
+  const inplaceLocked = inplaceLockedIn !== null;
+  // A tooltip describes its trigger, the label; the focusable FP8 input needs the same text to be announced.
   const fp8StorageDescriptionId = useId();
   const inplaceLockedDescriptionId = useId();
   const weightStorageIds = useTooltipTriggerIds();
 
   return (
-    <HStack gap="3" minW="0" wrap="wrap">
-      {inplace === undefined || onSetInplace === undefined ? null : (
-        <>
-          <Tooltip content={t('models.installInPlaceLockedTooltip')} disabled={!inplaceLocked}>
-            <Checkbox.Root
-              checked={inplace || inplaceLocked}
-              colorPalette="accent"
-              disabled={inplaceLocked}
-              flexShrink="0"
-              maxW="full"
-              size="sm"
-              onCheckedChange={(event) => onSetInplace(event.checked === true)}
-            >
-              <Checkbox.HiddenInput aria-describedby={inplaceLocked ? inplaceLockedDescriptionId : undefined} />
-              <Checkbox.Control />
-              <Checkbox.Label fontSize="xs">{t('models.installInPlace')}</Checkbox.Label>
-            </Checkbox.Root>
-          </Tooltip>
-          {inplaceLocked ? (
-            <VisuallyHidden id={inplaceLockedDescriptionId}>{t('models.installInPlaceLockedTooltip')}</VisuallyHidden>
-          ) : null}
-        </>
-      )}
+    <HStack columnGap="3" flexWrap="wrap" minW="0" rowGap="1">
+      {showInplace ? (
+        <Checkbox.Root
+          checked={inplace || inplaceLocked}
+          colorPalette="accent"
+          disabled={inplaceLocked}
+          flexShrink="0"
+          maxW="full"
+          size="sm"
+          onCheckedChange={(event) => onSetInplace(event.checked === true)}
+        >
+          <Checkbox.HiddenInput aria-describedby={inplaceLocked ? inplaceLockedDescriptionId : undefined} />
+          <Checkbox.Control />
+          <Checkbox.Label fontSize="xs">{t('models.installInPlace')}</Checkbox.Label>
+        </Checkbox.Root>
+      ) : null}
       <Tooltip content={t('models.installFp8StorageTooltip')}>
         <Checkbox.Root
           checked={fp8Storage}
@@ -146,6 +141,18 @@ export const InstallOptions = ({
             onChange={onSetWeightStorage}
           />
         </Tooltip>
+      ) : null}
+      {showInplace && inplaceLocked ? (
+        <Text
+          color="fg.muted"
+          flexBasis="100%"
+          fontSize="xs"
+          id={inplaceLockedDescriptionId}
+          minW="0"
+          overflowWrap="anywhere"
+        >
+          {t('models.installInPlaceLocked', { path: inplaceLockedIn })}
+        </Text>
       ) : null}
     </HStack>
   );

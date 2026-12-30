@@ -99,11 +99,11 @@ def read_safetensors_metadata(path: Path, logger: Logger | None = None) -> dict[
     refused as unnamed.
     """
     try:
-        from safetensors import safe_open
+        from invokeai.backend.model_manager.model_on_disk import read_safetensors_index
 
-        # The payload may already be mapped. Opening it again with mmap can triple Windows commit.
-        with safe_open(path, framework="pt", backend="pread") as f:
-            return f.metadata()
+        # The payload may already be mapped. A second safetensors open can charge it to Windows commit again.
+        _, metadata = read_safetensors_index(path)
+        return metadata
     except Exception as e:
         if logger is not None:
             logger.warning(

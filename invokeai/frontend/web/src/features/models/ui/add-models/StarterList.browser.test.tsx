@@ -88,7 +88,7 @@ describe('starter row source context menus', () => {
         <ChakraProvider value={system}>
           <StarterListWithStorage
             configuredExternalProviders={new Set()}
-            isInstallable
+            canPull
             loadError={null}
             models={models}
             onConfigureExternalProvider={noop}
