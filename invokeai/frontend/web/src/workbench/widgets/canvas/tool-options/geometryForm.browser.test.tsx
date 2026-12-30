@@ -16,16 +16,25 @@ import { bboxForm, transformForm } from './geometryForm';
 
 const frame = vi.hoisted(() => ({
   bbox: { height: 1024, width: 1024, x: 0, y: 0 },
+  commitEdit: vi.fn(),
   patchSettings: vi.fn(),
   sourceId: 'canvas',
+  sourceLocked: false,
 }));
 
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useActiveProjectSelector: (selector: (project: unknown) => unknown) =>
-    selector({ canvas: { document: { bbox: frame.bbox } }, invocation: { sourceId: frame.sourceId } }),
+    selector({
+      canvas: { document: { bbox: frame.bbox } },
+      invocation: { sourceId: frame.sourceId, sourceLocked: frame.sourceLocked },
+    }),
+  useActiveProjectId: () => 'project',
   useOptionalWorkbenchCommands: () => null,
-  useWorkbenchCommands: () => ({ generation: { patchSettings: frame.patchSettings } }),
+  useWorkbenchCommands: () => ({
+    canvas: { commitEdit: frame.commitEdit },
+    generation: { patchSettings: frame.patchSettings },
+  }),
 }));
 vi.mock('@workbench/projects/api', async (importOriginal) => {
   const clientState = new Map<string, string>();
@@ -216,6 +225,7 @@ describe('Frame aspect ratio', () => {
 
   afterEach(() => {
     frame.bbox = { height: 1024, width: 1024, x: 0, y: 0 };
+    frame.commitEdit.mockReset();
     frame.patchSettings.mockReset();
     accountLifecycle.invalidate();
   });
@@ -241,8 +251,9 @@ describe('Frame aspect ratio', () => {
       .toHaveAccessibleName('Aspect ratio Cinema 2.39:1');
   });
 
-  it('resizes the same way when the canvas does not drive Generate, leaving Generate alone', async () => {
+  it('resizes the same way when Generate is pinned as the source, leaving Generate alone', async () => {
     frame.sourceId = 'generate';
+    frame.sourceLocked = true;
     try {
       const { commits, state } = await renderFrame();
 
@@ -251,6 +262,32 @@ describe('Frame aspect ratio', () => {
       expect(commits).toEqual([CINEMA_FRAME]);
       expect(state.bboxOptions).toEqual({ aspectLocked: true, aspectRatio: 2.39 });
       expect(frame.patchSettings).not.toHaveBeenCalled();
+    } finally {
+      frame.sourceId = 'canvas';
+      frame.sourceLocked = false;
+    }
+  });
+
+  it('hands Generate to the canvas as a frame edit before locking, when the next frame edit would', async () => {
+    frame.sourceId = 'upscale';
+    try {
+      await renderFrame();
+      await userEvent.keyboard('{Escape}');
+
+      await userEvent.click(page.getByRole('button', { name: 'Lock aspect ratio' }));
+
+      expect(frame.commitEdit).toHaveBeenCalledExactlyOnceWith('project', {
+        kind: 'mutation',
+        mutation: { bbox: frame.bbox, type: 'setCanvasBbox' },
+      });
+      expect(frame.patchSettings).toHaveBeenCalledExactlyOnceWith({
+        aspectRatioId: '1:1',
+        aspectRatioIsLocked: true,
+        aspectRatioValue: 1,
+      });
+      expect(frame.commitEdit.mock.invocationCallOrder[0]).toBeLessThan(
+        frame.patchSettings.mock.invocationCallOrder[0]!
+      );
     } finally {
       frame.sourceId = 'canvas';
     }

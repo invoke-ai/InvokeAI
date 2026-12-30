@@ -11,6 +11,7 @@ import type {
   WorkflowNode,
 } from './types';
 
+import { sortJsonKeys } from './batch';
 import { clearSavedWorkflowDynamicFields } from './callSavedWorkflow';
 import { createWorkflowForm, createWorkflowId } from './document';
 import { isInvocationNode } from './types';
@@ -504,16 +505,15 @@ export const serializeWorkflowJson = (
   options: { libraryWorkflowId?: string } = {}
 ): Record<string, unknown> => buildSerializedWorkflowJson(source, { clone: true, ...options });
 
-/** Stringifies legacy WorkflowV3 JSON directly without deep-cloning immutable source data first. */
+/** Workflow file text with keys sorted at every depth, so a re-saved file diffs only where the workflow changed. */
+export const formatWorkflowFileJson = (workflow: Record<string, unknown>): string =>
+  JSON.stringify(sortJsonKeys(workflow), null, 2);
+
+/** Legacy WorkflowV3 file text; the key sort makes the only copy, so the source is not cloned first. */
 export const stringifyWorkflowJson = (
   source: ProjectGraphState,
-  options: { libraryWorkflowId?: string; space?: number } = {}
-): string =>
-  JSON.stringify(
-    buildSerializedWorkflowJson(source, { clone: false, libraryWorkflowId: options.libraryWorkflowId }),
-    null,
-    options.space ?? 2
-  );
+  options: { libraryWorkflowId?: string } = {}
+): string => formatWorkflowFileJson(buildSerializedWorkflowJson(source, { clone: false, ...options }));
 
 /** True when the workflow has more than one return node, which the legacy WorkflowWithoutID schema cannot accept. */
 export const hasMultipleWorkflowReturnNodes = (document: ProjectGraphState): boolean =>

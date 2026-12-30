@@ -25,6 +25,8 @@ exportaciones de torchao y los GGUF de llama.cpp con la forma de Mistral Small 3
 o una temperatura de atención, como Devstral Small 2.
 Otros se reconocen por los nombres de sus capas y fallan, o se comportan mal, solo al cargarse.
 
+Una carpeta se instala como un solo modelo únicamente cuando Invoke la trata como tal: una carpeta de Diffusers o Hugging Face con un `model_index.json` o `config.json` en el nivel superior, o un formato de carpeta que reconoce, como una carpeta de textual inversion o de LoRA. Cualquier otra carpeta de archivos de modelo, como varios checkpoints, se rechaza al instalarla con un mensaje. Instala los archivos que contiene uno a uno, por ejemplo escaneando la carpeta.
+
 Cualquier GGUF, de cualquier modelo, se rechaza al instalarlo con un mensaje en dos casos. Un GGUF de varias partes (los archivos
 `...-00001-of-00003.gguf` de llama.cpp) hay que unirlo antes en un solo archivo con
 `llama-gguf-split --merge` de llama.cpp, ya que ninguna parte se carga por sí sola. Un GGUF cuya cabecera no se puede leer se rechaza con el

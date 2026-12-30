@@ -111,7 +111,7 @@ export interface FilterOperationSessionState {
 export type FilterCommitTarget = RasterFilterCommitTarget;
 
 /**
- * A control layer edit from the Properties panel. `set-type` may rename in the same history entry; `set-detector`
+ * A control layer edit from the Layer pane. `set-type` may rename in the same history entry; `set-detector`
  * starts from the detector's defaults with the type's fixed settings; `draw` empties the image for painting.
  */
 export type ControlLayerIntent =
