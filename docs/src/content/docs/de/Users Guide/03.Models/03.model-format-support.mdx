@@ -25,6 +25,8 @@ torchao-Exporte sind, und llama.cpp-GGUFs in der Form von Mistral Small 3, die s
 oder eine Attention-Temperatur deklarieren, wie Devstral Small 2.
 Andere werden an ihren Schichtnamen erkannt und schlagen erst beim Laden fehl oder verhalten sich dann fehlerhaft.
 
+Ein Ordner wird nur dann als ein Modell installiert, wenn Invoke ihn als eines behandelt: ein Diffusers- oder Hugging-Face-Ordner mit einer `model_index.json` oder `config.json` auf oberster Ebene oder ein Ordnerformat, das Invoke erkennt, etwa ein Textual-Inversion- oder LoRA-Ordner. Jeder andere Ordner mit Modelldateien, etwa mehrere Checkpoints, wird bei der Installation mit einer Meldung abgelehnt. Installieren Sie die darin enthaltenen Dateien einzeln, zum Beispiel indem Sie den Ordner scannen.
+
 Jedes GGUF, gleich welchen Modells, wird in zwei Fällen bei der Installation mit einer Meldung abgelehnt. Ein mehrteiliges GGUF (die
 `...-00001-of-00003.gguf`-Dateien von llama.cpp) muss zuerst mit llama.cpps
 `llama-gguf-split --merge` zu einer Datei zusammengefügt werden, da kein Teil allein geladen werden kann. Ein GGUF, dessen Header nicht gelesen werden kann, wird mit dem

@@ -79,6 +79,7 @@ from invokeai.backend.model_manager.configs.factory import (
     AnyModelConfig,
     ModelConfigFactory,
 )
+from invokeai.backend.model_manager.configs.identification_utils import FolderOfModelFilesError
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
 from invokeai.backend.model_manager.metadata import (
     AnyModelRepoMetadata,
@@ -2504,6 +2505,13 @@ class ModelInstallService(ModelInstallServiceBase):
             # both wrong and useless to whoever has to work out why the install failed.
             if invalid := result.invalid_matches:
                 reason = f"Model at {model_path} cannot be used: {invalid[0]}"
+                if isinstance(invalid[0], FolderOfModelFilesError):
+                    # The downloaded staging folder of a remote install is deleted, so scanning it is no way out.
+                    # `source_type` is None for a path installed directly, which is local.
+                    if config.source_type in (ModelSourceType.Url, ModelSourceType.HFRepoID):
+                        reason += " Install the files in it one by one."
+                    else:
+                        reason += " Install the files in it one by one, for example by scanning the folder."
             else:
                 reason = f"Could not identify model for {model_path}"
             self._logger.error(f"{reason}, detailed results: {result.details}")
