@@ -54,8 +54,9 @@ export const fitRegionToModel = (region: Region, grid: ModelFrameGrid, sequenceF
   };
 };
 
-/** An accepted segment's video and where it plays: from sequence time `start`, for at most `span` ticks. */
+/** An accepted segment's video and where it plays: from its tick `in`, at sequence time `start`, for at most `span`. */
 export interface AcceptedSegment {
+  in: number;
   segmentId: string;
   span: number;
   start: number;
@@ -65,10 +66,12 @@ export interface AcceptedSegment {
 export const acceptedSegments = (region: Region): AcceptedSegment[] => {
   const bounds = segmentBounds(region);
   return region.segments.flatMap((segment, index) => {
-    const videoName = segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId)?.videoName;
+    const accepted = segment.candidates.find((candidate) => candidate.id === segment.acceptedCandidateId);
+    const videoName = accepted?.videoName;
     return videoName
       ? [
           {
+            in: accepted.in ?? 0,
             segmentId: segment.id,
             span: bounds[index + 1]! - bounds[index]!,
             start: region.start + bounds[index]!,
@@ -79,9 +82,11 @@ export const acceptedSegments = (region: Region): AcceptedSegment[] => {
   });
 };
 
-/** How long an accepted segment plays: its span, cut to its video floored to whole sequence frames once known. */
+/** How long an accepted segment plays: its span, cut to its video from `in` floored to whole sequence frames once known. */
 export const segmentPlayTicks = (segment: AcceptedSegment, videoTicks: number | undefined, frame: number): number =>
-  videoTicks === undefined ? segment.span : Math.min(segment.span, Math.floor(videoTicks / frame) * frame);
+  videoTicks === undefined
+    ? segment.span
+    : Math.max(0, Math.min(segment.span, Math.floor((videoTicks - segment.in) / frame) * frame));
 
 /**
  * The length nearest `length` ticks that the model makes as a whole run and that fits in `room` ticks, in sequence

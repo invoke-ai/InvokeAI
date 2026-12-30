@@ -98,6 +98,18 @@ class TestCrossfadeTransitionLength:
         # 20 input - 5 frames consumed from each side (10 total) + 5 blended emitted = 15.
         assert len(out) == 15
 
+    def test_extension_join_blends_the_sources_last_frame_into_the_new_clips_second(self) -> None:
+        # The timeline places an extension's take a - 1 frames into a 2-frame crossfade join of a source tail (a frames)
+        # and the new clip (b frames, opening on the source's last frame): that frame must be the source's last frame
+        # blended into the new clip's second, two thirds of the way, and the join a + b - 2 frames long.
+        a, b = 4, 9
+        source = [np.full((4, 4, 3), 10 * i, dtype=np.uint8) for i in range(a)]
+        new = [np.full((4, 4, 3), 100 + 10 * j, dtype=np.uint8) for j in range(b)]
+        out = list(_invocation("crossfade", 2)._iter_joined_frames([source, new]))
+        assert len(out) == a + b - 2
+        expected = source[a - 1].astype(float) / 3 + new[1].astype(float) * 2 / 3
+        assert np.abs(out[a - 1].astype(float) - expected).max() <= 1
+
 
 class TestCutNoTransitionFrames:
     """transition='cut' or tf=0 returns the raw concatenation."""

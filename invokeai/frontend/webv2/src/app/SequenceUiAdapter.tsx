@@ -1,4 +1,5 @@
 import type { SequenceGenerationPort, SequenceProjectPort, SequenceRenderPort } from '@features/sequence';
+import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchInternalStore } from '@workbench/workbenchStore';
 import type { ReactNode } from 'react';
 
@@ -107,6 +108,13 @@ const samePending = (left: SequenceGenerationPort['pending'], right: SequenceGen
     (item, index) => item.queueItemId === right[index]!.queueItemId && item.segmentId === right[index]!.segmentId
   );
 
+const pendingRuns = (project: Project): SequenceGenerationPort['pending'] =>
+  project.queue.items.flatMap((item) =>
+    item.snapshot.sequenceTarget && (item.status === 'pending' || item.status === 'running')
+      ? [{ queueItemId: item.id, segmentId: item.snapshot.sequenceTarget.segmentId }]
+      : []
+  );
+
 type RunProgress = NonNullable<ReturnType<SequenceGenerationPort['runProgress']['get']>>;
 
 const sameRunProgress = (left: RunProgress | undefined, right: RunProgress | undefined) =>
@@ -166,23 +174,20 @@ const useSequenceGenerationPort = (projectId: string): SequenceGenerationPort =>
     (snapshot) => (snapshot.status === 'loaded' ? snapshot.models : undefined),
     Object.is
   );
-  const pending = useActiveProjectSelector(
-    (project) =>
-      project.queue.items.flatMap((item) =>
-        item.snapshot.sequenceTarget && (item.status === 'pending' || item.status === 'running')
-          ? [{ queueItemId: item.id, segmentId: item.snapshot.sequenceTarget.segmentId }]
-          : []
-      ),
-    samePending
-  );
+  const pending = useActiveProjectSelector(pendingRuns, samePending);
 
   // Kept apart from the Video panel values: the provider hands runs on alone, which its edits must not replace.
-  const runs = useMemo<Pick<SequenceGenerationPort, 'cancel' | 'runProgress'>>(
+  const runs = useMemo<Pick<SequenceGenerationPort, 'cancel' | 'readPending' | 'runProgress'>>(
     () => ({
       cancel: (queueItemIds, quiet) =>
         queueItemIds.forEach((queueItemId) =>
           store.commands.queue.cancel(projectId, queueItemId, quiet ? null : undefined)
         ),
+      // Once another project is active, this one's timeline is gone and an edit made on it is never saved.
+      readPending: () => {
+        const project = store.getSnapshot().activeProject;
+        return project.id === projectId ? pendingRuns(project) : [];
+      },
       runProgress: createRunProgress(store, projectId),
     }),
     [projectId, store]

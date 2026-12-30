@@ -2,16 +2,18 @@ import type { BlendingType, Transition } from '@features/sequence/core/document'
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import { Box, Menu, Portal, Text } from '@chakra-ui/react';
-import { BLENDING_TYPES } from '@features/sequence/core/document';
+import { BLENDING_TYPES, clipEnd } from '@features/sequence/core/document';
 import { removeTransition, setTransitionType } from '@features/sequence/core/edits';
 import { formatTimecode, ticksToPx } from '@features/sequence/core/timelineScale';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
-import { Trash2Icon } from 'lucide-react';
+import { CheckIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useGenerateTransition } from './regionActions';
+import { useRegionRemovingEdit } from './regionGeneration';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 import { TIMELINE_ORIGIN_ATTRIBUTE } from './timelineDnd';
 
@@ -23,21 +25,28 @@ const CHIP_CSS = {
   '&:focus-visible': { outline: '2px solid {colors.accent.focusRing}', outlineOffset: '2px' },
 } as const;
 
-/** A blending transition drawn over the overlap of its two clips, above both. */
+type ShownType = BlendingType | 'generate';
+
+/** A blending transition drawn over the overlap of its two clips, above both; a generated one over its bridge. */
 export const TimelineTransition = ({
   layer,
   transition,
 }: {
   layer: number;
-  transition: Transition & { type: BlendingType };
+  transition: Transition & { type: ShownType };
 }) => {
   const { t } = useTranslation();
   const store = useTimelineStore();
   const pps = useTimeline((state) => state.pps);
   const fps = useTimeline((state) => state.document.format?.fps ?? null);
-  const start = useTimeline(
-    (state) => state.document.clips.find((clip) => clip.id === transition.toClipId)?.start ?? 0
-  );
+  const start = useTimeline((state) => {
+    const { clips } = state.document;
+    if (transition.type === 'generate') {
+      const from = clips.find((clip) => clip.id === transition.fromClipId);
+      return from ? clipEnd(from) : 0;
+    }
+    return clips.find((clip) => clip.id === transition.toClipId)?.start ?? 0;
+  });
   const names = useTimeline((state) =>
     [transition.fromClipId, transition.toClipId].map(
       (id) => state.document.clips.find((clip) => clip.id === id)?.source.videoName ?? ''
@@ -147,10 +156,18 @@ const TransitionMenu = ({
   isOpen: boolean;
   onClose: () => void;
   onExitComplete: () => void;
-  transition: Transition & { type: BlendingType };
+  transition: Transition & { type: ShownType };
 }) => {
   const { t } = useTranslation();
   const edit = useTimelineEdit();
+  const { blocker, run: generate } = useGenerateTransition();
+  const doc = useTimeline((state) => state.document, Object.is);
+  // A dry run of the edit: only when the document changes, not on every timeline update while the menu is open.
+  const generateBlocker = useMemo(
+    () => (transition.type === 'generate' ? null : blocker(doc, { transitionId: transition.id })),
+    [blocker, doc, transition.id, transition.type]
+  );
+  const runGenerate = useCallback(() => void generate({ transitionId: transition.id }), [generate, transition.id]);
   const positioning = useMemo(
     () => ({
       getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),
@@ -167,14 +184,16 @@ const TransitionMenu = ({
     [onClose]
   );
   const remove = useCallback(() => edit((doc) => removeTransition(doc, transition.id)), [edit, transition.id]);
+  // Leaving a generated transition removes its bridge; its runs still queued stop quietly, as on Delete region.
+  const removingEdit = useRegionRemovingEdit();
   const pickType = useCallback(
     ({ value }: { value: string }) => {
       const type = BLENDING_TYPES.find((candidate) => candidate === value);
       if (type) {
-        edit((doc) => setTransitionType(doc, transition.id, type));
+        removingEdit((doc) => setTransitionType(doc, transition.id, type));
       }
     },
-    [edit, transition.id]
+    [removingEdit, transition.id]
   );
 
   return (
@@ -197,6 +216,13 @@ const TransitionMenu = ({
                 </Menu.RadioItem>
               ))}
             </Menu.RadioItemGroup>
+            <MenuActionItem
+              icon={transition.type === 'generate' ? CheckIcon : SparklesIcon}
+              label={t('widgets.timeline.transitionTypes.generate')}
+              unavailableReason={generateBlocker ?? undefined}
+              value="type:generate"
+              onSelect={transition.type === 'generate' ? noop : runGenerate}
+            />
             {/* shortcut: duration is always the default; a duration field belongs here once users need to set it. */}
             <Menu.Separator />
             <MenuActionItem
@@ -212,3 +238,5 @@ const TransitionMenu = ({
     </Menu.Root>
   );
 };
+
+const noop = () => {};

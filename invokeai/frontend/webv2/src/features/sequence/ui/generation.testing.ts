@@ -4,6 +4,7 @@ import type { SequenceGenerationPort } from './SequenceProjectContext';
 export const stubGenerationPort = (overrides: Partial<SequenceGenerationPort> = {}): SequenceGenerationPort => ({
   cancel: () => {},
   pending: [],
+  readPending: () => overrides.pending ?? [],
   runProgress: { get: () => undefined, subscribe: () => () => {} },
   submit: () => {},
   validate: () => [],

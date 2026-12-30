@@ -273,6 +273,38 @@ def test_trim_copies_the_keyframe_aligned_frames_inside_the_range(tmp_path: Path
 
 
 @pytest.mark.ffmpeg
+@pytest.mark.parametrize("fps", [0, 24])
+def test_tail_window_keeps_end_minus_start_plus_one_frames_at_any_rate(tmp_path: Path, fps: int) -> None:
+    """The timeline's extensions extract a clip's last few frames with tail-relative indices,
+    at 24 fps for MiniMax H3, and place the take ``end - start`` frames into the join: a
+    retimed range must keep exactly ``end - start + 1`` frames, the last being the source's."""
+    source = tmp_path / "source.mp4"
+    _textured_source(source, 40)
+    saved = tmp_path / "saved.mp4"
+
+    def _save(source_path: Path, **_: object) -> MagicMock:
+        shutil.copyfile(source_path, saved)
+        return MagicMock()
+
+    context = MagicMock()
+    context.videos.get_path.return_value = source
+    context.util.is_canceled.return_value = False
+    context.videos.save.side_effect = _save
+    invocation = ExtractVideoRangeInvocation(
+        video=VideoField(video_name="source.mp4"), start_frame=-4, end_frame=-1, fps=fps
+    )
+    base_output = MagicMock(
+        video=VideoField(video_name="saved.mp4"), width=64, height=48, num_frames=4, fps=16.0, duration=0.25
+    )
+    with patch("invokeai.app.invocations.video_frame_extract_range.VideoOutput.build", return_value=base_output):
+        invocation.invoke(context)
+
+    saved_frames = _decode(saved)
+    assert len(saved_frames) == 4
+    assert np.abs(saved_frames[-1].astype(int) - _decode(source)[-1].astype(int)).mean() < 8
+
+
+@pytest.mark.ffmpeg
 def test_trim_within_one_keyframe_interval_is_re_encoded(tmp_path: Path) -> None:
     source = tmp_path / "source.mp4"
     _textured_source(source, 100)

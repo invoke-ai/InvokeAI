@@ -58,6 +58,8 @@ export interface SequenceGenerationPort {
   validate(values: VideoWidgetValues): string[];
   /** Region runs still queued or running. */
   pending: readonly { queueItemId: string; segmentId: string }[];
+  /** `pending` as the queue holds it now, for callbacks that run after awaits or outlive their render. */
+  readPending(): SequenceGenerationPort['pending'];
   submit(requests: readonly SegmentRequest[]): void;
   /** `quiet` stops without the queue's own notice. */
   cancel(queueItemIds: readonly string[], quiet?: boolean): void;
@@ -66,7 +68,7 @@ export interface SequenceGenerationPort {
 }
 
 /** The port's region runs alone. */
-export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'runProgress'>;
+export type SequenceRuns = Pick<SequenceGenerationPort, 'cancel' | 'pending' | 'readPending' | 'runProgress'>;
 
 const SequenceGenerationContext = createContext<SequenceGenerationPort | null>(null);
 const SequenceRunsContext = createContext<SequenceRuns | null>(null);
@@ -79,8 +81,11 @@ export const SequenceGenerationProvider = ({
   children: ReactNode;
   value: SequenceGenerationPort;
 }) => {
-  const { cancel, pending, runProgress } = value;
-  const runs = useMemo(() => ({ cancel, pending, runProgress }), [cancel, pending, runProgress]);
+  const { cancel, pending, readPending, runProgress } = value;
+  const runs = useMemo(
+    () => ({ cancel, pending, readPending, runProgress }),
+    [cancel, pending, readPending, runProgress]
+  );
   return (
     <SequenceGenerationContext.Provider value={value}>
       <SequenceRunsContext.Provider value={runs}>{children}</SequenceRunsContext.Provider>

@@ -247,9 +247,9 @@ export const TimelineEditor = ({ runtime }: { runtime: TimelineRuntimeApi }) => 
       } else if (id === 'timeline.redo') {
         store.redo();
       } else if (id === 'timeline.deleteClip' && selected) {
-        edit((doc) => removeClip(doc, selected.id));
+        removingEdit((doc) => removeClip(doc, selected.id));
       } else if (id === 'timeline.deleteClip' && region) {
-        removingEdit(region.id, (doc) => removeRegion(doc, region.id));
+        removingEdit((doc) => removeRegion(doc, region.id));
       } else if (id === 'timeline.deleteClip' && transition && !edit((doc) => removeTransition(doc, transition.id))) {
         // The chip is gone; focus the playhead, which selects nothing, so a held Delete cannot reach a clip.
         rootRef.current?.querySelector<HTMLElement>(`[${TIMELINE_ORIGIN_ATTRIBUTE}]`)?.focus();

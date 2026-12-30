@@ -8,6 +8,7 @@ import { cloneVideoWidgetValues, normalizeVideoWidgetValues } from '@features/vi
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isTicks = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isBackendItemIdList = (value: unknown): value is number[] =>
   Array.isArray(value) &&
@@ -133,9 +134,12 @@ export const normalizeRestoredQueueItem = (value: unknown): WorkbenchQueueItem |
     isRecord(target) &&
     [target.regionId, target.segmentId, target.sequenceId].every((id) => typeof id === 'string' && id.length > 0)
       ? {
+          // Ticks the sequence schema takes; anything else would make the stored sequence unreadable.
+          ...(isTicks(target.in) ? { in: target.in } : {}),
           regionId: target.regionId as string,
           segmentId: target.segmentId as string,
           sequenceId: target.sequenceId as string,
+          ...(isTicks(target.sourceOut) ? { sourceOut: target.sourceOut } : {}),
         }
       : undefined;
 

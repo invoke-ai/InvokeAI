@@ -4,14 +4,15 @@ import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import type { candidateArrivals } from './candidates';
 import type { EditError, EditResult } from './edits';
 
-import { type ClipFramesMode, clipEnd, type SequenceDocument, withCandidates } from './document';
+import { type ClipFramesMode, type SequenceDocument, withCandidates } from './document';
+import { spanItem } from './timelineGesture';
 import { clampPps } from './timelineScale';
 
 export type TimelineTool = 'select' | 'split' | 'range';
 
-/** A stretch of one clip's timeline time, picked with the range tool. */
+/** A stretch of one clip's or region's timeline time, picked with the range tool. */
 export interface TimelineSpan {
-  clipId: string;
+  itemId: string;
   start: number;
   end: number;
 }
@@ -71,11 +72,11 @@ export const createEmptySequence = (): SequenceDocument => ({
   transitions: [],
 });
 
-/** A span outlives an edit only while its clip still holds it. */
+/** A span outlives an edit only while its clip or region still holds it. */
 const keepSpan = (state: TimelineState, document: SequenceDocument) => {
   const { span } = state;
-  const clip = span && document.clips.find((candidate) => candidate.id === span.clipId);
-  return clip && span && clip.start <= span.start && span.end <= clipEnd(clip) ? span : null;
+  const item = span && spanItem(document, span.itemId);
+  return item && span && item.start <= span.start && span.end <= item.end ? span : null;
 };
 
 const keepSelection = (state: TimelineState, document: SequenceDocument) =>

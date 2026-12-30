@@ -40,7 +40,7 @@ describe('timeline store', () => {
 
   it('keeps a range span through edits that leave its clip, and drops it with the clip or a tool switch', () => {
     const store = createTimelineStore(twoClips);
-    const span = { clipId: 'v', end: SECOND, start: SECOND / 2 };
+    const span = { itemId: 'v', end: SECOND, start: SECOND / 2 };
     store.setSpan(span);
     store.edit((doc) => moveClip(doc, 'w', 5 * SECOND));
     expect(store.getSnapshot().span).toEqual(span);

@@ -16,7 +16,9 @@ from earlier outputs and the losses compound. An IDR keyframe is forced every
 ``KEYFRAME_INTERVAL_SECONDS`` so a later join can stream-copy the head of this file up to
 a keyframe near its end instead of re-encoding it (see ``h264_splice``). Both settings
 are part of the SPS/PPS, so changing either makes files written before and after the
-change unspliceable with each other: a join between them falls back to re-encoding.
+change unspliceable with each other: a join between them falls back to re-encoding. So is
+the frame rate, which is stored exactly (``exact_frame_rate``): 29.97 is written as
+30000/1001, matching the camera files it was probed from.
 
 Audio muxing: pass ``audio_path`` to include an audio track. Two constraints:
 
@@ -31,6 +33,7 @@ Audio muxing: pass ``audio_path`` to include an audio track. Two constraints:
 
 import tempfile
 import wave
+from fractions import Fraction
 from pathlib import Path
 
 import imageio.v2 as iio2
@@ -40,6 +43,22 @@ from invokeai.app.util.video_audio import AAC_ENCODER_OPTIONS
 
 CRF = 18
 KEYFRAME_INTERVAL_SECONDS = 2.0
+
+
+def exact_frame_rate(fps: float) -> Fraction:
+    """The rational frame rate a file written at ``fps`` is stored at.
+
+    Probed rates reach the app rounded to two decimals (ffmpeg reports a 30000/1001 source as
+    29.97), so a non-integer rate whose two-decimal form matches an NTSC rate n*1000/1001 is that
+    rate; 29.97 and 29.97003 both give 30000/1001. A two-decimal rate that merely sits there (14.99,
+    24.98) is taken as NTSC too, since a probe cannot tell them apart. Any other rate is written at
+    its two-decimal value, as imageio passes it, so the file probes back to the rate it was written
+    at and later trims can still stream-copy it.
+    """
+    ntsc = Fraction(round(fps * 1.001) * 1000, 1001)
+    if fps != round(fps) and f"{float(ntsc):.2f}" == f"{fps:.2f}":
+        return ntsc
+    return Fraction(f"{fps:.2f}")
 
 
 def make_mp4_writer(path: Path | str, fps: float, audio_path: Path | str | None = None, audio_codec: str = "aac"):
@@ -62,6 +81,9 @@ def make_mp4_writer(path: Path | str, fps: float, audio_path: Path | str | None 
     # Soundtracks share the WAV-mux path's encoder options so either can be spliced onto the other.
     audio_options = AAC_ENCODER_OPTIONS if audio_path is not None and audio_codec == "aac" else []
     keyframe_interval = max(1, round(fps * KEYFRAME_INTERVAL_SECONDS))
+    # imageio passes ffmpeg the rate rounded to two decimals (29.97 -> 2997/100); a later -r overrides it.
+    rate = exact_frame_rate(fps)
+    rate_params = [] if rate == Fraction(f"{fps:.2f}") else ["-r", f"{rate.numerator}/{rate.denominator}"]
     return iio2.get_writer(
         str(path),
         format="FFMPEG",
@@ -70,6 +92,7 @@ def make_mp4_writer(path: Path | str, fps: float, audio_path: Path | str | None 
         codec="libx264",
         macro_block_size=1,
         quality=None,
+        input_params=rate_params,
         output_params=["-crf", str(CRF), "-g", str(keyframe_interval), *audio_options],
         **kwargs,
     )

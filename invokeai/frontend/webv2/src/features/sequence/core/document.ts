@@ -60,7 +60,12 @@ const zSegment = z.strictObject({
   candidates: z.array(
     z.strictObject({
       id: zId,
+      // Ticks into the video where the take starts: an extension's video holds its source first. Absent, the take
+      // starts at the video's first frame.
+      in: zTicks.optional(),
       queueItemId: z.string(),
+      // An extension's: the out point of the clip it continued, so a take made before the clip changed reads as stale.
+      sourceOut: zTicks.optional(),
       seed: z.number().int(),
       videoName: z.string().min(1).nullable(),
     })
@@ -206,7 +211,8 @@ export const validateSequence = (doc: SequenceDocument): string[] => {
       offGrid(
         region.start,
         region.duration,
-        ...region.keyframes.flatMap((keyframe) => [keyframe.at, keyframe.link?.sourceAt])
+        ...region.keyframes.flatMap((keyframe) => [keyframe.at, keyframe.link?.sourceAt]),
+        ...region.segments.flatMap((segment) => segment.candidates.map((candidate) => candidate.in))
       )
     ) {
       issues.push(`region ${region.id} is off the sequence frame grid`);
@@ -357,11 +363,13 @@ export const parseSequenceDocument = (value: unknown): ParseResult => {
 // Here, not in a module of its own: the queue routes results at boot, and this module is already loaded then.
 type Candidate = Region['segments'][number]['candidates'][number];
 
-/** The segment a queued region run generates for. */
+/** The segment a queued region run generates for; `in` and `sourceOut` go to its candidates (see there). */
 export interface SegmentTarget {
+  in?: number;
   regionId: string;
   segmentId: string;
   sequenceId: string;
+  sourceOut?: number;
 }
 
 /**
@@ -399,7 +407,9 @@ export const addSegmentCandidates = (
   const earlier = segment.candidates.filter((candidate) => candidate.queueItemId === queueItemId).length;
   const added: Candidate[] = fresh.map((video, position) => ({
     id: `candidate-${video.videoName}`,
+    ...(target.in === undefined ? {} : { in: target.in }),
     queueItemId,
+    ...(target.sourceOut === undefined ? {} : { sourceOut: target.sourceOut }),
     // shortcut: without its batch place a video is assumed to follow the ones still offered (seed + n × step), which
     // drifts after a discard; read the video's metadata if that matters.
     seed: seedAt(video.index ?? earlier + position),

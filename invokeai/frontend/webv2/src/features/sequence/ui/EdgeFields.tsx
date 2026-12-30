@@ -30,7 +30,7 @@ export const EdgeFields = ({ top }: { top: number }) => {
     Object.is
   );
   const edges = span
-    ? { end: span.end, start: span.start, target: { id: span.clipId, kind: 'selection' as const } }
+    ? { end: span.end, start: span.start, target: { id: span.itemId, kind: 'selection' as const } }
     : region && {
         end: region.start + region.duration,
         start: region.start,
@@ -43,7 +43,7 @@ export const EdgeFields = ({ top }: { top: number }) => {
       const { document, span: current } = store.getSnapshot();
       if (target.kind === 'region') {
         edit((doc) => setRegionEdge(doc, target.id, edge, at));
-      } else if (current?.clipId === target.id) {
+      } else if (current?.itemId === target.id) {
         store.setSpan(moveSpanEdge(document, current, edge, at));
       }
     },
