@@ -787,28 +787,8 @@ _LaneKey = tuple[Any, Any, Any, Any, Any, Any]  # (model_key, weight, target, lo
 _LaneChain = tuple[bool, tuple[_LaneKey, ...]]  # (is_te1_lane, ordered keys)
 
 
-def _build_lane_chains(
-    entries: Sequence[dict[str, Any]],
-    *,
-    partition_by_scope_branch: bool = False,
-) -> list[_LaneChain]:
-    """Build ordered, per-encoder deduplicated pre-dedup lane chains from non-Wan TE entries.
-
-    When ``partition_by_scope_branch=True``, entries are grouped by ``(branch, scope)`` so
-    direct callers with mixed scopes/branches do not merge unrelated items into one chain."""
-    if partition_by_scope_branch:
-        groups: dict[tuple[Any, Any], list[dict[str, Any]]] = {}
-        for entry in entries:
-            _, is_te1, is_te2 = _component_membership(entry)
-            if not (is_te1 or is_te2):
-                continue
-            gkey = (entry.get("branch"), entry.get("scope"))
-            groups.setdefault(gkey, []).append(entry)
-        chains: list[_LaneChain] = []
-        for group_entries in groups.values():
-            chains.extend(_build_lane_chains(group_entries, partition_by_scope_branch=False))
-        return chains
-
+def _build_lane_chains(entries: Sequence[dict[str, Any]]) -> list[_LaneChain]:
+    """Build ordered, per-encoder deduplicated pre-dedup lane chains from non-Wan TE entries."""
     te1_keys: list[_LaneKey] = []
     te2_keys: list[_LaneKey] = []
     seen_te1: set[_LaneKey] = set()
@@ -843,10 +823,10 @@ def _merge_conditioning_branch_loras(
     pos_loras: list[dict[str, Any]],
     neg_loras: list[dict[str, Any]],
     *,
+    pos_chains: Sequence[_LaneChain],
+    neg_chains: Sequence[_LaneChain],
+    cross_inverted: set[tuple[Any, Any]],
     split_only_pairs: Optional[set[tuple[Any, Any]]] = None,
-    pos_chains: Optional[Sequence[_LaneChain]] = None,
-    neg_chains: Optional[Sequence[_LaneChain]] = None,
-    cross_inverted: Optional[set[tuple[Any, Any]]] = None,
 ) -> tuple[list[dict[str, Any]], set[tuple[Any, Any]], list[_LaneChain]]:
     """Merge serialized positive and negative branch LoRAs while preserving branch identity
     and per-branch order whenever active positive and negative branches differ in text-encoder
@@ -879,22 +859,7 @@ def _merge_conditioning_branch_loras(
         if inv:
             scoped_inverted[sc] = inv
 
-    if cross_inverted is None:
-        all_inv: set[tuple[Any, Any]] = set()
-        for is_te1_lane in (True, False):
-            all_inv.update(
-                _inverted_pairs(
-                    (
-                        _all_te_lane_pairs(pos_loras, is_te1=is_te1_lane),
-                        _all_te_lane_pairs(neg_loras, is_te1=is_te1_lane),
-                    )
-                )
-            )
-        effective_cross_inv = all_inv
-    else:
-        effective_cross_inv = cross_inverted
-
-    asymmetric_te_pairs: set[tuple[Any, Any]] = set(unscoped_inverted) | set(effective_cross_inv)
+    asymmetric_te_pairs: set[tuple[Any, Any]] = set(unscoped_inverted) | set(cross_inverted)
     for inv in scoped_inverted.values():
         asymmetric_te_pairs.update(inv)
 
@@ -912,26 +877,23 @@ def _merge_conditioning_branch_loras(
         if scope is None:
             p_cov = pos_cov.get(pair_key, (False, False))
             n_cov = neg_cov.get(pair_key, (False, False))
-            if p_cov == n_cov and pair_key not in unscoped_inverted and pair_key not in effective_cross_inv:
+            if p_cov == n_cov and pair_key not in unscoped_inverted and pair_key not in cross_inverted:
                 return None, (p_cov != (True, True) or pair_key in split_only)
             return branch_name, True
         sp_key = (key, weight, scope)
         p_cov = scoped_pos_cov.get(sp_key, (False, False))
         n_cov = scoped_neg_cov.get(sp_key, (False, False))
-        is_inv = pair_key in scoped_inverted.get(scope, ()) or pair_key in effective_cross_inv
+        is_inv = pair_key in scoped_inverted.get(scope, ()) or pair_key in cross_inverted
         if p_cov == n_cov and not is_inv:
             return None, True
         return branch_name, True
 
     resolved_chains: list[_LaneChain] = []
-    for branch_name, branch_loras, branch_chains in (
-        ("positive", pos_loras, pos_chains),
-        ("negative", neg_loras, neg_chains),
+    for branch_name, branch_chains in (
+        ("positive", pos_chains),
+        ("negative", neg_chains),
     ):
-        src_chains = (
-            _build_lane_chains(branch_loras, partition_by_scope_branch=True) if branch_chains is None else branch_chains
-        )
-        for is_te1_lane, chain_keys in src_chains:
+        for is_te1_lane, chain_keys in branch_chains:
             resolved_keys: list[_LaneKey] = []
             for key, weight, target, low_noise_weight, branch, scope in chain_keys:
                 resolved_branch, _ = _resolve_entry_branch(key, weight, low_noise_weight, branch, scope, branch_name)
@@ -1345,9 +1307,6 @@ def _collapse_text_encoder_targets(
         if cov.get(ckey) == (True, True):
             seen_candidates.add(ckey)
             candidates.append(ckey)
-
-    if not candidates:
-        return entries
 
     collapsed: set[Any] = set()
     best = _topo_sort_lora_nodes(

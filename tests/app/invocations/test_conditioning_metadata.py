@@ -5518,6 +5518,8 @@ def test_round10_review_edge_cases_cross_scope_same_scope_target_distinct_and_pr
     assert {"model": models["C"], "weight": w["C"]} in c2b_md
 
     # 6. Direct _merge_conditioning_branch_loras(pos, neg) with mixed scopes (Cases 1a/1b).
+    from invokeai.app.invocations.metadata import _all_te_lane_pairs, _build_lane_chains, _inverted_pairs
+
     direct_pos = [
         _entry("A", "text_encoder", scope="global"),
         _entry("B", "text_encoder", scope="global"),
@@ -5526,7 +5528,22 @@ def test_round10_review_edge_cases_cross_scope_same_scope_target_distinct_and_pr
         _entry("C", "text_encoder"),
     ]
     direct_neg = [_entry("C", "text_encoder")]
-    direct_merged, direct_asym, direct_chains = _merge_conditioning_branch_loras(direct_pos, direct_neg)
+    direct_pos_chains = [
+        *_build_lane_chains(direct_pos[:2]),
+        *_build_lane_chains(direct_pos[2:4]),
+        *_build_lane_chains(direct_pos[4:]),
+    ]
+    direct_neg_chains = _build_lane_chains(direct_neg)
+    direct_cross_inv = _inverted_pairs(
+        (_all_te_lane_pairs(direct_pos, is_te1=True), _all_te_lane_pairs(direct_neg, is_te1=True))
+    ) | _inverted_pairs((_all_te_lane_pairs(direct_pos, is_te1=False), _all_te_lane_pairs(direct_neg, is_te1=False)))
+    direct_merged, direct_asym, direct_chains = _merge_conditioning_branch_loras(
+        direct_pos,
+        direct_neg,
+        pos_chains=direct_pos_chains,
+        neg_chains=direct_neg_chains,
+        cross_inverted=direct_cross_inv,
+    )
     assert (models["C"]["key"], w["C"]) not in direct_asym
     assert any(
         len(keys) == 1 and keys[0][0] == models["C"]["key"]  # type: ignore[index]
@@ -5580,3 +5597,102 @@ def test_round10_review_edge_cases_cross_scope_same_scope_target_distinct_and_pr
         (key_to_name[e["model"]["key"]], e.get("target"), e.get("branch"), e.get("scope")) == ("C", None, None, None)  # type: ignore[index]
         for e in bug_g_md
     )
+
+
+def test_single_encoder_standalone_and_refiner_preserve_order() -> None:
+    """When only a single encoder (CLIP 1 or CLIP 2) carries LoRAs, standalone extraction helpers
+    and the supplied-metadata SDXL refiner path still topologically sort shared and prompt-specific
+    entries so every prompt replays in its exact input order."""
+    from invokeai.app.invocations.metadata import extract_conditioning_metadata_with_branch_info
+
+    models = {
+        k: _make_model_id(key=f"se-{k.lower()}", name=k, model_type=ModelType.LoRA).model_dump(exclude_none=True)
+        for k in ("A", "B", "C")
+    }
+    weights = {"A": 0.4, "B": 0.6, "C": 0.8}
+    key_to_name = {f"se-{k.lower()}": k for k in ("A", "B", "C")}
+
+    def _enc_list(seq: tuple[str, ...], tgt: str) -> list[dict[str, object]]:
+        return [{"model": models[n], "weight": weights[n], "target": tgt} for n in seq]
+
+    def _reconstruct(merged: list[dict[str, object]], *, branch: str, scope: str, tgt: str) -> tuple[str, ...]:
+        out: list[str] = []
+        for e in merged:
+            et = e.get("target")
+            if et not in (None, "text_encoder", tgt):
+                continue
+            eb = e.get("branch")
+            es = e.get("scope")
+            if (eb is None or eb == branch) and (es is None or es == scope):
+                out.append(key_to_name[e["model"]["key"]])  # type: ignore[index]
+        return tuple(out)
+
+    def _reconstruct_unet(merged: list[dict[str, object]]) -> tuple[str, ...]:
+        return tuple(
+            key_to_name[e["model"]["key"]]  # type: ignore[index]
+            for e in merged
+            if e.get("target") in (None, "unet", "transformer")
+        )
+
+    seqs3: tuple[tuple[str, ...], ...] = (
+        (),
+        ("A",),
+        ("B",),
+        ("C",),
+        ("A", "B"),
+        ("B", "A"),
+        ("A", "C"),
+        ("C", "A"),
+        ("B", "C"),
+        ("C", "B"),
+        ("A", "B", "C"),
+        ("A", "C", "B"),
+        ("B", "A", "C"),
+        ("B", "C", "A"),
+        ("C", "A", "B"),
+        ("C", "B", "A"),
+    )
+
+    for tgt in ("text_encoder_1", "text_encoder_2"):
+        # Explicit Round 11 repro on both standalone extraction helpers.
+        pos_b = SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=_enc_list(("B",), tgt))
+        neg_ab = SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_enc_list(("A", "B"), tgt))
+        neg_ba = SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_enc_list(("B", "A"), tgt))
+
+        ext_ab = extract_conditioning_metadata(pos_b, neg_ab)["loras"]
+        ext_ba = extract_conditioning_metadata(pos_b, neg_ba)["loras"]
+        assert ext_ab != ext_ba, tgt
+        assert _reconstruct(ext_ab, branch="positive", scope="global", tgt=tgt) == ("B",)
+        assert _reconstruct(ext_ab, branch="negative", scope="global", tgt=tgt) == ("A", "B")
+        assert _reconstruct(ext_ba, branch="positive", scope="global", tgt=tgt) == ("B",)
+        assert _reconstruct(ext_ba, branch="negative", scope="global", tgt=tgt) == ("B", "A")
+
+        # Exhaustive 256 3-adapter prompt pairs through both extraction helpers.
+        for pg in seqs3:
+            for ng in seqs3:
+                pos_c = SimpleNamespace(prompt="p", style_prompt="", mask=None, loras=_enc_list(pg, tgt))
+                neg_c = SimpleNamespace(prompt="n", style_prompt="", mask=None, loras=_enc_list(ng, tgt))
+                out_plain = extract_conditioning_metadata(pos_c, neg_c).get("loras", [])
+                out_branch, _ = extract_conditioning_metadata_with_branch_info(pos_c, neg_c)
+                out_b_loras = out_branch.get("loras", [])
+                assert _reconstruct(out_plain, branch="positive", scope="global", tgt=tgt) == pg, (tgt, pg, ng)
+                assert _reconstruct(out_plain, branch="negative", scope="global", tgt=tgt) == ng, (tgt, pg, ng)
+                assert _reconstruct(out_b_loras, branch="positive", scope="global", tgt=tgt) == pg, (tgt, pg, ng)
+                assert _reconstruct(out_b_loras, branch="negative", scope="global", tgt=tgt) == ng, (tgt, pg, ng)
+
+        # Supplied-metadata SDXL refiner path (denoise_latents.py:887-923).
+        unet_ab = [
+            {"model": models["A"], "weight": weights["A"], "target": "unet"},
+            {"model": models["B"], "weight": weights["B"], "target": "unet"},
+        ]
+        cond_ab, asym_ab = extract_conditioning_metadata_with_branch_info(pos_b, neg_ab)
+        cond_ba, asym_ba = extract_conditioning_metadata_with_branch_info(pos_b, neg_ba)
+        ref_ab = merge_denoise_and_conditioning_loras(unet_ab, cond_ab["loras"], asymmetric_te_pairs=asym_ab)
+        ref_ba = merge_denoise_and_conditioning_loras(unet_ab, cond_ba["loras"], asymmetric_te_pairs=asym_ba)
+        assert ref_ab != ref_ba, tgt
+        assert _reconstruct_unet(ref_ab) == ("A", "B")
+        assert _reconstruct(ref_ab, branch="positive", scope="global", tgt=tgt) == ("B",)
+        assert _reconstruct(ref_ab, branch="negative", scope="global", tgt=tgt) == ("A", "B")
+        assert _reconstruct_unet(ref_ba) == ("A", "B")
+        assert _reconstruct(ref_ba, branch="positive", scope="global", tgt=tgt) == ("B",)
+        assert _reconstruct(ref_ba, branch="negative", scope="global", tgt=tgt) == ("B", "A")
