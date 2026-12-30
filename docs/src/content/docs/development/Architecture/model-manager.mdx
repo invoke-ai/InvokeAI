@@ -107,12 +107,13 @@ There are a series of such classes each discriminated by their `ModelFormat`, in
 
 ### Roles
 
-Some files serve as more than one model type, such as a Qwen3.5 9B vision-language model (Text LLM and MOSS-Image's Qwen3.5 encoder) or a complete Qwen3 language-model folder (Text LLM and Qwen3 encoder). The record keeps one primary `type`, which is its identity, and lists the others in `roles`. Each family's identification derives the roles from the files; nothing is configured.
+Some files serve as more than one model type, such as a Qwen3.5 9B vision-language model (Text LLM and MOSS-Image's Qwen3.5 encoder), a complete Qwen3 language-model folder (Text LLM and Qwen3 encoder) or a single-file Qwen3-VL encoder that is the whole Instruct model (Qwen3-VL encoder and Text LLM). The record keeps one primary `type`, which is its identity, and lists the others in `roles`. Each family's identification derives the roles from the files; nothing is configured.
 
 - **Selection.** `GET /api/v2/models/?model_type=` and `search_by_attr(model_type=...)` filter by the primary type only. The UI lists a model under each of its roles.
 - **Nodes.** A node asks for a model in a role through the `type` of the `ModelIdentifierField` it passes to `context.models.load()` or `get_config()`. The invocation context then returns a role view: an instance of the role's config class built from the record (`serves_as`, `role_variant` and `view_as` in `invokeai/backend/model_manager/configs/roles.py`). The loader nodes of MOSS-Image, Z-Image, FLUX.2 Klein, Anima and the Text LLM nodes do this themselves, so graphs keep sending the record's own type.
 - **Node authors.** A node that takes a role-capable model field must request the role by setting the identifier's `type` before `load` or `get_config`. The UI offers role-serving models in every picker of that type, and workflow fields store the record's own type, so the node cannot rely on the field to carry the role.
 - **Loading and cache.** A role view loads through the role's loader and is cached under `<key>[:<submodel>]:as_<type>[:<variant>]` (the loader's device-format suffix comes last), so the encoder and the Text LLM of one file never share a cache entry. Editing or re-identifying the record evicts both. Model load socket events carry the role view's config: the record key and the role type.
+- **View-only configs.** A role's `format` and `variant` select the view's class. A Qwen3-VL encoder's Text LLM role names format `qwen3_vl_encoder`, so its view is `TextLLM_Qwen3VLEncoder_Config`, which identification never returns and no record stores; `TextLLMQwen3VLLoader` builds it as a text-only `Qwen3VLForConditionalGeneration` over the encoder loader's decode.
 - **Lifecycle.** Re-identification recomputes the roles. Changing `type` by hand through `update_model_record()` discards them.
 
 ### Limitations of the Data Model
@@ -1044,7 +1045,11 @@ On integrated CUDA devices such as DGX Spark and RTX Spark, the CPU and GPU shar
 
 #### Why Windows charges commit for the whole checkpoint
 
-[Safetensors 0.8.0](https://github.com/huggingface/safetensors/blob/v0.8.0/bindings/python/src/lib.rs#L642-L677) maps the entire checkpoint to validate its header before it chooses how to read the tensors. Even with `backend="pread"`, this initial mapping uses [`map_copy_read_only`](https://docs.rs/crate/memmap2/latest/source/src/windows.rs), which requests `FILE_MAP_COPY` on Windows. [Windows charges commit for the whole view](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile#parameters) because every page could need a private copy. Commit guarantees backing capacity. The process working set measures how much memory is currently resident in RAM.
+Metadata probes for model identification and per-layer quantization, SDNQ tensor name scans, the Qwen2.5-VL key probe, and native SD3 identification and sizing use `read_safetensors_index` in `invokeai/backend/model_manager/model_on_disk.py`. It reads only the length prefix and bounded JSON header. It validates optional string metadata and checks that tensor dtypes, shapes, and offsets describe contiguous byte ranges that cover the file's payload exactly.
+
+`ModelOnDisk` uses `read_safetensors_header` to inspect shapes without checking payload coverage, so header-only fixtures work. For single-file SDNQ checkpoints, `sdnq_sd_loader` calls `safetensors.torch.load_file` to read the quantized weights. Identification also falls back to `load_file` when it cannot build a meta state dict from the header. Both paths can map the whole checkpoint.
+
+When opening a checkpoint to read tensors, [safetensors 0.8.0](https://github.com/huggingface/safetensors/blob/v0.8.0/bindings/python/src/lib.rs#L642-L677) maps the entire file to validate its header before it chooses how to read the tensors. Even with `backend="pread"`, this initial mapping uses [`map_copy_read_only`](https://docs.rs/crate/memmap2/latest/source/src/windows.rs), which requests `FILE_MAP_COPY` on Windows. [Windows charges commit for the whole view](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile#parameters) because every page could need a private copy. Commit guarantees backing capacity. The process working set measures how much memory is currently resident in RAM.
 
 With `mmap`, [safetensors asks PyTorch for file-backed storage](https://github.com/huggingface/safetensors/blob/v0.8.0/bindings/python/src/lib.rs#L715-L755) while the header mapping is still live. [PyTorch creates a second copy-on-write view](https://github.com/pytorch/pytorch/blob/v2.14.0/aten/src/ATen/MapAllocator.cpp#L199-L207), so peak commit can reach twice the file size. A single cached tensor can keep that second view alive. With `pread`, the header mapping closes before the reader copies the selected tensors into their own storage.
 
@@ -1055,7 +1060,7 @@ On Windows RTX Spark N1X, reading the same 8 MiB of vision weights from a synthe
 | `mmap` | 513.01 MiB | 256.51 MiB |
 | `pread` | 256.50 MiB | 8.04 MiB |
 
-An upstream safetensors change could avoid the initial mapping on the `pread` path by reading the header length and header directly, validating tensor offsets against the file size, then reading only the requested ranges. Recheck the peak on Windows before changing admission estimates.
+Spandrel calls `safetensors.torch.load_file` with its default `mmap` backend whenever it loads a checkpoint. On Windows, these mappings can charge up to twice the file size in commit. Identification therefore asks Spandrel's architecture detection about the key names from `read_safetensors_header` first, and loads a safetensors checkpoint only when an architecture claims them or the header cannot be read. A checkpoint that an architecture claims is mapped even if Spandrel then rejects it.
 
 ### Memory decisions during inference
 

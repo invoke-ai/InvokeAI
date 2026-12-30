@@ -88,7 +88,7 @@ def _decomposed_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
 
 def _patch_minimax_h3_causal_conv3d() -> None:
     """Rebind MiniMaxH3VideoCausalConv3d.forward to the conv2d decomposition (idempotent)."""
-    from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
+    from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
 
     global _STOCK_FORWARD
 
@@ -100,10 +100,10 @@ def _patch_minimax_h3_causal_conv3d() -> None:
 
 
 def _patch_minimax_h3_image_causal_conv3d() -> None:
-    """Rebind diffusers' MiniMaxH3ImageCausalConv3d.forward the same way (idempotent).
+    """Rebind MiniMaxH3ImageCausalConv3d.forward the same way (idempotent).
 
-    The image VAE encoder uses a "Copied from" copy of the video causal conv (same padding attributes and
-    forward), so the video decomposition applies unchanged.
+    The image VAE encoder uses a class of its own, a "Copied from" copy of the video causal conv (same padding
+    attributes and forward), so the video decomposition applies unchanged but has to be installed separately.
     """
     from diffusers.models.autoencoders.autoencoder_kl_minimax_h3_image import MiniMaxH3ImageCausalConv3d
 
@@ -119,7 +119,7 @@ def _patch_minimax_h3_image_causal_conv3d() -> None:
 def patch_minimax_h3_causal_conv3d_for_rocm() -> None:
     """Apply the conv2d decomposition on every ROCm build; no-op elsewhere.
 
-    Call from any loader that constructs an ``AutoencoderKLMiniMaxH3`` or diffusers' MiniMax-H3-Image VAE. cuDNN has
+    Call from any loader that constructs an ``AutoencoderKLMiniMaxH3`` or an ``AutoencoderKLMiniMaxH3Image``. cuDNN has
     real implicit-GEMM conv3d kernels, so CUDA builds keep the stock path.
 
     There is deliberately no HIP-version gate (see the module docstring): MIOpen in

@@ -1,9 +1,10 @@
 """Common types and data models for user service."""
 
+import unicodedata
 from datetime import datetime
-from typing import NamedTuple
+from typing import Annotated, Any, NamedTuple, Self
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 # The longest address SMTP carries (RFC 5321), and the longest email-validator accepts.
@@ -82,12 +83,110 @@ def validate_email_with_special_domains(email: str) -> str:
             )
 
 
+MAX_USERNAME_LENGTH = 64
+NEEDS_IDENTIFIER_DETAIL = "An account needs a username or an email"
+ACCOUNT_EXISTS_DETAIL = "A user with that username or email already exists"
+
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+# Letters, numbers, punctuation and symbols: a name needs one, so that marks and spaces alone are no name.
+_VISIBLE_CATEGORIES = frozenset("LNPS")
+# The Default_Ignorable_Code_Points that are not in a refused category, and U+2800, which renders blank. U+3164 and
+# U+FFA0 are not listed: NFKC maps both to U+1160, which is, and Unicode keeps decomposition mappings stable.
+_INVISIBLE = (
+    {0x034F, 0x2800}
+    | set(range(0x115F, 0x1161))
+    | set(range(0x17B4, 0x17B6))
+    | set(range(0x180B, 0x180E))
+    | {0x180F}
+    | set(range(0xFE00, 0xFE10))
+    | set(range(0xE0100, 0xE01F0))
+)
+
+
+def normalize_username(username: str) -> str:
+    """The username as stored: normalized, and checked. Applied by the API, the CLIs and the service.
+
+    Modelled on the PRECIS nickname profile. The text is NFKC-normalized (so `Ａdmin` is `Admin`, and `＠` is an `@`),
+    every space separator becomes U+0020 and runs of spaces collapse to one, and the ends are trimmed. Case is kept;
+    the unique key is `fold_case` of the result. It has 1 to 64 code points, at least one letter, number, punctuation
+    mark or symbol, and no `@` (an identifier with an `@` is an email and any other a username, so a sign-in never
+    matches both). Control, format, surrogate, private-use, unassigned and line or paragraph separator characters
+    are refused, as are the characters that render as nothing (variation selectors, the Hangul fillers, U+2800).
+    Confusable letters of other scripts (a Cyrillic `А` for a Latin `A`) are not detected.
+
+    Raises:
+        ValueError: If the username is not one.
+    """
+    username = unicodedata.normalize("NFKC", username.strip())
+    if not username:
+        raise ValueError("Username cannot be empty")
+    if "@" in username:
+        raise ValueError("Username cannot contain @")
+    for character in username:
+        if unicodedata.category(character) in _REFUSED_CATEGORIES or ord(character) in _INVISIBLE:
+            raise ValueError("Username cannot contain control, invisible or unassigned characters")
+    spaced = "".join(" " if unicodedata.category(character) == "Zs" else character for character in username)
+    username = " ".join(part for part in spaced.split(" ") if part)
+    if not any(unicodedata.category(character)[0] in _VISIBLE_CATEGORIES for character in username):
+        raise ValueError("Username needs a letter, number, punctuation mark or symbol")
+    if len(username) > MAX_USERNAME_LENGTH:
+        raise ValueError(f"Username must be at most {MAX_USERNAME_LENGTH} characters")
+    return username
+
+
+def _reject_surrogates(value: Any) -> Any:
+    """A lone surrogate cannot be encoded as UTF-8: it would fail in the database or the hash as a 500."""
+    if isinstance(value, str) and any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+        raise PydanticCustomError("value_error", "Text cannot contain unpaired surrogate characters")
+    return value
+
+
+def _optional_username(value: Any) -> Any:
+    """A blank username is none; a username is normalized. The error is the 422 message as it stands."""
+    value = _reject_surrogates(value)
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        try:
+            return normalize_username(value)
+        except ValueError as e:
+            raise PydanticCustomError("value_error", str(e)) from e
+    return value
+
+
+def _optional_email(value: Any) -> Any:
+    """A blank email is none; an email is validated."""
+    value = _reject_surrogates(value)
+    if isinstance(value, str):
+        return validate_email_with_special_domains(value) if value.strip() else None
+    return value
+
+
+def _login_identifier(value: str) -> str:
+    value = _reject_surrogates(value).strip()
+    if not value:
+        raise PydanticCustomError("value_error", "Identifier cannot be blank")
+    return value
+
+
+# Text from a request. A password is checked for surrogates only: it is hashed as it comes.
+PlainText = Annotated[str, AfterValidator(_reject_surrogates)]
+OptionalPlainText = Annotated[str | None, AfterValidator(_reject_surrogates)]
+# Blank is none; anything else is a valid username or email, or a 422 with the reason.
+OptionalUsername = Annotated[str | None, BeforeValidator(_optional_username)]
+OptionalEmail = Annotated[str | None, BeforeValidator(_optional_email)]
+LoginIdentifier = Annotated[str, AfterValidator(_login_identifier)]
+
+
 class UserDTO(BaseModel):
     """User data transfer object."""
 
     user_id: str = Field(description="Unique user identifier")
-    email: str = Field(description="User email address")
-    display_name: str | None = Field(default=None, description="Display name")
+    email: str | None = Field(default=None, description="User email address, if the account has one")
+    username: str | None = Field(
+        default=None,
+        description="Username: the name the account signs in with and is shown under; unique ignoring case",
+    )
     is_admin: bool = Field(default=False, description="Whether user has admin privileges")
     is_active: bool = Field(default=True, description="Whether user account is active")
     created_at: datetime = Field(description="When the user was created")
@@ -99,33 +198,43 @@ class UserDTO(BaseModel):
 
     @field_validator("email")
     @classmethod
-    def validate_email(cls, v: str) -> str:
+    def validate_email(cls, v: str | None) -> str | None:
         """Validate email address, allowing special-use domains."""
-        return validate_email_with_special_domains(v)
+        return validate_email_with_special_domains(v) if v is not None else None
 
 
 class UserCreateRequest(BaseModel):
-    """Request to create a new user."""
+    """Request to create a new user. The service refuses one with neither a username nor an email."""
 
-    email: str = Field(description="User email address")
-    display_name: str | None = Field(default=None, description="Display name")
-    password: str = Field(description="User password")
+    model_config = ConfigDict(extra="forbid")
+
+    email: OptionalEmail = Field(default=None, description="User email address")
+    username: OptionalUsername = Field(default=None, description="Username")
+    password: PlainText = Field(description="User password")
     is_admin: bool = Field(default=False, description="Whether user should have admin privileges")
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        """Validate email address, allowing special-use domains."""
-        return validate_email_with_special_domains(v)
 
 
 class UserUpdateRequest(BaseModel):
-    """Request to update a user."""
+    """Request to update a user. None leaves a field as it is; a username or email is cleared with its `clear_` flag,
+    which the service allows while the account keeps the other."""
 
-    display_name: str | None = Field(default=None, description="Display name")
-    password: str | None = Field(default=None, description="New password")
+    model_config = ConfigDict(extra="forbid")
+
+    email: OptionalEmail = Field(default=None, description="New email address")
+    username: OptionalUsername = Field(default=None, description="New username")
+    clear_email: bool = Field(default=False, description="Remove the email address")
+    clear_username: bool = Field(default=False, description="Remove the username")
+    password: OptionalPlainText = Field(default=None, description="New password")
     is_admin: bool | None = Field(default=None, description="Whether user should have admin privileges")
     is_active: bool | None = Field(default=None, description="Whether user account should be active")
+
+    @model_validator(mode="after")
+    def not_set_and_cleared(self) -> Self:
+        if self.clear_email and self.email is not None:
+            raise ValueError("Cannot both set and clear the email")
+        if self.clear_username and self.username is not None:
+            raise ValueError("Cannot both set and clear the username")
+        return self
 
 
 LAST_ADMIN_DETAIL = "Cannot remove the last administrator"
@@ -145,7 +254,7 @@ class LastAdministratorError(ValueError):
 # already carrying it, and it is hidden from the user list.
 SYSTEM_USER_ID = "system"
 SYSTEM_USER_PROTECTED_DETAIL = (
-    "The system user cannot be deleted, deactivated, promoted to administrator, or given a password"
+    "The system user cannot be deleted, deactivated, promoted to administrator, renamed, or given a password or email"
 )
 
 

@@ -201,7 +201,8 @@ def fold_case(text: str) -> str:
     Character by character: `ß` stays apart from `ss`, the final sigma `ς` from `σ`, and the length never changes. A
     character whose lowercase is more than one character stays as it is (`İ`).
 
-    The stored keys (`workflow_library.name_key`, `fonts.family_key` and `fonts.label_key`) hold this: changing the
+    The stored keys (`workflow_library.name_key`, `fonts.family_key`, `fonts.label_key` and `users.username_key`) hold this
+    (the last is unique, and the key a sign-in finds a username by, so a change must also settle collisions): changing the
     function makes them stale, and needs a migration that writes them again.
 
     A server's LOWER() is not this function: it keeps some characters `fold_case` folds (MariaDB keeps `ẞ`), folds

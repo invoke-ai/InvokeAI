@@ -7,13 +7,11 @@ Invoke's UI is made possible by many contributors and open-source libraries. Tha
 
 ## Dev environment
 
-Follow the [dev environment](/development/setup/dev-environment/) guide to get set up. The default UI lives in `invokeai/frontend/webv2`. Run `make frontend-install`, then `make frontend-dev`; `make frontend-build` builds the bundle served by `invokeai-web`. The existing `frontendv2-*` targets remain aliases.
-
-`invokeai/frontend/webv1` is the legacy frontend. Build it with `make frontend-legacy-build` and select it with `invokeai-web --web-legacy`. `--webv2` remains a compatibility alias for the default UI. Close other editor tabs before switching frontends on the same origin. Existing browser storage and project recovery data retain their names and formats; switching frontends does not migrate or erase them.
+Follow the [dev environment](/development/setup/dev-environment/) guide to get set up. The UI lives in `invokeai/frontend/web`. Run `make frontend-install`, then `make frontend-dev`; `make frontend-build` builds the bundle served by `invokeai-web`.
 
 ## Package scripts
 
-Run these in `invokeai/frontend/webv2`:
+Run these in `invokeai/frontend/web`:
 
 - `dev`: run the frontend with hot reloading
 - `build`: run formatting, lint, types, and architecture checks, then build
@@ -23,11 +21,11 @@ Run these in `invokeai/frontend/webv2`:
 - `test:browser`: run Chromium interaction tests
 - `check:release`: run the complete release gates, including performance, project-file, and accessibility journeys
 
-The legacy package has its own scripts and lockfile. Frontend CI runs webv2's checks and release gate; legacy lint and tests remain available locally. See each package's `AGENTS.md` for its commands and ownership rules.
+See `invokeai/frontend/web/AGENTS.md` for commands and ownership rules.
 
 ## Type generation
 
-The shared `invokeai/frontend/api` package owns OpenAPI/type generation for backend contracts. CI checks these artifacts independently of either UI package. We use [openapi-typescript] to generate types from the app's OpenAPI schema. The generated types are committed to the repo in [schema.ts].
+The shared `invokeai/frontend/api` package owns OpenAPI/type generation for backend contracts. CI checks these artifacts independently of the frontend build. We use [openapi-typescript] to generate types from the app's OpenAPI schema. The generated types are committed to the repo in [schema.ts].
 
 If you make backend changes, it's important to regenerate the frontend types:
 
@@ -58,8 +56,8 @@ Only the English source strings (i.e. `en.json`) should be changed on this repo.
       "type": "chrome",
       "request": "launch",
       "name": "Invoke UI",
-      "url": "http://localhost:5173",
-      "webRoot": "${workspaceFolder}/invokeai/frontend/webv2"
+      "url": "http://localhost:5174",
+      "webRoot": "${workspaceFolder}/invokeai/frontend/web"
     }
   ]
 }
@@ -72,7 +70,7 @@ We've noticed an intermittent timeout issue with the VSCode remote dev port forw
 We suggest disabling the editor's port forwarding feature and doing it manually via SSH:
 
 ```sh
-ssh -L 9090:localhost:9090 -L 5173:localhost:5173 user@host
+ssh -L 9090:localhost:9090 -L 5174:localhost:5174 user@host
 ```
 
 ## Contributing Guidelines
@@ -91,7 +89,7 @@ Ping `@psychedelicious` on [discord] in the `#frontend-dev` channel or in the fe
 
 ## Code conventions
 
-Follow `invokeai/frontend/webv2/AGENTS.md` and its `ARCHITECTURE.md` for ownership, state, React, persistence, and product-quality rules. The linked Redux and control-layer guides describe the legacy frontend.
+Follow `invokeai/frontend/web/AGENTS.md` and its `ARCHITECTURE.md` for ownership, state, React, persistence, and product-quality rules.
 
 ## Commit format
 
@@ -117,13 +115,11 @@ Colocate unit tests and Chromium browser tests with the owning code. Use real br
 ## Other docs
 
 - [Workflows - Design and Implementation]
-- [State Management]
 
 [discord]: https://discord.gg/ZmtBAhwWhy
 [i18next]: https://github.com/i18next/react-i18next
 [Weblate]: https://hosted.weblate.org/engage/invokeai/
 [openapi-typescript]: https://github.com/openapi-ts/openapi-typescript
-[schema.ts]: https://github.com/invoke-ai/InvokeAI-7/blob/main/invokeai/frontend/api/schema.ts
+[schema.ts]: https://github.com/invoke-ai/InvokeAI/blob/main/invokeai/frontend/api/schema.ts
 [conventional commits]: https://www.conventionalcommits.org/en/v1.0.0/
 [Workflows - Design and Implementation]: ./workflows/
-[State Management]: ./state-management/

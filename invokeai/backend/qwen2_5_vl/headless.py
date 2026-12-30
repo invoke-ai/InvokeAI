@@ -6,6 +6,7 @@ Conditioning reads the inner model's hidden states, so nothing runs the head. It
 
 import torch
 from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration
+from transformers.conversion_mapping import get_checkpoint_conversion_mapping, register_checkpoint_conversion_mapping
 
 
 class OmittedLMHead(torch.nn.Module):
@@ -33,6 +34,10 @@ class HeadlessQwen2_5_VLForConditionalGeneration(Qwen2_5_VLForConditionalGenerat
         self.lm_head = OmittedLMHead()
 
 
-# transformers picks the key conversion for the legacy checkpoint layout (`model.layers.*`, `visual.*`) by class name,
-# so under its own name this class would load none of those weights.
-HeadlessQwen2_5_VLForConditionalGeneration.__name__ = Qwen2_5_VLForConditionalGeneration.__name__
+# transformers looks up the key conversion for the legacy checkpoint layout (`model.layers.*`, `visual.*`) by class
+# name, and transformers 5.24 skips it for any class defined outside its own package unless that name was registered.
+# Registering the stock class's conversion under this class's name covers both, so all of those weights load.
+register_checkpoint_conversion_mapping(
+    HeadlessQwen2_5_VLForConditionalGeneration.__name__,
+    get_checkpoint_conversion_mapping(Qwen2_5_VLForConditionalGeneration.__name__),
+)

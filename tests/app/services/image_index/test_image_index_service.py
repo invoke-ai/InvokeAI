@@ -912,7 +912,9 @@ def test_reinstalled_encoder_keeping_its_key_embeds_with_the_new_weights(
         expected = (expected / expected.norm()).numpy()
         stored = index_records.get_embeddings([item], replacement.hash)[1][0]
         assert not np.allclose(expected, retired_embedding, atol=1e-3), "the two encoders must disagree"
-        np.testing.assert_allclose(stored, expected, atol=1e-4)
+        # Embeddings are stored as float16, so each element is off by up to 2**-11 of its own magnitude
+        # before any kernel difference; the retired encoder differs by far more than this.
+        np.testing.assert_allclose(stored, expected, rtol=2**-10, atol=1e-4)
         cosine = float(np.dot(stored.astype(np.float64), expected.astype(np.float64)))
         assert 1.0 - cosine <= 1e-6
     finally:
@@ -2933,10 +2935,10 @@ def search_scope_users(
 
     users = UserService(db)
     owner = users.create(
-        UserCreateRequest(email="owner@example.com", display_name="Owner", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="owner@example.com", username="Owner", password="TestPass123", is_admin=False)
     )
     other = users.create(
-        UserCreateRequest(email="cache@example.com", display_name="Cache", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="cache@example.com", username="Cache", password="TestPass123", is_admin=False)
     )
     assert owner.is_admin is False
     assert other.is_admin is False
@@ -3168,7 +3170,7 @@ def test_search_cache_evicts_several_scopes_down_to_the_two_most_recent(
 
     owner, other = search_scope_users
     third = UserService(db).create(
-        UserCreateRequest(email="third@example.com", display_name="Third", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="third@example.com", username="Third", password="TestPass123", is_admin=False)
     )
     image_records.save(
         image_name="e.png",
@@ -3388,7 +3390,7 @@ def test_search_similar_scopes_to_the_requesting_user(
     from invokeai.app.services.users.users_default import UserService
 
     other_user = UserService(db).create(
-        UserCreateRequest(email="scoped@example.com", display_name="Scoped", password="TestPass123", is_admin=False)
+        UserCreateRequest(email="scoped@example.com", username="Scoped", password="TestPass123", is_admin=False)
     )
     service.start(_make_invoker(images_service, index_records))
     _wait_until(lambda: not service._backfill_pending.is_set())

@@ -1082,7 +1082,7 @@
     {
       "category": "MODEL INSTALL",
       "default": true,
-      "description": "Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.",
+      "description": "Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.",
       "env_var": "INVOKEAI_ALLOW_UNKNOWN_MODELS",
       "literal_values": [],
       "name": "allow_unknown_models",
@@ -1207,6 +1207,28 @@
       "env_var": "INVOKEAI_EXTERNAL_GEMINI_API_KEY",
       "literal_values": [],
       "name": "external_gemini_api_key",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": null,
+      "description": "API key for MiniMax image generation.",
+      "env_var": "INVOKEAI_EXTERNAL_MINIMAX_API_KEY",
+      "literal_values": [],
+      "name": "external_minimax_api_key",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL PROVIDERS",
+      "default": null,
+      "description": "Base URL override for MiniMax image generation.",
+      "env_var": "INVOKEAI_EXTERNAL_MINIMAX_BASE_URL",
+      "literal_values": [],
+      "name": "external_minimax_base_url",
       "required": false,
       "type": "typing.Optional[str]",
       "validation": {}

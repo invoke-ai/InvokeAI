@@ -60,9 +60,7 @@ def _rows(database: Database) -> dict[str, list[tuple[object, ...]]]:
 def test_rows_keep_their_values_across_a_copy(source: Database, empty_database: Database) -> None:
     image = {"image_origin": "internal", "image_category": "general", "width": 8, "height": 8}
     with source.begin(write=True) as conn:
-        conn.execute(
-            insert(users).values(user_id="u1", email="zoë@example.com", password_hash="h", display_name="Zoë 🎨")
-        )
+        conn.execute(insert(users).values(user_id="u1", email="zoë@example.com", password_hash="h", username="Zoë 🎨"))
         document = json.dumps({"x": "y" * 100_000})
         conn.execute(insert(images).values({**image, "image_name": "a.png", "starred": True, "metadata": document}))
         conn.execute(

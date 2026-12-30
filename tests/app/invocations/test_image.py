@@ -20,6 +20,7 @@ from invokeai.app.invocations.image import (
     ImageField,
     ImageHueAdjustmentInvocation,
     ImageNSFWBlurInvocation,
+    ImagePasteInvocation,
     MaskFromAlphaInvocation,
     OklabUnsharpMaskInvocation,
     OklchImageHueAdjustmentInvocation,
@@ -265,6 +266,96 @@ def test_mask_from_alpha_uses_palette_transparency() -> None:
     assert _invoke_mask_from_alpha(palette_image) == [0, 255, 0]
 
 
+def _invoke_image_paste(
+    base: Image.Image, image: Image.Image, mask: Image.Image | None, x: int = 1, y: int = 1
+) -> numpy.ndarray:
+    images = {"base": base, "image": image}
+    if mask is not None:
+        images["mask"] = mask
+    context = MagicMock()
+    context.images.get_pil.side_effect = lambda image_name, mode=None: images[image_name].convert(mode)
+    context.images.save.side_effect = lambda image: SimpleNamespace(
+        image_name="out", width=image.width, height=image.height
+    )
+
+    ImagePasteInvocation(
+        base_image=ImageField(image_name="base"),
+        image=ImageField(image_name="image"),
+        mask=ImageField(image_name="mask") if mask is not None else None,
+        x=x,
+        y=y,
+    ).invoke(context)
+    return numpy.asarray(context.images.save.call_args.kwargs["image"], dtype=numpy.int16)
+
+
+@pytest.mark.parametrize(
+    ("base_color", "expected"),
+    [
+        # Half-strength red over opaque white is pink, not a darkened red.
+        ((255, 255, 255, 255), (255, 128, 128, 255)),
+        # Over a transparent base the pasted color stays red; only its alpha follows the mask.
+        ((0, 0, 0, 0), (255, 0, 0, 127)),
+    ],
+)
+def test_image_paste_soft_mask_blends_without_darkening(
+    base_color: tuple[int, int, int, int], expected: tuple[int, int, int, int]
+) -> None:
+    result = _invoke_image_paste(
+        Image.new("RGBA", (4, 4), base_color),
+        Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
+        # The node inverts the mask: 128 pastes the image at 127/255 strength.
+        Image.new("L", (2, 2), 128),
+    )
+
+    pasted = result[1:3, 1:3].reshape(-1, 4)
+    assert numpy.abs(pasted - numpy.array(expected)).max() <= 1
+    # Pixels outside the pasted image keep the base color.
+    assert tuple(result[0, 0]) == base_color
+
+
+def test_image_paste_soft_mask_scales_the_pasted_image_alpha() -> None:
+    # A half-transparent source under a half-strength mask ends up at a quarter alpha, still pure red.
+    result = _invoke_image_paste(
+        Image.new("RGBA", (4, 4), (0, 0, 0, 0)),
+        Image.new("RGBA", (2, 2), (255, 0, 0, 128)),
+        Image.new("L", (2, 2), 128),
+    )
+
+    pasted = result[1:3, 1:3].reshape(-1, 4)
+    assert numpy.abs(pasted - numpy.array((255, 0, 0, 64))).max() <= 1
+
+
+@pytest.mark.parametrize(
+    ("mask_value", "expected"),
+    [
+        # Black keeps the pasted image as is, including its own alpha.
+        (0, (255, 0, 0, 255)),
+        # White leaves the base untouched.
+        (255, (0, 0, 255, 255)),
+    ],
+)
+def test_image_paste_hard_mask_values_paste_fully_or_not_at_all(
+    mask_value: int, expected: tuple[int, int, int, int]
+) -> None:
+    result = _invoke_image_paste(
+        Image.new("RGBA", (4, 4), (0, 0, 255, 255)),
+        Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
+        Image.new("L", (2, 2), mask_value),
+    )
+
+    assert (result[1:3, 1:3].reshape(-1, 4) == numpy.array(expected)).all()
+
+
+@pytest.mark.parametrize("mask_size", [(3, 3), (1, 1), (2, 3)])
+def test_image_paste_rejects_a_mask_that_does_not_match_the_image_size(mask_size: tuple[int, int]) -> None:
+    with pytest.raises(ValueError, match="does not match image size"):
+        _invoke_image_paste(
+            Image.new("RGBA", (4, 4), (0, 0, 255, 255)),
+            Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
+            Image.new("L", mask_size, 0),
+        )
+
+
 def test_image_collection_invocation_preserves_existing_collection_values() -> None:
     images = [ImageField(image_name="first"), ImageField(image_name="second")]
 
@@ -372,6 +463,26 @@ def test_oklch_hue_adjustment_invocation_preserves_alpha_and_rotates_hue_in_oklc
         expected_rgb.permute(1, 2, 0).numpy(),
         atol=1 / 255.0,
     )
+
+
+@pytest.mark.parametrize(
+    "invocation",
+    [
+        OklchImageHueAdjustmentInvocation(image=ImageField(image_name="in"), hue=0),
+        OklabUnsharpMaskInvocation(image=ImageField(image_name="in"), strength=0),
+    ],
+    ids=["hue-0", "strength-0"],
+)
+def test_oklab_nodes_keep_every_pixel_when_nothing_is_adjusted(
+    invocation: OklchImageHueAdjustmentInvocation | OklabUnsharpMaskInvocation,
+) -> None:
+    pixels = numpy.random.default_rng(0).integers(0, 256, size=(64, 64, 3), dtype=numpy.uint8)
+    context = _build_context(Image.fromarray(pixels))
+
+    invocation.invoke(context)
+
+    saved_image = context.images.save.call_args.kwargs["image"]
+    numpy.testing.assert_array_equal(numpy.asarray(saved_image), pixels)
 
 
 def test_hue_adjustment_invocation_preserves_alpha() -> None:
