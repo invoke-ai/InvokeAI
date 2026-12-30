@@ -474,6 +474,12 @@ vi.mock('@features/gallery/contracts', async (importOriginal) => ({
   requestGalleryItemReveal: vi.fn(),
 }));
 
+// The real menu's Edit sequence item opens projects, which this test's partial mocks do not cover.
+vi.mock('@workbench/image-actions/editSequence', () => ({
+  readRenderedSequence: () => null,
+  useEditSequence: () => ({ kind: 'none' }),
+}));
+
 vi.mock('@workbench/image-actions', async () => ({
   EMPTY_IMAGE_RECALL_CAPABILITIES: {},
   ImageContextMenu: (props: Parameters<typeof ImageContextMenuModule.ImageContextMenu>[0]) => {

@@ -1,4 +1,5 @@
 import type { SequenceProjectPort } from '@features/sequence/core/projectSync';
+import type { SequenceRenderPort } from '@features/sequence/core/render';
 
 import { createContext, use } from 'react';
 
@@ -11,6 +12,18 @@ export const useSequenceProject = (): SequenceProjectPort => {
   const port = use(SequenceProjectContext);
   if (!port) {
     throw new Error('The timeline needs an App-composed SequenceProjectProvider.');
+  }
+  return port;
+};
+
+const SequenceRenderContext = createContext<SequenceRenderPort | null>(null);
+
+export const SequenceRenderProvider = SequenceRenderContext.Provider;
+
+export const useSequenceRender = (): SequenceRenderPort => {
+  const port = use(SequenceRenderContext);
+  if (!port) {
+    throw new Error('Rendering needs an App-composed SequenceRenderProvider.');
   }
   return port;
 };

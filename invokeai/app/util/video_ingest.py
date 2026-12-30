@@ -61,6 +61,10 @@ class MediaProbe:
 
     video_codec: Optional[str]
     audio_codec: Optional[str]
+    duration: Optional[float] = None
+    """Seconds, from the banner's ``Duration:`` (the longest stream); None when ffmpeg reports none."""
+    audio_channels: Optional[str] = None
+    """The first audio stream's channel layout as the banner names it, e.g. ``mono`` or ``stereo``."""
 
     @property
     def has_video(self) -> bool:
@@ -85,6 +89,8 @@ def _ffmpeg_exe() -> str:
 # art, not video content, and must not make an audio file look like a video.
 _STREAM_RE = re.compile(r"Stream #\d+:\d+.*?: (Video|Audio): (\w+)")
 _ATTACHED_PIC_RE = re.compile(r"\(attached pic\)")
+_AUDIO_LAYOUT_RE = re.compile(r"\d+ Hz, ([^,]+),")
+_DURATION_RE = re.compile(r"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)")
 
 
 def probe_media_streams(path: Path) -> MediaProbe:
@@ -107,6 +113,7 @@ def probe_media_streams(path: Path) -> MediaProbe:
 
     video_codec: Optional[str] = None
     audio_codec: Optional[str] = None
+    audio_channels: Optional[str] = None
     for line in banner.splitlines():
         match = _STREAM_RE.search(line)
         if match is None:
@@ -116,7 +123,11 @@ def probe_media_streams(path: Path) -> MediaProbe:
             video_codec = codec
         elif kind == "Audio" and audio_codec is None:
             audio_codec = codec
-    return MediaProbe(video_codec=video_codec, audio_codec=audio_codec)
+            layout = _AUDIO_LAYOUT_RE.search(line)
+            audio_channels = layout[1].strip() if layout else None
+    duration = _DURATION_RE.search(banner)
+    seconds = int(duration[1]) * 3600 + int(duration[2]) * 60 + float(duration[3]) if duration else None
+    return MediaProbe(video_codec=video_codec, audio_codec=audio_codec, duration=seconds, audio_channels=audio_channels)
 
 
 def _audio_args(probe: MediaProbe) -> list[str]:

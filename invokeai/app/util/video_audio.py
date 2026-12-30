@@ -53,6 +53,7 @@ def run_ffmpeg_process(
     is_canceled: Optional[Callable[[], bool]] = None,
     *,
     capture_stdout: bool = False,
+    on_poll: Optional[Callable[[], None]] = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the bundled ffmpeg (quiet, overwriting) with ``args``; returns its exit status and stderr.
 
@@ -63,6 +64,8 @@ def run_ffmpeg_process(
 
     Stdout is discarded unless ``capture_stdout`` is set. Captured output goes to a
     temporary file so waiting for the child cannot deadlock on a full pipe buffer.
+
+    ``on_poll`` runs at every poll while the child works, e.g. to report progress.
     """
     if is_canceled is not None and is_canceled():
         raise CanceledException
@@ -87,6 +90,8 @@ def run_ffmpeg_process(
                     pass
                 if is_canceled is not None and is_canceled():
                     raise CanceledException
+                if on_poll is not None:
+                    on_poll()
                 if time.monotonic() > deadline:
                     raise subprocess.TimeoutExpired(command, timeout)
         finally:

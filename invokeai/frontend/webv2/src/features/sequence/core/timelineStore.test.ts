@@ -25,11 +25,11 @@ describe('timeline store', () => {
     const store = createTimelineStore(twoClips);
     store.select('v');
     store.edit((doc) => removeClip(doc, 'v'));
-    expect(store.getSnapshot().selectedClipId).toBeNull();
+    expect(store.getSnapshot().selectedId).toBeNull();
 
     store.select('w');
     store.undo();
-    expect(store.getSnapshot().selectedClipId).toBe('w');
+    expect(store.getSnapshot().selectedId).toBe('w');
   });
 
   it('records no history for an edit that changes nothing', () => {

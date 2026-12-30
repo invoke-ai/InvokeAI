@@ -109,6 +109,7 @@ interface BackendVideoDTO {
   height: number;
   is_intermediate: boolean;
   media_origin?: string | null;
+  project_id?: string | null;
   starred: boolean;
   thumbnail_url: string;
   video_category: GalleryItemCategory;
@@ -311,6 +312,7 @@ const mapVideo = (video: BackendVideoDTO): GalleryVideoItem => {
     kind: 'video',
     ...mediaOriginOf(video.media_origin),
     name: video.video_name,
+    ...(video.project_id ? { projectId: video.project_id } : {}),
     starred: video.starred,
     thumbnailUrl: absolutizeApiUrl(video.thumbnail_url),
     width: video.width,

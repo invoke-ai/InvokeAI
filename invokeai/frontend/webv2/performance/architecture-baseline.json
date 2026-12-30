@@ -735,6 +735,8 @@
           "source:src/features/queue/ui/queueViewModel.ts",
           "source:src/features/queue/ui/useDeviceLabel.ts",
           "source:src/features/queue/widget.ts",
+          "source:src/features/sequence/core/document.ts",
+          "source:src/features/sequence/core/ticks.ts",
           "source:src/features/sequence/index.ts",
           "source:src/features/sequence/ui/SequenceProjectContext.tsx",
           "source:src/features/upscale/core/graph.ts",

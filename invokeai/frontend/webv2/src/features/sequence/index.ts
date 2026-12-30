@@ -1,2 +1,4 @@
+export { parseSequenceDocument } from './core/document';
 export type { SequenceProjectPort } from './core/projectSync';
-export { SequenceProjectProvider } from './ui/SequenceProjectContext';
+export type { SequenceRenderPort } from './core/render';
+export { SequenceProjectProvider, SequenceRenderProvider } from './ui/SequenceProjectContext';

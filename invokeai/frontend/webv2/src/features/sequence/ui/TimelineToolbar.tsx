@@ -3,26 +3,34 @@ import type { MouseEvent } from 'react';
 
 import { HStack, Icon, Separator, Text } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
-import { clipEnd } from '@features/sequence/core/document';
+import { CLIP_FRAMES_MODES, type ClipFramesMode, clipEnd } from '@features/sequence/core/document';
 import { addTrack } from '@features/sequence/core/edits';
+import { formatFps } from '@features/sequence/core/render';
 import { fitPps, ppsToSlider, sliderToPps } from '@features/sequence/core/timelineScale';
 import { Button, IconButton, ToggleIconButton } from '@platform/ui/Button';
+import { IconRadioMenu } from '@platform/ui/Menu';
 import { Slider } from '@platform/ui/Slider';
 import {
   FilmIcon,
   FilePlus2Icon,
+  GalleryHorizontalIcon,
+  ImageIcon,
+  ImageOffIcon,
+  ImagesIcon,
   Link2Icon,
   MagnetIcon,
   MinusIcon,
   MousePointer2Icon,
   PlusIcon,
   Redo2Icon,
+  ClapperboardIcon,
   ScissorsIcon,
   Undo2Icon,
 } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { RenderDialog } from './RenderDialog';
 import { useTimeline, useTimelineEdit, useTimelineStore } from './TimelineContext';
 
 export const TIMELINE_SCROLLER_ATTRIBUTE = 'data-timeline-scroller';
@@ -31,9 +39,14 @@ export const TRACK_HEADER_WIDTH = 168;
 const ZOOM_STEP = 1.4;
 const SLIDER_MAX = 1000;
 
-const formatFps = ({ den, num }: { den: number; num: number }) => String(Math.round((num / den) * 100) / 100);
-
 const ACCEPT_VIDEO = ['video'] as const;
+
+const CLIP_FRAMES_ICONS = {
+  filmstrip: GalleryHorizontalIcon,
+  head: ImageIcon,
+  headTail: ImagesIcon,
+  none: ImageOffIcon,
+} as const satisfies Record<ClipFramesMode, unknown>;
 
 export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem) => void }) => {
   const { t } = useTranslation();
@@ -42,10 +55,28 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
   const format = useTimeline((state) => state.document.format);
   const tool = useTimeline((state) => state.tool);
   const snap = useTimeline((state) => state.snap);
+  const clipFrames = useTimeline((state) => state.clipFrames);
+  const clipFramesOptions = useMemo(
+    () =>
+      CLIP_FRAMES_MODES.map((value) => ({
+        icon: CLIP_FRAMES_ICONS[value],
+        label: t(`widgets.timeline.clipFrames.${value}`),
+        value,
+      })),
+    [t]
+  );
   const linkedSelection = useTimeline((state) => state.linkedSelection);
   const canUndo = useTimeline((state) => state.past.length > 0);
   const canRedo = useTimeline((state) => state.future.length > 0);
   const pps = useTimeline((state) => state.pps);
+  const hasClips = useTimeline((state) => state.document.clips.length > 0);
+  const [isRenderOpen, setRenderOpen] = useState(false);
+  const [renderOpening, setRenderOpening] = useState(0);
+  const openRender = useCallback(() => {
+    setRenderOpening((count) => count + 1);
+    setRenderOpen(true);
+  }, []);
+  const closeRender = useCallback(() => setRenderOpen(false), []);
   const sliderValue = useMemo(() => [Math.round(ppsToSlider(pps) * SLIDER_MAX)], [pps]);
   const sliderLabel = useMemo(() => [t('widgets.timeline.zoom')], [t]);
 
@@ -129,6 +160,16 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
         label={t('widgets.timeline.linkedSelection')}
         onCheckedChange={store.setLinkedSelection}
       />
+      <IconRadioMenu
+        label={t('widgets.timeline.clipFrames.label')}
+        options={clipFramesOptions}
+        tooltip={t('widgets.timeline.clipFrames.label')}
+        triggerLabel={t('widgets.timeline.clipFrames.trigger', {
+          mode: t(`widgets.timeline.clipFrames.${clipFrames}`),
+        })}
+        value={clipFrames}
+        onValueChange={store.setClipFrames}
+      />
       <Separator h="5" orientation="vertical" />
       <IconButton
         aria-label={t('widgets.timeline.undo')}
@@ -185,6 +226,17 @@ export const TimelineToolbar = ({ onAddVideo }: { onAddVideo: (item: GalleryItem
       <Text color="fg.muted" fontSize="sm" fontVariantNumeric="tabular-nums" minW="16" textAlign="end">
         {t('widgets.timeline.ppsReadout', { pps: Math.round(pps) })}
       </Text>
+      <Separator h="5" orientation="vertical" />
+      <Button
+        size="xs"
+        unavailableReason={hasClips ? undefined : t('widgets.timeline.render.noClips')}
+        variant="outline"
+        onClick={openRender}
+      >
+        <Icon as={ClapperboardIcon} boxSize="3" />
+        {t('widgets.timeline.render.button')}
+      </Button>
+      <RenderDialog open={isRenderOpen} opening={renderOpening} onClose={closeRender} />
     </HStack>
   );
 };

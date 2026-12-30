@@ -136,6 +136,8 @@ const ROUTE_SHARED_MODULES = [
 
 // Group dependencies shared by the editor shell and lazy widgets to reduce boot requests.
 const EDITOR_BOOT_SHARED_MODULES = [
+  // The project switcher and the gallery's Edit sequence share it; alone it would be one more editor request.
+  '/workbench/projects/useProjectActions.ts',
   '/workbench/focusRegions.tsx',
   '/workbench/hotkeys/hintSources.tsx',
   '/workbench/hotkeys/shortcutHints.ts',
@@ -237,9 +239,12 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/queue/ui/useDeviceLabel.ts',
   '/features/upscale/core/settings.ts',
   '/features/upscale/ui/UpscaleUiContext.tsx',
-  // App provides the timeline's project port at boot; the lazy Timeline widget reads it.
+  // App provides the timeline's project port at boot; the lazy Timeline widget reads it, and the gallery's Edit sequence
+  // parses rendered sequences with the document contract.
   '/features/sequence/index.ts',
   '/features/sequence/ui/SequenceProjectContext.tsx',
+  '/features/sequence/core/document.ts',
+  '/features/sequence/core/ticks.ts',
   '/features/video/core/dimensions.ts',
   '/features/video/core/settings.ts',
   '/features/video/core/videoPolicies.ts',
@@ -399,6 +404,7 @@ const IMAGE_ACTIONS_MODULES = [
   '/workbench/image-actions/RecallActionButtons.tsx',
   '/workbench/image-actions/appendReferenceImage.ts',
   '/workbench/image-actions/canvasImportError.ts',
+  '/workbench/image-actions/editSequence.ts',
   '/workbench/image-actions/executeVideoRecall.ts',
   '/workbench/image-actions/executeImageRecall.ts',
   '/workbench/image-actions/imageRecall.ts',
