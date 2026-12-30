@@ -46,7 +46,7 @@ from invokeai.app.services.shared.media_references import MediaKind
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.videos.videos_common import VideoDTO
 from invokeai.mcp.auth import require_mcp_user
-from invokeai.mcp.media import MediaUnavailable, _request_path, resolve_media
+from invokeai.mcp.media import MediaUnavailable, RetryableStorageError, _request_path, resolve_media
 
 _MAX_BYTES = 2 * 1024 * 1024
 _MAX_ENCODED = 4 * ((_MAX_BYTES + 2) // 3)
@@ -64,14 +64,12 @@ def _replay(user: TokenData, kind: MediaKind, name: str) -> ImageDTO | VideoDTO:
         else:
             owner = services.video_records.get_user_id(name)
             dto = services.videos.get_dto(name)
-    except MediaUnavailable as error:
-        if isinstance(error.__cause__, ImageStorageUnavailableException):
-            raise ToolError("Image storage is busy. Retry later.") from None
+    except (RetryableStorageError, ImageStorageUnavailableException):
+        raise ToolError("Image storage is temporarily unavailable. Retry with the same upload_key.") from None
+    except MediaUnavailable:
         raise ToolError("Original upload unavailable") from None
     except (HTTPException, ImageFileNotFoundException, ImageRecordNotFoundException, VideoRecordNotFoundException):
         raise ToolError("Original upload unavailable")
-    except ImageStorageUnavailableException:
-        raise ToolError("Image storage is busy. Retry later.")
     if owner != user.user_id:
         raise ToolError("Original upload unavailable")
     return dto

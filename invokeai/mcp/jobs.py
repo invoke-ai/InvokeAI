@@ -29,6 +29,7 @@ from invokeai.mcp.media import (
     IntermediateMedia,
     MediaBatch,
     MediaUnavailable,
+    RetryableStorageError,
     build_media_result,
     media_metadata,
     media_result,
@@ -217,6 +218,9 @@ def _build_job_results(
             record = batch.record(kind, name)
         except IntermediateMedia:
             continue
+        except RetryableStorageError:
+            output["status"] = "unavailable"
+            output["retryable"] = True
         except MediaUnavailable:
             output["status"] = "unavailable"
         else:
@@ -233,6 +237,7 @@ async def get_job_results(ctx: Context[Any, Request], batch_id: BatchId, item_id
     The single text block contains JSON metadata. Call get_media for a preview or bounded original.
     Fetch image_url, video_url or thumbnail_url on the same InvokeAI origin with the same bearer token
     in multi-user mode. Full videos support HTTP range requests.
+    Retry the same request when an output has status unavailable and retryable true.
     """
     token = require_mcp_user(ctx)
     _validate_job_item_ids(item_ids)

@@ -294,16 +294,9 @@ async def submit_workflow(
         raise ToolError("Use the revision returned by describe_workflow")
     if not isinstance(parameters, Mapping) or any(not isinstance(key, str) for key in parameters):
         raise ToolError("parameters must be an object with string keys")
-    try:
-        request_fingerprint, prepared = await asyncio.to_thread(
-            _prepare_submission, token, workflow_id, revision, parameters, idempotency_key
-        )
-    except ToolError:
-        raise
-    except EnqueueReceiptLimitError as error:
-        raise ToolError(_RECEIPT_LIMIT_TOOL_ERROR) from error
-    except (EnqueueIdempotencyConflictError, TooManySessionsError) as error:
-        raise ToolError("The queue cannot accept this submission right now; retry later") from error
+    request_fingerprint, prepared = await asyncio.to_thread(
+        _prepare_submission, token, workflow_id, revision, parameters, idempotency_key
+    )
 
     if isinstance(prepared, EnqueueBatchReceipt):
         return _accepted(prepared.batch_id, prepared.item_ids, prepared.requested, prepared.enqueued)

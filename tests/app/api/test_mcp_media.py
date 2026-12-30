@@ -173,6 +173,21 @@ def test_media_access_follows_current_board_grant_and_filters_private_outputs(jo
         assert len(result.content) == 1 and json.loads(result.content[0].text) == result.structured_content
 
 
+def test_get_media_reports_retryable_offline_storage_without_exposing_private_names(job_env: SimpleNamespace) -> None:
+    jobs._save_image(job_env, "offline.png", b"owner image")
+    jobs._save_image(job_env, "private.png", b"other user's image", user_id="other-user")
+    job_env.image_paths["offline.png"].unlink()
+    job_env.invoker.services.image_files.image_root = job_env.tmp_path / "offline-images"
+    job_env.invoker.services.image_files.thumbnail_root = job_env.tmp_path / "offline-thumbnails"
+
+    with pytest.raises(ToolError, match="storage.*Retry") as error:
+        jobs._call_tool("get_media", {"kind": "image", "name": "offline.png"})
+    assert "offline.png" not in str(error.value)
+    assert jobs._call_tool("get_media", {"kind": "image", "name": "private.png"}).structured_content == {
+        "status": "unavailable"
+    }
+
+
 def test_media_rejects_paths_urls_and_unknown_kinds(job_env: SimpleNamespace) -> None:
     for name in ("", "..", "../file.png", r"C:\file.png", "https://example.com", "a#b", "a%2fb", "x" * 256):
         with pytest.raises(ToolError):

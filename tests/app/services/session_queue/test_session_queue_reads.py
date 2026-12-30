@@ -581,7 +581,10 @@ class TestServiceReads:
 
 
 @pytest.mark.usefixtures("accounts")
-def test_an_enqueue_receipt_is_found_by_queue_account_and_key(database: Database) -> None:
+@pytest.mark.parametrize("request_fingerprint", [None, "fingerprint"])
+def test_an_enqueue_receipt_is_found_by_queue_account_and_key(
+    database: Database, request_fingerprint: Optional[str]
+) -> None:
     with database.begin(write=True) as conn:
         conn.execute(
             insert(session_queue_enqueue_receipts).values(
@@ -595,10 +598,13 @@ def test_an_enqueue_receipt_is_found_by_queue_account_and_key(database: Database
                 priority=0,
                 item_ids="[1,2]",
                 byte_size=10,
+                request_fingerprint=request_fingerprint,
             )
         )
 
     receipt = database.queries.session_queue.enqueue_receipt(QUEUE, "alice", "key")
 
-    assert receipt == ("b", 3, 2, "[1,2]")
+    assert receipt == ("b", 3, 2, "[1,2]", request_fingerprint)
     assert database.queries.session_queue.enqueue_receipt(QUEUE, "bob", "key") is None
+    assert database.queries.session_queue.enqueue_receipt("other-queue", "alice", "key") is None
+    assert database.queries.session_queue.enqueue_receipt(QUEUE, "alice", "other-key") is None

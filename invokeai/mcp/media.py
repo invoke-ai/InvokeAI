@@ -44,7 +44,6 @@ _MEDIA_NAME = TypeAdapter(MediaName)
 _READ_ERRORS = (
     ImageFileNotFoundException,
     ImageRecordNotFoundException,
-    ImageStorageUnavailableException,
     VideoFileNotFoundException,
     VideoRecordNotFoundException,
     OSError,
@@ -68,6 +67,13 @@ class MediaUnavailable(ValueError):
 
 class IntermediateMedia(MediaUnavailable):
     """Intermediate outputs are omitted entirely from job results."""
+
+
+class RetryableStorageError(ToolError):
+    """Image storage is temporarily unavailable; callers can retry the same request."""
+
+    def __init__(self) -> None:
+        super().__init__("Image storage is temporarily unavailable. Retry the request.")
 
 
 def resolve_media(
@@ -104,6 +110,8 @@ def resolve_media(
         raise
     except MediaUnavailable:
         raise
+    except ImageStorageUnavailableException as error:
+        raise RetryableStorageError() from error
     except _READ_ERRORS as error:
         raise MediaUnavailable from error
 
@@ -115,7 +123,9 @@ class MediaBatch:
         self._user = user
         self._started = monotonic()
         self._counts = {"image": 0, "video": 0}
-        self._records: dict[tuple[MediaKind, str], ImageRecord | VideoRecord | type[MediaUnavailable]] = {}
+        self._records: dict[
+            tuple[MediaKind, str], ImageRecord | VideoRecord | type[MediaUnavailable | RetryableStorageError]
+        ] = {}
 
     def reserve(self, kind: MediaKind, count: int = 1) -> None:
         limit = MAX_IMAGE_BATCH_SIZE if kind == "image" else MAX_VIDEO_BATCH_SIZE
@@ -130,7 +140,7 @@ class MediaBatch:
         if key not in self._records:
             try:
                 self._records[key] = resolve_media(kind, name, self._user, batch_started_at=self._started)[0]
-            except MediaUnavailable as error:
+            except (MediaUnavailable, RetryableStorageError) as error:
                 self._records[key] = type(error)
         record = self._records[key]
         if isinstance(record, type):

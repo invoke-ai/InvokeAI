@@ -7,6 +7,7 @@ import json
 import subprocess
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -123,8 +124,10 @@ def test_image_upload_retains_metadata_and_replays_only_for_same_user_content_an
     assert not services.board_image_records.get_all_board_image_names_for_board(board.board_id, None, None)
 
 
-@pytest.mark.parametrize("unavailable", ["intermediate", "empty"])
-def test_upload_replay_rejects_unavailable_media_and_recovers_with_same_key(gallery: Any, unavailable: str) -> None:
+@pytest.mark.parametrize("unavailable", ["intermediate", "empty", "storage_timeout"])
+def test_upload_replay_rejects_unavailable_media_and_recovers_with_same_key(
+    gallery: Any, unavailable: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     services, owner = gallery.services, gallery.owner
     args = _png()
     uploaded = asyncio.run(_call(owner, args))
@@ -135,12 +138,27 @@ def test_upload_replay_rejects_unavailable_media_and_recovers_with_same_key(gall
 
     if unavailable == "intermediate":
         services.image_records.update(name, ImageRecordChanges(is_intermediate=True))
-    else:
+    elif unavailable == "empty":
         path.write_bytes(b"")
+    else:
+        path.unlink()
 
-    with pytest.raises(ToolError, match="unavailable"):
+        @contextmanager
+        def contend_for_lock(*, timeout: float) -> Any:
+            yield False
+
+        monkeypatch.setattr(
+            services,
+            "image_moves",
+            SimpleNamespace(is_maintenance_active=lambda: False, image_mutation_lock=contend_for_lock),
+        )
+
+    expected_error = "same upload_key" if unavailable == "storage_timeout" else "unavailable"
+    with pytest.raises(ToolError, match=expected_error) as error:
         asyncio.run(_call(owner, args))
-    assert len(list(services.image_files.iter_image_paths())) == 1
+    if unavailable == "storage_timeout":
+        assert name not in str(error.value)
+    assert len(list(services.image_files.iter_image_paths())) == (0 if unavailable == "storage_timeout" else 1)
     assert len([event for event in services.events.events if isinstance(event, ImageUploadedEvent)]) == events_before
 
     if unavailable == "intermediate":

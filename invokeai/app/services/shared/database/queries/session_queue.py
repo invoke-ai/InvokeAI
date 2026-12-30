@@ -82,12 +82,7 @@ _IN_QUEUE_UNINDEXED = Unindexed(_Q.queue_id) == bindparam("queue_id")
 _PENDING = _Q.status == literal("pending")
 _IN_PROGRESS = _Q.status == literal("in_progress")
 
-_RECEIPT = select(_R.batch_id, _R.requested, _R.enqueued, _R.item_ids).where(
-    _R.queue_id == bindparam("queue_id"),
-    _R.user_id == bindparam("user_id"),
-    _R.idempotency_key == bindparam("idempotency_key"),
-)
-_RECEIPT_WITH_FINGERPRINT = select(_R.batch_id, _R.requested, _R.enqueued, _R.item_ids, _R.request_fingerprint).where(
+_RECEIPT = select(_R.batch_id, _R.requested, _R.enqueued, _R.item_ids, _R.request_fingerprint).where(
     _R.queue_id == bindparam("queue_id"),
     _R.user_id == bindparam("user_id"),
     _R.idempotency_key == bindparam("idempotency_key"),
@@ -329,14 +324,6 @@ def _chain(conn: Connection, item_id: int, *, reachable: bool = False) -> Option
 
 
 class EnqueueReceipt(NamedTuple):
-    batch_id: str
-    requested: int
-    enqueued: int
-    # The enqueued items' ids, as a JSON array.
-    item_ids: str
-
-
-class EnqueueReceiptWithFingerprint(NamedTuple):
     batch_id: str
     requested: int
     enqueued: int
@@ -833,15 +820,7 @@ class SessionQueueQueries(QueryModule):
     ) -> Optional[EnqueueReceipt]:
         parameters = {"queue_id": queue_id, "user_id": user_id, "idempotency_key": idempotency_key}
         row = conn.execute(_RECEIPT, parameters).first()
-        return EnqueueReceipt(row[0], row[1], row[2], row[3]) if row is not None else None
-
-    @read
-    def enqueue_receipt_with_fingerprint(
-        self, conn: Connection, queue_id: str, user_id: str, idempotency_key: str
-    ) -> Optional[EnqueueReceiptWithFingerprint]:
-        parameters = {"queue_id": queue_id, "user_id": user_id, "idempotency_key": idempotency_key}
-        row = conn.execute(_RECEIPT_WITH_FINGERPRINT, parameters).first()
-        return EnqueueReceiptWithFingerprint(row[0], row[1], row[2], row[3], row[4]) if row is not None else None
+        return EnqueueReceipt(row[0], row[1], row[2], row[3], row[4]) if row is not None else None
 
     @mapped(_item_or_none)
     @read

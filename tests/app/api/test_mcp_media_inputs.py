@@ -150,6 +150,43 @@ def test_supplied_media_must_match_exact_reference_schema_and_be_readable(
     submission._assert_no_submission(services, "job-owner")
 
 
+def test_saved_media_storage_outage_is_retryable_for_description_and_submission(
+    job_env: SimpleNamespace, services: InvocationServices
+) -> None:
+    jobs._save_image(job_env, "source.png", b"image")
+    record = submission._save_workflow(
+        services,
+        submission._submission_workflow(
+            nodes=[submission._workflow_node("input", "image", {"image": {"value": {"image_name": "source.png"}}})],
+            exposed_fields=[{"nodeId": "input", "fieldName": "image"}],
+        ),
+        user_id="other-user",
+    )
+    ctx = jobs._ctx("job-owner")
+    description = describe_workflow(ctx, record.workflow_id)
+    assert description["parameters"][0]["input_schema"]["default"] == {"image_name": "source.png"}
+
+    image_path = job_env.image_paths["source.png"]
+    image_bytes = image_path.read_bytes()
+    image_path.unlink()
+    services.image_files.image_root = job_env.tmp_path / "offline-images"
+    services.image_files.thumbnail_root = job_env.tmp_path / "offline-thumbnails"
+
+    with pytest.raises(ToolError, match="storage.*Retry") as describe_error:
+        describe_workflow(ctx, record.workflow_id)
+    assert "source.png" not in str(describe_error.value)
+    with pytest.raises(ToolError, match="storage.*Retry") as submit_error:
+        submission._call_submit(ctx=ctx, idempotency_key="storage-retry")
+    assert "source.png" not in str(submit_error.value)
+    assert services.session_queue.get_queue_item_ids(DEFAULT_QUEUE_ID).item_ids == []
+    assert services.session_queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, "storage-retry", "job-owner") is None
+
+    image_path.write_bytes(image_bytes)
+    accepted = submission._call_submit(ctx=ctx, idempotency_key="storage-retry")
+    assert accepted["status"] == "accepted"
+    assert len(services.session_queue.get_queue_item_ids(DEFAULT_QUEUE_ID).item_ids) == 1
+
+
 @pytest.mark.parametrize(
     ("node_type", "field_name", "value"),
     [

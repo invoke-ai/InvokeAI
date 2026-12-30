@@ -216,7 +216,7 @@ class SessionQueue(SessionQueueBase):
         *,
         request_fingerprint: Optional[str] = None,
     ) -> EnqueueBatchReceipt | None:
-        receipt = self._queries.session_queue.enqueue_receipt_with_fingerprint(queue_id, user_id, idempotency_key)
+        receipt = self._queries.session_queue.enqueue_receipt(queue_id, user_id, idempotency_key)
         if receipt is None:
             return None
         if request_fingerprint is not None and receipt.request_fingerprint != request_fingerprint:

@@ -1070,6 +1070,12 @@ def test_results_mark_deleted_and_unreadable_images_unavailable_but_keep_other_o
         ("record-node", "unavailable"),
         ("foreign-node", "unavailable"),
     ]
+    assert [image.get("retryable") for image in images] == [
+        None,
+        True if missing_storage_root is not None else None,
+        None,
+        None,
+    ]
     assert "image_name" not in images[1]
     assert "image_url" not in images[1]
     assert "foreign.png" not in str(result.structured_content)
@@ -1123,6 +1129,7 @@ def test_results_bound_cumulative_image_lock_waits_and_keep_readable_siblings(
         {
             "first-missing": ImageOutput(image=ImageField(image_name="missing-one.png"), width=8, height=8),
             "second-missing": ImageOutput(image=ImageField(image_name="missing-two.png"), width=8, height=8),
+            "first-repeat": ImageOutput(image=ImageField(image_name="missing-one.png"), width=8, height=8),
             "readable": ImageOutput(image=ImageField(image_name="readable.png"), width=8, height=8),
         },
     )
@@ -1155,8 +1162,11 @@ def test_results_bound_cumulative_image_lock_waits_and_keep_readable_siblings(
     assert [(image["node_id"], image["status"]) for image in images] == [
         ("first-missing", "unavailable"),
         ("second-missing", "unavailable"),
+        ("first-repeat", "unavailable"),
         ("readable", "available"),
     ]
+    assert [image.get("retryable") for image in images] == [True, True, True, None]
+    assert "image_name" not in images[0] and "image_url" not in images[0]
     _assert_result_content(result)
     assert images[-1]["image_name"] == "readable.png"
 
