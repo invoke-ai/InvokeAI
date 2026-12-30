@@ -1,11 +1,8 @@
 """InvokeAI's canvas and frame-count presets for MiniMax H3.
 
 First-party policy that sits on top of the released model's geometry. It lives here rather
-than in :mod:`invokeai.backend.minimax_h3.packing` because that module is vendored from the
-diffusers MiniMax-H3 branch and is kept byte-identical to upstream (modulo the absolute-import
-rewrite) so the eventual re-sync is a clean copy — see the vendoring note in
-``invokeai/backend/minimax_h3/__init__.py``. Anything InvokeAI adds belongs on this side of
-the line.
+than in :mod:`invokeai.backend.minimax_h3.packing` because that module is vendored (see
+``invokeai/backend/minimax_h3/__init__.py``) and holds the released model's own geometry.
 
 Two additions:
 

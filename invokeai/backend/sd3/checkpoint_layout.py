@@ -13,7 +13,8 @@ which GGML blocks never cross.
 """
 
 import math
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Literal
 
 import torch
@@ -43,17 +44,25 @@ def is_mmdit_transformer_key(key: str) -> bool:
     return key.startswith(COMFYUI_KEY_PREFIXES) or key.split(".", 1)[0] in _MMDIT_MODULES
 
 
-def is_sd3_mmdit(sd: Mapping[Any, Any]) -> bool:
+def is_sd3_mmdit(sd: Mapping[Any, Any], *, allow_missing_first_qkv: bool = False) -> bool:
     """Whether a bare-named state dict is an SD3 MMDiT: fused joint-block attention, a T5-wide (4096) context
     embedder and a pooled CLIP-L + CLIP-G (2048) embedder."""
     context = sd.get("context_embedder.weight")
     pooled = sd.get("y_embedder.mlp.0.weight")
-    return (
-        "joint_blocks.0.x_block.attn.qkv.weight" in sd
-        and context is not None
-        and tuple(context.shape)[1:] == (4096,)
-        and pooled is not None
-        and tuple(pooled.shape)[1:] == (2048,)
+    if context is None or tuple(context.shape)[1:] != (4096,) or pooled is None or tuple(pooled.shape)[1:] != (2048,):
+        return False
+    if "joint_blocks.0.x_block.attn.qkv.weight" in sd:
+        return True
+    if not allow_missing_first_qkv:
+        return False
+
+    # Identify a damaged checkpoint so completeness validation can name the missing weight.
+    width = context.shape[0]
+    return width > 0 and any(
+        isinstance(key, str)
+        and re.fullmatch(r"joint_blocks\.(?:0|[1-9][0-9]*)\.(?:x_block|context_block)\.attn\.qkv\.weight", key)
+        and tuple(tensor.shape) == (3 * width, width)
+        for key, tensor in sd.items()
     )
 
 
@@ -74,7 +83,9 @@ def sd3_transformer_config(sd: Mapping[Any, Any]) -> dict[str, Any]:
     out_features = _shape(sd, "final_layer.linear.weight")[0]
 
     blocks = {int(key.split(".")[1]) for key in sd if isinstance(key, str) and key.startswith("joint_blocks.")}
-    num_layers = max(blocks) + 1
+    num_layers = len(blocks)
+    if not num_layers or blocks != set(range(num_layers)):
+        raise ValueError("joint_blocks must be numbered consecutively from zero")
     qk_norm = "rms_norm" if "joint_blocks.0.x_block.attn.ln_q.weight" in sd else None
     head_dim = _shape(sd, "joint_blocks.0.x_block.attn.ln_q.weight")[0] if qk_norm else _DEFAULT_HEAD_DIM
     if inner_dim % head_dim:
@@ -202,14 +213,25 @@ def _add_batch_dim(value: torch.Tensor) -> torch.Tensor:
     return value.unsqueeze(0)
 
 
-def convert_mmdit_to_diffusers(sd: dict[str, torch.Tensor], config: Mapping[str, Any]) -> dict[str, torch.Tensor]:
-    """The bare-named MMDiT in `sd` under diffusers' names, for `config` from `sd3_transformer_config`.
-
-    `sd` is emptied as it goes, so each fused tensor is released once its parts exist. GGML tensors stay packed.
-    """
-    converted: dict[str, torch.Tensor] = {}
+def validate_mmdit_shapes(
+    sd: Mapping[str, Any], config: Mapping[str, Any], diffusers_state: Mapping[str, torch.Tensor]
+) -> None:
+    """Check native shapes against the destination model without converting or reading weights."""
     for source, op, targets in _plan(config):
-        value = sd.pop(source)
+        shape = tuple(diffusers_state[targets[0]].shape)
+        actual = _shape(sd, source)
+        if op == "split_qkv":
+            shape = (3 * shape[0], *shape[1:])
+        if actual != shape and not (op == "add_batch_dim" and actual == shape[1:]):
+            raise ValueError(f"'{source}' has shape {actual}, expected {shape}")
+
+
+def iter_mmdit_to_diffusers(
+    take_tensor: Callable[[str], torch.Tensor], config: Mapping[str, Any]
+) -> Iterator[tuple[str, torch.Tensor]]:
+    """Read and convert one native tensor at a time, preserving packed GGML rows."""
+    for source, op, targets in _plan(config):
+        value = take_tensor(source)
         match op:
             case "copy":
                 parts: tuple[torch.Tensor, ...] = (value,)
@@ -219,5 +241,10 @@ def convert_mmdit_to_diffusers(sd: dict[str, torch.Tensor], config: Mapping[str,
                 parts = (_swap_halves(value),)
             case "add_batch_dim":
                 parts = (_add_batch_dim(value),)
-        converted.update(zip(targets, parts, strict=True))
-    return converted
+        yield from zip(targets, parts, strict=True)
+        del value, parts
+
+
+def convert_mmdit_to_diffusers(sd: dict[str, torch.Tensor], config: Mapping[str, Any]) -> dict[str, torch.Tensor]:
+    """Convert a bare-named MMDiT dict for a config from sd3_transformer_config, consuming the source."""
+    return dict(iter_mmdit_to_diffusers(sd.pop, config))

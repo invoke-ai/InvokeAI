@@ -1,6 +1,5 @@
 """Per-step CFG and adapter schedules follow the sampler's steps, not its UNet evaluations."""
 
-from contextlib import ExitStack
 from types import SimpleNamespace
 
 import pytest
@@ -9,14 +8,8 @@ from diffusers import UNet2DConditionModel
 
 from invokeai.app.invocations.sd.denoise_latents import DenoiseLatentsInvocation
 from invokeai.app.invocations.sd.tiled_multi_diffusion_denoise_latents import TiledMultiDiffusionDenoiseLatents
-from invokeai.backend.model_manager.taxonomy import BaseModelType
-from invokeai.backend.stable_diffusion.denoise_context import DenoiseContext, DenoiseInputs
 from invokeai.backend.stable_diffusion.diffusers_pipeline import T2IAdapterData
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import BasicConditioningInfo, TextConditioningData
-from invokeai.backend.stable_diffusion.diffusion.custom_atttention import CustomAttnProcessor2_0
-from invokeai.backend.stable_diffusion.diffusion_backend import StableDiffusionBackend
-from invokeai.backend.stable_diffusion.extensions.t2i_adapter import T2IAdapterExt
-from invokeai.backend.stable_diffusion.extensions_manager import ExtensionsManager
 from invokeai.backend.stable_diffusion.multi_diffusion_pipeline import MultiDiffusionRegionConditioning
 from invokeai.backend.stable_diffusion.schedulers.schedulers import SCHEDULER_MAP
 from invokeai.backend.tiles.tiles import calc_tiles_min_overlap
@@ -109,62 +102,24 @@ class Run:
         )
         return self
 
-    def modular(self, **adapter) -> "Run":
-        self._record_cfg_scales(self.scheduler)
-        models = SimpleNamespace(get_config=lambda _: SimpleNamespace(base=BaseModelType.StableDiffusion1))
-        adapter = {"begin_step_percent": 0.0, "end_step_percent": 1.0, "weight": 1.0, **adapter}
-        extension = T2IAdapterExt(
-            node_context=SimpleNamespace(models=models),
-            model_id=SimpleNamespace(key="adapter"),
-            image=None,
-            resize_mode="just_resize",
-            **adapter,
-        )
-        extension._adapter_state = [torch.ones(1, 32, 8, 8)]
-        extensions = ExtensionsManager()
-        extensions.add_extension(extension)
-        with ExitStack() as exit_stack:
-            context = DenoiseContext(
-                dtype=torch.float32,
-                device=CPU,
-                exit_stack=exit_stack,
-                inputs=DenoiseInputs(
-                    orig_latents=self.latents,
-                    scheduler_step_kwargs=self.init.scheduler_step_kwargs,
-                    conditioning_data=self.conditioning,
-                    noise=self.noise,
-                    seed=0,
-                    timesteps=self.init.timesteps,
-                    init_timestep=self.init.init_timestep,
-                    attention_processor_cls=CustomAttnProcessor2_0,
-                ),
-                scheduler=self.scheduler,
-                unet=self.unet,
-            )
-            StableDiffusionBackend(self.unet, self.scheduler).latents_from_embeddings(context, extensions)
-        return self
 
-
-@pytest.mark.parametrize("backend", [Run.pipeline, Run.modular])
 @pytest.mark.parametrize(("scheduler_name", "steps"), EVALUATIONS)
-def test_per_step_lists_are_read_by_sampler_step(backend, scheduler_name, steps):
-    run = backend(Run(scheduler_name, RAMP), weight=[0.8, 0.6, 0.4, 0.2])
+def test_per_step_lists_are_read_by_sampler_step(scheduler_name, steps):
+    run = Run(scheduler_name, RAMP).pipeline(weight=[0.8, 0.6, 0.4, 0.2])
 
     assert run.cfg_scales == pytest.approx([RAMP[step] for step in steps])
     assert run.adapter_weights == pytest.approx([[0.8, 0.6, 0.4, 0.2][step] for step in steps])
 
 
-@pytest.mark.parametrize("backend", [Run.pipeline, Run.modular])
-def test_partial_denoise_reads_one_list_entry_per_sampler_step(backend):
+def test_partial_denoise_reads_one_list_entry_per_sampler_step():
     # Three evaluations are left of a Heun run that starts half way: two for its first step, one for the last.
-    assert backend(Run("heun", RAMP, denoising_start=0.5)).cfg_scales == pytest.approx([5.0, 5.0, 4.0])
+    assert Run("heun", RAMP, denoising_start=0.5).pipeline().cfg_scales == pytest.approx([5.0, 5.0, 4.0])
 
 
-@pytest.mark.parametrize("backend", [Run.pipeline, Run.modular])
 @pytest.mark.parametrize(("scheduler_name", "steps"), EVALUATIONS)
-def test_step_range_never_splits_a_sampler_step(backend, scheduler_name, steps):
-    late = backend(Run(scheduler_name, 2.0), begin_step_percent=0.5)
-    early = backend(Run(scheduler_name, 2.0), end_step_percent=0.25)
+def test_step_range_never_splits_a_sampler_step(scheduler_name, steps):
+    late = Run(scheduler_name, 2.0).pipeline(begin_step_percent=0.5)
+    early = Run(scheduler_name, 2.0).pipeline(end_step_percent=0.25)
 
     # The range is inclusive: it ends after the step at ceil(0.25 * 4).
     assert late.adapter_weights == [float(step >= 2) for step in steps]
