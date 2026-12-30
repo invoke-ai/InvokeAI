@@ -12,10 +12,15 @@ import warnings
 import numpy as np
 import pytest
 import torch
+from diffusers import AutoencoderKLMiniMaxH3
 from PIL import Image
 
-from invokeai.backend.minimax_h3.keyframe_conditioning import vae_encode_autocast
+from invokeai.backend.minimax_h3.keyframe_conditioning import encode_keyframes, vae_encode_autocast
 from invokeai.backend.minimax_h3.reference_conditioning import (
+    _encode_condition_moments,
+    _normalize_pixels,
+    encode_reference_image,
+    encode_reference_video,
     normalize_reference_audio,
     normalize_reference_image,
     normalize_reference_video_frames,
@@ -339,3 +344,45 @@ def test_vae_encode_autocast_is_fp16_on_cuda_devices_and_a_no_op_elsewhere() -> 
     for device in (torch.device("cpu"), torch.device("mps"), torch.device("meta")):
         with vae_encode_autocast(device):
             assert not torch.is_autocast_enabled("cpu")
+
+
+@pytest.fixture(scope="module")
+def tiny_vae() -> AutoencoderKLMiniMaxH3:
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        return AutoencoderKLMiniMaxH3(
+            latent_channels=24,
+            block_out_channels=(8,) * 6,
+            norm_num_groups=8,
+            layers_per_block=1,
+            decoder_num_layers=1,
+            decoder_num_attention_heads=2,
+            decoder_attention_head_dim=16,
+            latents_mean=tuple(0.05 * i for i in range(24)),
+            latents_std=tuple(0.5 + 0.05 * i for i in range(24)),
+        ).eval()
+
+
+def test_a_reference_video_encodes_like_the_vae_encodes_the_whole_stack(tiny_vae: AutoencoderKLMiniMaxH3) -> None:
+    # 22 frames: one full 17-frame chunk and a padded tail.
+    frames = np.random.default_rng(0).integers(0, 256, (22, 32, 32, 3), dtype=np.uint8)
+    device = torch.device("cpu")
+
+    rows, shape = encode_reference_video(tiny_vae, frames, device)
+
+    with torch.no_grad():
+        moments = tiny_vae._encode(_normalize_pixels(torch.from_numpy(frames).permute(3, 0, 1, 2)[None], device))
+    expected_rows, expected_shape = _encode_condition_moments(tiny_vae, moments)
+    assert shape == expected_shape == (7, 2, 2)
+    assert torch.equal(rows, expected_rows)
+
+
+def test_a_keyframe_and_a_reference_image_encode_to_one_latent_frame(tiny_vae: AutoencoderKLMiniMaxH3) -> None:
+    image = Image.fromarray(np.random.default_rng(1).integers(0, 256, (32, 32, 3), dtype=np.uint8))
+    device = torch.device("cpu")
+
+    rows, shape = encode_reference_image(tiny_vae, image, device)
+
+    assert shape == (1, 2, 2)
+    assert rows.shape == (1, 96)
+    assert torch.equal(encode_keyframes(tiny_vae, [image, image], device), torch.cat([rows, rows]))
