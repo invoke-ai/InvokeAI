@@ -181,6 +181,7 @@ _COMMIT_BOUND_SLACK = GB
 # drive the growth was not slow: probes 8 and 40 GiB above the free commit returned after 0.9 and 1.8 ms with the
 # file already grown. Slower storage is not measured, so the length is a choice. Only a load that the first
 # evaluation would refuse waits, but its caller holds MODEL_LOAD_LOCK, so other loads and moves to VRAM wait with it.
+# The refusal after a sweep (`_ensure_windows_commit`) does not recheck: it raises as soon as its last probe fails.
 _COMMIT_REFUSAL_RECHECK_SECONDS = 1.0
 
 

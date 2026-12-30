@@ -1255,6 +1255,26 @@ def test_windows_commit_sweep_runs_when_a_peer_session_starts_during_the_wait(di
     assert not _is_cached(w.cache, "idle")
 
 
+def test_windows_commit_sweep_runs_when_a_cached_model_is_locked_during_the_wait(discrete_windows, monkeypatch):
+    w = discrete_windows
+    w.cache.put("used", torch.nn.Linear(4, 4), prefetch=True)
+    w.cache.put("idle", torch.nn.Linear(4, 4), prefetch=True)
+    record = w.cache.get("used")
+    # Neither the probe nor the device pool sees this lock, only a bound taken again after the wait.
+    w.during_wait.append(lambda: w.cache.lock(record, None))
+    _simulate_commit(monkeypatch, lambda: 30 * 2**30)
+
+    try:
+        with pytest.raises(MemoryError):
+            w.cache.memory_manager.admit_construction(0, host_bytes_needed=_demand_20_gib())
+
+        assert len(w.waits) == 1
+        assert not _is_cached(w.cache, "idle")
+        assert "used" in w.cache._cached_models
+    finally:
+        w.cache.unlock(record)
+
+
 @pytest.mark.parametrize("unlock_at", ["after-the-bound", "during-the-local-eviction"])
 def test_windows_commit_sweep_reaches_a_peer_model_unlocked_during_the_load(peer_windows, monkeypatch, unlock_at):
     w = peer_windows

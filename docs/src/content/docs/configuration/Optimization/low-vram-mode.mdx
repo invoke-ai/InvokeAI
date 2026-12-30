@@ -489,7 +489,7 @@ Windows cannot provide enough virtual memory to read '<file>': reading it needs 
 
 The "and only about M GiB is available" and "by about D GiB" parts appear only when Windows reports less than the read
 needs. D is the difference: enlarging the page file by at least that much covers this read. When even unloading
-everything could not make room, Invoke stops without unloading anything and keeps the cached models. The message then
+everything could not make room, Invoke normally stops without unloading anything and keeps the cached models. The message then
 says "by up to about D GiB": D is measured with those models still cached, so it can be more than the minimum. Invoke
 does not stop early while another cached model is in use, another device is working, or the size of a cached entry is
 unknown (a LoRA, for example). The UI shows
@@ -517,8 +517,8 @@ about twice the largest single model file it reads, plus the models it holds in 
 - Make sure the drive that holds the page file has free space for it to grow. Watch disk usage while Invoke runs: if it
   climbs to near 100% before the crash, this is very likely the cause. Free up disk space.
 - A **System managed** page file (the default) is fine while the drive has room: Windows grows it as commit rises, but
-  it may not grow it in time for one large read. In tests on an NVMe drive Windows grew it by 9 and by 41 GiB in under
-  two milliseconds; [Microsoft documents](https://learn.microsoft.com/troubleshoot/windows-client/performance/slow-page-file-growth-memory-allocation-errors)
+  it may not grow it in time for one large read:
+  [Microsoft documents](https://learn.microsoft.com/troubleshoot/windows-client/performance/slow-page-file-growth-memory-allocation-errors)
   that memory allocations can fail where that growth is slow. Large CUDA allocations on RTX Spark can still hit the
   commit limit; see the note below.
 - If the error or the crash still happens, set a custom size: System Properties > Advanced > Performance Settings >
@@ -530,7 +530,7 @@ about twice the largest single model file it reads, plus the models it holds in 
   32 GB initial. If the message gave you D, you can also set the initial size to at least the size currently allocated
   plus D. The same dialog shows that size at the bottom, as "Currently allocated" (it counts in MB; 1 GiB is 1024 MB).
   Read it right after the message, while Invoke and your other programs are still running: Windows shrinks a page file
-  it has grown again once the memory is released (2 and 13 seconds later in two tests), and the value is then too
+  it has grown again once the memory is released (within seconds), and the value is then too
   small. With the initial size set, Windows does not have to grow the page file in the middle of a read. Click Set,
   then OK, and restart Windows.
 
