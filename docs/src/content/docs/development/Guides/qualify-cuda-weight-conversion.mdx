@@ -159,9 +159,30 @@ Median speedups across the regular cases were 3.28× for FP8 and 3.43× for INT8
 
 ### Windows x64 with an RTX 5090
 
-On a Ryzen 9 7900X with driver 621.47, the candidate runs across revisions matched CPU output in all
-88 synthetic cases, including the FP8 cutoff sweep. The INT8 `halves` sweep measured a median 3.84×
-speedup. Checkpoint results on this stack are pending.
+On Windows 11 x64 with a Ryzen 9 7900X, driver 621.47 and eight CPU threads, Invoke selected CUDA
+automatically in all 12 synthetic cases. Packed weights and scales matched the CPU byte for byte.
+CUDA was faster in all 36 timed pairs, with a median per-case speedup of 3.52×. All six INT8 cases
+selected `halves`. [Production run](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8220687506)
+
+For the Z-Image Turbo BF16 transformer, CPU and CUDA each converted all 238 planned layers in both
+formats without fallback. Both packed digests matched between backends and matched the RTX 5080 results.
+INT8 used `halves`. Cache hits took less than 0.8 ms.
+
+| Z-Image Turbo measurement | Scaled FP8 | Rotated INT8 |
+| --- | ---: | ---: |
+| Full load, CPU / CUDA | 28.280 / 4.757 s | 26.434 / 6.027 s |
+| Full load speedup | 5.94× | 4.39× |
+| Encoding, CPU / CUDA | 23.789 / 1.902 s | 23.668 / 3.016 s |
+| Peak RSS, CPU / CUDA | 7.13 / 7.17 GiB | 7.24 / 9.07 GiB |
+| Peak CUDA allocated / reserved | 194 / 250 MiB | 177 / 230 MiB |
+
+The checkpoint run measured a single CPU-then-CUDA pair per format in the same process, with model cache
+eviction between loads. The timings and RSS reflect those pairs. Compare them within each pair, since
+the process and OS file cache can affect an independent baseline. In the INT8 pair, peak process RSS
+rose from 7.24 GiB on CPU to 9.07 GiB on CUDA.
+
+Earlier candidate runs on this stack matched CPU output across 88 synthetic cases, including the FP8
+cutoff sweep. The INT8 `halves` sweep measured a median 3.84× speedup.
 [FP8 and cutoff sweeps](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8198704087),
 [INT8 sweep](https://github.com/invoke-ai/InvokeAI/pull/10736#issuecomment-8201622468)
 
