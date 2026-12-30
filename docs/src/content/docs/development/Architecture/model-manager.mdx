@@ -1060,7 +1060,7 @@ On Windows RTX Spark N1X, reading the same 8 MiB of vision weights from a synthe
 | `mmap` | 513.01 MiB | 256.51 MiB |
 | `pread` | 256.50 MiB | 8.04 MiB |
 
-Spandrel calls `safetensors.torch.load_file` with its default `mmap` backend during identification and loading. On Windows, these mappings can charge up to twice the file size in commit even if Spandrel rejects the checkpoint.
+Spandrel calls `safetensors.torch.load_file` with its default `mmap` backend whenever it loads a checkpoint. On Windows, these mappings can charge up to twice the file size in commit. Identification therefore asks Spandrel's architecture detection about the key names from `read_safetensors_header` first, and loads a safetensors checkpoint only when an architecture claims them or the header cannot be read. A checkpoint that an architecture claims is mapped even if Spandrel then rejects it.
 
 ### Memory decisions during inference
 
