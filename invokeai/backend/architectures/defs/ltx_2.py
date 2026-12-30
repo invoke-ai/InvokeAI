@@ -26,9 +26,13 @@ register(
         }
     ),
     # Every conditioning shape the family supports, all with synchronized audio generated alongside:
-    # text-to-video, a held first and/or last frame, continuing an existing clip, and the two
-    # whole-modality modes -- a picture for a given soundtrack, or a soundtrack for a given picture.
-    ModalityFacet(frozenset({"t2v", "i2v", "lf2v", "flf2v", "extend_video", "a2v", "v2a"}), metadata_slug="ltx2"),
+    # text-to-video, a held first and/or last frame, continuing an existing clip, a reference an
+    # IC-LoRA works from, and the two whole-modality modes -- a picture for a given soundtrack, or a
+    # soundtrack for a given picture.
+    ModalityFacet(
+        frozenset({"t2v", "i2v", "lf2v", "flf2v", "extend_video", "ref2v", "a2v", "v2a"}),
+        metadata_slug="ltx2",
+    ),
     FeaturesFacet(
         # The negative prompt only reaches the model through classifier-free guidance, which the
         # distilled variant runs without.
