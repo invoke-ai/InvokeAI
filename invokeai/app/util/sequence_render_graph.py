@@ -670,20 +670,29 @@ def _video_graph(
                 for clip in kept:
                     begin, clip_end = max(clip.start, lo), min(clip.end, hi)
                     at = clip.source.in_ + begin - clip.start
-                    # Past (or near) the source's end there is nothing to seek to: read from up to a second
-                    # before it, and hold its last frame from there.
+                    # Frame k shows the source frame on screen at at + k*frame: the last one starting by then, or up
+                    # to a sixth of a frame later (at least 1 ms, as millisecond and 1/600 s timestamps need), so
+                    # small timestamp jitter repeats and drops nothing.
+                    # The input seek drops frames before its point, so read from at least a second early to decode
+                    # the frame on screen at at (it may start before in); past the source's end, its last frame
+                    # holds. ffmpeg rounds the seek and the length to the source's time base, as coarse as a whole
+                    # frame, so seek to a whole second, exact in every 1/n one, and read a second too long.
                     source_end = ends.get(clip.source.videoName)
-                    read_from = max(clip.source.in_, min(at, source_end - TICKS_PER_SECOND)) if source_end else at
+                    last = min(at, source_end - TICKS_PER_SECOND) if source_end else at
+                    read_from = max(0, last // TICKS_PER_SECOND - 1) * TICKS_PER_SECOND
                     lead, length = at - read_from, clip_end - begin
-                    index = inputs.add(clip, read_from, lead + length)
-                    # setpts drops the frame rate, which xfade needs; fps restores it.
-                    skip = f"trim=start={_s(lead)},setpts=PTS-STARTPTS,fps={fps}," if lead else ""
-                    # The input seek puts the seek point at 0 and keeps the source's own offset between
-                    # its streams; start_time=0 fills a late first frame from 0.
+                    allowance = max(frame / 6, TICKS_PER_SECOND / 1000)
+                    index = inputs.add(clip, read_from, lead + length + TICKS_PER_SECOND)
+                    # settb first: setpts truncates to the time base, a whole frame in some sources. tpad before
+                    # fps, so a read wholly before at still yields frames for it. round=up puts a frame
+                    # in the first slot at or after its pts, so each slot keeps the latest frame at or before
+                    # it; start_time=0 fills a late first frame from 0. fps sets the rate xfade needs.
                     graph.append(
-                        f"[{index}:v:0]fps={fps}:start_time=0,scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                        f"[{index}:v:0]settb=1/{TICKS_PER_SECOND},tpad=stop_mode=clone:stop_duration={_s(lead + length)},"
+                        f"setpts=PTS-{_s(lead + allowance)}/TB,fps={fps}:start_time=0:round=up,"
+                        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,"
-                        f"tpad=stop_mode=clone:stop_duration={_s(lead + length)},{skip}trim=duration={_s(length)}[v{index}]"
+                        f"trim=duration={_s(length)}[v{index}]"
                     )
                     if not label:
                         label = f"v{index}"
