@@ -2447,6 +2447,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/videos/i/{video_name}/peaks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Video Audio Peaks
+         * @description Returns an authorized video's audio peak table for drawing its waveform; computed on first request.
+         */
+        get: operations["get_video_audio_peaks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/videos/i/{video_name}/urls": {
         parameters: {
             query?: never;
@@ -59167,6 +59187,22 @@ export type components = {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * VideoAudioPeaksDTO
+         * @description A video's sound as a peak table, for drawing its waveform.
+         */
+        VideoAudioPeaksDTO: {
+            /**
+             * Peaks Per Second
+             * @description Buckets per second of audio; always 100.
+             */
+            peaks_per_second: number;
+            /**
+             * Peaks
+             * @description Base64 of one unsigned byte per bucket from audio sample 0: the largest |sample| over all channels in the bucket, linear, 255 = full scale. Empty when the video has no sound.
+             */
+            peaks: string;
+        };
         /** VideoBoardArg */
         VideoBoardArg: {
             /**
@@ -68358,6 +68394,52 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_video_audio_peaks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the video whose audio peaks to get */
+                video_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoAudioPeaksDTO"];
+                };
+            };
+            /** @description Video not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Every sound decoder is busy */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

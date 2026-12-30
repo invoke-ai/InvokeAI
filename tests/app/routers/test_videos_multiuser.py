@@ -46,6 +46,8 @@ from invokeai.app.services.video_files.video_files_common import VideoFileNotFou
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.videos.videos_common import VideoDTO
 from invokeai.app.services.videos.videos_default import VideoService
+from invokeai.app.util.video_audio import AudioExtractionError
+from invokeai.app.util.video_audio_peaks import AudioPeaksBusyError
 from invokeai.app.util.video_ingest import MediaProbe
 from tests.fixtures.sqlite_database import sqlite_cursor
 
@@ -973,6 +975,71 @@ def test_get_video_thumbnail_closes_file_before_route_returns(
     thumbnail_path.unlink()
 
     assert bytes(response.body) == b"thumbnail-data"
+
+
+# ---------------------------------------------------------------------------
+# GET /videos/i/{video_name}/peaks: the timeline's waveform table, under the same read rule as the media.
+# ---------------------------------------------------------------------------
+
+
+def test_video_owner_gets_the_audio_peaks_as_base64(client: TestClient, mock_invoker: Invoker, user1_token: str):
+    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
+    assert user1 is not None
+    mock_invoker.services.video_records.get_user_id.return_value = user1.user_id
+    mock_invoker.services.videos.get_audio_peaks.return_value = b"\x00\x80\xff"
+
+    response = client.get("/api/v1/videos/i/private.mp4/peaks", headers={"Authorization": f"Bearer {user1_token}"})
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == {"peaks_per_second": 100, "peaks": "AID/"}
+    assert response.headers["cache-control"] == "private, no-store"
+    mock_invoker.services.videos.get_audio_peaks.assert_called_once_with("private.mp4")
+
+
+def test_audio_peaks_of_an_unknown_video_are_a_404(client: TestClient, mock_invoker: Invoker, user1_token: str):
+    mock_invoker.services.video_records.get_user_id.return_value = None
+    mock_invoker.services.board_video_records.get_board_for_video.return_value = None
+    mock_invoker.services.video_records.exists = MagicMock(return_value=False)
+
+    response = client.get("/api/v1/videos/i/gone.mp4/peaks", headers={"Authorization": f"Bearer {user1_token}"})
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    mock_invoker.services.videos.get_audio_peaks.assert_not_called()
+
+
+def test_foreign_user_cannot_read_private_video_audio_peaks(
+    client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
+):
+    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
+    assert user1 is not None
+    mock_invoker.services.video_records.get_user_id.return_value = user1.user_id
+    mock_invoker.services.board_video_records.get_board_for_video.return_value = None
+
+    response = client.get("/api/v1/videos/i/private.mp4/peaks", headers={"Authorization": f"Bearer {user2_token}"})
+
+    # The same refusal the video's thumbnail and full file give (test_foreign_user_cannot_load_private_video_media).
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    mock_invoker.services.videos.get_audio_peaks.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status"),
+    [
+        (VideoFileNotFoundException(), status.HTTP_404_NOT_FOUND),
+        (VideoRecordNotFoundException(), status.HTTP_404_NOT_FOUND),
+        (AudioExtractionError("ffmpeg could not read /secret/outputs/videos/x.mp4"), 500),
+        (AudioPeaksBusyError("busy"), status.HTTP_503_SERVICE_UNAVAILABLE),
+    ],
+)
+def test_audio_peaks_failures_map_to_status_without_server_paths(
+    client: TestClient, mock_invoker: Invoker, admin_token: str, error: Exception, expected_status: int
+):
+    mock_invoker.services.videos.get_audio_peaks.side_effect = error
+
+    response = client.get("/api/v1/videos/i/x.mp4/peaks", headers={"Authorization": f"Bearer {admin_token}"})
+
+    assert response.status_code == expected_status
+    assert "secret" not in response.text
 
 
 @pytest.mark.parametrize(

@@ -345,6 +345,10 @@ class VideoService(VideoServiceABC):
             self.__invoker.services.logger.error("Problem getting video graph")
             raise
 
+    def get_audio_peaks(self, video_name: str) -> bytes:
+        record = self.__invoker.services.video_records.get(video_name)
+        return self.__invoker.services.video_files.get_audio_peaks(video_name, video_subfolder=record.video_subfolder)
+
     def get_path(self, video_name: str, thumbnail: bool = False) -> str:
         try:
             record = self.__invoker.services.video_records.get(video_name)

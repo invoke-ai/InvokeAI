@@ -93,6 +93,11 @@ class VideoFileStorageBase(ABC):
         pass
 
     @abstractmethod
+    def get_audio_peaks(self, video_name: str, video_subfolder: str = "") -> bytes:
+        """The video's audio peak table (see ``compute_audio_peaks``), computed once and then stored."""
+        pass
+
+    @abstractmethod
     def validate_path(self, path: str) -> bool:
         """Validates the path given for a video or thumbnail."""
         pass

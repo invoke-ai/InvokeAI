@@ -128,6 +128,11 @@ class VideoServiceABC(ABC):
         pass
 
     @abstractmethod
+    def get_audio_peaks(self, video_name: str) -> bytes:
+        """Gets a video's audio peak table, one byte per 1/100 s; empty when it has no sound."""
+        pass
+
+    @abstractmethod
     def get_path(self, video_name: str, thumbnail: bool = False) -> str:
         """Gets a video's on-disk path."""
         pass
