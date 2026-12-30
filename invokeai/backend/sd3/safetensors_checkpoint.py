@@ -5,13 +5,13 @@ from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 from safetensors import SafetensorError, safe_open
 
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, read_safetensors_index
 from invokeai.backend.quantization.fp8_scaled import parse_quantization_metadata
 from invokeai.backend.sd3.checkpoint_layout import is_sd3_mmdit, sd3_transformer_config, validate_mmdit_shapes
 
@@ -63,11 +63,60 @@ def _match_header(tensors: dict[str, TensorInfo]) -> SD3CheckpointHeader | None:
     return SD3CheckpointHeader(prefix.prefix, transformer)
 
 
+def _index_tensors(entries: dict[str, Any]) -> dict[str, TensorInfo]:
+    tensors = {}
+    for key in sorted(entries):  # Match safe_open.keys() order for validation errors.
+        if not key.startswith(_COMPONENT_PREFIXES):
+            entry = entries[key]
+            dtype, shape = (entry["dtype"], entry["shape"]) if isinstance(entry, dict) else entry[:2]
+            tensors[key] = TensorInfo(tuple(shape), dtype)
+    return tensors
+
+
+def _raise_if_corrupt_sd3(path: Path, error: SafetensorError) -> None:
+    # A corrupt payload can still have a complete header that identifies it as SD3.
+    try:
+        raw_header = read_safetensors_header(path, max_header_bytes=_MAX_SAFETENSORS_HEADER_BYTES)
+    except ValueError:
+        return
+    if _match_header(_index_tensors(raw_header)):
+        raise ValueError(f"invalid safetensors file: {error}") from error
+
+
+def _validate_header(tensors: dict[str, TensorInfo], metadata: dict[str, str] | None) -> SD3CheckpointHeader | None:
+    header = _match_header(tensors)
+    if header is None:
+        return None
+    for name, info in header.tensors.items():
+        if info.dtype not in _DENSE_DTYPES:
+            raise ValueError(f"'{name}' has dtype {info.dtype}; SD3 checkpoints require FP16, BF16 or FP32")
+        if any(dim <= 0 for dim in info.shape):
+            raise ValueError(f"'{name}' has an empty dimension in shape {info.shape}")
+    # Ignore metadata declarations belonging to components this reader never loads.
+    for layer, hint in parse_quantization_metadata(metadata).items():
+        bare_layer = layer.removeprefix(header.prefix)
+        if f"{bare_layer}.weight" in header.tensors and (not isinstance(hint, Mapping) or "format" in hint):
+            raise ValueError(f"'{layer}' declares quantization; SD3 checkpoints require dense transformer weights")
+    return header
+
+
+def read_sd3_checkpoint_header(path: Path) -> SD3CheckpointHeader | None:
+    """Identify and size a native SD3 checkpoint without mapping the file before admission."""
+    if path.suffix.lower() != ".safetensors":
+        return None
+    try:
+        entries, metadata = read_safetensors_index(path)
+    except SafetensorError as e:
+        _raise_if_corrupt_sd3(path, e)
+        return None
+    return _validate_header(_index_tensors(entries), metadata)
+
+
 @contextmanager
 def open_sd3_checkpoint(
     path: Path, *, backend: Literal["mmap", "pread"] = "pread"
 ) -> Iterator[tuple[SD3CheckpointHeader, safe_open] | None]:
-    """Validate the header and keep the file open for reads, avoiding a mapping by default for pre-admission probes."""
+    """Validate the same open file that will serve the tensor reads."""
     if path.suffix.lower() != ".safetensors":
         yield None
         return
@@ -76,19 +125,7 @@ def open_sd3_checkpoint(
         try:
             file = stack.enter_context(safe_open(path, framework="pt", device="cpu", backend=backend))
         except SafetensorError as e:
-            # A corrupt payload can still have a complete header that identifies it as SD3.
-            try:
-                raw_header = read_safetensors_header(path, max_header_bytes=_MAX_SAFETENSORS_HEADER_BYTES)
-            except ValueError:
-                raw_header = {}
-            if _match_header(
-                {
-                    key: TensorInfo(tuple(entry["shape"]), entry["dtype"])
-                    for key, entry in raw_header.items()
-                    if not key.startswith(_COMPONENT_PREFIXES)
-                }
-            ):
-                raise ValueError(f"invalid safetensors file: {e}") from e
+            _raise_if_corrupt_sd3(path, e)
             yield None
             return
 
@@ -97,23 +134,8 @@ def open_sd3_checkpoint(
             if not key.startswith(_COMPONENT_PREFIXES):
                 tensor = file.get_slice(key)
                 tensors[key] = TensorInfo(tuple(tensor.get_shape()), tensor.get_dtype())
-        header = _match_header(tensors)
-        if header is None:
-            yield None
-            return
-
-        for name, info in header.tensors.items():
-            if info.dtype not in _DENSE_DTYPES:
-                raise ValueError(f"'{name}' has dtype {info.dtype}; SD3 checkpoints require FP16, BF16 or FP32")
-            if any(dim <= 0 for dim in info.shape):
-                raise ValueError(f"'{name}' has an empty dimension in shape {info.shape}")
-        # ComfyUI can declare quantization in metadata alone. Ignore declarations belonging to
-        # components that will never be loaded by this reader.
-        for layer, hint in parse_quantization_metadata(file.metadata()).items():
-            bare_layer = layer.removeprefix(header.prefix)
-            if f"{bare_layer}.weight" in header.tensors and (not isinstance(hint, Mapping) or "format" in hint):
-                raise ValueError(f"'{layer}' declares quantization; SD3 checkpoints require dense transformer weights")
-        yield header, file
+        header = _validate_header(tensors, file.metadata())
+        yield (header, file) if header is not None else None
 
 
 def build_sd3_checkpoint_transformer(tensors: Mapping[str, TensorInfo]) -> "SD3Transformer2DModel":
