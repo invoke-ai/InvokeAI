@@ -503,6 +503,9 @@ export const createSeededRandom = (seed: number): (() => number) => {
   };
 };
 
+/** A file loaded into the input keeps its CRLF, where an edited textarea yields LF. */
+const toLf = (text: string): string => text.replace(/\r\n?/g, '\n');
+
 /** An empty separator keeps the whole input; escapes such as `\n` are honoured, a lone backslash is literal. */
 const splitInput = (input: string, splitOn: string): string[] => {
   if (splitOn === '') {
@@ -521,7 +524,8 @@ const splitInput = (input: string, splitOn: string): string[] => {
     // Not a valid escape sequence: split on the text as typed.
   }
 
-  return input.split(separator);
+  // Both sides, so a `\r\n` separator still splits.
+  return toLf(input).split(toLf(separator));
 };
 
 const parseNumbers = (input: string, splitOn: string, parse: (text: string) => number): number[] =>

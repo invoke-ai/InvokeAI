@@ -273,6 +273,15 @@ describe('generator resolution', () => {
     expect(items({ input: 'a\\qb', splitOn: '\\q', type: 'string_generator_parse_string' })).toEqual(['a', 'b']);
   });
 
+  it('splits a loaded Windows text file as it splits the same text with LF', () => {
+    const input = 'a cat\r\n\r\na dog\r\n';
+
+    for (const splitOn of ['\\n', '\\r\\n']) {
+      expect(items({ input, splitOn, type: 'string_generator_parse_string' })).toEqual(['a cat', 'a dog']);
+    }
+    expect(items({ input, splitOn: '\\n\\n', type: 'string_generator_parse_string' })).toEqual(['a cat', 'a dog\n']);
+  });
+
   it('hands dynamic prompts and board listings to the async resolver, and an unset board to nobody', () => {
     expect(
       resolveWorkflowGeneratorValue({

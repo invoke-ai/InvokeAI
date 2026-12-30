@@ -223,13 +223,18 @@ def _get_batch_items(node_data: Mapping[str, Any], field_name: str) -> list[Any]
     return batch_items
 
 
+def _to_lf(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _parse_split_values(input_value: str, split_on: str) -> list[str]:
+    """Splits like the editor's `splitInput` in `features/workflow/core/batch.ts`: any line ending counts as LF."""
     if split_on == "":
         return [input_value]
     try:
-        return input_value.split(json.loads(f'"{split_on}"'))
+        return _to_lf(input_value).split(_to_lf(json.loads(f'"{split_on}"')))
     except Exception:
-        return input_value.split(split_on)
+        return _to_lf(input_value).split(_to_lf(split_on))
 
 
 def _resolve_float_generator(value: Mapping[str, Any]) -> list[float]:
