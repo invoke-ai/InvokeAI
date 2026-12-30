@@ -35,7 +35,8 @@ export const LaunchpadCommandPalette = () => {
   const isOpen = useIsCommandPaletteOpen();
   const dialog = useExitPresence(isOpen);
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
-  const paletteHotkeys = applyCustomHotkeys(OPEN_COMMAND_PALETTE_HOTKEY, customHotkeys).keys;
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
+  const paletteHotkeys = applyCustomHotkeys(OPEN_COMMAND_PALETTE_HOTKEY, customHotkeys, hotkeyLayout).keys;
 
   return (
     <>

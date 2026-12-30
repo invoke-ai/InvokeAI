@@ -1,15 +1,14 @@
+import type { KeyboardLayout } from './physical';
 import type { HotkeyContext, RegisteredHotkey } from './types';
 
-import { IS_MAC_OS, isEditableHotkeyTarget, isNativeControlKeyPress, normalizeHotkeyString } from './keys';
+import { isEditableHotkeyTarget, isNativeControlKeyPress, normalizeHotkeyString } from './keys';
+import { profileShortcut, shortcutIdentity, toPlatformHotkey } from './physical';
+import { decodeShortcut, encodeShortcut } from './shortcutCodec';
 
-/** Platform keys (`mod` is Cmd or Ctrl), so `mod+x` and `ctrl+x` resolve as one press, not shadowing each other. */
-export const toPlatformHotkey = (hotkey: string, isMacOs = IS_MAC_OS): string =>
-  normalizeHotkeyString(
-    hotkey
-      .split('+')
-      .map((part) => (part.trim().toLowerCase() === 'mod' ? (isMacOs ? 'meta' : 'ctrl') : part))
-      .join('+')
-  );
+const bindingIdentity = (value: string): string => {
+  const binding = decodeShortcut(value);
+  return typeof binding === 'string' ? toPlatformHotkey(value) : 'code' in binding ? shortcutIdentity(binding) : '';
+};
 
 const getScopePriority = (hotkey: RegisteredHotkey, context: HotkeyContext): number => {
   const { scope } = hotkey;
@@ -43,14 +42,27 @@ const isClaimedTarget = (hotkey: RegisteredHotkey, target: EventTarget | null): 
 
 export const applyCustomHotkeys = <Hotkey extends { defaultKeys: string[]; id: string }>(
   hotkey: Hotkey,
-  customHotkeys: Record<string, string[]>
+  customHotkeys: Record<string, string[]>,
+  layout?: KeyboardLayout
 ): Hotkey & { customized: boolean; keys: string[] } => {
   const customKeys = customHotkeys[hotkey.id];
 
   return {
     ...hotkey,
     customized: customKeys !== undefined,
-    keys: (customKeys ?? hotkey.defaultKeys).map(normalizeHotkeyString).filter(Boolean),
+    keys: (customKeys ?? hotkey.defaultKeys)
+      .map((key) => {
+        const decoded = decodeShortcut(key);
+        if (typeof decoded !== 'string') {
+          return 'legacy' in decoded ? '' : key;
+        }
+        if (layout) {
+          const binding = profileShortcut(key, layout);
+          return 'code' in binding ? encodeShortcut(binding) : '';
+        }
+        return normalizeHotkeyString(key);
+      })
+      .filter(Boolean),
   };
 };
 
@@ -80,13 +92,13 @@ export const resolveHotkey = ({
     return null;
   }
 
-  const pressed = toPlatformHotkey(matchedKey);
+  const pressed = bindingIdentity(matchedKey);
   // A focused text field, radio group or slider keeps the press unless the binding opts into editable targets.
   const isOwnedByTarget = isEditableHotkeyTarget(event.target) || isNativeControlKeyPress(event);
 
   return (
     hotkeys
-      .filter((hotkey) => hotkey.keys.some((key) => toPlatformHotkey(key) === pressed))
+      .filter((hotkey) => hotkey.keys.some((key) => bindingIdentity(key) === pressed))
       .filter((hotkey) => hotkey.allowInEditable || !isOwnedByTarget)
       .filter((hotkey) => isClaimedTarget(hotkey, event.target))
       .filter((hotkey) => hotkey.allowInModal || !context.isModalPresent)

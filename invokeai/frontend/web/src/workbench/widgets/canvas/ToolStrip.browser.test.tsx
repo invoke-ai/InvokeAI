@@ -309,12 +309,12 @@ describe('tool strip family slots', () => {
     await expect.poll(() => document.activeElement).toBe(shape);
   });
 
-  it('prefers the typed AZERTY letter over an earlier physical match in the open menu', async () => {
+  it('uses the physical key in the open menu after the input layout changes', async () => {
     const extensions = createExtensionRegistry();
     const source = { instanceId: 'canvas', projectId: 'project-1', region: 'center', typeId: 'canvas' } as const;
     for (const [id, key] of [
-      ['canvas.tool.marquee', 'q'],
-      ['canvas.tool.lasso', 'a'],
+      ['canvas.tool.marquee', 'a'],
+      ['canvas.tool.lasso', 'q'],
     ] as const) {
       extensions.hotkeys.register({ commandId: id, defaultKeys: [key], id, source, title: id });
     }

@@ -10,9 +10,11 @@ Most commands in Invoke have a keyboard shortcut, and you can change any of them
 
 In the tables, <kbd>Mod</kbd> means <kbd>Ctrl</kbd> on Windows and Linux and <kbd>Cmd</kbd> on macOS. On macOS, <kbd>Alt</kbd> is the <kbd>Option</kbd> key. Invoke shows each shortcut with your platform's key names.
 
-Letters and digits work by character or by physical key position. For example, on a Russian keyboard, <kbd>Ы</kbd> triggers <kbd>S</kbd> unless you assigned a shortcut to <kbd>Ы</kbd> itself.
+Shortcuts follow physical keys. When you record a shortcut, Invoke keeps the label you pressed. A shortcut recorded as <kbd>Ctrl</kbd>+<kbd>Я</kbd> keeps that label and works from the same physical key after you switch input languages.
 
-Punctuation shortcuts use only the physical key positions on a US keyboard. For example, on a Russian keyboard, press <kbd>Х</kbd> and <kbd>Ъ</kbd> for <kbd>[</kbd> and <kbd>]</kbd>. You can record those shortcuts without switching layouts.
+**Default keyboard layout** in Keyboard shortcuts and **What's New** sets the physical positions for built-in shortcuts. US QWERTY is the initial profile. Choose a profile and use **OK** to apply it. The bracket shortcuts for brush size and layer navigation share the same two physical keys. Typing a bracket elsewhere using AltGr does not invoke those shortcuts.
+
+If you have older custom shortcuts saved by character, the selected profile also maps them to physical keys the first time you select **OK**. Invoke preserves their labels. Shortcuts that need to be reassigned are marked in Keyboard shortcuts. Later profile changes update the built-in shortcuts and keep your custom bindings.
 
 ## Where shortcuts work
 
@@ -40,7 +42,7 @@ The **Hotkeys** list groups every shortcut under App, Canvas, Workflows, Viewer,
 </Steps>
 
 - **Disable** removes every key from a command. The row then reads **Disabled**.
-- A dot next to a command's name marks a shortcut that differs from its default. The **Reset hotkey** button on the row returns it to the default; **Reset all**, at the top of the list, resets every shortcut.
+- A dot next to a command's name marks a shortcut that differs from its default. **Reset hotkey** restores the row's default. **Reset all** restores every shortcut for the saved keyboard layout profile.
 
 Invoke checks each change before you save it:
 

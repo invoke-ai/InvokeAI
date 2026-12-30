@@ -4,6 +4,7 @@ import type { LogLevel, LogNamespace } from '@platform/logging/contracts';
 import type { SettingsTarget } from '@platform/ui/settings/contracts';
 import type { PromptFontSize } from '@theme/scale';
 import type { WorkbenchThemeId } from '@theme/themes';
+import type { KeyboardLayout } from '@workbench/hotkeys/physical';
 import type { ProjectSortId, ProjectsViewId } from '@workbench/launchpad/projects/projectLibraryView';
 
 export const DEFAULT_SELECT_OBJECT_AUTO_UPDATE = true;
@@ -66,6 +67,12 @@ export interface StoredGeneratePreset {
   values: Record<string, unknown>;
 }
 
+export const HOTKEY_LAYOUTS = {
+  us: 'US QWERTY',
+  de: 'German QWERTZ',
+  fr: 'French AZERTY',
+} satisfies Record<KeyboardLayout, string>;
+
 export interface WorkbenchPreferences {
   whatsNewSeenVersion: string | null;
   themeId: WorkbenchThemeId;
@@ -107,6 +114,7 @@ export interface WorkbenchPreferences {
   highContrast: boolean;
   /** Renamed from `selectObjectAutoProcess`, whose stored `false` cannot tell a choice from the old default. */
   selectObjectAutoUpdate: boolean;
+  hotkeyLayout?: KeyboardLayout;
   customHotkeys: Record<string, string[]>;
   /** Generate panel section open/closed overrides keyed by section id; absent = section default. */
   generateSectionsOpen: Record<string, boolean>;

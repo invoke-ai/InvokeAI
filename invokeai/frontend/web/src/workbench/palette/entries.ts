@@ -1,10 +1,12 @@
 import type { DateRange } from '@platform/search/dateTokens';
+import type { KeyboardLayout } from '@workbench/hotkeys/physical';
 import type { CustomHotkeys, HotkeyDefinition } from '@workbench/hotkeys/types';
 import type { SettingsSection } from '@workbench/settings/catalog';
 import type { SettingsDestination, SettingsSectionId, WorkbenchPreferences } from '@workbench/settings/contracts';
 import type { TFunction } from 'i18next';
 
 import { resolveSettingsText } from '@platform/ui/settings/contracts';
+import { applyCustomHotkeys } from '@workbench/hotkeys/resolve';
 import { preferenceSettingsFields } from '@workbench/settings/applicationContributions';
 import { settingsCatalog } from '@workbench/settings/catalog';
 import fuzzysort from 'fuzzysort';
@@ -252,13 +254,14 @@ const WIDGET_CATEGORY_GROUPS: Record<string, { group: string; typeId: string }> 
 export const getEntryKeys = (
   definition: HotkeyDefinition | undefined,
   customHotkeys: CustomHotkeys,
-  formatHotkey: (key: string) => string[]
+  formatHotkey: (key: string) => string[],
+  hotkeyLayout?: KeyboardLayout
 ): string[] | undefined => {
   if (!definition) {
     return undefined;
   }
 
-  const keys = customHotkeys[definition.id] ?? definition.defaultKeys;
+  const keys = applyCustomHotkeys(definition, customHotkeys, hotkeyLayout).keys;
 
   return keys[0] ? formatHotkey(keys[0]) : undefined;
 };
@@ -276,6 +279,7 @@ export const buildCatalogCommandEntries = ({
   customHotkeys,
   execute,
   formatHotkey,
+  hotkeyLayout,
   isHandled,
   presentWidgetTypeIds,
   t,
@@ -285,6 +289,7 @@ export const buildCatalogCommandEntries = ({
   customHotkeys: CustomHotkeys;
   execute: (commandId: string) => unknown;
   formatHotkey: (key: string) => string[];
+  hotkeyLayout?: KeyboardLayout;
   /** Whether a command has a handler now. */
   isHandled?: (commandId: string) => boolean;
   presentWidgetTypeIds: ReadonlySet<string>;
@@ -316,7 +321,7 @@ export const buildCatalogCommandEntries = ({
         groupLabel,
         id: definition.commandId,
         isPersistentRecent: true,
-        keys: getEntryKeys(definition, customHotkeys, formatHotkey),
+        keys: getEntryKeys(definition, customHotkeys, formatHotkey, hotkeyLayout),
         keywords: widgetGroup?.group,
         run: () => execute(definition.commandId),
         showInEmptyState: rawGroup === 'Navigation',
@@ -334,6 +339,7 @@ export const buildWidgetEntries = ({
   catalog,
   customHotkeys,
   formatHotkey,
+  hotkeyLayout,
   show,
   t,
   widgets,
@@ -341,6 +347,7 @@ export const buildWidgetEntries = ({
   catalog: readonly HotkeyDefinition[];
   customHotkeys: CustomHotkeys;
   formatHotkey: (key: string) => string[];
+  hotkeyLayout?: KeyboardLayout;
   show: (typeId: string) => void;
   t: TFunction;
   widgets: ReadonlyArray<{ label: string; typeId: string }>;
@@ -359,7 +366,8 @@ export const buildWidgetEntries = ({
         ? getEntryKeys(
             catalog.find((definition) => definition.id === commandId),
             customHotkeys,
-            formatHotkey
+            formatHotkey,
+            hotkeyLayout
           )
         : undefined,
       keywords: `${t('commandPalette.widgetKeywords')} ${typeId}`,

@@ -25,8 +25,9 @@ export interface ShortcutBinding {
 
 export const useShortcutBinding = (commandId: string): ShortcutBinding | null => {
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
   const definition = findDefinition(commandId);
-  const firstKey = definition ? applyCustomHotkeys(definition, customHotkeys).keys[0] : undefined;
+  const firstKey = definition ? applyCustomHotkeys(definition, customHotkeys, hotkeyLayout).keys[0] : undefined;
 
   return firstKey
     ? {

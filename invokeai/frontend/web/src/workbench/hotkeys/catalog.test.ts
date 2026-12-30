@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { firstPartyHotkeyCatalog, getRegionFocusDefaultKey, regionFocusHotkeys } from './catalog';
 import { IS_MAC_OS } from './keys';
-import { applyCustomHotkeys, resolveHotkey, toPlatformHotkey } from './resolve';
+import { toPlatformHotkey } from './physical';
+import { applyCustomHotkeys, resolveHotkey } from './resolve';
 
 describe('firstPartyHotkeyCatalog', () => {
   it('keeps legacy default hotkey parity', () => {

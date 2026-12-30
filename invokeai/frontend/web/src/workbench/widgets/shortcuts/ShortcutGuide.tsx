@@ -89,6 +89,7 @@ const ConnectedShortcutGuide = ({
   const focusTarget = useCurrentWorkbenchFocusTarget();
   const element = useShortcutFocusElement();
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
   const extensionHotkeys = useExtensionHotkeyDefinitions();
   const target = useMemo(
     () => resolveHotkeyTarget({ focusTarget, project, targetWidget: getHotkeyTargetWidget(element) }),
@@ -102,8 +103,11 @@ const ConnectedShortcutGuide = ({
       : null;
   const canvasHints = useShortcutHintSource(project.projectId ?? '', canvasInstance);
   const hotkeys = useMemo(
-    () => [...firstPartyHotkeyCatalog, ...extensionHotkeys].map((hotkey) => applyCustomHotkeys(hotkey, customHotkeys)),
-    [customHotkeys, extensionHotkeys]
+    () =>
+      [...firstPartyHotkeyCatalog, ...extensionHotkeys].map((hotkey) =>
+        applyCustomHotkeys(hotkey, customHotkeys, hotkeyLayout)
+      ),
+    [customHotkeys, extensionHotkeys, hotkeyLayout]
   );
   // Without a mounted canvas source the guide lists only global hints, so it must not title itself as on-canvas.
   const onCanvas =

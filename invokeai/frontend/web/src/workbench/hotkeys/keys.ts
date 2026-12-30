@@ -1,6 +1,6 @@
-import { matchKeybindingPress, parseKeybinding } from 'tinykeys';
+import type { Modifier } from './shortcutCodec';
 
-const MODIFIER_ORDER = ['mod', 'ctrl', 'meta', 'shift', 'alt'] as const;
+import { MODIFIER_ORDER, decodeShortcut } from './shortcutCodec';
 
 const KEY_ALIASES: Record<string, string> = {
   ' ': 'space',
@@ -13,20 +13,8 @@ const KEY_ALIASES: Record<string, string> = {
   return: 'enter',
 };
 
-const TINY_KEY_ALIASES: Record<string, string> = {
-  arrowdown: 'ArrowDown',
-  arrowleft: 'ArrowLeft',
-  arrowright: 'ArrowRight',
-  arrowup: 'ArrowUp',
-  backspace: 'Backspace',
-  delete: 'Delete',
-  enter: 'Enter',
-  esc: 'Escape',
-  space: 'Space',
-};
-
 /** Punctuation bindings store US glyphs and match only their physical codes. */
-const SYMBOL_CODES = new Map([
+export const SYMBOL_CODES: ReadonlyMap<string, string> = new Map([
   ['`', 'Backquote'],
   ["'", 'Quote'],
   [';', 'Semicolon'],
@@ -40,16 +28,6 @@ const SYMBOL_CODES = new Map([
   ['=', 'Equal'],
 ]);
 
-const SYMBOL_KEYS = new Map(Array.from(SYMBOL_CODES, ([key, code]) => [code, key]));
-
-const TINY_MODIFIER_ALIASES: Record<string, string> = {
-  alt: 'Alt',
-  ctrl: 'Control',
-  meta: 'Meta',
-  mod: '$mod',
-  shift: 'Shift',
-};
-
 export const IS_MAC_OS =
   typeof navigator !== 'undefined' &&
   (
@@ -61,6 +39,9 @@ export const IS_MAC_OS =
     .includes('mac');
 
 export const normalizeHotkeyString = (hotkey: string): string => {
+  if (typeof decodeShortcut(hotkey) !== 'string') {
+    return hotkey;
+  }
   const parts = hotkey
     .split('+')
     .map((part) => part.trim().toLowerCase())
@@ -74,137 +55,60 @@ export const normalizeHotkeyString = (hotkey: string): string => {
   return key ? [...modifiers, key].join('+') : '';
 };
 
-/** A Latin letter or digit, as a binding names a key. */
-const isLatinKey = (key: string): boolean => /^[a-z0-9]$/i.test(key);
+export const isShortcutEvent = (event: KeyboardEvent, isMacOs = IS_MAC_OS): boolean =>
+  !event.isComposing &&
+  event.keyCode !== 229 &&
+  (!event.getModifierState?.('AltGraph') || (isMacOs && event.altKey) || (event.ctrlKey && event.altKey));
 
-/** The physical key of a Latin letter or digit (`KeyN`, `Digit1`). */
-const toPhysicalKeyCode = (key: string): string => (/^[0-9]$/.test(key) ? `Digit${key}` : `Key${key.toUpperCase()}`);
+const physicalBinding = (code: string, ctrl: boolean, meta: boolean, shift: boolean, alt: boolean): string =>
+  `${ctrl ? 'Control+' : ''}${meta ? 'Meta+' : ''}${shift ? 'Shift+' : ''}${alt ? 'Alt+' : ''}${code}`;
 
-// Some layouts report real Ctrl+Alt as AltGraph too. Only accept that chord with both flags.
-const isAltGraphTyping = (event: KeyboardEvent): boolean =>
-  event.getModifierState?.('AltGraph') === true && !(event.ctrlKey && event.altKey);
-
-/** Leave AltGr and standalone macOS Option available for typing. */
-const allowsPosition = (event: KeyboardEvent, isMacOs: boolean): boolean =>
-  event.getModifierState?.('AltGraph') !== true && !(isMacOs && event.altKey && !event.ctrlKey && !event.metaKey);
-
-/** `mod` is the platform's primary modifier (Cmd on macOS, Ctrl elsewhere); the other one, when held too, is kept. */
-export const eventToHotkeyString = (event: KeyboardEvent, isMacOs = IS_MAC_OS): string => {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    ['Alt', 'AltGraph', 'Control', 'Meta', 'Shift'].includes(event.key)
-  ) {
-    return '';
-  }
-
-  const modifiers = [
-    ...((isMacOs ? event.metaKey : event.ctrlKey) ? ['mod'] : []),
-    ...((isMacOs ? event.ctrlKey : event.metaKey) ? [isMacOs ? 'ctrl' : 'meta'] : []),
-    ...(event.shiftKey ? ['shift'] : []),
-    ...(event.altKey ? ['alt'] : []),
-  ];
-  const symbol = SYMBOL_KEYS.get(event.code);
-  if (symbol) {
-    if (isAltGraphTyping(event)) {
-      return '';
+const compileShortcuts = (hotkeys: readonly string[], isMacOs: boolean) => {
+  const bindings = new Map<string, string[]>();
+  for (const hotkey of new Set(hotkeys)) {
+    const saved = decodeShortcut(hotkey);
+    if (typeof saved === 'string' || 'legacy' in saved) {
+      continue;
     }
-    return normalizeHotkeyString([...modifiers, symbol].join('+'));
-  }
-
-  const physical =
-    allowsPosition(event, isMacOs) && !isLatinKey(event.key)
-      ? /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code ?? '')
-      : null;
-
-  if (physical) {
-    return normalizeHotkeyString([...modifiers, (physical[1] ?? physical[2]!).toLowerCase()].join('+'));
-  }
-
-  return SYMBOL_CODES.has(event.key) ? '' : normalizeHotkeyString([...modifiers, event.key].join('+'));
-};
-
-export const toTinykeysBinding = (hotkey: string): string => {
-  const normalized = normalizeHotkeyString(hotkey);
-  const parts = normalized.split('+').filter(Boolean);
-  const key = parts.at(-1) ?? '';
-  // tinykeys tests patterns against both the typed key and its physical code.
-  const positional = isLatinKey(key) ? `(${key}|${toPhysicalKeyCode(key)})` : null;
-
-  return parts
-    .map((part, index) =>
-      index === parts.length - 1 && positional
-        ? positional
-        : (TINY_MODIFIER_ALIASES[part] ?? TINY_KEY_ALIASES[part] ?? SYMBOL_CODES.get(part) ?? part)
-    )
-    .join('+');
-};
-
-export const acceptsHotkeyPress = (event: KeyboardEvent, hotkey: string, isMacOs = IS_MAC_OS): boolean => {
-  const parts = normalizeHotkeyString(hotkey).split('+').filter(Boolean);
-  const key = parts.at(-1) ?? '';
-  if (event.isComposing || event.keyCode === 229 || (SYMBOL_KEYS.has(event.code) && isAltGraphTyping(event))) {
-    return false;
-  }
-  if (SYMBOL_CODES.has(key)) {
-    return event.code === SYMBOL_CODES.get(key);
-  }
-
-  return !isLatinKey(key) || event.key.toLowerCase() === key || allowsPosition(event, isMacOs);
-};
-
-const toPress = (hotkey: string) => {
-  const binding = toTinykeysBinding(hotkey);
-  return binding ? parseKeybinding(binding)[0] : undefined;
-};
-
-/** Matches exactly as the runtime's tinykeys listener does, so local handlers and the runtime agree. */
-export const isHotkeyPress = (event: KeyboardEvent, hotkey: string, isMacOs = IS_MAC_OS): boolean => {
-  const press = toPress(hotkey);
-  return press !== undefined && matchKeybindingPress(event, press) && acceptsHotkeyPress(event, hotkey, isMacOs);
-};
-
-/** Local menus and the workbench prefer physical punctuation, then typed letters over their positions. */
-export const createHotkeyMatcher = (hotkeys: readonly string[]) => {
-  const presses = [...new Set(hotkeys)].map((hotkey) => ({
-    hotkey,
-    key: normalizeHotkeyString(hotkey).split('+').at(-1),
-    press: toPress(hotkey),
-  }));
-  return (event: KeyboardEvent): string[] => {
-    const accepted = presses.filter(
-      ({ hotkey, press }) =>
-        press !== undefined && matchKeybindingPress(event, press) && acceptsHotkeyPress(event, hotkey)
+    const held = (modifier: Modifier) => saved.modifiers.includes(modifier);
+    const binding = physicalBinding(
+      saved.code,
+      held('ctrl') || (!isMacOs && held('mod')),
+      held('meta') || (isMacOs && held('mod')),
+      held('shift'),
+      held('alt')
     );
-    const preferred = SYMBOL_KEYS.get(event.code) ?? event.key.toLowerCase();
-    const index = accepted.findIndex(({ key }) => key === preferred);
-    if (index > 0) {
-      accepted.unshift(...accepted.splice(index, 1));
-    }
-    return accepted.map(({ hotkey }) => hotkey);
-  };
+    const matches = bindings.get(binding) ?? [];
+    matches.push(hotkey);
+    bindings.set(binding, matches);
+  }
+  return bindings;
 };
 
-/** Return false only when the preferred binding is out of scope and another match may handle the press. */
+// tinykeys also compares event.key. Confirm the physical position and exact modifier flags.
+const matchShortcuts = (bindings: ReadonlyMap<string, string[]>, event: KeyboardEvent, isMacOs: boolean): string[] =>
+  isShortcutEvent(event, isMacOs)
+    ? (bindings.get(physicalBinding(event.code, event.ctrlKey, event.metaKey, event.shiftKey, event.altKey)) ?? [])
+    : [];
+
+export const createHotkeyMatcher = (hotkeys: readonly string[], isMacOs = IS_MAC_OS) => {
+  const bindings = compileShortcuts(hotkeys, isMacOs);
+  return (event: KeyboardEvent) => matchShortcuts(bindings, event, isMacOs);
+};
+
 export const toTinykeysBindings = (
   hotkeys: readonly string[],
   onPress: (event: KeyboardEvent, hotkey: string) => void | false
 ): Record<string, (event: KeyboardEvent) => void> => {
-  const match = createHotkeyMatcher(hotkeys);
+  const bindings = compileShortcuts(hotkeys, IS_MAC_OS);
   const handler = (event: KeyboardEvent): void => {
-    for (const hotkey of match(event)) {
+    for (const hotkey of matchShortcuts(bindings, event, IS_MAC_OS)) {
       if (onPress(event, hotkey) !== false) {
         return;
       }
     }
   };
-
-  return Object.fromEntries(
-    hotkeys
-      .map(toTinykeysBinding)
-      .filter(Boolean)
-      .map((binding) => [binding, handler])
-  );
+  return Object.fromEntries([...bindings.keys()].map((binding) => [binding, handler]));
 };
 
 /** The `mod` key's platform name; a bare modifier normalizes to nothing, so use this rather than formatting 'mod'. */
@@ -225,10 +129,16 @@ export const formatHotkeyPartForPlatform = (part: string): string => formatPart(
 const MAC_DISPLAY_MODIFIER_RANK: Record<string, number> = { cmd: 3, ctrl: 0, meta: 3, option: 1, shift: 2 };
 
 export const formatHotkeyForPlatform = (hotkey: string, isMacOs: boolean = IS_MAC_OS): string[] => {
-  const parts = normalizeHotkeyString(hotkey)
-    .split('+')
-    .filter(Boolean)
-    .map((part) => formatPart(part, isMacOs));
+  const saved = decodeShortcut(hotkey);
+  const parts =
+    typeof saved === 'string'
+      ? normalizeHotkeyString(hotkey)
+          .split('+')
+          .filter(Boolean)
+          .map((part) => formatPart(part, isMacOs))
+      : 'legacy' in saved
+        ? [saved.legacy]
+        : [...saved.modifiers.map((part) => formatPart(part, isMacOs)), saved.label];
 
   if (!isMacOs) {
     return parts;

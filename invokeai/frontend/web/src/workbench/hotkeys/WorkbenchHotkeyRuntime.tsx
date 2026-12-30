@@ -37,6 +37,7 @@ export const WorkbenchHotkeyRuntime = () => {
     stores.commands.list
   );
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
   const project = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
   const extensionHotkeys = useExtensionHotkeyDefinitions();
   const getFocusTarget = useWorkbenchFocusTarget();
@@ -49,11 +50,11 @@ export const WorkbenchHotkeyRuntime = () => {
     const contributedIds = new Set(extensionHotkeys.map(({ id }) => id));
     const firstPartyHotkeys = firstPartyHotkeyCatalog
       .filter((hotkey) => handledCommandIds.has(hotkey.commandId) && !contributedIds.has(hotkey.id))
-      .map((hotkey) => applyCustomHotkeys(hotkey, customHotkeys));
-    const widgetHotkeys = extensionHotkeys.map((hotkey) => applyCustomHotkeys(hotkey, customHotkeys));
+      .map((hotkey) => applyCustomHotkeys(hotkey, customHotkeys, hotkeyLayout));
+    const widgetHotkeys = extensionHotkeys.map((hotkey) => applyCustomHotkeys(hotkey, customHotkeys, hotkeyLayout));
 
     return [...firstPartyHotkeys, ...widgetHotkeys];
-  }, [commandContributions, customHotkeys, extensionHotkeys]);
+  }, [commandContributions, customHotkeys, extensionHotkeys, hotkeyLayout]);
 
   const executeHotkey = useEffectEvent((hotkey: RegisteredHotkey, source: WidgetContributionSource | null) => {
     void commandApi.executeForSource(hotkey.commandId, getHotkeyExecutionSource(hotkey, source));
@@ -61,7 +62,7 @@ export const WorkbenchHotkeyRuntime = () => {
 
   const handleHotkey = useEffectEvent((event: KeyboardEvent, matchedKey: string): void | false => {
     // A focused toast button keeps its activation keys; no shortcut, however scoped, takes them.
-    if (event.isComposing || event.keyCode === 229 || isToastActivationKeyEvent(event)) {
+    if (isToastActivationKeyEvent(event)) {
       return;
     }
 

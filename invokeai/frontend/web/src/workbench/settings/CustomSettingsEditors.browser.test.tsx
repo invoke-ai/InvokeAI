@@ -4,6 +4,7 @@ import type * as projectsApi from '@workbench/projects/api';
 import { ChakraProvider } from '@chakra-ui/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system, THEMES } from '@theme/system';
+import { createHotkeyMatcher, formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { createInstance } from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -142,6 +143,38 @@ describe('custom setting modified indicators', () => {
     await typeSearch('no shortcut is called this');
     await expect.poll(() => host.textContent).toContain('hotkeys.noMatches');
     expect(host.querySelector('[role="list"][aria-label="hotkeys.bindings"]')).toBeNull();
+  });
+
+  it('records a physical key, persists its legend and dispatches it after a layout change', async () => {
+    host.style.cssText = 'display:flex;flex-direction:column;height:600px;width:760px;';
+    await render(hotkeysSettings.fields[0]!);
+    await expect.poll(() => host.textContent).toContain('Open Command Palette');
+    const row = () =>
+      [...host.querySelectorAll<HTMLElement>('[role="listitem"]')].find((item) =>
+        item.textContent?.includes('Open Command Palette')
+      )!;
+    await act(() => row().querySelector('kbd')!.closest('button')!.click());
+    await act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyA',
+          key: 'q',
+          ctrlKey: true,
+          shiftKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    await act(() => row().querySelector<HTMLButtonElement>('[aria-label="hotkeys.saveEdit"]')!.click());
+    const keys = getWorkbenchPreferences().customHotkeys['app.openCommandPalette']!;
+    expect(formatHotkeyForPlatform(keys[0]!, false)).toEqual(['ctrl', 'shift', 'alt', 'q']);
+    const match = createHotkeyMatcher(keys);
+    const press = (code: string, key: string) =>
+      new KeyboardEvent('keydown', { code, key, ctrlKey: true, shiftKey: true, altKey: true });
+    expect(match(press('KeyA', 'ф'))).toEqual(keys);
+    expect(match(press('KeyQ', 'q'))).toEqual([]);
   });
 
   it('marks a disabled shortcut but does not mark an explicit binding equal to its declared default', async () => {

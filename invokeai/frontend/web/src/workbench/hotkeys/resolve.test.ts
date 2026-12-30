@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { HotkeyDefinition, RegisteredHotkey } from './types';
 
-import { applyCustomHotkeys, resolveHotkey, toPlatformHotkey } from './resolve';
+import { toPlatformHotkey } from './physical';
+import { applyCustomHotkeys, resolveHotkey } from './resolve';
 
 const event = { target: null } as KeyboardEvent;
 const context = {

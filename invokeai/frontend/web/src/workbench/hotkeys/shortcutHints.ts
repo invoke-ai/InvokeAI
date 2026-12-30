@@ -3,6 +3,7 @@ import type { HotkeyContext, RegisteredHotkey } from './types';
 
 import { formatHotkeyForPlatform, formatHotkeyPartForPlatform, normalizeHotkeyString } from './keys';
 import { resolveHotkey } from './resolve';
+import { decodeShortcut } from './shortcutCodec';
 
 export interface ResolvedShortcutHint {
   id: string;
@@ -24,6 +25,14 @@ export const isShortcutGuideSessionKey = (
     !event.shiftKey);
 
 const isGuideReservedBinding = (binding: string): boolean => {
+  const decoded = decodeShortcut(binding);
+  if (typeof decoded !== 'string') {
+    return (
+      'legacy' in decoded ||
+      decoded.code === 'Escape' ||
+      (decoded.modifiers.length === 0 && (decoded.code === 'Enter' || decoded.code === 'Space'))
+    );
+  }
   const normalized = normalizeHotkeyString(binding);
   return normalized === 'enter' || normalized === 'space' || normalized.split('+').at(-1) === 'esc';
 };

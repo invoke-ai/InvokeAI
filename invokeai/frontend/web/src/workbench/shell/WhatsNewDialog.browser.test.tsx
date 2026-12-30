@@ -7,13 +7,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { WhatsNewDialog } from './WhatsNewDialog';
 import * as store from './whatsNewStore';
 
 type Snapshot = {
-  preferences: { whatsNewSeenVersion: string | null };
+  preferences: { whatsNewSeenVersion: string | null; customHotkeys?: Record<string, string[]>; hotkeyLayout?: 'us' };
   status: 'idle' | 'ready';
 };
 
@@ -146,6 +146,104 @@ describe('WhatsNewDialog', () => {
     await setSnapshot(ready({ whatsNewSeenVersion: '7.0.0-rc1' }));
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
     expect(isModalPresent()).toBe(false);
+  });
+
+  it('confirms legacy migration on the saved US QWERTY profile without changing layouts', async () => {
+    await act(() => store.loadAppVersion());
+    await setSnapshot(
+      ready({ whatsNewSeenVersion: null, hotkeyLayout: 'us', customHotkeys: { 'canvas.brushSizeDown': ['х'] } })
+    );
+    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    const ok = page.getByRole('button', { name: 'OK' });
+    await expect.element(layout).toHaveTextContent('US QWERTY');
+    await expect.element(ok).toBeEnabled();
+    expect(settings.patchWorkbenchPreferences).not.toHaveBeenCalled();
+
+    await ok.click();
+    const migrated = { hotkeyLayout: 'us', customHotkeys: { 'canvas.brushSizeDown': ['@1::BracketLeft:х'] } } as const;
+    expect(settings.patchWorkbenchPreferences).toHaveBeenCalledExactlyOnceWith(migrated);
+    await setSnapshot(
+      ready({
+        whatsNewSeenVersion: null,
+        hotkeyLayout: migrated.hotkeyLayout,
+        customHotkeys: { 'canvas.brushSizeDown': [...migrated.customHotkeys['canvas.brushSizeDown']] },
+      })
+    );
+    await expect.element(ok).toBeDisabled();
+  });
+
+  it('previews legacy shortcuts without saving until the profile is confirmed', async () => {
+    await act(() => store.loadAppVersion());
+    await setSnapshot(ready({ whatsNewSeenVersion: null, customHotkeys: { 'canvas.brushSizeDown': ['ß'] } }));
+    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    const warning = page.getByRole('button', { name: /Shortcut conflicts detected/ });
+    await expect.element(warning).toBeVisible();
+    await layout.click();
+    await page.getByRole('option', { name: 'German QWERTZ', exact: true }).click();
+    await expect.element(warning).not.toBeInTheDocument();
+    expect(settings.patchWorkbenchPreferences).not.toHaveBeenCalled();
+    await page.getByRole('button', { name: 'OK' }).click();
+    expect(settings.patchWorkbenchPreferences).toHaveBeenCalledExactlyOnceWith({
+      hotkeyLayout: 'de',
+      customHotkeys: { 'canvas.brushSizeDown': ['@1::Minus:ß'] },
+    });
+  });
+
+  it.each([1280, 661])('keeps the layout selector and footer actions aligned at %i px', async (width) => {
+    await page.viewport(width, 860);
+    await act(() => store.loadAppVersion());
+    await setSnapshot(ready({ whatsNewSeenVersion: null }));
+    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    await layout.click();
+    await page.getByRole('option', { name: 'German QWERTZ', exact: true }).click();
+    const ok = page.getByRole('button', { name: 'OK' });
+    const docs = page.getByRole('link', { name: i18n.t('whatsNew.readTheDocs') });
+    const notes = page.getByRole('link', { name: i18n.t('whatsNew.readReleaseNotes') });
+    const elements = await Promise.all([layout.element(), ok.element(), docs.element(), notes.element()]);
+    const value = elements[0]!.querySelector('[data-part="value-text"]')!;
+    expect(value.textContent).toBe('German QWERTZ');
+    expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth);
+    const tops = elements.map((element) => element.getBoundingClientRect().top);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+    const label = page
+      .getByText('Default keyboard layout', { exact: true })
+      .elements()
+      .find((element) => element.tagName === 'P')!
+      .getBoundingClientRect();
+    const select = elements[0]!.getBoundingClientRect();
+    expect(label.right).toBeLessThan(select.left);
+    expect(label.top).toBeGreaterThan(select.top);
+    expect(label.bottom).toBeLessThan(select.bottom);
+  });
+
+  it('opens the layout menu below the footer when there is room in the viewport', async () => {
+    await page.viewport(900, 1200);
+    await act(() => store.loadAppVersion());
+    await setSnapshot(ready({ whatsNewSeenVersion: null }));
+    const layout = page.getByRole('combobox', { name: 'Default keyboard layout' });
+    await userEvent.hover(layout);
+    const hint = page.getByRole('tooltip', { name: i18n.t('hotkeys.layoutHint') });
+    await expect.element(hint).toBeVisible();
+    await layout.click();
+    const menu = page.getByRole('listbox');
+    await expect
+      .poll(() =>
+        page
+          .getByText(i18n.t('hotkeys.layoutHint'), { exact: true })
+          .elements()
+          .some((element) => element.checkVisibility())
+      )
+      .toBe(false);
+    await expect
+      .poll(() => menu.element().getBoundingClientRect().top - layout.element().getBoundingClientRect().bottom)
+      .toBeGreaterThanOrEqual(0);
+    await expect
+      .poll(() =>
+        Math.abs(menu.element().getBoundingClientRect().width - layout.element().getBoundingClientRect().width)
+      )
+      .toBeLessThan(1);
+    await page.getByRole('option', { name: 'French AZERTY', exact: true }).click();
+    await expect.element(layout).toHaveTextContent('French AZERTY');
   });
 
   it('tells a server with other accounts about sharing boards', async () => {

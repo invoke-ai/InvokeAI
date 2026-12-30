@@ -4,6 +4,7 @@ import type {
   ShapeToolKind,
   ToolId,
 } from '@workbench/canvas-engine/api';
+import type { KeyboardLayout } from '@workbench/hotkeys/physical';
 import type { HotkeyDefinition } from '@workbench/hotkeys/types';
 
 import { Box, Stack, Text } from '@chakra-ui/react';
@@ -118,10 +119,11 @@ const ShapeFamilyButton = ({ engine, hotkey }: { engine: ToolStripEngine; hotkey
 const toolHotkeys = (
   definitions: readonly HotkeyDefinition[],
   customHotkeys: Record<string, string[]>,
+  hotkeyLayout: KeyboardLayout,
   hotkeyId: string
 ): string[] | undefined => {
   const definition = definitions.find((hotkey) => hotkey.id === hotkeyId);
-  return definition ? applyCustomHotkeys(definition, customHotkeys).keys : undefined;
+  return definition ? applyCustomHotkeys(definition, customHotkeys, hotkeyLayout).keys : undefined;
 };
 
 /** The Select slot: marquee and lasso as one family; the slot stands for the last one used. */
@@ -138,6 +140,7 @@ const SelectFamilyButton = ({ engine }: { engine: ToolStripEngine }) => {
   const current: SelectFamilyTool = activeTool === 'marquee' || activeTool === 'lasso' ? activeTool : stored;
   const hotkeyDefinitions = useExtensionHotkeyDefinitions();
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
   const items: ToolFlyoutItem[] = useMemo(
     () => [
       {
@@ -145,17 +148,17 @@ const SelectFamilyButton = ({ engine }: { engine: ToolStripEngine }) => {
         icon: SquareDashedMousePointerIcon,
         id: 'marquee',
         label: t('widgets.canvas.tools.marquee'),
-        hotkeys: toolHotkeys(hotkeyDefinitions, customHotkeys, 'canvas.tool.marquee'),
+        hotkeys: toolHotkeys(hotkeyDefinitions, customHotkeys, hotkeyLayout, 'canvas.tool.marquee'),
       },
       {
         description: t('widgets.canvas.tools.lassoHelp'),
         icon: LassoIcon,
         id: 'lasso',
         label: t('widgets.canvas.tools.lasso'),
-        hotkeys: toolHotkeys(hotkeyDefinitions, customHotkeys, 'canvas.tool.lasso'),
+        hotkeys: toolHotkeys(hotkeyDefinitions, customHotkeys, hotkeyLayout, 'canvas.tool.lasso'),
       },
     ],
-    [customHotkeys, hotkeyDefinitions, t]
+    [customHotkeys, hotkeyDefinitions, hotkeyLayout, t]
   );
   const onActivate = useCallback(() => engine.tools.setTool(current), [current, engine]);
   const onSelectSubtool = useCallback(
@@ -186,7 +189,8 @@ const ToolStripRoot = ({ engine }: { engine: ToolStripEngine }) => {
   const { t } = useTranslation();
   const hotkeyDefinitions = useExtensionHotkeyDefinitions();
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
-  const hotkeyFor = (hotkeyId: string) => toolHotkeys(hotkeyDefinitions, customHotkeys, hotkeyId)?.[0];
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
+  const hotkeyFor = (hotkeyId: string) => toolHotkeys(hotkeyDefinitions, customHotkeys, hotkeyLayout, hotkeyId)?.[0];
 
   return (
     <Box left="2" position="absolute" top={TOOL_STRIP_TOP} zIndex="2">

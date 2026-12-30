@@ -14,7 +14,8 @@ import { openCommandPalette } from './paletteStore';
 export const PaletteButton = () => {
   const { t } = useTranslation();
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
-  const firstHotkey = applyCustomHotkeys(OPEN_COMMAND_PALETTE_HOTKEY, customHotkeys).keys[0];
+  const hotkeyLayout = useWorkbenchPreferenceSelector((preferences) => preferences.hotkeyLayout) ?? 'us';
+  const firstHotkey = applyCustomHotkeys(OPEN_COMMAND_PALETTE_HOTKEY, customHotkeys, hotkeyLayout).keys[0];
   const hotkeyLabel = firstHotkey ? formatHotkeyLabel(firstHotkey) : null;
   const tooltip = hotkeyLabel
     ? t('commandPalette.buttonTooltip', { hotkey: hotkeyLabel })

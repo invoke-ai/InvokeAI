@@ -145,6 +145,7 @@ const WorkbenchCommandPaletteDialog = ({
     return buildWidgetEntries({
       catalog,
       customHotkeys: preferences.customHotkeys,
+      hotkeyLayout: preferences.hotkeyLayout ?? 'us',
       formatHotkey,
       show: (typeId) =>
         revealOrOpenWorkbenchWidget(
@@ -163,6 +164,7 @@ const WorkbenchCommandPaletteDialog = ({
     formatHotkey,
     getWidgetsForRegion,
     preferences.customHotkeys,
+    preferences.hotkeyLayout,
     t,
     widgetCommands,
     workbenchQueries,
@@ -190,6 +192,7 @@ const WorkbenchCommandPaletteDialog = ({
     () => [
       ...buildCatalogCommandEntries({
         customHotkeys: preferences.customHotkeys,
+        hotkeyLayout: preferences.hotkeyLayout ?? 'us',
         execute: executeCommand,
         catalog,
         formatHotkey,
@@ -207,7 +210,8 @@ const WorkbenchCommandPaletteDialog = ({
         getEntryKeys(
           catalog.find((definition) => definition.id === 'app.openSettings'),
           preferences.customHotkeys,
-          formatHotkey
+          formatHotkey,
+          preferences.hotkeyLayout ?? 'us'
         )
       ),
       ...buildSettingsEntries(preferences, settingsEntryDeps, t, settingsSections),
