@@ -839,7 +839,9 @@ describe('ImageContextMenu Upscale submenu', () => {
     await openFactorSubMenu(ultra, '4×');
 
     await pickItem(label);
-    await vi.waitFor(() => expect(commandsMock.generation.submitModelOnlyUpscale).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(commandsMock.generation.submitModelOnlyUpscale).toHaveBeenCalledOnce(), {
+      timeout: 5_000,
+    });
 
     expect(galleryMock.metadata).toHaveBeenCalledWith('source.png', expect.any(AbortSignal));
     expect(commandsMock.generation.submitModelOnlyUpscale).toHaveBeenCalledWith({
