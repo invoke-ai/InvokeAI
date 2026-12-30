@@ -1,5 +1,5 @@
 /**
- * Pure rules for the control layer Properties panel: each intent maps the live layer to the next one. Detection itself
+ * Pure rules for a control layer's Layer pane settings: each intent maps the live layer to the next one. Detection itself
  * never runs here; the coordinator schedules it when the result needs a fresh map.
  */
 

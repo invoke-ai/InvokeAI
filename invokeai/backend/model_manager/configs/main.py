@@ -1377,18 +1377,17 @@ class Main_Checkpoint_SD3_Config(Checkpoint_Config_Base, Main_Config_Base, Confi
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         from invokeai.backend.sd3.safetensors_checkpoint import (
             build_sd3_checkpoint_transformer,
-            open_sd3_checkpoint,
+            read_sd3_checkpoint_header,
         )
 
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
 
         try:
-            with open_sd3_checkpoint(mod.path) as checkpoint:
-                if checkpoint is None:
-                    raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
-                header, _ = checkpoint
-                model = build_sd3_checkpoint_transformer(header.tensors)
+            header = read_sd3_checkpoint_header(mod.path)
+            if header is None:
+                raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
+            model = build_sd3_checkpoint_transformer(header.tensors)
         except ValueError as e:
             raise InvalidMatchError(f"this SD3 safetensors transformer cannot be loaded: {e}") from None
 

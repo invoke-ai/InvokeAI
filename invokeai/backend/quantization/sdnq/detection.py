@@ -12,8 +12,7 @@ misreads them.
 from collections.abc import Iterable
 from pathlib import Path
 
-from safetensors import safe_open
-
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_index
 from invokeai.backend.util.json_file import read_json_object
 
 _QUANTIZATION_CONFIG_FILENAME = "quantization_config.json"
@@ -38,8 +37,8 @@ def safetensors_tensor_names(files: Iterable[Path]) -> set[str]:
         if file.suffix != ".safetensors":
             continue
         try:
-            with safe_open(file, framework="pt", device="cpu") as f:
-                names.update(f.keys())
+            header, _ = read_safetensors_index(file)
+            names.update(header)
         except Exception:
             continue
     return names
