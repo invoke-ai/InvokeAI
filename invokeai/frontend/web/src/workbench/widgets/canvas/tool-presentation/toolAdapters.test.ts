@@ -56,7 +56,7 @@ describe('tool presentation adapters', () => {
     }
   });
 
-  it('names the Properties sections in the catalog', () => {
+  it('names the Tool and operation sections in the catalog', () => {
     expect(en.widgets.properties.sections.tool).toEqual(expect.any(String));
     expect(en.widgets.properties.sections.operation).toEqual(expect.any(String));
   });

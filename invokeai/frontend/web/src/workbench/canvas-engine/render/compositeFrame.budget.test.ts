@@ -63,6 +63,7 @@ const scene = (budgetBytes = SURFACE_BYTES * 2) => {
     rasterizeLayer: () => {
       throw new Error('caches are published');
     },
+    requestFullRepaint: () => undefined,
     stores,
     transformOverrides: new Map(),
     viewport,
@@ -133,6 +134,7 @@ describe('frame description over 2,000 nodes', () => {
       previews: new PreviewStateController(),
       raster,
       rasterizeLayer: () => undefined,
+      requestFullRepaint: () => undefined,
       stores: createEngineStores(),
       transformOverrides: new Map(),
       viewport,

@@ -34,15 +34,15 @@ os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
+from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import (  # noqa: E402
+    AutoencoderKLMiniMaxH3,
+    MiniMaxH3VideoCausalConv3d,
+)
 
 # Direct script execution puts ``scripts/`` on sys.path, not the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from invokeai.backend.minimax_h3 import keyframe_conditioning, reference_conditioning  # noqa: E402
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import (  # noqa: E402
-    AutoencoderKLMiniMaxH3,
-    MiniMaxH3VideoCausalConv3d,
-)
 from invokeai.backend.minimax_h3.reference_conditioning import (  # noqa: E402
     encode_reference_video,
     snap_reference_num_frames,
