@@ -1,6 +1,5 @@
 """Various utility functions needed by the loader and caching system."""
 
-import json
 import logging
 import os
 import stat
@@ -226,9 +225,13 @@ def calc_module_size(model: torch.nn.Module) -> int:
 
 
 def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, variant: Optional[str] = None) -> int:
-    """Estimate the size of a model on disk in bytes."""
-    if model_path.is_file():
-        return model_path.stat().st_size
+    """Estimate the size of a model on disk in bytes from file sizes only, without reading file contents."""
+    try:
+        if model_path.is_file():
+            return model_path.stat().st_size
+    except OSError as e:
+        reraise_allocation_failure(e)
+        raise
 
     if subfolder is not None:
         subfolder_path = model_path / subfolder
@@ -251,7 +254,11 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     if not model_path.exists():
         return 0
 
-    all_files = [f for f in model_path.iterdir() if (model_path / f).is_file()]
+    try:
+        all_files = [f for f in model_path.iterdir() if (model_path / f).is_file()]
+    except OSError as e:
+        reraise_allocation_failure(e)
+        raise
 
     fp16_files = {f for f in all_files if ".fp16." in f.name or ".fp16-" in f.name}
     bit8_files = {f for f in all_files if ".8bit." in f.name or ".8bit-" in f.name}
@@ -266,22 +273,7 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     else:
         raise NotImplementedError(f"Unknown variant: {variant}")
 
-    # try read from index if exists
-    index_postfix = ".index.json"
-    if variant is not None:
-        index_postfix = f".index.{variant}.json"
-
-    for file in files:
-        if not file.name.endswith(index_postfix):
-            continue
-        try:
-            with open(model_path / file, "r") as f:
-                index_data = json.loads(f.read())
-            return int(index_data["metadata"]["total_size"])
-        except Exception:
-            pass
-
-    # calculate files size if there is no index file
+    # Sum weight files on disk without reading shard index JSON before memory admission.
     formats = [
         (".safetensors",),  # safetensors
         (".bin",),  # torch
@@ -299,7 +291,11 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
 
         model_size = 0
         for model_file in model_files:
-            file_stats = (model_path / model_file).stat()
+            try:
+                file_stats = (model_path / model_file).stat()
+            except OSError as e:
+                reraise_allocation_failure(e)
+                raise
             model_size += file_stats.st_size
         return model_size
 

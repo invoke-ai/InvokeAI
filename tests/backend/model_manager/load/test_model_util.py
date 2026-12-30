@@ -1,9 +1,10 @@
+import builtins
 import errno
 from pathlib import Path
 
 import pytest
 
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs, calc_tokenizer_size_by_fs
 
 
 def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
@@ -50,3 +51,64 @@ def test_tokenizer_sizing_distinguishes_allocation_failure_from_missing_file(
         assert caught.value.__cause__ is error
     else:
         assert calc_tokenizer_size_by_fs(tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    "index_payload",
+    [
+        '{"metadata": {"total_size": 1}, "weight_map": {}}',
+        '{"metadata": {"total_size": 0}, "weight_map": {}}',
+        '{"metadata": {"total_size": -5}, "weight_map": {}}',
+        '{"metadata": {"total_size": 1000000000000000}, "weight_map": {}}',
+        "[" * 200_000,
+    ],
+    ids=["tiny", "zero", "negative", "huge", "deeply-nested"],
+)
+@pytest.mark.parametrize("variant", [None, "", "fp16"])
+def test_calc_model_size_by_fs_sums_shards_without_reading_index_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    index_payload: str,
+    variant: str | None,
+) -> None:
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    if variant == "fp16":
+        (tmp_path / "model.fp16-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
+        (tmp_path / "model.fp16-00002-of-00002.safetensors").write_bytes(b"\0" * 5000)
+        index_file = tmp_path / "model.fp16.safetensors.index.fp16.json"
+    else:
+        (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"\0" * 3000)
+        (tmp_path / "model-00002-of-00002.safetensors").write_bytes(b"\0" * 5000)
+        index_file = tmp_path / "model.safetensors.index.json"
+    index_file.write_text(index_payload, encoding="utf-8")
+
+    real_open = builtins.open
+    opened_files: list[Path] = []
+
+    def record_open(file, *args, **kwargs):
+        opened_files.append(Path(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", record_open)
+
+    assert calc_model_size_by_fs(tmp_path, variant=variant) == 8000
+    assert index_file not in opened_files
+
+
+@pytest.mark.parametrize("operation", ["iterdir", "stat"])
+def test_calc_model_size_by_fs_reraises_enomem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
+    shard = tmp_path / "model.safetensors"
+    shard.write_bytes(b"\0" * 64)
+    error = OSError(errno.ENOMEM, "file probe failed")
+    real_operation = getattr(Path, operation)
+    target = tmp_path if operation == "iterdir" else shard
+
+    def probe(path, *args, **kwargs):
+        if path == target:
+            raise error
+        return real_operation(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, operation, probe)
+    with pytest.raises(MemoryError, match="file probe failed") as caught:
+        calc_model_size_by_fs(tmp_path)
+    assert caught.value.__cause__ is error
