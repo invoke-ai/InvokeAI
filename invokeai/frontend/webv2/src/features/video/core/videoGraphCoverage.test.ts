@@ -23,7 +23,7 @@
 import { createGraphContractRecorder } from '@platform/core/graphContractRecorder.testing';
 import { describe, expect, it } from 'vitest';
 
-import { AUTO_DURATION_CASES, cases, compileForCase } from './videoGraphCoverage.testing';
+import { AUTO_DURATION_CASES, cases, compileForCase, NTSC_SOURCE_CASES } from './videoGraphCoverage.testing';
 import { SUPPORTED_VIDEO_BASES, VIDEO_GENERATION } from './videoPolicies';
 
 describe('video graph coverage', () => {
@@ -69,7 +69,7 @@ describe('video graph coverage', () => {
     const byBase: Record<string, { modes: string[]; nodeTypes: string[] }> = {};
     const recorder = createGraphContractRecorder();
 
-    for (const testCase of [...cases, ...AUTO_DURATION_CASES]) {
+    for (const testCase of [...cases, ...AUTO_DURATION_CASES, ...NTSC_SOURCE_CASES]) {
       const { graph } = compileForCase(testCase);
       const entry = (byBase[testCase.base] ??= { modes: [], nodeTypes: [] });
 

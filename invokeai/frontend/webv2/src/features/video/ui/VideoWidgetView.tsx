@@ -52,6 +52,7 @@ import {
   getVideoExpandPromptSuggestion,
   getVideoModelPolicy,
   getVideoPanelFields,
+  getVideoPlaybackFps,
   isAutoDurationActive,
   isAutoDurationSupportedForMode,
 } from '@features/video/core/videoPolicies';
@@ -196,8 +197,7 @@ const VideoPanel = ({ instance }: { instance?: { id: string } }) => {
   const extendNewFrames = autoDurationBounds?.maxNewFrames ?? policy.ui.extendContext?.newFrames ?? 0;
   const durationSeconds = getVideoDurationSeconds(
     timing.numFrames,
-    // In extend mode the extension inherits the SOURCE clip's frame rate.
-    policy.fps.editable ? (values.sourceVideo?.fps ?? timing.fps) : policy.fps.defaultValue
+    getVideoPlaybackFps(values.model ?? undefined, values)
   );
 
   const patch = useCallback((next: Partial<VideoWidgetValues>) => patchValues(next), [patchValues]);

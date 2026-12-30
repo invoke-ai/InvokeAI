@@ -59,6 +59,7 @@ import {
   WAN_NUM_FRAMES_MIN,
   WAN_NUM_FRAMES_STEP,
   WAN_TI2V_PIXEL_MULTIPLE,
+  wanMotionFps,
   ltx2AutoDurationBounds,
   type VideoDimensions,
   type VideoFramesChoices,
@@ -617,6 +618,23 @@ export const getEffectiveVideoTiming = (
     numFrames: ltx2FramesForClip(conditioning, fps),
     numFramesFromClip: true,
   };
+};
+
+/**
+ * The rate the panel's frames play at, which its duration counts in. Extending, a Wan run is made at its variant's rate
+ * and resampled to the source's, so its frames last as long as at that rate; other editable-rate families play the new
+ * frames at the source's rate; a fixed-rate family always plays at its own.
+ */
+export const getVideoPlaybackFps = (model: MainModelConfig | undefined, settings: VideoSettings): number => {
+  const effective = getEffectiveVideoModel(model, settings);
+  const fps = getVideoConfig(effective).fps;
+  if (!fps.editable) {
+    return fps.defaultValue;
+  }
+  if (settings.sourceVideo) {
+    return effective?.base === 'wan' ? wanMotionFps(effective.variant) : settings.sourceVideo.fps;
+  }
+  return getEffectiveVideoTiming(effective, settings).fps;
 };
 
 /** A guidance-triple accelerator sends `schedule: 'distilled'`; the backend then discards scales and steps. */
