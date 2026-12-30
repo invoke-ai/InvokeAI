@@ -158,16 +158,12 @@ def test_cancel_landing_between_terminal_check_and_clear_is_not_lost():
     assert canceled == []
 
 
-def test_queue_cleared_event_only_cancels_workers_of_the_cleared_user():
-    """A user-scoped clear must not stop other users' running sessions: the QueueClearedEvent
-    carries the scoping user_id, and only workers running that user's items may be canceled.
-    Previously every worker on the queue was canceled, stopping Bob's session while his row
-    (out of the clear's scope) stayed in_progress — abandoned (JPPhoto merge blocker,
-    2026-07-22)."""
+@pytest.mark.parametrize("admin", [False, True], ids=["user", "admin"])
+def test_bulk_cancel_event_only_cancels_affected_workers(admin):
     import asyncio
     from unittest.mock import MagicMock
 
-    from invokeai.app.services.events.events_common import QueueClearedEvent
+    from invokeai.app.services.events.events_common import QueueItemsCanceledEvent
     from invokeai.app.services.session_processor.session_processor_default import _SessionWorker
 
     processor = DefaultSessionProcessor()
@@ -176,20 +172,34 @@ def test_queue_cleared_event_only_cancels_workers_of_the_cleared_user():
     bob_worker = _SessionWorker(device=None, runner=MagicMock())
     bob_worker.queue_item = SimpleNamespace(item_id=2, queue_id="default", user_id="bob")
     idle_worker = _SessionWorker(device=None, runner=MagicMock())
-    idle_worker.queue_item = None
     processor._workers = [alice_worker, bob_worker, idle_worker]
 
-    asyncio.run(processor._on_queue_cleared(("queue_cleared", QueueClearedEvent.build("default", user_id="alice"))))
+    affected = {"alice": [1], "bob": [2]} if admin else {"alice": [1]}
+    event = QueueItemsCanceledEvent.build("default", affected)
+
+    asyncio.run(processor._on_queue_items_canceled(("queue_items_canceled", event)))
 
     assert alice_worker.cancel_event.is_set()
-    assert not bob_worker.cancel_event.is_set()
+    assert bob_worker.cancel_event.is_set() == admin
     assert not idle_worker.cancel_event.is_set()
 
-    # An unscoped (admin) clear cancels every worker on the queue.
-    alice_worker.cancel_event.clear()
-    asyncio.run(processor._on_queue_cleared(("queue_cleared", QueueClearedEvent.build("default", user_id=None))))
-    assert alice_worker.cancel_event.is_set()
-    assert bob_worker.cancel_event.is_set()
+
+def test_delayed_bulk_cancel_event_does_not_cancel_a_newly_claimed_item():
+    import asyncio
+    from unittest.mock import MagicMock
+
+    from invokeai.app.services.events.events_common import QueueItemsCanceledEvent
+    from invokeai.app.services.session_processor.session_processor_default import _SessionWorker
+
+    processor = DefaultSessionProcessor()
+    worker = _SessionWorker(device=None, runner=MagicMock())
+    worker.queue_item = SimpleNamespace(item_id=42, queue_id="default", user_id="alice")
+    processor._workers = [worker]
+
+    event = QueueItemsCanceledEvent.build("default", {"alice": [41]})
+    asyncio.run(processor._on_queue_items_canceled(("queue_items_canceled", event)))
+
+    assert not worker.cancel_event.is_set()
 
 
 def test_shutdown_race_cancels_fresh_claim_instead_of_running_it():
