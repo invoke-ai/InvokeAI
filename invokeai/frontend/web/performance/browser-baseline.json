@@ -3726,6 +3726,7 @@
       "source:src/features/workflow/data/templates.ts",
       "source:src/features/workflow/queries.ts",
       "source:src/features/workflow/react.ts",
+      "source:src/features/workflow/ui/ExplainedTooltip.tsx",
       "source:src/features/workflow/ui/PendingLibraryWorkflowLoader.tsx",
       "source:src/features/workflow/ui/WorkflowUiContext.tsx",
       "source:src/features/workflow/ui/WorkflowWidgetChrome.tsx",
