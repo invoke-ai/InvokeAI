@@ -465,6 +465,26 @@ def test_oklch_hue_adjustment_invocation_preserves_alpha_and_rotates_hue_in_oklc
     )
 
 
+@pytest.mark.parametrize(
+    "invocation",
+    [
+        OklchImageHueAdjustmentInvocation(image=ImageField(image_name="in"), hue=0),
+        OklabUnsharpMaskInvocation(image=ImageField(image_name="in"), strength=0),
+    ],
+    ids=["hue-0", "strength-0"],
+)
+def test_oklab_nodes_keep_every_pixel_when_nothing_is_adjusted(
+    invocation: OklchImageHueAdjustmentInvocation | OklabUnsharpMaskInvocation,
+) -> None:
+    pixels = numpy.random.default_rng(0).integers(0, 256, size=(64, 64, 3), dtype=numpy.uint8)
+    context = _build_context(Image.fromarray(pixels))
+
+    invocation.invoke(context)
+
+    saved_image = context.images.save.call_args.kwargs["image"]
+    numpy.testing.assert_array_equal(numpy.asarray(saved_image), pixels)
+
+
 def test_hue_adjustment_invocation_preserves_alpha() -> None:
     input_image = Image.new("RGBA", (2, 1))
     input_image.putdata(

@@ -106716,7 +106716,7 @@
         "tags": ["image", "unsharp_mask", "oklab"],
         "title": "Unsharp Mask (Oklab)",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -106821,7 +106821,7 @@
         "tags": ["image", "hue", "oklch"],
         "title": "Adjust Image Hue (Oklch)",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
