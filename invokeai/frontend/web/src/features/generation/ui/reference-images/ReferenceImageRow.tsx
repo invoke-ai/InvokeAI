@@ -40,7 +40,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button, IconButton } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
 import { type ListContextMenuAnchor, ListItem } from '@platform/ui/list/ListItem';
-import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
+import { MenuActionItem, MenuContent, pointMenuPositioning, useContextMenu } from '@platform/ui/Menu';
 import { toaster } from '@platform/ui/toaster';
 import { Tooltip } from '@platform/ui/Tooltip';
 import {
@@ -686,10 +686,7 @@ const ReferenceImageRowBase = ({
       <Menu.Root
         lazyMount
         open={menu.anchor !== null}
-        positioning={{
-          getAnchorRect: () => (shownAnchor ? { height: 1, width: 1, x: shownAnchor.x, y: shownAnchor.y } : null),
-          placement: 'bottom-end',
-        }}
+        positioning={pointMenuPositioning(() => shownAnchor, 'bottom-end')}
         unmountOnExit
         onExitComplete={releaseMenu}
         onOpenChange={(event) => {

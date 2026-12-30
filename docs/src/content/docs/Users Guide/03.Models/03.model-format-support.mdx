@@ -25,6 +25,8 @@ torchao exports, and llama.cpp GGUFs of Mistral Small 3's shape that declare sca
 or an attention temperature, such as Devstral Small 2.
 Others are recognized by their layer names and fail, or misbehave, only when they load.
 
+A folder installs as one model only when Invoke treats it as one: a Diffusers or Hugging Face folder with a `model_index.json` or `config.json` at its top level, or a folder format it recognizes, such as a textual-inversion or LoRA folder. Any other folder of model files, such as several checkpoints, is refused at install with a message. Install the files in it one by one, for example by scanning the folder.
+
 Any GGUF, of any model, is refused at install with a message in two cases. A multi-part GGUF (llama.cpp's
 `...-00001-of-00003.gguf` files) has to be joined into one file first with llama.cpp's
 `llama-gguf-split --merge`, since no part loads alone. A GGUF whose header cannot be read is refused with the

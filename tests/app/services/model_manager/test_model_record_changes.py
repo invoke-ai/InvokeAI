@@ -471,6 +471,48 @@ def test_reidentify_of_a_file_the_probes_refuse_says_why_and_keeps_the_record(
     assert harness.store.get_model(KEY) == record
 
 
+def _folder_of_checkpoints(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    for name in ("a", "b"):
+        save_file({"unrelated.weight": torch.zeros(2, 2)}, folder / f"{name}.safetensors")
+    return folder
+
+
+def test_reidentify_of_a_folder_of_model_files_inside_the_models_folder_warns_that_delete_removes_it(
+    harness: _Harness, test_hash_for_reidentify: None
+) -> None:
+    folder = _folder_of_checkpoints(harness.models_path / "pack")
+    record = _sd1_record(path="pack")
+    harness.store.add_model(record)
+
+    with pytest.raises(InvalidModelException) as error:
+        harness.manager.reidentify_model(KEY)
+
+    assert str(error.value) == (
+        "Unable to identify model format: it is a folder of model files, not one model Invoke recognizes. "
+        "Deleting this model deletes the folder and every file in it. To install the files, first move the folder "
+        "out of the models folder, then delete this model and scan the folder."
+    )
+    assert harness.store.get_model(KEY) == record
+    assert sorted(p.name for p in folder.iterdir()) == ["a.safetensors", "b.safetensors"]
+
+
+def test_reidentify_of_a_folder_of_model_files_outside_the_models_folder_says_delete_leaves_it(
+    harness: _Harness, test_hash_for_reidentify: None, tmp_path: Path
+) -> None:
+    folder = _folder_of_checkpoints(tmp_path / "elsewhere" / "pack")
+    harness.store.add_model(_sd1_record(path=str(folder)))
+
+    with pytest.raises(InvalidModelException) as error:
+        harness.manager.reidentify_model(KEY)
+
+    assert str(error.value) == (
+        "Unable to identify model format: it is a folder of model files, not one model Invoke recognizes. "
+        "To install the files, delete this model, which leaves the folder in place, and scan the folder."
+    )
+    assert sorted(p.name for p in folder.iterdir()) == ["a.safetensors", "b.safetensors"]
+
+
 def test_reidentify_while_a_load_of_the_old_record_is_queued_rebuilds_it_from_the_new_record(
     harness: _Harness,
 ) -> None:
