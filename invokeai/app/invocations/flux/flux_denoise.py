@@ -253,11 +253,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
             self.ip_adapter, context=context, default_width=self.width, default_height=self.height
         )
 
-        if (
-            self.noise is not None
-            and self.noise.seed is not None
-            and (self.latents is None or getattr(self, "add_noise", True))
-        ):
+        if self.noise is not None and self.noise.seed is not None and (self.latents is None or self.add_noise):
             updates["seed"] = self.noise.seed
         elif self.seed is not None:
             updates["seed"] = self.seed

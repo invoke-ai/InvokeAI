@@ -2,8 +2,8 @@
 
 H3 LoRAs (e.g. larryvrh/MiniMax-H3-Turbo-Lora) target the original remote-code /
 Comfy single-file transformer layout, with dotted PEFT keys or kohya-flattened
-``lora_unet_*`` keys (un-flattened first). We normalise them to the parameter paths the
-vendored ``MiniMaxH3Transformer3DModel`` uses at runtime, mirroring the base-model
+``lora_unet_*`` keys (un-flattened first). We normalise them to the parameter paths
+diffusers' ``MiniMaxH3Transformer3DModel`` uses at runtime, mirroring the base-model
 state-dict converter in
 ``invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_utils``:
 
@@ -178,7 +178,7 @@ def lora_model_from_minimax_h3_state_dict(
 
         if layer_path.endswith(_SWIGLU_SUFFIX):
             # Fused SwiGLU input projection: the checkpoint orders the halves
-            # [gate; value], the vendored diffusers module [value; gate]. Swap the
+            # [gate; value], the diffusers module [value; gate]. Swap the
             # output rows of lora_up to match, exactly like the base-model converter
             # swaps the fused weight (see minimax_h3_state_dict_utils).
             up = values["lora_up.weight"]

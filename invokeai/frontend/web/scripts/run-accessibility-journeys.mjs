@@ -241,8 +241,12 @@ const surfaces = [
       await waitForWorkbench(page);
       await selectLayoutPreset(page, 'Edit', 'Canvas');
       await waitForRenderedMedia(page, { canvas: true });
-      await page.getByRole('tab', { exact: true, name: 'Properties', selected: true }).waitFor();
-      await page.getByRole('tabpanel').getByRole('group', { exact: true, name: 'Layer' }).waitFor();
+      // The fixture selects its first layer and opens on Pan, which has no options: Layer shows, Tool is disabled.
+      await page.getByRole('tab', { exact: true, name: 'Layer', selected: true }).waitFor();
+      await page
+        .getByRole('tabpanel', { exact: true, name: 'Layer' })
+        .getByRole('group', { exact: true, name: 'Layer' })
+        .waitFor();
     },
   },
   {
@@ -1233,17 +1237,22 @@ const runLayersPanesJourney = async (browser) => {
     await waitForWorkbench(page);
     await selectLayoutPreset(page, 'Edit', 'Canvas');
     await waitForRenderedMedia(page, { canvas: true });
-    const propertiesTab = page.getByRole('tab', { exact: true, name: 'Properties' });
-    await propertiesTab.waitFor();
+    const layerTab = page.getByRole('tab', { exact: true, name: 'Layer' });
+    const toolTab = page.getByRole('tab', { exact: true, name: 'Tool' });
+    await page.getByRole('tab', { exact: true, name: 'Layer', selected: true }).waitFor();
 
     const tools = page.getByRole('toolbar', { exact: true, name: 'Tools' });
     await tools.getByRole('button', { exact: true, name: 'Brush' }).click();
+    await page.getByRole('tab', { exact: true, name: 'Tool', selected: true }).waitFor();
     await page
-      .getByRole('tabpanel', { exact: true, name: 'Properties' })
+      .getByRole('tabpanel', { exact: true, name: 'Tool' })
       .getByRole('slider', { exact: true, name: 'Brush size' })
       .waitFor();
+    // Pan has no options: its tab is disabled and the selected layer's pane shows in its place.
     await tools.getByRole('button', { exact: true, name: 'Pan' }).click();
-    await page.getByRole('tabpanel', { exact: true, name: 'Properties' }).waitFor();
+    await page.getByRole('tab', { exact: true, name: 'Layer', selected: true }).waitFor();
+    await page.getByRole('tabpanel', { exact: true, name: 'Layer' }).waitFor();
+    assert.equal(await toolTab.getAttribute('aria-disabled'), 'true');
 
     await page.getByRole('tab', { exact: true, name: 'Overview' }).click();
     await page.getByRole('button', { exact: true, name: 'Pan the canvas view' }).waitFor();
@@ -1267,6 +1276,12 @@ const runLayersPanesJourney = async (browser) => {
 
     await waitForSettledDocument(page);
     await assertNoAxeViolations(page, 'workbench-layers-panes:transform', LAYERS_PANEL_SCOPE);
+
+    await transformTab.press('ArrowLeft');
+    await expectFocused(
+      layerTab,
+      'ArrowLeft should skip the disabled Tool tab and move focus from Transform to Layer.'
+    );
 
     if (pageErrors.length > 0) {
       throw new AggregateError(pageErrors, 'workbench-layers-panes raised uncaught browser errors.');

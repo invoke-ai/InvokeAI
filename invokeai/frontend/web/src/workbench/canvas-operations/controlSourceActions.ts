@@ -101,7 +101,7 @@ export type UploadControlImageResult =
 
 /**
  * Uploads an image file and makes it a control layer's image at the bbox origin (`replace-image`, which detects its
- * map), recording the file's name as the image's origin, for the Properties Upload button. One upload per layer at a
+ * map), recording the file's name as the image's origin, for the Layer pane's Upload button. One upload per layer at a
  * time; `onUploaded` runs once the file is stored, for the caller to refresh the gallery it now appears in. A layer
  * that was empty when the upload started must still be, so strokes drawn meanwhile are never replaced; replacing an
  * image the layer already had is what was asked for. The upload stays with the account that started it.
