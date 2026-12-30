@@ -33,7 +33,10 @@ import torch.nn.functional as F
 from torch import nn
 
 from invokeai.backend.anima.block_layout import adapter_block_positions
+from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.util.logging import InvokeAILogger
+
+_LinearBindTarget = nn.Linear | DequantizingLinear
 
 ASPP_DEFAULT_DILATIONS: tuple[int, ...] = (1, 2, 4, 8)
 
@@ -257,13 +260,13 @@ class LLLiteModuleDiT(nn.Module):
         self.depth_embed = nn.Parameter(torch.zeros(cond_emb_dim))
 
         self.cond_emb: torch.Tensor | None = None
-        # Wrapped in a list so the original Linear is not registered as a
+        # Wrapped in a list so the original target layer is not registered as a
         # submodule and its weights stay out of state_dict.
-        self._org_module: list[nn.Linear] = []
+        self._org_module: list[_LinearBindTarget] = []
         self._org_forward: Callable[[torch.Tensor], torch.Tensor] | None = None
         self._org_forward_was_instance_attr = False
 
-    def bind(self, org_module: nn.Linear) -> None:
+    def bind(self, org_module: _LinearBindTarget) -> None:
         self.unbind()
         self._org_module = [org_module]
         self._org_forward = org_module.forward
@@ -514,7 +517,7 @@ class AnimaControlNetLLLite(nn.Module):
             m.multiplier = multiplier
 
     def apply_to(self, transformer: nn.Module) -> None:
-        """Swap the forward of each target Linear in ``transformer``. Idempotent.
+        """Swap the forward of each target linear (``nn.Linear`` or ``DequantizingLinear``) in ``transformer``. Idempotent.
 
         An adapter trained on a shallower Anima binds to the blocks where this depth-expanded model keeps
         them (see ``invokeai.backend.anima.block_layout``).
@@ -529,8 +532,11 @@ class AnimaControlNetLLLite(nn.Module):
             )
         for m in self.lllite_modules:
             target = self._resolve_target(transformer, m.lllite_name, positions)
-            if not isinstance(target, nn.Linear):
-                raise TypeError(f"LLLite target for '{m.lllite_name}' is {type(target).__name__}, expected nn.Linear")
+            if not isinstance(target, _LinearBindTarget):
+                raise TypeError(
+                    f"LLLite target for '{m.lllite_name}' is {type(target).__name__}, "
+                    f"expected nn.Linear or DequantizingLinear"
+                )
             if target.in_features != m.in_dim:
                 raise ValueError(
                     f"LLLite module '{m.lllite_name}' was trained for in_features={m.in_dim}, but the "

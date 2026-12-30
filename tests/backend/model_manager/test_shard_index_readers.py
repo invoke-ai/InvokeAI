@@ -1,4 +1,4 @@
-"""Every read of a shard index's `weight_map` goes through `read_shard_index_weight_map`.
+"""Every read of a shard index's `weight_map` goes through `validate_shard_index_weight_map`.
 
 The shard names in an index are untrusted file content; the helper is the one place that refuses names that would
 leave the model folder. A reader that parses `weight_map` itself skips that check, so this fails on any module other
@@ -15,7 +15,7 @@ import pytest
 pytestmark = pytest.mark.platform_independent
 
 REPO_ROOT = Path(__file__).parents[3]
-OWNER = "invokeai/backend/model_manager/model_on_disk.py"
+OWNER = "invokeai/app/util/transfer/shard_index.py"
 
 # Vendored third-party trees, mirroring [tool.ruff] exclude, plus the frontend.
 EXCLUDED = (

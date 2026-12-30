@@ -1,5 +1,6 @@
 import type { ToolId } from '@workbench/canvas-engine/api';
 
+import { colorPickerForm } from '@workbench/widgets/canvas/tool-options/colorPickerForm';
 import { filterOperationForm } from '@workbench/widgets/canvas/tool-options/FilterOptions';
 import { bboxForm, moveForm, transformForm } from '@workbench/widgets/canvas/tool-options/geometryForm';
 import { gradientForm } from '@workbench/widgets/canvas/tool-options/GradientOptions';
@@ -20,7 +21,7 @@ const splineForm: ToolPropertyForm = {
 export const TOOL_PRESENTATION_ADAPTERS: Readonly<Record<ToolId, ToolPropertyForm>> = {
   bbox: bboxForm,
   brush: brushForm,
-  colorPicker: { groups: [], id: 'colorPicker' },
+  colorPicker: colorPickerForm,
   eraser: eraserForm,
   gradient: gradientForm,
   lasso: lassoForm,

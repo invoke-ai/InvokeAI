@@ -5,7 +5,7 @@ is the only thing that differs.
 """
 
 
-def estimate_dit_working_memory(sequence_length: int, has_padding_rows: bool = False, num_loras: int = 0) -> int:
+def estimate_dit_working_memory(sequence_length: int, num_loras: int = 0) -> int:
     """Estimate peak transformer activation memory (bytes) so the model cache reserves enough headroom.
 
     The 61.7 GiB bf16 transformer is partially loaded on most cards; without this hint the cache
@@ -16,24 +16,18 @@ def estimate_dit_working_memory(sequence_length: int, has_padding_rows: bool = F
     the packed row count. The dominant per-row bf16 terms concurrently alive inside one block are
     QKV/attention-out at the 7168-wide attention inner dim and the SwiGLU intermediates at
     ffn_dim 14336 (~0.16 MiB/row measured together with the residual stream and the fp32 output
-    heads); 0.25 MiB/row leaves ~1.5x margin. Padding rows additionally materialize a boolean
-    (seq x seq) attention mask - and SDPA's convert_boolean_attn_mask then allocates an
-    additive copy at query dtype (2 bytes) plus a possible alignment-pad transient of the same
-    size, so budget 5 bytes per mask entry, not 1. (No current code path emits padding rows;
-    this arms the estimate for ref2va-style layouts.) The fixed base covers streamed block
-    weights arriving on device under partial load (per-op transients up to ~0.5 GiB), the
-    prompt embeds, rotary tables, per-step preview unpatchify, and allocator slack.
+    heads); 0.25 MiB/row leaves ~1.5x margin. The sequence carries no padding, so there is no
+    (seq x seq) attention mask to budget for. The fixed base covers streamed block weights
+    arriving on device under partial load (per-op transients up to ~0.5 GiB), the prompt embeds,
+    rotary tables, per-step preview unpatchify, and allocator slack.
 
     Args:
-        sequence_length: Rows of the packed sequence (text, references, generated rows, padding).
-        has_padding_rows: Whether any row is padding (a negative modality tag).
+        sequence_length: Rows of the packed sequence (text, references, generated rows).
         num_loras: LoRAs applied to the transformer.
     """
     MB = 1024**2
     GB = 1024**3
     estimated = sequence_length * int(0.25 * MB)
-    if has_padding_rows:
-        estimated += 5 * sequence_length**2
     estimated += 2 * GB
     if num_loras > 0:
         # Sidecar-patched layers (quantized bases) transiently hold a second copy of their

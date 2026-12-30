@@ -98,8 +98,9 @@ segundos en cada cambio. Si todos los modelos que usas caben, `enable_partial_lo
 En una GPU, sube `device_working_mem_gb` a 4, o configura `clear_vram_after_session: true` si solo fallan las generaciones repetidas.
 [Solución de problemas por síntoma](/configuration/optimization/low-vram-mode/#troubleshooting).
 </MemoryOption>
-<MemoryOption id="page-file" title="Windows: deja que el sistema administre el archivo de paginación">
-Invoke necesita mucha memoria virtual. Si Invoke se cierra con el error `3221225477`, se agotó el archivo de paginación:
+<MemoryOption id="page-file" title="Windows: deja espacio al archivo de paginación">
+Invoke necesita mucha memoria virtual. Si informa de que Windows no puede proporcionar suficiente, o se cierra con el error `3221225477`,
+deja que el sistema administre el archivo de paginación en una unidad con espacio libre, o establece un tamaño personalizado mayor:
 [archivo de paginación de Windows](/configuration/optimization/low-vram-mode/#windows-page-file).
 </MemoryOption>
 </MemoryPicker>
