@@ -1,7 +1,7 @@
 ---
 title: Referenz zum Workflow-Editor
 description: Details zum Workflow-Editor – Nodes hinzufügen und verbinden, Connectors, welche Ergebnisse in die Galerie gelangen, Workflows und Bibliothek verwalten, gängige Node-Muster, Community-Nodes und Tastenkürzel.
-lastUpdated: 2026-09-30
+lastUpdated: 2026-12-20
 sidebar:
   order: 2
 ---
@@ -91,7 +91,7 @@ Fügen Sie in den **Details** des Workflows durch Kommas getrennte Tags hinzu, e
 In InvokeAI 6 wurde beim Bearbeiten eines aus der Bibliothek geöffneten Workflows jede Änderung direkt in die Bibliothek zurückgespeichert. Workflows gehören jetzt zu ihrem Projekt und werden dort automatisch gespeichert; die Bibliothek ändert sich nur, wenn Sie **Save to library…** oder **Update library template** wählen.
 :::
 
-Um einen Workflow zu teilen, verwenden Sie **Export** → **Export JSON** im Menü **⋯** oder **Copy JSON** daneben; andere können ihn mit **Import from JSON…** laden. Lassen sich Teile einer Datei nicht laden, etwa Nodes einer unbekannten Art, listet ein einziger Hinweis alles auf, was übersprungen wurde. Ein von einem Workflow erzeugtes Bild trägt den Workflow außerdem in seinen Metadaten: Klicken Sie mit der rechten Maustaste auf das Bild und wählen Sie **Load Workflow**. **Download workflow as PNG** in der Werkzeugleiste des Editors oder **Export** → **Download as PNG** im Menü **⋯** speichert ein Bild des gesamten Graphen in bis zu doppelter Bildschirmauflösung, für Dokumentation oder zum Teilen. Ein großer Graph wird in geringerer Auflösung gespeichert, mit einem Hinweis, wenn diese unter die Bildschirmauflösung fällt; ein Graph, der zu groß ist, um als Bild lesbar zu bleiben, wird nicht exportiert. Teilen Sie stattdessen sein JSON. Wenn Sie den Workflow-Editor schließen, während das Bild vorbereitet wird, wird der Export abgebrochen.
+Um einen Workflow zu teilen, verwenden Sie **Export** → **Export JSON** im Menü **⋯** oder **Copy JSON** daneben; andere können ihn mit **Import from JSON…** laden. Exportiertes, heruntergeladenes und kopiertes Workflow-JSON führt die Schlüssel jedes Objekts in alphabetischer Reihenfolge auf und behält die Reihenfolge der Nodes und Verbindungen bei, sodass sich zwei Versionen eines Workflows in einem Diff sauber vergleichen lassen. Lassen sich Teile einer Datei nicht laden, etwa Nodes einer unbekannten Art, listet ein einziger Hinweis alles auf, was übersprungen wurde. Ein von einem Workflow erzeugtes Bild trägt den Workflow außerdem in seinen Metadaten: Klicken Sie mit der rechten Maustaste auf das Bild und wählen Sie **Load Workflow**. **Download workflow as PNG** in der Werkzeugleiste des Editors oder **Export** → **Download as PNG** im Menü **⋯** speichert ein Bild des gesamten Graphen in bis zu doppelter Bildschirmauflösung, für Dokumentation oder zum Teilen. Ein großer Graph wird in geringerer Auflösung gespeichert, mit einem Hinweis, wenn diese unter die Bildschirmauflösung fällt; ein Graph, der zu groß ist, um als Bild lesbar zu bleiben, wird nicht exportiert. Teilen Sie stattdessen sein JSON. Wenn Sie den Workflow-Editor schließen, während das Bild vorbereitet wird, wird der Export abgebrochen.
 
 ## Gängige Node-Muster
 
@@ -123,6 +123,8 @@ Die folgenden Tastenkürzel funktionieren, während der Workflow-Editor den Foku
 | **Ctrl+A** | Alle Nodes auswählen |
 | **Delete** / **Backspace** | Die ausgewählten Nodes löschen |
 | **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Rückgängig / Wiederholen |
+| **Ctrl+0** | Den ganzen Workflow in die Ansicht einpassen, wie **Fit view** |
+| **M** | Die Minimap ein- oder ausblenden |
 | **Shift**-Ziehen | Nodes mit einem Rahmen auswählen |
 | Ziehen mit mittlerer oder rechter Maustaste | Die Ansicht verschieben, während das Rahmenauswahl-, Lasso- oder Radierwerkzeug aktiv ist (mit dem Verschiebewerkzeug ziehen Sie auf einer leeren Fläche) |
 | **Ctrl** beim Ziehen gedrückt halten | Am Raster einrasten |

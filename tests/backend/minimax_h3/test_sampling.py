@@ -5,10 +5,13 @@ from collections.abc import Iterator
 
 import pytest
 import torch
+from diffusers import MiniMaxH3Scheduler
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3RotaryPosEmbed
 
 from invokeai.backend.minimax_h3.packing import (
     align_num_frames,
     audio_latent_num_frames,
+    keyframe_condition_noise,
     resolve_canvas_size,
     video_latent_num_frames,
 )
@@ -18,11 +21,10 @@ from invokeai.backend.minimax_h3.sampling import (
     MiniMaxH3EncodedReference,
     build_denoise_state,
     build_ref2va_denoise_state,
+    build_schedulers,
     validate_canvas,
     validate_num_frames,
 )
-from invokeai.backend.minimax_h3.scheduling_minimax_h3 import MiniMaxH3Scheduler
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3RotaryPosEmbed
 
 
 class TestCanvas:
@@ -198,12 +200,15 @@ class TestDenoiseState:
         assert keyframed.video_rows.shape == (12, 96)  # 4 condition rows + 8 generated
         assert not torch.equal(keyframed.video_rows[4:], plain.video_rows)
 
-    def test_condition_rows_are_noise_augmented(self):
-        keyframed = _build_state(seed=7, with_keyframe=True)
-        # Clean rows were zeros; scale_noise(x0=0, t=0.999, noise) = 0.001 * noise != 0.
-        condition = keyframed.video_rows[:4]
-        assert not torch.equal(condition, torch.zeros_like(condition))
-        assert condition.abs().max() < 0.1  # 0.1% of unit-normal noise
+    def test_condition_rows_are_noise_augmented_in_float32(self):
+        # Clean rows are zeros, so what is left is the generator's first draw times 1 - t. A double precision
+        # 1 - 0.999 is another number, and would change what a seed renders.
+        noise = keyframe_condition_noise(
+            ((1, 4, 4),), (1, 2, 2), 24, generator=torch.Generator().manual_seed(7), device=torch.device("cpu")
+        )
+        condition = _build_state(seed=7, with_keyframe=True).video_rows[:4]
+        assert torch.equal(condition, (1 - torch.tensor(0.999)) * noise)
+        assert not torch.equal(condition, (1 - 0.999) * noise)
 
     def test_mismatched_condition_rows_rejected(self):
         with pytest.raises(ValueError, match="rows"):
@@ -304,3 +309,23 @@ class TestDevicePortableState:
 
         assert cos.shape == sin.shape == (state.layout.sequence_length, 6 * rope.rope_freq_dim)
         assert torch.isfinite(cos).all() and torch.isfinite(sin).all()
+
+
+def test_each_stream_steps_its_own_shifted_grid_with_the_blend_update() -> None:
+    steps = 50
+    generator = torch.Generator().manual_seed(0)
+    velocity = torch.randn(4, 8, generator=generator)
+    base = torch.linspace(1.0, 0.0, steps, dtype=torch.float32)
+
+    for scheduler, shift in zip(build_schedulers(steps, torch.device("cpu")), (12.0, 3.0), strict=True):
+        sigmas = shift * base / (1 + (shift - 1) * base)
+        assert torch.equal(scheduler.sigmas, sigmas)
+
+        sample = torch.randn(4, 8, generator=generator)
+        for index, timestep in enumerate(scheduler.timesteps):
+            ratio = sigmas[index + 1] / sigmas[index]
+            # Taking x0 from the sigma, or the "velocity" form of the update, rounds differently at some steps, which
+            # is enough to change what a seed renders.
+            blended = ratio * sample + (1 - ratio) * (sample + (1 - timestep) * velocity)
+            sample = scheduler.step(velocity, timestep, sample).prev_sample
+            assert torch.equal(sample, blended), f"step {index}"

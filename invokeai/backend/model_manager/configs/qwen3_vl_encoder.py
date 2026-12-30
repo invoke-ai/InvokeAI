@@ -14,7 +14,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_file,
 )
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import has_qwen3_5_linear_attention
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, Qwen3VLVariantType
 from invokeai.backend.model_manager.util.qwen3_vl import (
     drop_qwen3vl_unloaded_keys,
@@ -71,24 +71,12 @@ def _has_complete_pretrained_weights(weights_path: Path) -> bool:
         index_path = weights_path / index_name
         if not index_path.is_file():
             continue
-        index = get_config_dict_or_raise(index_path)
-        weight_map = index.get("weight_map")
-        if not isinstance(weight_map, dict) or not weight_map:
+        try:
+            weight_map = read_shard_index_weight_map(index_path)
+        except (OSError, ValueError):
             return False
-        filenames = list(weight_map.values())
-        if not all(isinstance(filename, str) and filename for filename in filenames):
-            return False
-        root = weights_path.resolve()
-        referenced_files: set[Path] = set()
-        for filename in filenames:
-            filename_path = Path(filename)
-            if filename_path.is_absolute():
-                return False
-            candidate = (weights_path / filename_path).resolve()
-            if not candidate.is_relative_to(root):
-                return False
-            referenced_files.add(candidate)
-        return bool(referenced_files) and all(path.is_file() for path in referenced_files)
+        # `is_file` follows links: a HuggingFace cache snapshot links each shard to `../../blobs/...`.
+        return all((weights_path / filename).is_file() for filename in set(weight_map.values()))
     return False
 
 
