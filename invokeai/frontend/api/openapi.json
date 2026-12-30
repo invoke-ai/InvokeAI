@@ -22720,14 +22720,14 @@
             "title": "Invert Mask",
             "type": "boolean"
           },
-          "replace_alpha": {
+          "multiply_alpha": {
             "default": false,
-            "description": "Replace the original alpha with the mask instead of multiplying them",
+            "description": "Multiply the original alpha by the mask instead of replacing it",
             "field_kind": "input",
             "input": "any",
             "orig_default": false,
             "orig_required": false,
-            "title": "Replace Alpha",
+            "title": "Multiply Alpha",
             "type": "boolean"
           },
           "type": {

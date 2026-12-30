@@ -1503,9 +1503,9 @@ class ApplyMaskToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         default=False,
         description="Whether to invert the mask before applying it",
     )
-    replace_alpha: bool = InputField(
+    multiply_alpha: bool = InputField(
         default=False,
-        description="Replace the original alpha with the mask instead of multiplying them",
+        description="Multiply the original alpha by the mask instead of replacing it",
     )
 
     def invoke(self, context: InvocationContext) -> ImageOutput:
@@ -1518,7 +1518,7 @@ class ApplyMaskToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             mask = ImageOps.invert(mask)
 
         r, g, b, alpha = image.split()
-        if not self.replace_alpha:
+        if self.multiply_alpha:
             mask = ImageChops.multiply(alpha, mask)
         result_image = Image.merge("RGBA", (r, g, b, mask))
 

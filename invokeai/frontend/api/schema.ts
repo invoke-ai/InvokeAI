@@ -6236,11 +6236,11 @@ export type components = {
              */
             invert_mask?: boolean;
             /**
-             * Replace Alpha
-             * @description Replace the original alpha with the mask instead of multiplying them
+             * Multiply Alpha
+             * @description Multiply the original alpha by the mask instead of replacing it
              * @default false
              */
-            replace_alpha?: boolean;
+            multiply_alpha?: boolean;
             /**
              * type
              * @default apply_mask_to_image

@@ -367,13 +367,14 @@ def _apply_mask_context(image: Image.Image, mask: Image.Image) -> MagicMock:
 @pytest.mark.parametrize(
     ("source_alpha", "options", "expected"),
     [
-        ([0, 128, 255, 64], {}, [0, 64, 0, 64]),
-        ([0, 128, 255, 64], {"invert_mask": True}, [0, 63, 255, 0]),
+        ([0, 128, 255, 64], {}, [255, 128, 0, 255]),
+        ([0, 128, 255, 64], {"invert_mask": True}, [0, 127, 255, 0]),
+        ([0, 128, 255, 64], {"multiply_alpha": True}, [0, 64, 0, 64]),
+        ([0, 128, 255, 64], {"multiply_alpha": True, "invert_mask": True}, [0, 63, 255, 0]),
         (None, {}, [255, 128, 0, 255]),
         (None, {"invert_mask": True}, [0, 127, 255, 0]),
-        ([0, 128, 255, 64], {"replace_alpha": True}, [255, 128, 0, 255]),
     ],
-    ids=["rgba", "rgba-inverted", "rgb", "rgb-inverted", "replace-alpha"],
+    ids=["rgba", "rgba-inverted", "multiply", "multiply-inverted", "rgb", "rgb-inverted"],
 )
 def test_apply_mask_to_image_alpha(
     source_alpha: list[int] | None, options: dict[str, bool], expected: list[int]
