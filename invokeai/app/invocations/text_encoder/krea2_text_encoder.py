@@ -25,7 +25,7 @@ from invokeai.backend.krea2.text_encoding import (
     working_memory_bytes,
 )
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.model_manager.taxonomy import ModelFormat, SubModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, SubModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_QWEN3VL_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -138,8 +138,8 @@ class Krea2TextEncoderInvocation(BaseInvocation):
             # Before the encoder: the loader refuses an encoder without a tower here, ahead of reading
             # the far larger language tower for nothing. The tower is its own cache entry, so text-only prompts
             # never pay for it.
-            vision_info = context.models.load(vision_identifier)
-        text_encoder_info = context.models.load(self.qwen3_vl_encoder.text_encoder)
+            vision_info = context.models.load(vision_identifier, model_family=BaseModelType.Krea2)
+        text_encoder_info = context.models.load(self.qwen3_vl_encoder.text_encoder, model_family=BaseModelType.Krea2)
         if vision_info is not None and vision_info.compute_device != text_encoder_info.compute_device:
             raise RuntimeError(
                 f"The vision tower runs on {vision_info.compute_device} and the encoder on "
@@ -150,7 +150,8 @@ class Krea2TextEncoderInvocation(BaseInvocation):
         # not cover. Read from the unlocked model, before the lock the reservation applies to; zero for
         # other builds.
         working_mem_bytes = peak_dequant_transient_bytes(
-            text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)
+            text_encoder_info.model,
+            TorchDevice.choose_krea2_text_encoder_dtype(text_encoder_info.compute_device),
         )
         if image_inputs is not None:
             # The references lengthen the sequence, and attention grows with its square. The image path does not
@@ -182,7 +183,7 @@ class Krea2TextEncoderInvocation(BaseInvocation):
                     model=text_encoder,
                     patches=self._lora_iterator(context),
                     prefix=KREA2_LORA_QWEN3VL_PREFIX,
-                    dtype=TorchDevice.choose_bfloat16_safe_dtype(device),
+                    dtype=TorchDevice.choose_krea2_text_encoder_dtype(device),
                     cached_weights=cached_weights,
                     force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
                     suppress_warning_layers=_VISUAL_TOWER_LORA_LAYERS,
