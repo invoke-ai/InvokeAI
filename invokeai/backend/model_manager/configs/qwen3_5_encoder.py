@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_for_override_fields,
     raise_if_not_file,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, Qwen35VariantType
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
@@ -30,6 +30,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     parse_quantization_metadata,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.gguf.loaders import gguf_tensor_bytes
 from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT, read_comfy_quant_markers
 from invokeai.backend.quantization.nvfp4 import WEIGHT_SCALE_2_SUFFIX, find_nvfp4_layers
 from invokeai.backend.qwen3_5.qwen3_5_vl import QWEN3_5_VL_LANGUAGE_MODEL_PREFIX, QWEN3_5_VL_VARIANTS
@@ -41,6 +42,8 @@ from invokeai.backend.qwen3_5.qwen3_5_vl import QWEN3_5_VL_LANGUAGE_MODEL_PREFIX
 QWEN3_5_KEY_PREFIXES = ("", "model.", "model.language_model.", "language_model.")
 
 _QWEN3_5_HIDDEN_SIZES = {2560: Qwen35VariantType.Qwen35_4B, 4096: Qwen35VariantType.Qwen35_9B}
+
+_QWEN3_5_4B_LAST_LAYER = 31
 
 #: The variants read after the final norm (MOSS-Image's 9B), so a checkpoint of one must be whole:
 #: every decoder layer and the norm. Not the 4B: Anima-3.8B's file ships its last layer without the
@@ -83,6 +86,19 @@ def get_qwen3_5_variant(state_dict: dict[str | int, Any], prefix: str) -> Option
     if shape is None or len(shape) != 2:
         return None
     return _QWEN3_5_HIDDEN_SIZES.get(int(shape[1]))
+
+
+def is_stock_qwen3_5_4b(path: Path) -> bool:
+    """Whether this 4B encoder file is the stock model and not the fine-tune Anima-3.8B was trained with.
+
+    Read from the tensor names alone. The two have the same shape, but layers 30 and 31 of Anima-3.8B's encoder are
+    fine-tuned, and layer 31 ships without its MLP. A build quantized from that file lacks the MLP too.
+    """
+    if path.suffix.lower() == ".gguf":
+        return any(name.startswith(f"blk.{_QWEN3_5_4B_LAST_LAYER}.ffn_") for name in gguf_tensor_bytes(path))
+    header = read_safetensors_header(path)
+    prefix = qwen3_5_key_prefix(header) or ""
+    return any(name.startswith(f"{prefix}layers.{_QWEN3_5_4B_LAST_LAYER}.mlp.") for name in header)
 
 
 def is_qwen3_5_vision_language_lm(state_dict: dict[str | int, Any]) -> bool:

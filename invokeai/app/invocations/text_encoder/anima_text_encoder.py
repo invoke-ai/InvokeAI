@@ -272,17 +272,6 @@ class AnimaTextEncoderInvocation(BaseInvocation):
         from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
         encoder_info = context.models.load(self.qwen3_5_encoder.text_encoder)
-        if not isinstance(encoder_info.model, Qwen35Encoder):
-            raise TypeError(f"Expected a Qwen3.5 encoder, got {type(encoder_info.model).__name__}.")
-        # Anima-3.8B's encoder is fine-tuned in its last two layers. A stock 4B has the same shape and runs, but the
-        # connector reads layer 31 and the images break. Checked before the model is moved to the GPU.
-        if not encoder_info.model.lacks_last_mlp:
-            name = context.models.get_config(self.qwen3_5_encoder.text_encoder).name
-            raise ValueError(
-                f"'{name}' is a stock Qwen3.5 4B, not the fine-tuned one Anima-3.8B was trained with, and would give "
-                "broken images. Install the 'Anima-3.8B Qwen3.5 4B Encoder' starter model (qwen35_4b.safetensors) and "
-                "select it as the Qwen3.5 Encoder."
-            )
         # A packed build (int8, nvfp4, GGUF) dequantizes each Linear per forward, a transient its resident size does
         # not cover. Read from the unlocked model, before the lock the reservation applies to; zero for a dense build
         # and for kept fp8.
@@ -290,7 +279,8 @@ class AnimaTextEncoderInvocation(BaseInvocation):
             encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(encoder_info.compute_device)
         )
         with encoder_info.model_on_device(working_mem_bytes=dequant_bytes) as (_, encoder):
-            assert isinstance(encoder, Qwen35Encoder)
+            if not isinstance(encoder, Qwen35Encoder):
+                raise TypeError(f"Expected a Qwen3.5 encoder, got {type(encoder).__name__}.")
             input_ids = torch.tensor([token_ids], device=encoder_info.compute_device)
             # The connector was trained on what Anima-3.8B's encoder checkpoint computes, and that file
             # ships its last tapped layer without the MLP.

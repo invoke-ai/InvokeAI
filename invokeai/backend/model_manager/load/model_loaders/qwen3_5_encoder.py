@@ -49,6 +49,13 @@ if TYPE_CHECKING:
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
 
+class _ZeroMLP(nn.Module):
+    """Stands in for an MLP sub-block the checkpoint does not ship, so the layer adds nothing there."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.zeros_like(x)
+
+
 def _run_layers_without_mlp_attention_only(model: "Qwen35Encoder", sd: dict[str, torch.Tensor], logger: Logger) -> None:
     """Let a file that ships a layer without its MLP sub-block load, for a caller that reads intermediate layers.
 
@@ -57,9 +64,10 @@ def _run_layers_without_mlp_attention_only(model: "Qwen35Encoder", sd: dict[str,
     encodes instead of loading half-empty. A caller of the final norm runs every layer whole, so there a missing MLP
     stays a missing tensor.
     """
-    for index in range(len(model.layers)):
+    for index, layer in enumerate(model.layers):
         if not any(key.startswith(f"layers.{index}.mlp.") for key in sd):
-            model.drop_mlp(index)
+            layer.mlp = _ZeroMLP()
+            layer.post_attention_layernorm = nn.Identity()
             logger.info(f"Qwen3.5 encoder: layer {index} ships without an MLP; running it attention-only.")
 
 

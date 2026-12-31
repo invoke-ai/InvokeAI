@@ -250,7 +250,6 @@ def test_anima_3_8b_s_encoder_runs_its_last_layer_attention_only(tmp_path: Path,
 
     _assert_loaded(model, weights)
     assert model.norm is None
-    assert model.lacks_last_mlp
     input_ids = torch.randint(0, 64, (1, 9))
     (expected,) = reference(input_ids, (_LAST,), last_layer_attention_only=True)
     (output,) = model(input_ids, (_LAST,))
@@ -278,7 +277,6 @@ def test_the_variant_decides_whether_a_single_file_loads_the_final_norm(
 
     assert isinstance(model, Qwen35Encoder)
     assert ("norm.weight" in model.state_dict()) is loads_the_norm
-    assert not model.lacks_last_mlp
 
 
 def test_a_text_llm_record_viewed_as_the_encoder_loads_the_same_language_model_as_an_encoder_record(

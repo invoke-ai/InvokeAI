@@ -49,9 +49,8 @@ class _FakeQwen35Tokenizer:
 
 
 class _FakeQwen35Encoder(torch.nn.Module):
-    def __init__(self, lacks_last_mlp: bool = True) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.lacks_last_mlp = lacks_last_mlp
         self.calls: list[tuple[list[int], tuple[int, ...], bool]] = []
 
     def forward(self, input_ids, layer_indices, last_layer_attention_only=False):
@@ -69,23 +68,11 @@ def _encode_qwen3_5(
     loaded = loaded or _Loaded(_FakeQwen35Encoder())
     context = MagicMock()
     context.models.load.side_effect = [_Loaded(_FakeQwen35Tokenizer()), loaded]
-    context.models.get_config.return_value.name = "My encoder"
     invocation = AnimaTextEncoderInvocation.model_construct(
         prompt=prompt, qwen3_5_encoder=SimpleNamespace(tokenizer=object(), text_encoder=object())
     )
     states, mask = invocation._encode_qwen3_5(context)
     return states, mask, loaded.model
-
-
-def test_a_stock_qwen3_5_4b_is_refused_by_name_before_it_reaches_the_device(monkeypatch) -> None:
-    """It has Anima's shape and would run, but Anima's connector was trained on a fine-tune of its last layers."""
-    loaded = _Loaded(_FakeQwen35Encoder(lacks_last_mlp=False))
-
-    with pytest.raises(ValueError, match="'My encoder' is a stock Qwen3.5 4B"):
-        _encode_qwen3_5(monkeypatch, "1girl, Miku", loaded)
-
-    assert loaded.reservations == []
-    assert loaded.model.calls == []
 
 
 def test_a_packed_encoder_reserves_the_memory_its_largest_layer_dequantizes_into(monkeypatch) -> None:

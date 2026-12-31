@@ -17,6 +17,7 @@ from invokeai.app.invocations.model import (
 )
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.architectures import accepted_vae_bases
+from invokeai.backend.model_manager.configs.qwen3_5_encoder import is_stock_qwen3_5_4b
 from invokeai.backend.model_manager.taxonomy import (
     AnimaVariantType,
     BaseModelType,
@@ -135,6 +136,14 @@ class AnimaModelLoaderInvocation(BaseInvocation):
             raise ValueError(
                 f"'{encoder_config.name}' is not a Qwen3.5 4B encoder, which {self.model.name}'s semantic "
                 "connector was trained on (hidden size 2560). Select qwen35_4b.safetensors as the Qwen3.5 Encoder."
+            )
+        # A stock 4B has the right shape and runs, but gives broken images for natural-language prompts. Checked here
+        # and not only at install, since records from before this check are not probed again.
+        if is_stock_qwen3_5_4b(context.models.get_absolute_path(encoder_config)):
+            raise ValueError(
+                f"'{encoder_config.name}' is a stock Qwen3.5-4B. {self.model.name}'s connector was trained on its own "
+                "fine-tuned encoder: install the starter model 'Anima-3.8B Qwen3.5 4B Encoder' (qwen35_4b.safetensors) "
+                "and select it as the Qwen3.5 Encoder."
             )
         return Qwen35EncoderField(
             tokenizer=encoder.model_copy(update={"submodel_type": SubModelType.Tokenizer}),

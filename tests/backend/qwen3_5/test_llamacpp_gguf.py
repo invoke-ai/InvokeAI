@@ -203,8 +203,6 @@ def test_the_4b_loads_without_its_final_norm_and_runs_its_last_layer_attention_o
     model = _load(loader, _write(tmp_path / "4b.gguf", _llamacpp_tensors(reference)), Qwen35VariantType.Qwen35_4B)
 
     assert model.norm is None
-    # What the Anima node refuses this stock model by.
-    assert not model.lacks_last_mlp
     layers = (1, _LAYERS - 1)
     for output, expected in zip(
         model(_INPUT_IDS, layers, last_layer_attention_only=True),
@@ -226,7 +224,6 @@ def test_a_gguf_of_anima_3_8b_s_own_encoder_runs_its_last_layer_attention_only(t
 
     model = _load(loader, _write(tmp_path / "anima.gguf", tensors), Qwen35VariantType.Qwen35_4B)
 
-    assert model.lacks_last_mlp
     (output,) = model(_INPUT_IDS, (_LAYERS - 1,))
     (expected,) = reference(_INPUT_IDS, (_LAYERS - 1,), last_layer_attention_only=True)
     torch.testing.assert_close(output, expected, rtol=1e-4, atol=1e-5)
