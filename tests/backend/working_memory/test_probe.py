@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache, OffloadLedger
 from invokeai.backend.util import devices
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_working_memory import note_smaller_pass_after_lock
 from invokeai.backend.working_memory import counters, measurement, probe
 from invokeai.backend.working_memory.counters import CounterReading, Method
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
@@ -1531,6 +1532,33 @@ def test_the_krea2_sdpa_benchmark_voids_the_window(device: FakeDevice, monkeypat
     assert (window.valid, window.reasons) == (False, ["krea2_sdpa_benchmark"])
 
 
+def test_a_pass_that_runs_differently_than_the_window_was_opened_for_voids_the_window(device: FakeDevice):
+    """A VAE decode that went to tiles once the lock showed less room measured a pass the estimate does not describe."""
+    cache = FakeCache(device)
+
+    with _scope() as scope:
+        with _model(cache, "vae").model_on_device(working_memory=_estimate()):
+            note_smaller_pass_after_lock(10 * GIB, 4 * GIB, "in tiles")
+        with _model(cache, "vae").model_on_device(working_memory=_estimate()):
+            pass
+
+    changed, unchanged = scope.windows
+    assert (changed.valid, changed.fit_eligible, changed.reasons) == (False, False, ["plan_changed"])
+    assert (unchanged.valid, unchanged.reasons) == (True, [])
+
+
+def test_a_plan_change_after_the_window_closed_leaves_its_measurement_valid(device: FakeDevice):
+    cache = FakeCache(device)
+
+    with _scope() as scope:
+        with _model(cache, "vae").model_on_device(working_memory=_estimate()):
+            pass
+        note_smaller_pass_after_lock(10 * GIB, 4 * GIB, "in tiles")
+
+    (window,) = scope.windows
+    assert (window.valid, window.reasons) == (True, [])
+
+
 def test_a_device_without_readable_counters_gives_an_invalid_window_and_no_demand(device: FakeDevice):
     device.readable = False
     cache = FakeCache(device)
@@ -1582,7 +1610,7 @@ def test_on_hardware_a_vae_decode_window_is_valid_and_covers_the_reserved_growth
     loaded = LoadedModelWithoutConfig(cache.get("vae"), cache)
     latents = torch.randn(1, 4, 96, 96, dtype=torch.float16)
     estimate = estimate_vae_working_memory_sd15_sdxl(
-        operation="decode", image_tensor=latents, vae=vae, tile_size=None, fp32=False, device=gpu
+        operation="decode", image_tensor=latents, vae=vae, tile_size=None, run_dtype=torch.float16, device=gpu
     )
 
     with calibration_scope(run_id="hw", queue_item_id=1, node_id="l2i", node_type="l2i") as scope:

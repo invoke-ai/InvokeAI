@@ -194,7 +194,15 @@ describe('external generation reveal', () => {
       () => (galleryValues = { ...galleryValues, selectedImageNames: ['image:a.png', 'image:b.png'] }),
     ],
     ['a text search narrows the listing', () => (galleryValues = { ...galleryValues, searchTerm: 'cat' })],
-    ['a semantic query narrows the listing', () => (galleryValues = { ...galleryValues, semanticSearchText: 'cat' })],
+    [
+      'a saved semantic description is present',
+      () => (galleryValues = { ...galleryValues, semanticSearchText: 'cat' }),
+    ],
+    ['a semantic draft is pending', () => (galleryValues = { ...galleryValues, semanticSearchText: 'semantic:dog' })],
+    [
+      'an empty description accompanies metadata',
+      () => (galleryValues = { ...galleryValues, semanticSearchText: 'cat semantic:""' }),
+    ],
     [
       'a similarity query narrows the listing',
       () => (galleryValues = { ...galleryValues, semanticImageQuery: { kind: 'text', query: 'cat' } }),
@@ -322,17 +330,20 @@ describe('external generation reveal', () => {
     expect(revealed()).toEqual([]);
   });
 
-  it('reveals through an open but empty semantic field, which Find in Gallery then closes', async () => {
-    galleryValues = { ...galleryValues, semanticImageQuery: null, semanticSearchText: '' };
+  it.each(['', 'semantic:', 'semantic:""', 'semantic:"  "'])(
+    'reveals through and clears an empty semantic draft %j',
+    async (semanticSearchText) => {
+      galleryValues = { ...galleryValues, semanticImageQuery: null, semanticSearchText };
 
-    await reveal();
+      await reveal();
 
-    expect(revealed()).toEqual(['last.png']);
-    expect(commands.widgets.patchValues).toHaveBeenCalledWith(
-      'gallery',
-      expect.objectContaining({ semanticSearchText: null })
-    );
-  });
+      expect(revealed()).toEqual(['last.png']);
+      expect(commands.widgets.patchValues).toHaveBeenCalledWith(
+        'gallery',
+        expect.objectContaining({ semanticSearchText: null })
+      );
+    }
+  );
 
   it('fences the reveal by the navigation at arrival, even while its chunk is still loading', async () => {
     const loading = deferred<void>();

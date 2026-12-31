@@ -45,6 +45,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     drop_qwen3vl_visual_tower,
     drop_qwen3vl_visual_tower_keys,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     full_precision_hints_respected,
     load_safetensors_checkpoint,
@@ -104,6 +105,28 @@ def _verify_encoder_fully_materialized(model: torch.nn.Module, *, context: str) 
             f"{context}: {len(meta)} parameter(s) remain on the meta device after loading "
             f"(missing or mismatched weights): {meta[:10]}"
         )
+
+
+# Non-persistent rotary frequency tables: `inv_freq` on the transformer's MRoPE, plus the
+# `original_inv_freq` copy transformers keeps on its rotary embeddings. They are built in float32 and no checkpoint
+# carries them, so a whole-model cast to bf16/fp16 rounds them. The models read them back as float32, so the rounding
+# is a wrong angle per position, not just noise: it shifts the relative phase between text and image tokens (image
+# positions start at 65536) in the transformer, and between distant tokens of a long prompt in the encoder.
+_ROPE_FREQUENCY_BUFFERS = frozenset({"inv_freq", "original_inv_freq"})
+
+
+def _to_compute_dtype(model: torch.nn.Module, dtype: torch.dtype) -> torch.nn.Module:
+    """``model.to(dtype)`` that leaves the rotary frequency tables at the precision they were built in."""
+    frequencies = [
+        (module, name, buffer)
+        for module in model.modules()
+        for name, buffer in module._buffers.items()
+        if buffer is not None and name in _ROPE_FREQUENCY_BUFFERS
+    ]
+    model.to(dtype)
+    for module, name, buffer in frequencies:
+        module._buffers[name] = buffer
+    return model
 
 
 @ModelLoaderRegistry.register(
@@ -223,8 +246,6 @@ class Ideogram4DiffusersModel(ModelLoader):
             # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
             with accelerate.init_empty_weights():
                 model = Ideogram4Transformer(Ideogram4Config())
-                # RoPE buffers are absent from the checkpoint and need the compute dtype before assignment.
-                model.to(dtype=compute_dtype)
             with accelerate.init_empty_weights(include_buffers=True):
                 swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
             for key in raw_fp8_tensors:
@@ -240,7 +261,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         with accelerate.init_empty_weights():
             model = Ideogram4Transformer(Ideogram4Config())
         load_state_dict_ignoring_extras(model, sd, source="Ideogram 4 transformer", assign=True)
-        return model.to(compute_dtype)
+        return _to_compute_dtype(model, compute_dtype)
 
     def _load_text_encoder(self, model_path: Path) -> AnyModel:
         import accelerate
@@ -332,7 +353,7 @@ class Ideogram4DiffusersModel(ModelLoader):
         log_unexpected_keys("Ideogram 4 text encoder", unexpected)
         _verify_encoder_fully_materialized(model, context="Ideogram 4 text encoder")
         if not is_bnb_nf4:
-            model = model.to(compute_dtype)
+            model = _to_compute_dtype(model, compute_dtype)
         model.eval()
         return model
 
@@ -378,8 +399,8 @@ class Ideogram4CheckpointModel(ModelLoader):
       the compute dtype only when neither does. Kept, the 8.6 GiB file is 8.7 GiB resident; folded,
       it is 17.3 GiB. The same trade every other single-file loader here makes;
     - ComfyUI ``int8_tensorwise`` + ``convrot`` (int8 weight + per-output-channel ``.weight_scale``),
-      kept in ``Int8ConvrotLinear`` and dequantized per forward, so the file's size is the resident
-      size with no setting to enable and no dependence on the device.
+      kept in ``Int8ConvrotLinear``, so the file's size is the resident size with no setting to enable and no
+      dependence on the device. Its layers decode per forward unless ``int8_compute`` is on and covers them.
 
     nvfp4 is refused at identification, not here.
     """
@@ -446,11 +467,18 @@ class Ideogram4CheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.9 GiB file stays
-            # 8.9 GiB resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 8.9 GiB file stays 8.9 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"Ideogram 4: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, "
-                "dequantized per forward)"
+                packed_storage_line(
+                    "Ideogram 4",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 

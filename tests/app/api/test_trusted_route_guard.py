@@ -760,7 +760,7 @@ def test_trusted_nested_include_context_detaches_dependency_descriptors() -> Non
     asyncio.run(exercise())
 
 
-def test_trusted_default_response_class_placeholder_is_captured() -> None:
+def test_trusted_default_response_class_placeholder_is_captured(monkeypatch) -> None:
     from fastapi.routing import APIRoute
 
     from invokeai.app.api.trusted_routes import TrustedRouteGuard, snapshot_core_routes
@@ -776,7 +776,7 @@ def test_trusted_default_response_class_placeholder_is_captured() -> None:
     )
     routes = snapshot_core_routes(app)
     guarded = TrustedRouteGuard(app=app, routes=routes, frontend=None)
-    route.response_class.value = PlainTextResponse
+    monkeypatch.setattr(route.response_class, "value", PlainTextResponse)
     app.servers[0]["url"] = "/late"
 
     async def exercise() -> None:

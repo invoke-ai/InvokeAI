@@ -182,6 +182,7 @@ class _Resident:
 
     def __init__(self, vae: torch.nn.Module) -> None:
         self.model = vae
+        self.config = None
         self.compute_device = CPU
 
     @contextmanager
