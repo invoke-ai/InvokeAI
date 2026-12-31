@@ -184,7 +184,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
 
   it('fits a request once the flow shows the requested nodes measured at their positions, then clears it', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, [target('a', 0, 0), target('b', 100, 60)]);
+    requestWorkflowFitView(SCOPE, { nodes: [target('a', 0, 0), target('b', 100, 60)] });
 
     await renderFit(flowInstance, [flowNode('a', 0, 0), flowNode('b', 100, 60)]);
 
@@ -194,7 +194,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
 
   it('waits while the flow still shows other nodes, stale positions, or unmeasured nodes', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, [target('a', 10, 10)]);
+    requestWorkflowFitView(SCOPE, { nodes: [target('a', 10, 10)] });
 
     await renderFit(flowInstance, [flowNode('a', 0, 0)]);
     expect(fitBounds).not.toHaveBeenCalled();
@@ -213,7 +213,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
   // The editor being replaced can show the same ids and positions (another copy of the same template).
   it('leaves a request for another workflow to that workflow’s editor', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, [target('a', 0, 0)]);
+    requestWorkflowFitView(SCOPE, { nodes: [target('a', 0, 0)] });
 
     await renderFit(flowInstance, [flowNode('a', 0, 0)], { workflowId: 'workflow-2' });
 
@@ -223,7 +223,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
 
   it('drops a fit request for an empty document instead of leaving it armed', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, []);
+    requestWorkflowFitView(SCOPE, { nodes: [] });
 
     await renderFit(flowInstance, []);
 

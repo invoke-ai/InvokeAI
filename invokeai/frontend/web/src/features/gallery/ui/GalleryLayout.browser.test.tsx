@@ -429,7 +429,7 @@ describe('gallery layout shells', () => {
     }
   });
 
-  it('offers the starred-only filter in both shells, pressed while active and disabled under a ranked query', async () => {
+  it('offers the starred-only filter in both shells, including text rankings but excluding image references', async () => {
     for (const Layout of [GalleryStackedLayout, GalleryWideLayout]) {
       setGallery(createGallery({ starredOnly: false }));
       await renderLayout(Layout);
@@ -444,7 +444,7 @@ describe('gallery layout shells', () => {
       });
       expect(contextBase.actions.setStarredOnly).toHaveBeenLastCalledWith(true);
 
-      setGallery(createGallery({ starredOnly: true }));
+      setGallery(createGallery({ semanticImageQuery: { kind: 'text', query: 'dog' }, starredOnly: true }));
       await renderLayout(Layout);
       expect(
         host

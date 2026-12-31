@@ -24,6 +24,7 @@ import {
   renameNode,
   replaceCanvasOutput,
   toGraphContract,
+  toModelIdentifier,
 } from '@features/generation/core/graphBuilder';
 import { addKrea2ConditioningEnhancers } from '@features/generation/core/krea2Conditioning';
 import { getIsPidActive } from '@features/generation/core/pid';
@@ -547,7 +548,7 @@ const addAnimaInpaintAdapter = (
 
   const metadata = findMetadataNode(graph);
   if (metadata) {
-    metadata.anima_inpaint_adapter = model;
+    metadata.anima_inpaint_adapter = toModelIdentifier(model);
     metadata.anima_inpaint_adapter_weight = weight;
   }
 };

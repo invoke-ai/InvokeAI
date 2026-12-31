@@ -28,6 +28,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_LTX2_Config,
     Main_GGUF_LTX2_Config,
 )
+from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, LTX2VariantType, ModelFormat, ModelType
 from tests.fixtures.quantized_payloads import q8_cr_marker, write_gguf
@@ -176,6 +177,38 @@ def test_a_folder_with_a_distilled_transformer_is_a_full_install_of_that_variant
     assert config.components[layout.ROLE_TRANSFORMER] == "ltx-2.5-22b-distilled_diffusion_model_bf16.safetensors"
 
 
+@pytest.mark.parametrize("choice", ["fp8_invokeai", "int8", "nvfp4"])
+def test_ltx25_conversion_choices_require_a_transformer_and_clear_the_legacy_switch(
+    tmp_path: Path, choice: str
+) -> None:
+    _write_components(tmp_path)
+    settings = {"default_settings": {"weight_storage": choice, "fp8_storage": True}}
+    with pytest.raises(ValueError, match=f"Weight storage choice '{choice}' is unavailable"):
+        _probe(tmp_path, settings)
+
+    path = tmp_path / "ltx-2.5-22b-dev_diffusion_model_bf16.safetensors"
+    save_file({key: tensor.bfloat16() for key, tensor in _transformer_tensors().items()}, path)
+    for source in (path, tmp_path):
+        config = _probe(source, settings).config
+        assert config.default_settings.weight_storage == choice
+        assert config.default_settings.fp8_storage is None
+        assert weight_storage_options_for_config(config) == ("default", "fp8", "fp8_invokeai", "int8", "nvfp4")
+
+
+def test_conversion_choices_are_offered_for_ltx25_transformers_only(tmp_path: Path) -> None:
+    path = tmp_path / "ltx-2.5-22b-dev_diffusion_model_bf16.safetensors"
+    save_file(_transformer_tensors(), path)
+    config = _probe(path).config
+    older = config.model_copy(update={"generation": "2.3"})
+    assert weight_storage_options_for_config(older) == ("default", "fp8")
+
+
+def test_ltx25_component_only_folder_keeps_default_and_legacy_fp8_choices(tmp_path: Path) -> None:
+    _write_components(tmp_path)
+    config = _probe(tmp_path).config
+    assert weight_storage_options_for_config(config) == ("default", "fp8")
+
+
 def test_the_factory_hands_a_component_folder_to_the_ltx2_config_and_nothing_else(tmp_path: Path) -> None:
     _write_components(tmp_path)
     result = _probe(tmp_path)
@@ -237,6 +270,30 @@ def test_a_transformer_file_is_dated_by_its_structure_and_named_by_its_filename(
     assert result.config.variant is variant
     assert result.config.generation == "2.5"
     assert result.config.type is ModelType.Main
+
+
+def test_reimporting_an_invoke_scaled_fp8_transformer_does_not_enable_legacy_fp8_storage(tmp_path: Path) -> None:
+    from invokeai.backend.quantization.fp8_scaled import INVOKEAI_GENERATED_FP8_HINT, QUANT_METADATA_KEY
+
+    path = tmp_path / "ltx-2.5-22b-dev_invoke_fp8_scaled.safetensors"
+    metadata = {
+        QUANT_METADATA_KEY: json.dumps(
+            {
+                "layers": {
+                    "model.diffusion_model.transformer_blocks.0.ff.net.0.proj": {
+                        "format": "float8_e4m3fn",
+                        INVOKEAI_GENERATED_FP8_HINT: True,
+                    }
+                }
+            }
+        )
+    }
+    save_file({key: tensor.to(torch.float8_e4m3fn) for key, tensor in _transformer_tensors().items()}, path, metadata)
+
+    config = _probe(path).config
+
+    assert isinstance(config, Main_Checkpoint_LTX2_Config)
+    assert config.default_settings is None or config.default_settings.fp8_storage is not True
 
 
 def test_the_variant_override_wins_over_the_filename(tmp_path) -> None:

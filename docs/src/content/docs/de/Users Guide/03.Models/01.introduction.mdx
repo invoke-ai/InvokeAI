@@ -1,7 +1,7 @@
 ---
 title: Modelle für die Mediengenerierung verwalten
 description: Installieren, bearbeiten und pflegen Sie Bild- und Videomodelle im Model Manager und fügen Sie API-Schlüssel dafür hinzu.
-lastUpdated: 2026-11-10
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -94,13 +94,14 @@ Fügen Sie eine Quelle in **Search or add** ein. Das Feld erkennt, was Sie einge
 | Ein Suchbegriff | `flux` | Keine | Filtert die Starter-Modelle. |
 | Eine Download-URL | `https://civitai.com/api/download/models/…` | **Pull** | Lädt die Datei herunter und installiert sie. Eine Schlüssel-Schaltfläche neben dem Feld hängt diesem Download ein einmaliges Zugriffstoken an. |
 | Eine HuggingFace-Repo-ID | `stabilityai/sdxl-turbo` | **Pull** | Ein Diffusers-Repo wird vollständig installiert, ein Repo mit einer Modelldatei installiert diese Datei. Ein Repo mit mehreren Dateien listet diese auf, sodass Sie eine oder alle installieren können. |
-| Eine Datei auf dem Server, per absolutem Pfad | `/data/loras/style.safetensors` | **Pull** | Installiert die Datei. |
-| Ein Ordner auf dem Server, per absolutem Pfad | `/data/loras/` | **Scan** | Listet die Modelldateien im Ordner auf und zeigt, welche installiert sind, um eine oder alle zu installieren. **Stop** bricht einen langsamen Scan ab. |
+| Eine Modelldatei auf dem Server, per absolutem Pfad | `/data/loras/style.safetensors` | **Pull** | Installiert die Datei. Ein Pfad gilt nur dann als Datei, wenn er auf eine Modelldateiendung endet (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`). Pfade auf `.pkl` oder `.sft` gelten ebenfalls als Dateien; ihre Installation wird mit Begründung abgelehnt. |
+| Ein Ordner auf dem Server, per absolutem Pfad | `/data/loras/Illustrious v1.0` | **Scan** | Jeder absolute Pfad ohne Modelldateiendung ist ein Ordner, auch mit einem Punkt im Namen. Listet die Modelldateien im Ordner auf und zeigt, welche installiert sind, um eine oder alle zu installieren. **Stop** bricht einen langsamen Scan ab. |
 
-Text, der mit `./` oder `../` beginnt oder auf eine Modelldateiendung wie `.safetensors` endet, wird als Suchbegriff behandelt, sofern er kein absoluter Pfad und keine URL ist. Anderer Text in der Form `owner/name` wird als HuggingFace-Repo-ID verstanden. Verwenden Sie für lokale Dateien daher absolute Pfade. Vor einer Installation erscheinen zwei Optionen:
+Text, der mit `./` oder `../` beginnt oder auf eine Modelldateiendung wie `.safetensors` endet, wird als Suchbegriff behandelt, sofern er kein absoluter Pfad und keine URL ist. Anderer Text in der Form `owner/name` wird als HuggingFace-Repo-ID verstanden. Verwenden Sie für lokale Dateien daher absolute Pfade. Pfade in Anführungszeichen, wie sie **Als Pfad kopieren** im Windows-Explorer liefert, funktionieren, und läuft Invoke unter Windows, auch Netzwerkpfade der Form `\\server\share`.
 
 - **Install in place** (lokale Dateien): registriert die Datei dort, wo sie liegt. Die Option ist standardmäßig eingeschaltet und innerhalb des Modellordners immer aktiv. Ausgeschaltet verschiebt Invoke die Datei in seinen Modellordner.
-- **FP8 storage**: speichert die Gewichte in FP8, um den VRAM-Bedarf etwa zu halbieren, sofern der Loader des Modells das unterstützt.
+- **Gewichtsspeicherung** bietet bei unterstützten Modellen Optionen wie **FP8 (skaliert)**. Wenn Sie eine davon wählen, wird die **Legacy-FP8-Speicherung** ausgeschaltet.
+- **Legacy-FP8-Speicherung** aktiviert die frühere unskalierte FP8-Konvertierung bei Loadern, die sie unterstützen. Das Einschalten setzt die Auswahl unter **Gewichtsspeicherung** zurück.
 
 :::tip[Ein Modell in einem Unterordner eines Repos]
 Hängen Sie `::` und den Unterordner an die Repo-ID an. Für das Modell im Ordner `v2` von `monster-labs/control_v1p_sd15_qrcode_monster` geben Sie `monster-labs/control_v1p_sd15_qrcode_monster::v2` ein.
@@ -147,7 +148,7 @@ Klicken Sie in der Bibliothek auf ein Modell, um es zu öffnen. Sein Menü **⋯
 | Aktion | Wie | Was passiert |
 | --- | --- | --- |
 | Umbenennen, beschreiben, neu klassifizieren | **Edit** | Ändern Sie Name, Beschreibung, Basis, Typ, Variante, Format und **Source URL**. Eine Änderung des Formats klassifiziert das Modell neu; ungültige Kombinationen werden abgelehnt. |
-| Standardeinstellungen | **Default Settings**, dann **Save Defaults** (Hauptmodelle, LoRAs, Control-Adapter) | Werden angewendet, wenn das Modell ausgewählt wird; eine ausgeschaltete Einstellung verwendet den Standardwert der App. |
+| Standardeinstellungen | **Default Settings**, dann **Save Defaults** (Hauptmodelle, LoRAs, Control-Adapter) | Die Standardkomponenten und das Standard-VAE eines Hauptmodells werden beim Wechsel zu ihm eingesetzt, sofern nicht bereits eine passende Auswahl getroffen ist. Seine übrigen Einstellungen werden mit **Apply model defaults** in Generate angewendet oder, mit Ausnahme der Größe, bei jedem Wechsel zu dem Modell, solange **Apply model defaults when switching models** eingeschaltet ist. Das Standardgewicht eines LoRA wird beim Hinzufügen angewendet. Eine ausgeschaltete Einstellung verwendet den Standardwert der App. |
 | Standardkomponenten | **Default Components** in **Default Settings** (Hauptmodelle, deren Familie Komponenten nimmt, etwa Text-Encoder oder eine Komponentenquelle) | Wenn Sie in Generate oder Canvas zu dem Modell wechseln, wird jedes leere oder inkompatible Feld sowie das Standard-VAE mit dem Standardwert des Modells gefüllt; eine bereits passende Komponente bleibt. **Apply model defaults** und **Reset everything to defaults** setzen die Standardwerte anstelle Ihrer Auswahl ein. Ein Standardwert, dessen Modell nicht installiert ist, dessen Datei fehlt oder der nicht mehr zum Feld passt, wird übersprungen und genannt, und Ihre Auswahl bleibt. Beim Abrufen eines Bildes werden die darin gespeicherten Komponenten wiederhergestellt. Bei einem von Invoke generierten Bild wird eine Komponente, die das Bild nicht nennt, nicht aus den Standardwerten gefüllt: Ihre aktuelle Auswahl bleibt, oder das Feld bleibt leer. Metadaten, die nicht aus einer Generierung stammen, etwa eingefügte Parameter, füllen die Felder, die sie auslassen, mit den Standardwerten des Modells, das sie setzen. Ein Projekt, dessen Generate-Einstellungen noch nicht eingerichtet sind, übernimmt die Standardwerte des Modells erst, nachdem das Bild gelesen wurde, und nur, wenn das Bild kein Modell setzt. |
 | Trigger-Phrasen | **Trigger Phrases** (Hauptmodelle, LoRAs, Embeddings) | Werden im Prompt-Editor angeboten. |
 | Titelbild | Klicken Sie auf das Bild des Modells | Wird in der Bibliothek und in den Auswahlen angezeigt. PNG, JPEG oder WebP. |
@@ -158,6 +159,16 @@ Klicken Sie in der Bibliothek auf ein Modell, um es zu öffnen. Sein Menü **⋯
 | Neu identifizieren | **Re-identify model** im Menü | Liest die Dateien erneut, um Basis, Typ, Format, Variante und Rollen neu zu erkennen. |
 | Löschen | **Delete model** im Menü, dann bestätigen | Entfernt das Modell aus Invoke. Seine Dateien werden nur gelöscht, wenn sie im Modellordner von Invoke liegen, wohin alles gelangt, was der Model Manager herunterlädt oder verschiebt; ein an anderer Stelle an Ort und Stelle installiertes Modell behält seine Dateien. |
 | Mehrere Modelle bearbeiten | Haken Sie ihre Zeilen an oder wählen Sie **Select all**, dann **Re-identify** oder **Delete** | Fragt einmal für alle nach. Fehlgeschlagene Modelle bleiben ausgewählt, und ein Hinweis nennt die Anzahl und den ersten Fehler. |
+
+### Eine quantisierte Kopie speichern
+
+Administratoren können **Save quantized copy** im Detailmenü geeigneter Krea-2- oder Z-Image-Safetensors-Checkpoints mit einer einzelnen Datei wählen. Bei LTX-2.5 Dev und Distilled unterstützt die Aktion außerdem den BF16-Transformer aus einer einzelnen `.safetensors`-Datei oder einem offiziellen Modellordner. Wählen Sie **FP8 (scaled)**, **INT8** oder **NVFP4** und geben Sie einen Namen für das neue Modell ein. Die unterstützten Formate hängen vom Modell und seinen dichten Gewichten ab. Der neue Transformer bleibt eine unabhängige Einzeldatei und behält Dev oder Distilled bei. Komponenten werden nicht gespeichert. Gemischte oder bereits quantisierte Checkpoints werden nicht konvertiert.
+
+Invoke liest den ursprünglichen Checkpoint und schreibt eine separate Safetensors-Kopie. Quelldatei, Modelle Eintrag, Modellstandards und Ladeeinstellungen bleiben unverändert. Die Kopie speichert ihr gewähltes Gewichtsformat, sodass das Laden die Konvertierung nicht wiederholt. Das Format ist unabhängig von globalen Compute-Schaltern und ändert nicht die Speicherwahl beim Laden.
+
+Der Vorgang ist Administratoren vorbehalten. Der Fortschritt wird in der Vorgangswarteschlange angezeigt, wo der Auftrag abgebrochen werden kann. Invoke überprüft die bereitgestellte Kopie, bevor sie der Bibliothek hinzugefügt wird. Schlägt Konvertierung, Überprüfung oder Registrierung fehl, wird der Fehler angezeigt und unvollständige Ausgabe bereinigt. Während des Schreibens benötigt die Kopie zusätzlichen Speicherplatz. Stellen Sie sicher, dass der Modellordner Platz für einen weiteren Checkpoint bietet.
+
+Vor dem Kodieren prüft Invoke die atomare Veröffentlichung ohne Überschreiben auf dem Modell-Dateisystem und bricht früh ab, wenn sie nicht unterstützt wird. Ein erzwungenes Beenden kann einen markierten Staging-Ordner unter `.convert_tmp` hinterlassen. Beim Start entfernt Invoke verwaiste Ordner nur, wenn Marker und Inhalt dem erwarteten sicheren Aufbau entsprechen und der Ordner weder registriert noch beansprucht ist. Unerwartete Inhalte bleiben erhalten.
 
 **Source URL** hält fest, woher ein Modell stammt, etwa seine Civitai- oder HuggingFace-Seite, und wird in den Details des Modells als Link angezeigt. Sie beeinflusst weder das Laden noch Updates.
 
@@ -224,6 +235,8 @@ Invoke identifiziert ein Modell anhand seiner Dateien und greift nur dort auf se
 | `cover_image` | Das Titelbild, eingebettet als Data-URL. |
 
 Felder, die Sie nicht gesetzt haben, werden weggelassen. Beim Import werden Felder der obersten Ebene, die Invoke nicht erkennt, übersprungen, ein Feld, das das Modell nicht hat, wird übersprungen und in einem Hinweis genannt, und der Rest wird angewendet. Eine Standardeinstellung, die die empfangende Version nicht kennt, lässt den Import dieses Modells fehlschlagen. Eine Datei wird abgelehnt, wenn `source_url` keine `http://`- oder `https://`-URL ist oder `cover_image` keine Bild-Data-URL.
+
+Mit [Invoke Transfer](/users-guide/workflows/invoke-transfer/) können Sie Modellgewichte zwischen Invoke-Installationen kopieren. Die zugehörigen Workflows können Sie in dieselbe ZIP-Datei aufnehmen.
 
 ## Formate und Familien
 

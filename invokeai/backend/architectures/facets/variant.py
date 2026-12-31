@@ -28,7 +28,7 @@ from enum import Enum
 
 from invokeai.backend.architectures.facet import Facet
 from invokeai.backend.architectures.registry import generative_bases, get
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, WanLoRAVariantType, WanVariantType
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,11 @@ def get_variant_enum(base: BaseModelType, model_type: ModelType) -> type[Enum] |
     if facet is None:
         return None
     return facet.by_model_type.get(model_type)
+
+
+def wan_lora_matches_main(lora: WanLoRAVariantType, main: WanVariantType) -> bool:
+    """Both A14B mains share a LoRA family. TI2V-5B has a different attention width."""
+    return (lora == WanLoRAVariantType.Wan5B) == (main == WanVariantType.TI2V_5B)
 
 
 def declared_variant_enums() -> frozenset[type[Enum]]:

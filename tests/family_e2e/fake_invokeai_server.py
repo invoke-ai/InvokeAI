@@ -10,6 +10,8 @@ under the root's db_dir, as the real server does, and the request's `graph_model
 them is refused with 422, as the real server refuses it. `<code_dir>/calibration-refused` holds `{"at": N or null, "status":
 "<HTTP status line>", "detail": ...}`: the route answers the N-th request (every one for null) with that error.
 `<code_dir>/calibration-unavailable` makes the status report calibration unavailable, with the file's text as reason.
+`<code_dir>/fail-next-item` fails the next item that runs, with the file's text as its error, and is removed.
+`<code_dir>/models.json` replaces the model records.
 Self-contained on purpose: it runs in a fresh interpreter with only the code directory on the path.
 """
 
@@ -35,6 +37,8 @@ CODE_DIR = Path(__file__).resolve().parents[1]
 CRASH_MARKER = CODE_DIR / "crash-at-enqueue"
 CALIBRATION_REFUSED = CODE_DIR / "calibration-refused"
 CALIBRATION_UNAVAILABLE = CODE_DIR / "calibration-unavailable"
+FAIL_NEXT_ITEM = CODE_DIR / "fail-next-item"
+MODELS = CODE_DIR / "models.json"
 DEVICE_CLASS_ID = "0123456789abcdef"
 MODEL_CONFIG = {
     "key": "fake-model",
@@ -99,6 +103,12 @@ class FakeInvoke:
                     return
                 time.sleep(STEP_S)
             os._exit(3)
+        if FAIL_NEXT_ITEM.exists():
+            error = FAIL_NEXT_ITEM.read_text()
+            FAIL_NEXT_ITEM.unlink()
+            item.update(status="failed", completed_at=str(datetime.now()), error_type="Error", error_message=error)
+            self.emit("queue_item_status_changed", {"item_id": item_id, "status": "failed"})
+            return
         mapping, results = {}, {}
         for node_id, node in graph["nodes"].items():
             prepared = f"{node_id}-prepared"
@@ -200,7 +210,7 @@ class FakeInvoke:
         if path == "/api/v1/app/runtime_config":
             return reply({"set_fields": [], "config": {"multiuser": False, "fp8_compute": False}})
         if path == "/api/v2/models/":
-            return reply({"models": [MODEL_CONFIG]})
+            return reply({"models": json.loads(MODELS.read_text()) if MODELS.exists() else [MODEL_CONFIG]})
         if path == "/api/v2/models/missing":
             return reply({"models": []})
         if path == "/api/v2/models/capabilities":

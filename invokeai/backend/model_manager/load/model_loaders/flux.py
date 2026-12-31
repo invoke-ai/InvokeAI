@@ -1,6 +1,5 @@
 """Class for Flux model loading in InvokeAI."""
 
-import json
 import math
 from collections.abc import Iterable, Mapping
 from functools import reduce
@@ -77,6 +76,7 @@ from invokeai.backend.model_manager.load.load_default import (
     _model_declared_skip_patterns,
     resolve_submodel_path,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
@@ -90,7 +90,11 @@ from invokeai.backend.model_manager.load.model_util import (
     held_tensor_bytes,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
+from invokeai.backend.model_manager.model_on_disk import (
+    read_safetensors_header,
+    read_shard_index_weight_map,
+    safetensors_payload_bytes,
+)
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -109,6 +113,7 @@ from invokeai.backend.model_manager.util.model_util import (
     convert_bundle_to_flux_transformer_checkpoint,
 )
 from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, record_bnb_import_failure
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     full_precision_hints_respected,
@@ -584,7 +589,7 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
             folder = model_path / "text_encoder_2"
             index = folder / "model.safetensors.index.json"
             if index.is_file():
-                shards = sorted(set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values()))
+                shards = sorted(set(read_shard_index_weight_map(index).values()))
             else:
                 shards = ["model.safetensors"]
             if all((folder / shard).is_file() for shard in shards):
@@ -935,6 +940,7 @@ def _with_unrotated_int8_default(header_layers: Mapping[str, Any]) -> dict[str, 
 class FluxCheckpointModel(ModelLoader):
     """Class to load main models."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16
@@ -951,20 +957,27 @@ class FluxCheckpointModel(ModelLoader):
         submodel_type: Optional[SubModelType] = None,
         *,
         include_host: bool,
-    ) -> tuple[int, int | None]:
+    ) -> tuple[int, HostMemoryEstimate]:
+        def whole_file() -> tuple[int, HostMemoryEstimate]:
+            size = super(FluxCheckpointModel, self).get_size_fs(config, model_path, submodel_type)
+            return size, self._mapped_safetensors_demand(config, model_path, submodel_type, size)
+
         if (
             submodel_type is not SubModelType.Transformer
             or not model_path.is_file()
             or model_path.suffix != ".safetensors"
         ):
-            return super().get_size_fs(config, model_path, submodel_type), None
+            return whole_file()
         header = read_safetensors_header(model_path)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return super().get_size_fs(config, model_path, submodel_type), None
+            return whole_file()
         selected = _transformer_of_flux_bundle(header)
         source_bytes = safetensors_payload_bytes(model_path, selected)
-        if not include_host:
-            return source_bytes, None
+        # The transformer is a subset, but the mapping covers the whole file.
+        demand = self._mapped_safetensors_demand(config, model_path, submodel_type, source_bytes)
+        # A mapped demand needs no scale figure: the converted scales are a few kB, within its construction bytes.
+        if not include_host or demand is not None:
+            return source_bytes, demand
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()
@@ -1056,11 +1069,18 @@ class FluxCheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 11.5 GiB file stays
-            # 11.5 GiB resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 11.5 GiB file stays 11.5 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"FLUX: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-                "per forward)"
+                packed_storage_line(
+                    "FLUX",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=torch.bfloat16,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 
@@ -1133,6 +1153,8 @@ class FluxGGUFCheckpointModel(ModelLoader):
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.Main, format=ModelFormat.BnbQuantizednf4b)
 class FluxBnbQuantizednf4bCheckpointModel(ModelLoader):
     """Class to load main models."""
+
+    _safetensors_readers = {SubModelType.Transformer: "mmap"}
 
     def _load_model(
         self,
@@ -1269,6 +1291,7 @@ class Flux2DiffusersModel(GenericDiffusersLoader):
 class Flux2CheckpointModel(ModelLoader):
     """Class to load FLUX.2 transformer models from single-file checkpoints (safetensors)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16
@@ -1449,11 +1472,18 @@ class Flux2CheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.8 GiB file stays 8.8 GiB
-            # resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 8.8 GiB file stays 8.8 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"FLUX.2: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-                "per forward)"
+                packed_storage_line(
+                    "FLUX.2",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=torch.bfloat16,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 
