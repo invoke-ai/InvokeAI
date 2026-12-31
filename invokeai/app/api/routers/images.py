@@ -37,6 +37,7 @@ from invokeai.app.api.routers._limits import (
     MAX_IMAGE_BATCH_SIZE,
     MAX_SEARCH_TEXT_LENGTH,
 )
+from invokeai.app.api.routers._uploads import check_direct_upload_dimensions, upload_http_errors
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -60,7 +61,7 @@ from invokeai.app.services.images.images_common import (
     UnstarredImagesResult,
 )
 from invokeai.app.services.intermediates.intermediates_base import IntermediatesCaller
-from invokeai.app.services.shared.created_at import InvalidCreatedAtError
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
@@ -154,23 +155,83 @@ async def upload_image(
     if not file.content_type or not file.content_type.startswith("image"):
         raise HTTPException(status_code=415, detail="Not an image")
 
-    contents = await file.read()
+    with upload_http_errors("image"):
+        image_dto = await asyncio.to_thread(
+            ingest_image_bytes,
+            await file.read(),
+            current_user,
+            image_category=image_category,
+            is_intermediate=is_intermediate,
+            board_id=board_id,
+            session_id=session_id,
+            project_id=project_id,
+            created_at=created_at,
+            crop_visible=crop_visible,
+            resize_to=resize_to,
+            metadata=metadata,
+        )
+    response.status_code = 201
+    response.headers["Location"] = image_dto.image_url
+
+    return image_dto
+
+
+def _check_webp_canvas(contents: bytes) -> None:
+    # Pillow allocates the WebP canvas during open. Read dimensions within the first declared RIFF chunk.
+    from PIL import WebPImagePlugin
+
+    riff_end = 8 + int.from_bytes(contents[4:8], "little")
+    chunk_end = 20 + int.from_bytes(contents[16:20], "little")
+    header = contents[: min(chunk_end, 30)]
+    size = WebPImagePlugin._get_size(header)
+    if (
+        riff_end != len(contents)
+        or chunk_end > riff_end
+        or WebPImagePlugin._accept(header) is not True
+        or size is None
+        or min(size) < 1
+    ):
+        raise HTTPException(status_code=415, detail="Failed to read image")
+    check_direct_upload_dimensions(*size)
+
+
+class Unsupported16BitTransparency(ValueError):
+    """Pillow's RGBA conversion would discard the original grayscale precision."""
+
+
+def ingest_image_bytes(
+    contents: bytes,
+    current_user: CurrentUserOrDefault,
+    *,
+    image_category: ImageCategory,
+    is_intermediate: bool,
+    board_id: str | None,
+    session_id: str | None = None,
+    project_id: str | None = None,
+    created_at: datetime | None = None,
+    crop_visible: bool | None = False,
+    resize_to: str | None = None,
+    metadata: str | None = None,
+    upload: UploadRequest | None = None,
+    expected_format: str | None = None,
+) -> ImageDTO:
+    """Decode and save an authorized upload in a worker thread."""
     try:
-
-        def _read_image() -> Image.Image:
-            image = Image.open(io.BytesIO(contents))
-            # Pillow discovers PNG text chunks after IDAT only when the pixels are fully loaded.
-            image.load()
-            return image
-
-        pil_image = await asyncio.to_thread(_read_image)
+        if upload is not None and expected_format == "WEBP":
+            _check_webp_canvas(contents)
+        pil_image = Image.open(io.BytesIO(contents), formats=[expected_format] if expected_format else None)
+        if upload is not None:
+            check_direct_upload_dimensions(*pil_image.size)
+        # Pillow discovers PNG text chunks after IDAT only when the pixels are fully loaded.
+        pil_image.load()
+    except HTTPException:
+        raise
     except Exception:
         ApiDependencies.invoker.services.logger.error(traceback.format_exc())
         raise HTTPException(status_code=415, detail="Failed to read image")
 
     # Read file records before pixel transforms: resizing through NumPy discards Image.info.
-    extracted_metadata = await asyncio.to_thread(
-        extract_metadata_from_image,
+    extracted_metadata = extract_metadata_from_image(
         pil_image=pil_image,
         invokeai_metadata_override=metadata,
         invokeai_workflow_override=None,
@@ -178,13 +239,19 @@ async def upload_image(
         logger=ApiDependencies.invoker.services.logger,
     )
 
+    if upload is not None:
+        # The gallery writes PNG and replaces Image.info, including any tRNS transparency.
+        if pil_image.mode == "CMYK":
+            pil_image = pil_image.convert("RGB")
+        elif "transparency" in pil_image.info:
+            if pil_image.mode == "I;16":
+                raise Unsupported16BitTransparency
+            if pil_image.mode in ("1", "L", "P", "RGB"):
+                pil_image = pil_image.convert("RGBA")
+
     if crop_visible:
         try:
-
-            def _crop() -> Image.Image:
-                return pil_image.crop(pil_image.getbbox())
-
-            pil_image = await asyncio.to_thread(_crop)
+            pil_image = pil_image.crop(pil_image.getbbox())
         except Exception:
             raise HTTPException(status_code=500, detail="Failed to crop image")
 
@@ -197,44 +264,30 @@ async def upload_image(
 
         try:
             # heuristic_resize_fast expects an RGB or RGBA image
-            def _resize() -> Image.Image:
-                pil_rgba = pil_image.convert("RGBA")
-                np_image = pil_to_np(pil_rgba)
-                resized_np_image = heuristic_resize_fast(np_image, (resize_dims.width, resize_dims.height))
-                return np_to_pil(resized_np_image)
-
-            pil_image = await asyncio.to_thread(_resize)
+            np_image = pil_to_np(pil_image.convert("RGBA"))
+            pil_image = np_to_pil(heuristic_resize_fast(np_image, (resize_dims.width, resize_dims.height)))
         except Exception:
             raise HTTPException(status_code=500, detail="Failed to resize image")
 
-    try:
-        image_dto = await asyncio.to_thread(
-            ApiDependencies.invoker.services.images.create,
-            image=pil_image,
-            image_origin=ResourceOrigin.EXTERNAL,
-            image_category=image_category,
-            session_id=session_id,
-            board_id=board_id,
-            metadata=extracted_metadata.invokeai_metadata,
-            workflow=extracted_metadata.invokeai_workflow,
-            graph=extracted_metadata.invokeai_graph,
-            resolved_inputs=extracted_metadata.invokeai_resolved_inputs,
-            is_intermediate=is_intermediate,
-            user_id=current_user.user_id,
-            project_id=project_id,
-            created_at=created_at,
-        )
-    except InvalidCreatedAtError as error:
-        raise HTTPException(status_code=422, detail=str(error))
-    except Exception:
-        ApiDependencies.invoker.services.logger.error(traceback.format_exc())
-        raise HTTPException(status_code=500, detail="Failed to create image")
+    image_dto = ApiDependencies.invoker.services.images.create(
+        upload=upload,
+        image=pil_image,
+        image_origin=ResourceOrigin.EXTERNAL,
+        image_category=image_category,
+        session_id=session_id,
+        board_id=board_id,
+        metadata=extracted_metadata.invokeai_metadata,
+        workflow=extracted_metadata.invokeai_workflow,
+        graph=extracted_metadata.invokeai_graph,
+        resolved_inputs=extracted_metadata.invokeai_resolved_inputs,
+        is_intermediate=is_intermediate,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        created_at=created_at,
+    )
 
     if not is_intermediate and is_gallery_category(image_category):
         ApiDependencies.invoker.services.events.emit_image_uploaded(image_dto, user_id=current_user.user_id)
-
-    response.status_code = 201
-    response.headers["Location"] = image_dto.image_url
 
     return image_dto
 

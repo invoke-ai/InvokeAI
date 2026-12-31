@@ -14,11 +14,13 @@ from diffusers import Flux3Transformer2DModel
 from invokeai.backend.flux3.conversion import (
     convert_flux3_layer_entries,
     convert_flux3_native_to_diffusers,
+    convert_flux3_nvfp4_payloads,
     flux3_native_key_to_diffusers,
     flux3_native_module_to_diffusers,
     flux3_transformer_config,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.nvfp4 import pop_nvfp4_layers
 from tests.backend.flux3.flux3_fixture import TINY_CONFIG, native_flux3_keys
 from tests.backend.model_manager.load.state_dicts import (
     flux3_klein_base_keys,
@@ -29,7 +31,7 @@ from tests.backend.model_manager.load.state_dicts import (
     flux3_klein_nvfp4_comfy_keys,
 )
 from tests.backend.model_manager.load.state_dicts.utils import keys_to_meta_state_dict
-from tests.fixtures.quantized_payloads import comfy_quant_marker
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_tensors
 
 # The released transformer config (transformer/config.json of both repositories, 2026-10-15).
 _RELEASED = {
@@ -265,6 +267,41 @@ def test_a_packed_fused_qkv_is_refused(packed: str) -> None:
 
     with pytest.raises(ValueError, match="packed"):
         convert_flux3_native_to_diffusers({"single_blocks.0.qkv.weight": weight})
+
+
+def test_converted_nvfp4_payloads_carry_the_input_scale_and_the_flag() -> None:
+    """The packed counterpart of the side-channel carry: a fused ``qkv`` splits into query, key and value with the
+    per-layer activation scale and the producer's full-precision flag on every part -- they describe the whole fused
+    layer, like the global scale -- and the output adaLN's rebuilt payload carries them too. The split and the rebuild
+    are whole 128-row bands, and neither is the activation scale's to cut; each part shares the one tensor."""
+    qkv = nvfp4_tensors(
+        "single_blocks.0.qkv", torch.zeros(384, 64, dtype=torch.uint8), block_scale=1.0, global_scale=0.5
+    )
+    qkv["single_blocks.0.qkv.input_scale"] = torch.tensor(2.0)
+    adaln = nvfp4_tensors(
+        "final_layer.image.adaLN_modulation.1",
+        torch.zeros(256, 64, dtype=torch.uint8),
+        block_scale=1.0,
+        global_scale=0.5,
+    )
+    adaln["final_layer.image.adaLN_modulation.1.scale_input"] = torch.tensor(0.5)
+    headers = {
+        "single_blocks.0.qkv": {"format": "nvfp4", "full_precision_matrix_mult": True},
+        "final_layer.image.adaLN_modulation.1": {"format": "nvfp4"},
+    }
+
+    popped = pop_nvfp4_layers({**qkv, **adaln}, header_layers=headers)
+    converted = convert_flux3_nvfp4_payloads(popped)
+
+    for projection in ("to_q", "to_k", "to_v"):
+        part = converted[f"single_transformer_blocks.0.attn.{projection}"]
+        assert part.input_scale is popped["single_blocks.0.qkv"].input_scale
+        assert part.full_precision_matmul is True
+    # The adaLN rebuild is a new payload, but the scale is the layer's, not the halves': shared, not copied.
+    rebuilt = converted["norm_out.linear"]
+    assert rebuilt.input_scale is popped["final_layer.image.adaLN_modulation.1"].input_scale
+    assert torch.equal(rebuilt.input_scale, torch.tensor(0.5))
+    assert rebuilt.full_precision_matmul is False
 
 
 @pytest.mark.parametrize(

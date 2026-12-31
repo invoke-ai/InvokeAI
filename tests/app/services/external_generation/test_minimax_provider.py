@@ -174,6 +174,7 @@ def test_graph_invocation_sends_init_then_references_to_edits(
         "green.png": Image.new("RGB", (128, 128), "green"),
     }
     context = Mock()
+    context.util.is_canceled.return_value = False
     context.models.get_config.return_value = model
     context.images.get_pil.side_effect = lambda name, **_: images[name]
     context.images.save.return_value = SimpleNamespace(image_name="result.png")

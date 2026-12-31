@@ -34,6 +34,59 @@ export const gallerySemanticReferenceKey = (reference: GallerySemanticReference 
   }
 };
 
+export const canFilterGalleryStars = (reference: GallerySemanticReference | null): boolean =>
+  reference === null || reference.kind === 'text';
+
+export interface SemanticToken {
+  isInvalid: boolean;
+  start: number;
+  end: number;
+  valueStart: number;
+  valueEnd: number;
+}
+
+const SEMANTIC_TOKEN = /(?<!\S)semantic:(?:"((?:[^"\\]|\\.)*)"?|(\S*))/gi;
+
+/** Keep date-looking words in a description out of the date grammar, even before the closing quote is typed. */
+export const parseSemanticTokens = (value: string) => {
+  const tokens: SemanticToken[] = [];
+  const descriptions: string[] = [];
+  let searchTerm = '';
+  let cursor = 0;
+
+  for (const match of value.matchAll(SEMANTIC_TOKEN)) {
+    const [, quoted, bare] = match;
+    const raw = quoted ?? bare ?? '';
+    const description = raw.replace(/\\(["\\])/g, '$1').trim();
+    const valueStart = match.index + 'semantic:'.length + (quoted !== undefined ? 1 : 0);
+    const end = match.index + match[0].length;
+
+    // A bare prefix is still being typed until a separate word follows it.
+    const isInvalid = bare === '' && /^\s+\S/.test(value.slice(end));
+    tokens.push({ start: match.index, end, valueStart, valueEnd: valueStart + raw.length, isInvalid });
+    if (description) {
+      descriptions.push(description);
+    }
+    searchTerm += value.slice(cursor, match.index);
+    cursor = end;
+  }
+
+  return {
+    query: descriptions.join(' '),
+    searchTerm: tokens.length ? (searchTerm + value.slice(cursor)).trim() : value,
+    tokens,
+  };
+};
+
+export const hasGallerySearchDraft = (value: unknown): boolean => {
+  if (typeof value !== 'string' || !value) {
+    return false;
+  }
+  const { query, searchTerm } = parseSemanticTokens(value);
+
+  return query !== '' || searchTerm.trim() !== '';
+};
+
 export const toGallerySemanticTextReference = (text: string): GallerySemanticReference | null => {
   const query = text.trim();
 

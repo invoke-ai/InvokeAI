@@ -43,6 +43,27 @@ const legacyStoredValues = {
 seedArchitectureCapabilities();
 
 describe('normalizeGenerateSettings', () => {
+  it.each([
+    [undefined, 3],
+    [null, 3],
+    [0, 3],
+    [-1, 3],
+    [Infinity, 3],
+    [NaN, 3],
+    [11, 3],
+    ['4.5', 3],
+    [0.1, 0.1],
+    [4.5, 4.5],
+    [10, 10],
+  ])('normalizes SenseNova timestep shift %s to %s', (shift, expected) => {
+    expect(
+      normalizeGenerateSettings({
+        ...legacyStoredValues,
+        sensenovaTimestepShift: shift,
+      })?.sensenovaTimestepShift
+    ).toBe(expected);
+  });
+
   it.each([null, 0, 0.4])('preserves saved HiDiffusion ratio values (%s)', (ratio) => {
     expect(
       normalizeGenerateSettings({ ...legacyStoredValues, hiDiffusionT1Ratio: ratio, hiDiffusionT2Ratio: ratio })

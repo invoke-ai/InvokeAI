@@ -277,6 +277,10 @@ const IMAGE_RECALL_CONTRACT = {
   moss_image_engram_strength: { restores: ['mossImageEngramStrength'] },
   moss_image_uncond_skip_layers: { restores: ['mossImageUncondSkipLayers'] },
   moss_image_layout_prompt: { ignored: RUNTIME_VALUE },
+  sensenova_timestep_shift: {
+    absent: (model) => (model.base === 'sensenova' ? { sensenovaTimestepShift: 3 } : null),
+    restores: ['sensenovaTimestepShift'],
+  },
   flux3_caption: { ignored: RUNTIME_VALUE },
   pid_mode: {
     absent: (model) => (getGenerationUiPolicy(model).pidVisible ? { pidMode: 'off' } : null),
@@ -477,6 +481,7 @@ const offDefaultBaselineValues = (): GenerateWidgetValues => ({
   pidMode: 'fit',
   qwenImageEncoderQuantization: 'nf4',
   qwenImageShift: 2,
+  sensenovaTimestepShift: 2,
   refinerModel: { base: 'sdxl-refiner', key: 'baseline-refiner', name: 'Baseline refiner', type: 'main' },
   wanGuidanceScaleLowNoise: 3.5,
   zImageSeedVarianceEnabled: true,

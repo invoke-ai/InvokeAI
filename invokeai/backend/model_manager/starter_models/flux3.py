@@ -86,7 +86,11 @@ _INT8_NOTE = (
     "Its quantized layers stay int8 in memory on every GPU and are decoded per step, or with int8 Compute (RTX 30-series "
     "and newer) multiplied in int8."
 )
-_NVFP4_NOTE = "Its 4-bit weights are decoded on every step."
+_NVFP4_NOTE = (
+    "By default, its 4-bit weights are decoded each step. NVFP4 Compute can use native FP4 matmuls when enabled and "
+    "supported by your runtime. For an authorization error on a starter URL, add a matching remote_api_tokens rule to "
+    "invokeai.yaml and restart InvokeAI."
+)
 
 flux3_klein_int8 = StarterModel(
     source_urls=["https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy"],

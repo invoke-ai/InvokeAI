@@ -114,6 +114,7 @@ describe('posting the steps of a calibration', () => {
         mode: 'txt2img',
         model_key: MODEL_KEY,
         negative_prompt: '',
+        planned_decode: { dtype: 'fp16', vae_key: 'sdxl-vae' },
         positive_prompt: 'a lake',
         seed: 1,
         settings: { vaePrecision: 'fp16' },
@@ -164,6 +165,15 @@ describe('posting the steps of a calibration', () => {
     expect(requests).toHaveLength(3);
     expect(requests.map((request) => request.attemptSteps)).toEqual([3, 3, 3]);
     expect(new Set(requests.map((request) => request.attemptId)).size).toBe(1);
+  });
+
+  it('sends every step with the decode dtype and VAE its case was sized for, so the server can refuse a stale one', async () => {
+    serve(new ApiError('{"detail":"unused"}', 503), 0);
+
+    await startCalibration({ graphs, modelKey: MODEL_KEY, plan: PLAN, queryClient });
+
+    const posted = api.calibrateWorkingMemory.mock.calls.map(([, request]) => request.plannedDecode);
+    expect(posted).toEqual([1, 2, 3].map(() => ({ dtype: 'fp16', vae_key: 'sdxl-vae' })));
   });
 
   it('posts the identities of the records the graphs compiled over, not of a later read', async () => {

@@ -29,7 +29,6 @@ from typing import Any, Mapping, Optional
 
 import accelerate
 import torch
-from safetensors import safe_open
 
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -51,15 +50,19 @@ from invokeai.backend.moss_image.engrams import (
     load_artist_engram_table,
 )
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
+    COMFY_QUANT_SUFFIX,
     FP8_WEIGHT_DTYPES,
     TORCHAO_QDATA_SUFFIX,
     is_scale_metadata_key,
     load_safetensors_checkpoint,
-    safetensors_backend,
+    parse_quantization_metadata,
+    strip_layer_path_prefix,
     translate_torchao_fp8_layers,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.quantization.int8_convrot import int8_precision_hints
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import reject_incomplete_load
@@ -152,23 +155,29 @@ def moss_image_component_shards(directory: Path) -> Mapping[Path, list[str] | No
     return keys_by_shard
 
 
-def _read_component_state_dict(directory: Path, mapped_storage_ids: set[int] | None = None) -> dict[str, torch.Tensor]:
-    """A component's whole state dict, read the way `moss_image_component_shards` says."""
+def _read_transformer_shards(
+    shards: Mapping[Path, list[str] | None],
+    skip_key: str | None = None,
+) -> tuple[dict[str, torch.Tensor], dict[str, Any], set[int]]:
+    """Read only the selected tensors, and never `skip_key`. A shard's header may also name layers stored in other
+    shards."""
     sd: dict[str, torch.Tensor] = {}
-    for path, keys in moss_image_component_shards(directory).items():
-        if keys is None:
-            loaded = load_safetensors_checkpoint(path)
-            sd.update(loaded)
-            if mapped_storage_ids is not None and safetensors_backend(path) == "mmap":
-                mapped_storage_ids.update(t.untyped_storage().data_ptr() for t in loaded.values())
-            continue
-        backend = safetensors_backend(path)
-        with safe_open(path, framework="pt", device="cpu", backend=backend) as f:
-            for key in keys:
-                sd[key] = f.get_tensor(key)
-                if mapped_storage_ids is not None and backend == "mmap":
-                    mapped_storage_ids.add(sd[key].untyped_storage().data_ptr())
-    return sd
+    hints: dict[str, dict[str, bool]] = {}
+    mapped_storage_ids: set[int] = set()
+    for path, keys in shards.items():
+        metadata: dict[str, str] = {}
+        sd.update(
+            load_safetensors_checkpoint(
+                path,
+                select=lambda names, selected=keys: {
+                    key: key for key in (names if selected is None else selected) if key != skip_key
+                },
+                mapped_storage_ids=mapped_storage_ids,
+                metadata_out=metadata,
+            )
+        )
+        hints.update(int8_precision_hints(parse_quantization_metadata(metadata)))
+    return sd, strip_layer_path_prefix(hints), mapped_storage_ids
 
 
 def _reject_other_quantization_beside_torchao(sd: Mapping[str, Any], what: str) -> None:
@@ -207,6 +216,7 @@ class _MossImageTransformerLoading(ModelLoader):
         geometry: dict[str, Any],
         what: str,
         *,
+        int8_hints: Mapping[str, Any],
         torchao_fp8: bool = False,
         source_tensors_mapped: bool | Collection[int] = False,
     ) -> AnyModel:
@@ -216,7 +226,7 @@ class _MossImageTransformerLoading(ModelLoader):
         checkpoint = SingleFileCheckpoint.recover(
             sd,
             what="MOSS-Image",
-            header_layers={},
+            header_layers={path: hint for path, hint in int8_hints.items() if f"{path}{COMFY_QUANT_SUFFIX}" in sd},
             int8_in_header=False,
             int8=True,
             accept_int4=False,
@@ -250,8 +260,15 @@ class _MossImageTransformerLoading(ModelLoader):
         )
         if installed.int8_marked:
             self._logger.info(
-                f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                packed_storage_line(
+                    what,
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
         if installed.fp8_layers:
             self._logger.info(
@@ -299,13 +316,13 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
                 with open(transformer_dir / "config.json", "r", encoding="utf-8") as f:
                     declared = json.load(f)
                 geometry = {key: value for key, value in declared.items() if not key.startswith("_")}
-                mapped_storage_ids: set[int] = set()
-                sd = _read_component_state_dict(transformer_dir, mapped_storage_ids)
+                sd, hints, mapped_storage_ids = _read_transformer_shards(moss_image_component_shards(transformer_dir))
                 return self._load_transformer(
                     config,
                     sd,
                     geometry,
                     f"MOSS-Image transformer in {model_path.name}",
+                    int8_hints=hints,
                     source_tensors_mapped=mapped_storage_ids,
                 )
             case SubModelType.TextEncoder:
@@ -360,6 +377,7 @@ class MossImageCheckpointModel(_MossImageTransformerLoading):
     """
 
     _default_submodel_type = SubModelType.Transformer
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def get_size_fs(
@@ -385,26 +403,25 @@ class MossImageCheckpointModel(_MossImageTransformerLoading):
                 "Select a standalone Qwen3.5 9B encoder and FLUX.2 VAE on the MOSS-Image model loader."
             )
         model_path = Path(config.path)
-        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         # A MOSS-TARD build's engram table is no transformer weight: it is not read, and the strict load never sees it.
         # The key the file names, as identification and the `engrams` submodel find it.
-        engram_key = engram_table_key(model_path)
-        sd = load_safetensors_checkpoint(
-            model_path, select=lambda keys: {key: name for key, name in keys.items() if key != engram_key}
+        sd, hints, mapped_storage_ids = _read_transformer_shards(
+            {model_path: None}, skip_key=engram_table_key(model_path)
         )
         sd = CheckpointPrefix.detect(sd).strip(sd)
         # unsloth's torchao fp8 build, renamed to the scaled-fp8 form. Before the split and the geometry read, which
         # look for `.weight`.
         _reject_other_quantization_beside_torchao(sd, f"MOSS-Image checkpoint {model_path.name}")
         torchao_fp8 = translate_torchao_fp8_layers(sd) > 0
-        sd = split_fused_qkv(sd)
+        sd = split_fused_qkv(sd, layer_hints=hints)
         return self._load_transformer(
             config,
             sd,
             moss_image_transformer_config(sd),
             f"MOSS-Image checkpoint {model_path.name}",
+            int8_hints=hints,
             torchao_fp8=torchao_fp8,
-            source_tensors_mapped=source_tensors_mapped,
+            source_tensors_mapped=bool(mapped_storage_ids),
         )
 
 

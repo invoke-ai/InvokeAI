@@ -1274,8 +1274,13 @@ class _Session:
             t_enqueue = time.perf_counter()
             if self.info.calibrate:
                 try:
+                    case = self.cases[step.case_key]
                     item_id, fields["calibration"] = calibration.submit(
-                        client, self.cases[step.case_key].spec.model, graph.batch, self.info.case_models[step.case_key]
+                        client,
+                        case.spec.model,
+                        graph.batch,
+                        self.info.case_models[step.case_key],
+                        (case.width, case.height),
                     )
                 except calibration.CaseRefused as e:
                     fields.update(error=str(e), invalid_reasons=[str(e)])
