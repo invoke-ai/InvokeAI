@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-from compel import Compel
+from compel import Compel, ReturnedEmbeddingsType
 from compel.embeddings_provider import EmbeddingsProvider
 from safetensors.torch import save_file
 from transformers import CLIPTextConfig, CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
@@ -80,11 +80,9 @@ class FakeCompel:
             get_pooled_embeddings=lambda prompts: torch.ones((len(prompts), 4), dtype=torch.float32)
         )
 
-    @staticmethod
-    def parse_prompt_string(prompt: str) -> str:
-        return prompt
+    parse_prompt_string = staticmethod(Compel.parse_prompt_string)
 
-    def build_conditioning_tensor_for_conjunction(self, conjunction: str):
+    def build_conditioning_tensor_for_conjunction(self, conjunction):
         del conjunction
         return torch.ones((1, 4, 4), dtype=torch.float32), {}
 
@@ -358,9 +356,9 @@ def _tiny_text_encoder(width: int) -> CLIPTextModel | CLIPTextModelWithProjectio
         return encoder_type(config).eval()
 
 
-def _sdxl_context(embeddings, base=BaseModelType.StableDiffusionXL):
+def _sdxl_context(embeddings, base=BaseModelType.StableDiffusionXL, max_length=16):
     """A context with a real tiny CLIP-L (width 768), CLIP-G (width 1280), their CLIP fields and embeddings by name."""
-    tokenizer = CLIPTokenizer(vocab=_TI_VOCAB, merges=[], model_max_length=16)
+    tokenizer = CLIPTokenizer(vocab=_TI_VOCAB, merges=[], model_max_length=max_length)
     models = {"tokenizer": FakeLoadedModel(tokenizer)}
     clips = {}
     for width in (768, 1280):
@@ -391,18 +389,20 @@ def _sdxl_context(embeddings, base=BaseModelType.StableDiffusionXL):
     return context, clips
 
 
-def _encode_with_embeddings(width, prompt, embeddings, base=BaseModelType.StableDiffusionXL, zero_on_empty=False):
+def _encode_with_embeddings(
+    width, prompt, embeddings, base=BaseModelType.StableDiffusionXL, zero_on_empty=False, max_length=16
+):
     """Run run_clip_compel on the encoder of the given width. Only CLIP-G is asked for the pooled output."""
-    context, clips = _sdxl_context(embeddings, base)
+    context, clips = _sdxl_context(embeddings, base, max_length)
     result = SDXLPromptInvocationBase().run_clip_compel(
         context, clips[width], prompt, width == 1280, "lora_te_", zero_on_empty
     )
     return result, context
 
 
-def _saved_embeds(invocation_type, embeddings, **fields):
+def _saved_embeds(invocation_type, embeddings, max_length=16, **fields):
     """Run a prompt node with CLIP-L as its first encoder and return the conditioning it saves."""
-    context, clips = _sdxl_context(embeddings)
+    context, clips = _sdxl_context(embeddings, max_length=max_length)
     context.conditioning.save.return_value = "conditioning"
     if "clip2" in invocation_type.model_fields:
         fields["clip2"] = clips[1280]
@@ -434,6 +434,9 @@ def _vectors(width, seed=1):
         # To the tokenizer ",," is not ", ,".
         ("a, <x>, b", "a, , b"),
         ("a, (<x>)0.5, b", "a, , b"),
+        # Where the neighbors touch, compel puts no space between the commas, but does between the parsed fragments.
+        ("a,(<x>)0.5,b", "a,,b"),
+        ("a,<x>++,b", "a,,b"),
         ("a <x>, b", "a , b"),
         ("a. <x> b", "a.  b"),
         ("(a, <x>, b)1.5", "(a, , b)1.5"),
@@ -506,6 +509,29 @@ def test_removing_a_trigger_keeps_the_parsed_prompt(prompt, without_trigger):
     assert conjunction == Compel.parse_prompt_string(without_trigger)
 
 
+@pytest.mark.parametrize(
+    ("prompt", "words"),
+    [
+        # Deleting the brackets too would leave "(ab)1.2", one word of the two.
+        ("(a(<x>)b)1.2", "(a b)1.2"),
+        # A combining mark belongs to its word.
+        ("(a\u0301(<x>)b)1.2", "(a\u0301 b)1.2"),
+        ("(a(<x>)\u0301b)1.2", "(a \u0301b)1.2"),
+    ],
+)
+def test_removing_a_trigger_does_not_join_the_words_around_it(prompt, words):
+    _, text = compel_module._remove_triggers(prompt, ["x"], with_text=True)
+
+    assert Compel.parse_prompt_string(text) == Compel.parse_prompt_string(words)
+
+
+def test_removing_a_trigger_takes_its_brackets_from_between_punctuation():
+    # compel reads "a!" and "!b" apart, and joins them with a space that the text does not have.
+    _, text = compel_module._remove_triggers("(a!(<x>)!b)1.2", ["x"], with_text=True)
+
+    assert text == "(a!!b)1.2"
+
+
 @torch.no_grad()
 def test_sdxl_prompt_node_keeps_the_clauses_of_both_encoders_aligned():
     prompt = '("(<x>)0.5", "b").and()'
@@ -517,6 +543,85 @@ def test_sdxl_prompt_node_keeps_the_clauses_of_both_encoders_aligned():
     torch.testing.assert_close(embeds[..., :768], clip_l)
     torch.testing.assert_close(embeds[..., 768:], clip_g)
     assert (embeds[..., :768].abs().sum(dim=-1) > 0).all()
+
+
+@pytest.mark.parametrize("width", [768, 1280])
+# compel cannot encode a .blend() with any text left in it.
+@pytest.mark.parametrize(
+    "prompt", ['("<x>", "<x>").and()', '("(<x>)0.5", "", "<x>++").and()', '("<x>", "(<x>)0.5").blend(1, 1)']
+)
+@torch.no_grad()
+def test_sdxl_counts_a_prompt_as_empty_when_no_clause_keeps_anything(width, prompt):
+    (cond, pooled), _ = _encode_with_embeddings(width, prompt, {"x": _vectors(2048 - width)}, zero_on_empty=True)
+
+    torch.testing.assert_close(cond, torch.zeros((1, 77, width)))
+    if width == 1280:
+        assert not pooled.any()
+
+
+@torch.no_grad()
+def test_sdxl_prompt_node_zeroes_the_encoder_that_keeps_no_clause():
+    prompt = '("<x>", "<x>").and()'
+    embeddings = {"x": _vectors(768)}
+    conditioning = _saved_embeds(SDXLCompelPromptInvocation, embeddings, max_length=77, prompt=prompt, style="")
+    (clip_l, _), _ = _encode_with_embeddings(768, prompt, embeddings, max_length=77)
+
+    torch.testing.assert_close(conditioning.embeds[..., :768], clip_l)
+    assert not conditioning.embeds[..., 768:].any()
+    assert not conditioning.pooled_embeds.any()
+
+
+@pytest.mark.parametrize("width", [768, 1280])
+@pytest.mark.parametrize("first_clause_words", [74, 75, 76])
+# The UI sends the prompt as the style too.
+@pytest.mark.parametrize("style_of", [lambda p: "", lambda p: p, lambda p: f" {p}\n"], ids=["blank", "same", "spaced"])
+@torch.no_grad()
+def test_sdxl_prompt_node_aligns_each_clause_of_both_encoders(width, first_clause_words, style_of):
+    # With 75 words the trigger starts a second 77-token block, only on the encoder that applies it.
+    prompt = f'("{"a " * first_clause_words}<x>", "b").and()'
+    embeddings = {"x": _vectors(width)[:1]}
+    embeds = _saved_embeds(
+        SDXLCompelPromptInvocation, embeddings, max_length=77, prompt=prompt, style=style_of(prompt)
+    ).embeds
+    (b_l, _), _ = _encode_with_embeddings(768, "b", {}, max_length=77)
+    (b_g, _), _ = _encode_with_embeddings(1280, "b", {}, max_length=77)
+
+    start = 77 if first_clause_words == 74 else 154
+    assert embeds.shape[1] == start + 77
+    torch.testing.assert_close(embeds[:, start:, :768], b_l)
+    torch.testing.assert_close(embeds[:, start:, 768:], b_g)
+
+
+@pytest.mark.parametrize("longer_width", [768, 1280])
+@torch.no_grad()
+def test_sdxl_prompt_node_aligns_the_clauses_of_an_embedding_with_more_vectors_for_one_encoder(longer_width):
+    # A dual embedding, the CLIP-G set first. Its two vectors need a second 77-token block where its one vector does not.
+    # The weight makes the trigger its own fragment: the vectors of one fragment are cut off at 75 tokens.
+    clip_g, clip_l = (_vectors(width)[: 2 if width == longer_width else 1] for width in (1280, 768))
+    prompt = f'("{"a " * 74}<x>++", "b").and()'
+    embeddings = {"x": (clip_g, clip_l)}
+    embeds = _saved_embeds(SDXLCompelPromptInvocation, embeddings, max_length=77, prompt=prompt, style="").embeds
+    (b_l, _), _ = _encode_with_embeddings(768, "b", {}, max_length=77)
+    (b_g, _), _ = _encode_with_embeddings(1280, "b", {}, max_length=77)
+
+    assert embeds.shape[1] == 154 + 77
+    torch.testing.assert_close(embeds[:, 154:, :768], b_l)
+    torch.testing.assert_close(embeds[:, 154:, 768:], b_g)
+
+
+@torch.no_grad()
+def test_sdxl_prompt_node_does_not_align_the_clauses_of_a_style_prompt_with_the_prompt():
+    # The clauses of two different texts do not correspond: only the shorter encoder output is padded, at its end.
+    prompt, style = f'("{"a " * 30}", "b").and()', '("<x>b", "a").and()'
+    embeddings = {"x": _vectors(768)}
+    embeds = _saved_embeds(SDXLCompelPromptInvocation, embeddings, prompt=prompt, style=style).embeds
+    (clip_l, _), _ = _encode_with_embeddings(768, prompt, embeddings)
+    (clip_g, _), _ = _encode_with_embeddings(1280, style, embeddings)
+
+    assert clip_g.shape[1] < clip_l.shape[1]
+    torch.testing.assert_close(embeds[..., :768], clip_l)
+    torch.testing.assert_close(embeds[:, : clip_g.shape[1], 768:], clip_g)
+    assert not embeds[:, clip_g.shape[1] :, 768:].any()
 
 
 @pytest.mark.parametrize(
@@ -610,6 +715,36 @@ def test_sdxl_applies_an_embedding_with_vectors_for_the_encoder(width, embedding
     if pooled is not None:
         assert not torch.allclose(pooled, changed_pooled)
     context.logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize("width", [768, 1280])
+@pytest.mark.parametrize(
+    "prompt",
+    # compel splits "<x.1>" apart inside brackets and quotes, so a weight or .and() keeps such a name from being used.
+    ["a <x.1> b", "a <x.1>.attend(1.5) b", "<y> <x.1> b"],
+)
+@torch.no_grad()
+def test_sdxl_reads_the_vectors_of_a_fitting_embedding_with_a_dot_in_its_name(width, prompt):
+    other = _vectors(2048 - width)
+    (cond, _), _ = _encode_with_embeddings(width, prompt, {"x.1": _vectors(width), "y": other})
+    (changed, _), _ = _encode_with_embeddings(width, prompt, {"x.1": _vectors(width, seed=2), "y": other})
+
+    assert not torch.allclose(cond, changed)
+
+
+@torch.no_grad()
+def test_sdxl_weights_the_clauses_of_a_conjunction_as_compel_does():
+    # compel cannot do this where it is also asked for the pooled output, as CLIP-G is.
+    prompt = '("a b", "b").and(0.5, 1.7)'
+    (cond, _), _ = _encode_with_embeddings(768, prompt, {})
+    compel = Compel(
+        tokenizer=CLIPTokenizer(vocab=_TI_VOCAB, merges=[], model_max_length=16),
+        text_encoder=_tiny_text_encoder(768),
+        returned_embeddings_type=ReturnedEmbeddingsType.PENULTIMATE_HIDDEN_STATES_NON_NORMALIZED,
+        truncate_long_prompts=False,
+    )
+
+    torch.testing.assert_close(cond, compel.build_conditioning_tensor(prompt))
 
 
 @pytest.mark.parametrize(
