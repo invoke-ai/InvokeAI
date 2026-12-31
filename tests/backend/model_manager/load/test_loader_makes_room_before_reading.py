@@ -26,6 +26,7 @@ from safetensors.torch import save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
+from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
 from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
 from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
 from invokeai.backend.model_manager.configs.main import (
@@ -67,6 +68,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.birefnet import BiRefNetLoader
 from invokeai.backend.model_manager.load.model_loaders.ernie_image import ErnieImageCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     CLIPSingleFileLoader,
@@ -202,7 +204,6 @@ _SDNQ_REASON = (
 _UNDECLARED_LOADERS = {
     "anima.AnimaControlNetLLLiteModel": "LLLite ControlNet, tens of MB",
     "anima.AnimaIPAdapterModelLoader": "IP-Adapter projections and gates, well under 1 GB",
-    "birefnet.BiRefNetLoader": "background-removal network, up to about 0.9 GB; load_file, not covered",
     "controlnet.ControlNetLoader": "SD 1.x/2.x/SDXL ControlNet, up to about 2.5 GB (SDXL); load_file, not covered",
     "flux.BnbQuantizedLlmInt8bCheckpointModel": "load_file of the ~5 GB T5 int8 state dict from a folder; not covered",
     "flux.Flux2VAELoader": "VAE, about 340 MB",
@@ -402,6 +403,8 @@ _COVERED_LOADS = [
     (LTX2CheckpointModel, Main_Checkpoint_LTX2_Config, SubModelType.Transformer, "mmap"),
     (LTX2FolderModel, Main_Diffusers_LTX2_Config, SubModelType.Transformer, "mmap"),
     (LTX2Gemma4EncoderModel, Gemma4Encoder_Gemma4Encoder_LTX2_Config, SubModelType.TextEncoder, "mmap"),
+    (BiRefNetLoader, BiRefNet_Checkpoint_Config, None, "mmap"),
+    (BiRefNetLoader, BiRefNet_Diffusers_Config, None, "mmap"),
 ]
 # Covered in a test of its own: the record is a Qwen3-VL encoder viewed as a Text LLM.
 _TEXT_LLM_QWEN3_VL_LOAD = (TextLLMQwen3VLLoader, None, "auto")
@@ -410,6 +413,7 @@ _TEXT_LLM_QWEN3_VL_LOAD = (TextLLMQwen3VLLoader, None, "auto")
 _FOLDER_CONFIG_FIELDS = {
     Main_Diffusers_LTX2_Config: {"components": {"transformer": "weights.safetensors"}},
     Gemma4Encoder_Gemma4Encoder_LTX2_Config: {"subfolder": "", "weight_file": "weights.safetensors"},
+    BiRefNet_Diffusers_Config: {},
 }
 
 

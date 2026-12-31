@@ -24,10 +24,30 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 
 
+def _weights_file(path: Path) -> Path:
+    """The file a BiRefNet is read from: `path` itself, or the one `.safetensors` file of a folder."""
+    if not path.is_dir():
+        return path
+    weight_files = sorted(path.glob("*.safetensors"))
+    if len(weight_files) != 1:
+        raise ValueError(f"A BiRefNet folder needs exactly one .safetensors file; {path} has {len(weight_files)}.")
+    return weight_files[0]
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.BiRefNet, format=ModelFormat.Diffusers)
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.BiRefNet, format=ModelFormat.Checkpoint)
 class BiRefNetLoader(ModelLoader):
     """Builds the BiRefNet a checkpoint holds: float32 on the CPU or where float32 is configured, float16 otherwise."""
+
+    # `load_file` maps the weights in both layouts; Windows checks commit for that before the read.
+    _safetensors_readers = {None: "mmap"}
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        # The default sizing of a folder counts files by the record's variant and can find none, which would leave
+        # this load without room in the cache and without the commit check.
+        return _weights_file(model_path).stat().st_size
 
     def _get_execution_device(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None
@@ -58,16 +78,7 @@ class BiRefNetLoader(ModelLoader):
         if not isinstance(config, (BiRefNet_Diffusers_Config, BiRefNet_Checkpoint_Config)):
             raise ValueError(f"Unexpected config type {type(config).__name__} for the BiRefNet loader.")
 
-        path = Path(config.path)
-        if path.is_dir():
-            weight_files = sorted(path.glob("*.safetensors"))
-            if len(weight_files) != 1:
-                raise ValueError(
-                    f"A BiRefNet folder needs exactly one .safetensors file; {path} has {len(weight_files)}."
-                )
-            path = weight_files[0]
-
-        state_dict = normalize_keys(load_file(path, device="cpu"))
+        state_dict = normalize_keys(load_file(_weights_file(Path(config.path)), device="cpu"))
         spec = backbone_from_state_dict(state_dict)
         state_dict = checked_position_indices(spec, state_dict)
         with torch.device("meta"):
