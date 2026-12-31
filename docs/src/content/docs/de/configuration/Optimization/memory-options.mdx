@@ -98,8 +98,9 @@ Sekunden pro Wechsel. Wenn jedes Modell, das Sie verwenden, hineinpasst, lädt `
 Erhöhen Sie auf einer GPU `device_working_mem_gb` auf 4 oder setzen Sie `clear_vram_after_session: true`, wenn nur wiederholte Generierungen fehlschlagen.
 [Fehlerbehebung nach Symptom](/configuration/optimization/low-vram-mode/#troubleshooting).
 </MemoryOption>
-<MemoryOption id="page-file" title="Windows: die Auslagerungsdatei vom System verwalten lassen">
-Invoke benötigt viel virtuellen Speicher. Beendet sich Invoke mit dem Fehler `3221225477`, ist die Auslagerungsdatei voll:
+<MemoryOption id="page-file" title="Windows: der Auslagerungsdatei Platz geben">
+Invoke benötigt viel virtuellen Speicher. Meldet es, dass Windows nicht genug bereitstellen kann, oder beendet es sich mit dem Fehler `3221225477`,
+lassen Sie die Auslagerungsdatei auf einem Laufwerk mit freiem Platz vom System verwalten oder legen Sie eine größere benutzerdefinierte Größe fest:
 [Windows-Auslagerungsdatei](/configuration/optimization/low-vram-mode/#windows-page-file).
 </MemoryOption>
 </MemoryPicker>

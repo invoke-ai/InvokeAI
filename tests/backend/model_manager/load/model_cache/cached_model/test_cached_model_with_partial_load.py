@@ -854,6 +854,44 @@ def test_a_tied_group_with_a_required_member_is_kept_on_the_device():
     assert model.linear.weight.is_meta
 
 
+class _VideoVAEModule(torch.nn.Module):
+    """A video VAE's two kinds of layers: the cache streams the 2D convolution, and not the 3D one."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv3d = torch.nn.Conv3d(4, 4, 3, bias=False)
+        self.conv2d = torch.nn.Conv2d(4, 4, 3, bias=False)
+
+
+class _RequiredTieNamedLastModule(torch.nn.Module):
+    """The tie's first name, which carries its bytes, belongs to a module the cache streams; the last one does not."""
+
+    def __init__(self):
+        super().__init__()
+        self.linear = torch.nn.Linear(64, 128, bias=False)
+        self.tail = torch.nn.Module()
+        self.tail.weight = self.linear.weight
+
+
+@pytest.mark.parametrize(
+    ("module", "required_values"),
+    [
+        (_VideoVAEModule, 4 * 4 * 3**3),
+        (TiedRequiredParameterModule, 64 * 128),
+        (_RequiredTieNamedLastModule, 64 * 128),
+        (TiedWeightsModule, 0),
+    ],
+)
+def test_the_required_bytes_are_what_a_load_without_a_budget_still_puts_on_the_device(module, required_values):
+    model = module()
+    apply_custom_layers_to_model(model)
+    cached_model = CachedModelWithPartialLoad(model=model, compute_device=torch.device("meta"), keep_ram_copy=False)
+
+    loaded_bytes = cached_model.partial_load_to_vram(0)
+
+    assert cached_model.required_weight_bytes() == loaded_bytes == required_values * 4
+
+
 def test_only_the_selected_gpu_contributes_residency_and_offload_bytes():
     from torch._subclasses.fake_tensor import FakeTensorMode
 

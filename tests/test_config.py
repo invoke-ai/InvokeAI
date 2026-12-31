@@ -627,3 +627,10 @@ def test_minimax_credentials_cannot_observe_a_half_applied_update(monkeypatch: p
             resume_update.set()
         writer.result(timeout=5)
         assert reader.result(timeout=5) == ("new-key", "https://api.minimax.cn")
+
+
+@pytest.mark.parametrize("days", [0, 3651])
+def test_remember_me_token_days_rejects_out_of_range(days: int, patch_rootdir: None):
+    """Out-of-range lifetimes fail at startup instead of minting already-expired or overflowing tokens."""
+    with pytest.raises(ValidationError, match="remember_me_token_days"):
+        InvokeAIAppConfig(remember_me_token_days=days)

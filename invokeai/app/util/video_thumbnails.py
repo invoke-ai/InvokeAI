@@ -665,7 +665,10 @@ def probe_video(
 
 
 def probe_decodable_video(
-    path: Path, *, is_canceled: Optional[Callable[[], bool]] = None
+    path: Path,
+    *,
+    check_dimensions: Optional[Callable[[int, int], None]] = None,
+    is_canceled: Optional[Callable[[], bool]] = None,
 ) -> tuple[tuple[int, int, float, Optional[float]], Optional[Image.Image]]:
     """Probes metadata and proves the video has a decodable frame.
 
@@ -680,6 +683,8 @@ def probe_decodable_video(
     thumbnail extraction as the backstop.
     """
     width, height, duration, fps, codec = probe_video_with_codec(path)
+    if check_dimensions is not None:
+        check_dimensions(width, height)
     if codec is None or codec.lower() not in {"h264", "avc", "avc1", "libx264"}:
         raise ValueError("Video must use a browser-compatible H.264/AVC codec")
     metadata = (width, height, duration, fps)

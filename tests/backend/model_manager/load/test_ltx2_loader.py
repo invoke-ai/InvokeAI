@@ -160,6 +160,11 @@ def test_mapped_transformer_reserves_private_storage_for_layerwise_fp8(monkeypat
     patch_integrated_cuda(monkeypatch, platform="win32")
     loader = object.__new__(loader_type)
     monkeypatch.setattr(loader, "get_size_fs", lambda *_: 18 * GB)
+    monkeypatch.setattr(
+        loader,
+        "_decision",
+        lambda config, *_: SimpleNamespace(layerwise_storage=config.default_settings.fp8_storage is True),
+    )
 
     def estimate(fp8_storage, include_host=True):
         config = config_type.model_construct(
@@ -169,7 +174,8 @@ def test_mapped_transformer_reserves_private_storage_for_layerwise_fp8(monkeypat
 
     assert estimate(False) == (18 * GB, MappedSafetensors(18 * GB, GB))
     assert estimate(True) == (18 * GB, MappedSafetensors(18 * GB, 18 * GB))
-    assert estimate(False, include_host=False) == (18 * GB, None)
+    # The mapped read is reported without host admission too: every Windows device needs it for the commit check.
+    assert estimate(False, include_host=False) == (18 * GB, MappedSafetensors(18 * GB, GB))
 
 
 def test_transformer_does_not_reopen_the_file_while_its_weights_are_mapped(monkeypatch, tmp_path):

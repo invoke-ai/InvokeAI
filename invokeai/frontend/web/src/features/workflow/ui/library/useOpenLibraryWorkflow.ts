@@ -95,10 +95,13 @@ export const useOpenLibraryWorkflow = (onOpened: () => void): OpenLibraryWorkflo
         });
 
         assertAccountScopeCurrent(owner);
-        const { document: parsed, warnings: parseWarnings } = parseWorkflowJson({
-          ...record.workflow,
-          id: record.workflow_id,
-        });
+        const { document: parsed, warnings: parseWarnings } = parseWorkflowJson(
+          {
+            ...record.workflow,
+            id: record.workflow_id,
+          },
+          t
+        );
         const { document, warnings: updateWarnings } = updateLoadedWorkflowNodes(parsed, t);
         const warnings = [...parseWarnings, ...updateWarnings];
 
@@ -128,7 +131,7 @@ export const useOpenLibraryWorkflow = (onOpened: () => void): OpenLibraryWorkflo
             source,
           });
           // The copy keeps its id, so its editor stays mounted and fits the new graph on request.
-          requestWorkflowFitView({ projectId, workflowId: target.workflowId }, document.nodes);
+          requestWorkflowFitView({ projectId, workflowId: target.workflowId }, document);
         } else {
           addWorkflow(document, {
             label: t('workflowLibrary.loadedLabel', { name: item.name }),
