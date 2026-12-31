@@ -47,7 +47,12 @@ class BoardAccessService:
 
     def get(self, board_id: str, user_id: str, is_admin: bool) -> BoardAccess:
         """The caller's access to the board. Raises `BoardRecordNotFoundException` when there is no such board."""
-        facts = self._queries.boards.access_facts(board_id, user_id)
+        return self.get_in(self._queries, board_id, user_id, is_admin)
+
+    @staticmethod
+    def get_in(q: Queries, board_id: str, user_id: str, is_admin: bool) -> BoardAccess:
+        """Resolve access within a caller's transaction, for writes that hold the board lock."""
+        facts = q.boards.access_facts(board_id, user_id)
         if facts is None:
             raise BoardRecordNotFoundException
         owner_id, general_access, member_role, is_inbox = facts

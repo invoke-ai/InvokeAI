@@ -1,7 +1,6 @@
 """Identifying MOSS-Image's transformer, VAE and pipeline folder through the whole config factory.
 
 Single-file fixtures use compact, valid safetensors payloads; quantized layouts keep the minimum valid tile geometry.
-The factory's unrelated Spandrel full-tensor fallback is stubbed.
 """
 
 import json
@@ -24,7 +23,6 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_MossImage_Config,
     Main_GGUF_MossImage_Config,
 )
-from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
 from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -37,13 +35,7 @@ Keys = dict[str, tuple[list[int], str]]
 
 
 def _identify(path: Path, *, allow_unknown: bool = False) -> Any:
-    # Header-only fixtures cannot satisfy Spandrel's full tensor load.
-    def reject_spandrel(_mod) -> None:
-        raise NotAMatchError("not a Spandrel model")
-
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(Spandrel_Checkpoint_Config, "_load_spandrel_model", staticmethod(reject_spandrel))
-        return ModelConfigFactory.from_model_on_disk(path, hash_algo="random", allow_unknown=allow_unknown)
+    return ModelConfigFactory.from_model_on_disk(path, hash_algo="random", allow_unknown=allow_unknown)
 
 
 def test_identification_does_not_hash_the_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

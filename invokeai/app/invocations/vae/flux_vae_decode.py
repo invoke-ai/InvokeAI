@@ -21,9 +21,11 @@ from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux,
-    should_pretile_vae_decode,
+    plan_vae_decode_tiling,
     vae_compute_dtype,
 )
+from invokeai.backend.working_memory import probe
+from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
 @invocation(
@@ -66,26 +68,9 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         # `AutoencoderKL` and the swap is what widened it.
         assert isinstance(vae_info.model, AutoencoderKL)
         config = context.config.get()
-        use_tiling = self.tiled or config.force_tiled_decode
-        tile_size = self.tile_size if use_tiling else None
 
-        estimated_working_memory = estimate_vae_working_memory_flux(
-            operation="decode",
-            image_tensor=latents,
-            vae=vae_info.model,
-            tile_size=tile_size,
-            device=vae_info.compute_device,
-        )
-        # Where the untiled decode would claim most of what the device keeps resident, tile before it runs: on Windows
-        # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        if (
-            not use_tiling
-            and config.auto_tiled_decode
-            and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
-        ):
-            use_tiling = True
-            tile_size = self.tile_size
-            estimated_working_memory = estimate_vae_working_memory_flux(
+        def estimate(tile_size: int | None) -> WorkingMemoryEstimate:
+            return estimate_vae_working_memory_flux(
                 operation="decode",
                 image_tensor=latents,
                 vae=vae_info.model,
@@ -93,7 +78,19 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 device=vae_info.compute_device,
             )
 
-        with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
+        # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
+        # an allocation that does not fit is paged rather than refused, so the retry below never fires.
+        tiling = plan_vae_decode_tiling(
+            vae_info,
+            estimate,
+            tile_size=self.tile_size,
+            tiling_requested=self.tiled or config.force_tiled_decode,
+            auto_tiled_decode=config.auto_tiled_decode,
+        )
+
+        with vae_info.model_on_device(working_memory=tiling.estimate) as (_, vae):
+            # The lock may have left less room than the plan counted on.
+            tiling = tiling.for_the_room_left(vae_info, estimate, self.tile_size)
             assert isinstance(vae, AutoencoderKL)
             vae_dtype = vae_compute_dtype(vae)
             # Use the VAE's intended compute device (CUDA/MPS, or CPU if configured cpu_only). Do NOT infer it from
@@ -117,18 +114,18 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
             # The tiling state is set explicitly for this decode rather than inherited from whatever
             # the last node to touch this shared, cached VAE left behind, and restored afterwards.
             try:
-                with scoped_vae_tiling(vae, tile_size):
+                with scoped_vae_tiling(vae, tiling.tile_size):
                     img = decode()
             except RuntimeError as e:
-                if use_tiling or not is_oom_error(e):
+                if not tiling.retry_in_default_tiles or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.
                 context.util.signal_progress("VAE decode ran out of memory, retrying tiled")
                 context.logger.warning(
-                    "VAE decode ran out of memory; retrying with tiling. The tiled result is not identical to an "
-                    "untiled decode -- the decoder's normalisation and attention are global, so the difference is "
-                    "spread over the image rather than confined to the seams."
+                    "VAE decode ran out of memory; retrying in tiles of the default size. A tiled result is not "
+                    "identical to an untiled decode -- the decoder's normalisation and attention are global, so the "
+                    "difference is spread over the image rather than confined to the seams."
                 )
                 # Drop the failed attempt's traceback before retrying. It pins that
                 # decode's frames, and their locals hold the full-resolution
@@ -138,6 +135,8 @@ class FluxVaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # and a retry that fails with it and succeeds without. Same reasoning as
                 # `ModelConfigFactory._detach_traceback`.
                 e.__traceback__ = None
+                # The window the lock opened measures the pass that failed; the retry's tiles are a different one.
+                probe.plan_changed()
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
                 with scoped_vae_tiling(vae, 0):
                     img = decode()

@@ -273,6 +273,113 @@ const getJson = async (backend, path, init) => {
   return body;
 };
 
+test('model API2 capability and partial default-settings routes accept negotiated query strings', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const rows = await getJson(backend, '/api/v2/models/fp8_storage_support?weight_storage_api=2');
+    const krea2 = rows.find((row) => row.base === 'krea-2' && row.type === 'main' && row.format === 'checkpoint');
+    const zImage = rows.find((row) => row.base === 'z-image' && row.type === 'main' && row.format === 'checkpoint');
+
+    assert.deepEqual(krea2.weight_storage, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+    assert.deepEqual(zImage.weight_storage, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+
+    await getJson(backend, '/__models', {
+      body: JSON.stringify({
+        models: [
+          {
+            base: 'krea-2',
+            default_settings: { cfg_scale: 7, height: 1024, steps: 30, width: 1024 },
+            format: 'checkpoint',
+            key: 'fixture-krea2-main',
+            name: 'Fixture Krea-2 Main',
+            type: 'main',
+          },
+          {
+            base: 'z-image',
+            format: 'checkpoint',
+            key: 'fixture-z-image-main',
+            name: 'Fixture Z-Image Main',
+            type: 'main',
+          },
+        ],
+      }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+
+    const path = '/api/v2/models/i/fixture-krea2-main?weight_storage_api=2';
+    const before = await getJson(backend, path);
+    assert.equal(before.type, 'main');
+    assert.equal(before.default_settings.steps, 30);
+
+    const updated = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { weight_storage: 'dense' } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+
+    assert.equal(updated.default_settings.steps, 30);
+    assert.equal(updated.default_settings.cfg_scale, 7);
+    assert.equal(updated.default_settings.weight_storage, 'dense');
+    assert.deepEqual(updated.weight_storage_options, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+
+    const listed = await getJson(backend, '/api/v2/models?weight_storage_api=2');
+    const seeded = listed.models.find((model) => model.key === 'fixture-z-image-main');
+    assert.deepEqual(seeded.weight_storage_options, ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4']);
+
+    const unnegotiated = await getJson(backend, '/api/v2/models/i/fixture-krea2-main');
+    assert.equal('weight_storage_options' in unnegotiated, false);
+  });
+});
+
+test('model API2 rewrites cleared legacy FP8 storage to Default and preserves paired updates', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    await getJson(backend, '/__models', {
+      body: JSON.stringify({
+        models: [
+          {
+            base: 'flux',
+            default_settings: { cfg_scale: 3, fp8_storage: true, steps: 24 },
+            format: 'checkpoint',
+            key: 'fixture-flux-main',
+            name: 'Fixture FLUX Main',
+            type: 'main',
+          },
+        ],
+      }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+
+    const path = '/api/v2/models/i/fixture-flux-main?weight_storage_api=2';
+    const disabled = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { fp8_storage: null } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+
+    assert.equal(disabled.default_settings.steps, 24);
+    assert.equal(disabled.default_settings.cfg_scale, 3);
+    assert.equal(disabled.default_settings.fp8_storage, null);
+    assert.equal(disabled.default_settings.weight_storage, 'default');
+
+    const paired = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { fp8_storage: null, weight_storage: 'fp8' } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+    assert.equal(paired.default_settings.weight_storage, 'fp8');
+    assert.equal(paired.default_settings.fp8_storage, true);
+
+    const noOpLegacyOff = await getJson(backend, path, {
+      body: JSON.stringify({ default_settings: { fp8_storage: false } }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH',
+    });
+    assert.equal(noOpLegacyOff.default_settings.weight_storage, 'default');
+    assert.equal(noOpLegacyOff.default_settings.fp8_storage, null);
+  });
+});
+
 test('merged gallery list and names share qualified ordering, filters, ownership, totals, and pagination', async () => {
   await withRepresentativeBackend(async (backend) => {
     const defaultPage = await getJson(
@@ -1056,6 +1163,48 @@ test('image metadata is empty until the test seam seeds it, and a reset clears i
 
     await getJson(backend, '/__reset', { method: 'POST' });
     assert.deepEqual(await served(name), {});
+  });
+});
+
+test('the identification preview reports what re-identify would write without writing it', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const post = (path, body) =>
+      fetch(`${backend.origin}${path}`, {
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      });
+    await post('/__models', { set: 'identification' });
+    const preview = (key) => getJson(backend, `/api/v2/models/i/${key}/identification`);
+
+    const unknown = await preview('seed-ident-unknown-sdxl');
+    assert.deepEqual([unknown.changed, unknown.proposed.base, unknown.proposed.type], [true, 'sdxl', 'main']);
+    assert.equal((await preview('seed-ident-wrong-base')).proposed.base, 'sdxl');
+    assert.equal((await preview('seed-ident-fine')).changed, false);
+    assert.deepEqual(await preview('seed-ident-unknown-broken'), {
+      changed: false,
+      proposed: null,
+      refusal: 'Qwen3-VL encoder is missing its projection weights.',
+    });
+    assert.equal((await getJson(backend, '/api/v2/models/i/seed-ident-unknown-sdxl')).type, 'unknown');
+    assert.equal((await fetch(`${backend.origin}/api/v2/models/i/missing/identification`)).status, 404);
+
+    const bulk = await (
+      await post('/api/v2/models/i/bulk_identification', { keys: ['seed-ident-fine', 'missing', 'seed-ident-fine'] })
+    ).json();
+    assert.deepEqual(
+      bulk.results.map((result) => [result.key, result.preview?.changed ?? result.error]),
+      [
+        ['seed-ident-fine', false],
+        ['missing', 'Model not found'],
+      ]
+    );
+    assert.equal(
+      (await post('/api/v2/models/i/bulk_identification', { keys: Array.from({ length: 101 }, (_, i) => `k${i}`) }))
+        .status,
+      422
+    );
+    assert.equal((await post('/api/v2/models/i/seed-ident-unknown-broken/reidentify', {})).status, 400);
   });
 });
 
