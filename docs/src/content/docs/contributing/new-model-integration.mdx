@@ -446,6 +446,16 @@ Loaders turn a config into an in-memory model. Every module in this folder is im
      - refuse at install what the loader cannot decode with `_raise_for_undecodable_int8_weights` in `configs/main.py`, given the same formats (`accepted_convrot_formats(accept_int4=True)`) and `read_header=True`;
      - for GGUF, set the config's `DECODES_GGUF_CONVROT` to the same formats and load with `gguf_sd_loader(..., convrot="decode")`.
    - a loader that handles no quantization side channel (a VAE, an adapter, a non-strict `load_state_dict`) calls `reject_quantized_side_channel` so a quantized file is refused rather than loaded wrongly
+   - a family that offers Weight Storage choices (`dense`, `fp8_invokeai`, `int8`, `nvfp4`) declares them as
+     `WEIGHT_STORAGE_OPTIONS` on its config class, starting with `default`, and narrows them per record with
+     `narrow_weight_storage_options` when a record can lack what a choice needs. The loader key of that class
+     needs an exact loader registration; tests in `tests/backend/model_manager/load/test_fp8_capability.py` check it.
+     A family whose choices include a format Save quantized copy writes (`fp8_invokeai`, `int8`, `nvfp4`) also
+     overrides `ModelLoader.dense_weights_recipe` on its loader and returns one `DenseWeightsRecipe`: the model
+     builder, key selection, key conversion, target modules, extra skip patterns and the config class a copy must
+     be identified as. Loading and the copy both take their parameters from it, so a copy holds what the loader
+     builds. `tests/backend/model_manager/load/test_quantized_copy.py` fails a class that offers a copy format
+     without a recipe, or a recipe without a tiny-source round trip.
    - opting into FP8 storage with `_apply_fp8_layerwise_casting`
 
    **Declare FP8 Storage support at registration.** The Model Manager only shows the FP8 Storage toggle where `fp8_storage_verdict(base, type, format)` (`invokeai/backend/model_manager/load/fp8_capability.py`) says it works. A loader that does not apply the cast says so where it registers, with a reason: `fp8_storage=Unimplemented("...")` for work not done yet, `NotApplicable("...")` for a deliberate decision. `tests/backend/model_manager/load/test_fp8_capability.py` walks the registry and fails for a loader that neither casts nor declares.

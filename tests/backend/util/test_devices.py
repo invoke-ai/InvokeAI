@@ -3,6 +3,7 @@ Test abstract device class.
 """
 
 import ctypes
+import platform
 import sys
 import threading
 from pathlib import Path
@@ -1098,17 +1099,73 @@ def test_cuda_mem_get_info_is_capped_by_the_windows_video_memory_budget(budget_g
     mock_budget.assert_called_once_with(device)
 
 
-def test_native_cuda_mem_get_info_does_not_apply_wddm_resident_budget(monkeypatch):
-    device = torch.device("cuda", 0)
+@pytest.fixture
+def windows_nvidia(monkeypatch: pytest.MonkeyPatch):
+    """A dedicated NVIDIA card under Windows, answering for nothing: no WDDM budget, and NVML unknown until a test
+    sets it. Returns the list of devices NVML was asked about."""
+    asked: list[torch.device] = []
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="win32", maxsize=sys.maxsize))
     monkeypatch.setattr(torch.version, "hip", None)
-    with (
-        patch.object(torch.cuda, "mem_get_info", return_value=(10, 16)),
-        patch(
-            "invokeai.backend.util.devices.video_memory_budget",
-            side_effect=AssertionError("WDDM resident budget is not CUDA allocation budget"),
-        ),
-    ):
-        assert TorchDevice.cuda_mem_get_info(device) == (10, 16)
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+    monkeypatch.setattr(
+        devices_module,
+        "video_memory_budget",
+        lambda device: pytest.fail("WDDM resident budget is not CUDA allocation budget"),
+    )
+
+    def free_memory(device: torch.device) -> int | None:
+        asked.append(device)
+        return None
+
+    monkeypatch.setattr(devices_module.nvml, "free_memory", free_memory)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("torch_free_gib", "nvml_free_gib", "expected_free_gib"),
+    [(22, 15, 14.5), (10, 14, 10), (10, None, 10), (10, 0.25, -0.25)],
+    ids=["other-program-nvml-tighter", "torch-tighter", "nvml-unknown", "less-free-than-the-margin"],
+)
+def test_nvidia_cuda_mem_get_info_under_windows_takes_the_smaller_free_figure(
+    windows_nvidia, monkeypatch, torch_free_gib, nvml_free_gib, expected_free_gib
+):
+    """Torch's figure sees no other program until the card is about 75% full; NVML's does, less the margin the cache leaves
+    (`_WINDOWS_UNOBTAINABLE_FREE_BYTES`), since Windows pages once NVML's figure is that low. With less free than the
+    margin the figure is negative, not zero: the cache has to fill the margin from blocks it returns to the driver."""
+    gib = 1024**3
+    device = torch.device("cuda", 0)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (torch_free_gib * gib, 24 * gib))
+    monkeypatch.setattr(
+        devices_module.nvml, "free_memory", lambda d: None if nvml_free_gib is None else int(nvml_free_gib * gib)
+    )
+
+    assert TorchDevice.cuda_mem_get_info(device) == (int(expected_free_gib * gib), 24 * gib)
+
+
+def test_nvidia_cuda_mem_get_info_asks_nvml_about_the_device_it_was_given(windows_nvidia, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (10, 16))
+    device = torch.device("cuda", 1)
+
+    assert TorchDevice.cuda_mem_get_info(device) == (10, 16)
+    assert windows_nvidia == [device]
+
+
+@pytest.mark.parametrize("case", ["linux", "rocm", "integrated"])
+def test_cuda_mem_get_info_does_not_ask_nvml_where_torch_or_the_wddm_budget_answers(windows_nvidia, monkeypatch, case):
+    """Off Windows torch's figure is card-wide already; ROCm has no NVML; integrated CUDA allocates system memory."""
+    if case == "linux":
+        monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="linux", maxsize=sys.maxsize))
+    elif case == "rocm":
+        monkeypatch.setattr(torch.version, "hip", "7.14.0")
+        monkeypatch.setattr(devices_module, "video_memory_budget", lambda device: None)
+    else:
+        monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: True)
+    monkeypatch.setattr(
+        devices_module.nvml, "free_memory", lambda device: pytest.fail("NVML is not this device's free memory")
+    )
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (10, 16))
+
+    assert TorchDevice.cuda_mem_get_info(torch.device("cuda", 0)) == (10, 16)
 
 
 def test_get_generation_devices_auto_expands_to_all_xpu():
@@ -1418,6 +1475,35 @@ def test_peer_aware_wrapper_defers_and_a_direct_run_clears_the_request(monkeypat
         torch_mod.cuda.empty_cache = original
 
 
+def test_a_release_the_wrapper_would_defer_is_reported_deferred(monkeypatch):
+    """A peer that turns busy between the early check and the release defers the call, and nothing is reported as
+    released: the release epoch would settle the offload ledger's credits for memory that stayed in the pool."""
+    import torch as torch_mod
+
+    from invokeai.backend.util.devices import TorchDevice, install_peer_aware_empty_cache
+
+    calls: list[str] = []
+    answers = iter([False, True])
+    original = torch_mod.cuda.empty_cache
+    monkeypatch.setattr(torch_mod.cuda, "empty_cache", lambda: calls.append("cuda"))
+    monkeypatch.setattr(torch_mod.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch_mod.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: next(answers)))
+    TorchDevice._empty_cache_deferred.clear()
+    try:
+        install_peer_aware_empty_cache()
+        epoch = TorchDevice.release_epoch()
+
+        assert TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED
+
+        assert calls == []
+        assert TorchDevice.release_epoch() == epoch
+        assert TorchDevice._empty_cache_deferred.is_set()
+    finally:
+        TorchDevice._empty_cache_deferred.clear()
+        torch_mod.cuda.empty_cache = original
+
+
 def test_disable_conv_benchmark_empty_cache_flips_torch_flag():
     """The multi-GPU startup path must clear torch's post-conv-find emptyCache flag (and no-op
     gracefully on builds that lack it)."""
@@ -1443,13 +1529,12 @@ def test_disable_conv_benchmark_empty_cache_flips_torch_flag():
 
 
 class TestCudaStreamCaptureShim:
-    """NVIDIA's Windows ARM64 torch crashes in is_current_stream_capturing() without a device; the shim answers False
+    """Windows CUDA builds can crash in is_current_stream_capturing() without a device. The shim answers False
     there and stays out of the way everywhere else."""
 
     @staticmethod
-    def _cuda_build_without_device(monkeypatch) -> None:
-        monkeypatch.setattr("invokeai.backend.util.devices.is_windows_arm64", lambda: True)
-        monkeypatch.setattr(torch.version, "cuda", "13.4")
+    def _cuda_build_without_device(monkeypatch, cuda="13.4") -> None:
+        monkeypatch.setattr(torch.version, "cuda", cuda)
         monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
 
         # A fresh, unshimmed stand-in for torch's function (the shim may already be live in this process), raising
@@ -1459,10 +1544,13 @@ class TestCudaStreamCaptureShim:
 
         monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", is_current_stream_capturing)
 
-    def test_answers_false_without_a_device_and_installs_once(self, monkeypatch):
+    @pytest.mark.parametrize(("machine", "cuda"), [("AMD64", "13.0"), ("ARM64", "13.4")], ids=["x64", "arm64"])
+    def test_answers_false_without_a_device_and_installs_once(self, monkeypatch, machine, cuda):
         from invokeai.backend.util.devices import install_cuda_stream_capture_shim
 
-        self._cuda_build_without_device(monkeypatch)
+        monkeypatch.setattr(devices_module.sys, "platform", "win32")
+        monkeypatch.setattr(platform, "machine", lambda: machine)
+        self._cuda_build_without_device(monkeypatch, cuda)
         unshimmed = torch.cuda.is_current_stream_capturing
         install_cuda_stream_capture_shim()
         shim = torch.cuda.is_current_stream_capturing
@@ -1474,10 +1562,11 @@ class TestCudaStreamCaptureShim:
     def test_leaves_torch_alone_where_cuda_works_or_is_absent(self, monkeypatch):
         from invokeai.backend.util.devices import install_cuda_stream_capture_shim
 
+        monkeypatch.setattr(devices_module.sys, "platform", "win32")
+        monkeypatch.setattr(platform, "machine", lambda: "ARM64")
+        self._cuda_build_without_device(monkeypatch)
         original = torch.cuda.is_current_stream_capturing
-        monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", original)
         monkeypatch.setattr(torch.version, "cuda", None)
-        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
         install_cuda_stream_capture_shim()
         assert torch.cuda.is_current_stream_capturing is original
 
@@ -1486,12 +1575,11 @@ class TestCudaStreamCaptureShim:
         install_cuda_stream_capture_shim()
         assert torch.cuda.is_current_stream_capturing is original
 
-    def test_leaves_torch_alone_off_windows_arm64(self, monkeypatch):
-        """Other CUDA builds raise without a device rather than crash; they keep torch's own function."""
+    def test_leaves_torch_alone_on_linux_without_a_device(self, monkeypatch):
         from invokeai.backend.util.devices import install_cuda_stream_capture_shim
 
-        self._cuda_build_without_device(monkeypatch)
-        monkeypatch.setattr("invokeai.backend.util.devices.is_windows_arm64", lambda: False)
+        monkeypatch.setattr(devices_module.sys, "platform", "linux")
+        self._cuda_build_without_device(monkeypatch, "13.0")
         unshimmed = torch.cuda.is_current_stream_capturing
         install_cuda_stream_capture_shim()
         assert torch.cuda.is_current_stream_capturing is unshimmed

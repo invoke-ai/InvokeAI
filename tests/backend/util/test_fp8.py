@@ -217,6 +217,23 @@ def test_a_kept_fp8_checkpoint_weight_is_widened_per_forward_and_a_scaled_one_tw
     assert peak_fp8_cast_transient_bytes(torch.nn.Sequential(layer), torch.bfloat16) == copies * 32 * 64 * 2
 
 
+@pytest.mark.skipif(not _fp8_supported(), reason="torch.float8_e4m3fn not available")
+@pytest.mark.parametrize("hip, slab_elements", [(None, 1 << 23), ("6.2", 1 << 17)], ids=["cuda", "rocm"])
+def test_generated_fp8_fallback_estimate_includes_decode_slabs_and_streamed_source(
+    monkeypatch: pytest.MonkeyPatch, hip: str | None, slab_elements: int
+):
+    monkeypatch.setattr(torch.version, "hip", hip, raising=False)
+    layer = torch.nn.Linear(1024, 1024, bias=False)
+    layer.weight = torch.nn.Parameter(torch.zeros((1024, 1024), dtype=torch.float8_e4m3fn), requires_grad=False)
+    layer.register_buffer("weight_scale", torch.ones((), dtype=torch.float32), persistent=False)
+    layer._fp8_generated = True
+
+    # CPU storage uses the discrete maximum for an unknown CUDA target, or the existing bound on ROCm.
+    elements = 1024 * 1024
+    expected = elements * 2 + min(elements, slab_elements) * 4 * 2 + elements + 4
+    assert peak_fp8_cast_transient_bytes(torch.nn.Sequential(layer), torch.bfloat16) == expected
+
+
 class _PackedTensor(torch.Tensor):
     """A quantized payload kept in a tensor subclass, as SDNQ and GGUF keep theirs."""
 

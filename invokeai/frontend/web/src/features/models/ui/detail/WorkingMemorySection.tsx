@@ -193,7 +193,7 @@ export const WorkingMemorySection = ({ modelKey }: { modelKey: string }) => {
               </HStack>
             ) : null}
           </HStack>
-          <Text color="fg.subtle" fontSize="xs">
+          <Text color="fg.muted" fontSize="xs">
             {t('models.workingMemory.description')}
           </Text>
         </Stack>
