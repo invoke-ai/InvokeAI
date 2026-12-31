@@ -3,9 +3,17 @@
 import torch
 
 NF4_SERIALIZED_STATE_SUFFIX = ".quant_state.bitsandbytes__nf4"
-# Nested NF4 serialization creates ~1.2 KiB of tensor payload per path. The 2 KiB scratch estimate
-# approximates this cost. With tensor and dict objects included, measurements reached ~3 KiB per path.
-NF4_SERIALIZER_SCRATCH_BYTES = 2 * 1024
+# Per serialized NF4 path, bnb allocates a packed metadata marker tensor (77 B plain, 167 B with
+# double quantization), clones the nested quant map (1024 B, shape-independent) when
+# compress_statistics is on, and allocates Python objects (dicts, strings, tensor wrappers):
+# measured 2.9 KiB plain and 5.4-5.8 KiB nested per path on CPU and CUDA (torch 2.13.0,
+# bitsandbytes 0.50.2; six fresh-process runs of the bound-test fixture peaked at 2996 B plain
+# and 5530 B nested, spread <= 115 B). Worst measured per-path total is 5.9 KiB (CUDA
+# 4096x4096 nested). The bound is 8 KiB rather than the tightest 6 KiB because the
+# Python-object component is the variable part and CI shards run different torch/bitsandbytes
+# builds, leaving too little headroom at 6 KiB. Over-reserving 2 KiB per path only makes host
+# admission marginally conservative; under-reserving risks a host OOM during partial unload.
+NF4_SERIALIZER_SCRATCH_BYTES = 8 * 1024
 
 
 def bnb_state_dict_metadata(

@@ -74,7 +74,8 @@ from invokeai.backend.quantization.int8_matmul import (
     is_int8_compute_enabled,
 )
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 logger = InvokeAILogger.get_logger(__name__)
 
@@ -154,6 +155,12 @@ def build_regular_hadamard(size: int, dtype: torch.dtype = torch.float32) -> tor
     while h.shape[0] < size:
         h = torch.kron(h, h4)
     return (h / (size**0.5)).to(dtype)
+
+
+def _hadamard_build_peak_bytes(size: int) -> int:
+    """Peak bytes :func:`build_regular_hadamard` holds while building a float32 matrix: the float64 seed, the
+    float64 product and its normalized copy, and the float32 result."""
+    return (len(_HADAMARD_SEED) ** 2 + 2 * size**2) * torch.float64.itemsize + size**2 * torch.float32.itemsize
 
 
 # One derotation matrix per (size, device, dtype), shared by every layer that needs it.
@@ -261,15 +268,18 @@ def as_column_scale(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     model loads and generates subtly wrong images -- and for every other shape it raises with a size
     mismatch that names neither the layer nor the cause.
 
-    A scalar, `[1]` or `[1, 1]` is per-tensor and broadcasts correctly as it is.
+    A scalar, `[1]` or `[1, 1]` is per-tensor and broadcasts correctly as it is, except `[1, 1]` on a 1-D
+    weight, which would add a dimension to it (`[N] * [1, 1]` is `[1, N]`).
 
-    Only for a 2-D weight. On a 1-D one -- the quantized norms a "quantize everything" repack ships
+    The column is only for a 2-D weight. On a 1-D one -- the quantized norms a "quantize everything" repack ships
     -- a `[N]` scale is already elementwise, and making it `[N, 1]` broadcasts `[N] * [N, 1]` into an
     `[N, N]` matrix: a weight the model cannot load and, before it gets there, an allocation the
     load never reserved for (a 3072-wide norm becomes 9.4M elements).
     """
     if weight.dim() == 2 and scale.dim() == 1 and scale.shape[0] == weight.shape[0]:
         return scale.unsqueeze(1)
+    if weight.dim() == 1 and scale.numel() == 1:
+        return scale.reshape(1)
     return scale
 
 
@@ -368,7 +378,7 @@ class Int8ConvrotLinear(DequantizingLinear):
 
     The model cache wraps this module as ``CustomInt8ConvrotLinear`` (see
     ``AUTOCAST_MODULE_TYPE_MAPPING``), which enables sidecar LoRA patches and lets a partial
-    load leave some int8 buffers on the CPU — the per-call ``.to(device)`` then streams them
+    load leave some int8 buffers on the CPU — each forward then streams them
     (at half the bf16 byte count, being moved before they are widened) instead of failing outright. Fully-resident operation remains
     the intended regime (~20 GiB free VRAM for H3's pruned transformer); streamed layers pay a
     per-forward PCIe cost, and an unquantized model is still the better citizen on small cards.
@@ -408,7 +418,7 @@ class Int8ConvrotLinear(DequantizingLinear):
             self.bias = None
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        # `.to(device)` is a no-op in the intended fully-resident regime; under partial load
+        # The transfer is a no-op in the intended fully-resident regime. Under partial load
         # the model cache may leave these buffers on the CPU, in which case this call streams
         # the int8 weight to the compute device per forward (see the class docstring). The move
         # and the cast stay two steps: a single `.to(device=, dtype=)` from the CPU converts on
@@ -421,7 +431,7 @@ class Int8ConvrotLinear(DequantizingLinear):
         # fc1 in bf16) instead of tripling through an fp32 intermediate (~1.5 GiB). An fp32
         # compute dtype still gets the exact fp32 path for free.
         return _scale_and_derotate(
-            self.weight.to(device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
+            copy_weight_to_device(self.weight, device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
         )
 
     @property
@@ -473,7 +483,13 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
     ``weight`` must be a fresh tensor the caller does not keep -- a widening cast always is -- because it is
     scaled in place: that keeps the peak at the derotation's two weight-sized tensors instead of adding a third.
     """
-    weight.mul_(as_column_scale(weight, scale).to(device=weight.device, dtype=weight.dtype))
+    if not weight.is_floating_point():
+        # Not a widening cast, so `weight` may be the stored codes themselves and the scaling would overwrite them.
+        raise TypeError(
+            f"cannot dequantize to {weight.dtype}: the layer's input must be floating point. A forward that casts "
+            "its input to a quantized layer's `weight.dtype` ends up here."
+        )
+    weight.mul_(copy_weight_to_device(as_column_scale(weight, scale), weight.device, dtype=weight.dtype))
     if not convrot:
         return weight
     out_features, in_features = weight.shape
@@ -525,7 +541,10 @@ class Int4ConvrotLinear(DequantizingLinear):
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         # Unpacked on the compute device: under partial load only the packed half byte per element crosses the bus.
         return _scale_and_derotate(
-            unpack_int4_codes(self.weight.to(device), dtype), self.weight_scale, self.convrot, self.group_size
+            unpack_int4_codes(copy_weight_to_device(self.weight, device), dtype),
+            self.weight_scale,
+            self.convrot,
+            self.group_size,
         )
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
@@ -959,6 +978,10 @@ def split_int8_convrot_layers(
         if path in surviving:
             continue
         weight, scale = sd[f"{path}.weight"], sd[f"{path}.weight_scale"]
+        if weight.dtype != torch.int8:
+            # As the int8 linears refuse it: a repack that stored the weight dense but left its marker would be
+            # multiplied by a scale it no longer needs.
+            raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
         check_int8_scale_layout(path, weight, scale)
         layout = marker_layout(marker)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
@@ -984,7 +1007,7 @@ def predict_int8_cast_size(
 ) -> int:
     """Bytes the state dict will occupy once the split and :func:`cast_unquantized` have run.
 
-    Loaders call this to size their ``make_room()`` reservation, and call it *before* the split so
+    Loaders call this to size their cache reservation *before* the split so
     that the tensors the split widens are already reserved for when they appear. The installer adds
     the split's float32 decode peak separately; this function remains the final state-dict target.
 
@@ -1210,7 +1233,7 @@ def install_int8_convrot_layers(
     Written down once because getting it partially right is silent: Z-Image and the PiD decoder each
     skipped step 1 and loaded a mixed checkpoint's fp8 weights unscaled, with nothing in the log.
 
-    ``reserve`` is the cache's ``make_room``; ``extra_reserved_bytes`` is for a loader whose file
+    ``reserve`` requests construction admission. ``extra_reserved_bytes`` is for a loader whose file
     also holds layers of another scheme -- Krea-2 and Z-Image add what their nvfp4 layers will cost,
     so the one reservation covers the whole load. ``read`` is for a loader that hands over the file's header as
     ``meta`` tensors: steps 1 and 2 need only keys, shapes and dtypes, so each ``meta`` entry is read through it after
@@ -1327,8 +1350,8 @@ def install_int8_convrot_layers(
         host_peak = max(int8_target_bytes, dequant_peak, cast_peak)
         host_peak = max(host_peak, read_peak)
         host_bytes_needed = max(0, host_peak - source_bytes, int8_target_bytes - source_bytes + extra_host_bytes)
-    reservation = reserve(reserved_bytes, host_bytes_needed=host_bytes_needed)
-    require_ram_headroom(reservation, host_bytes_needed)
+    host_bytes_needed += _decode_hadamard_bytes(sd, quantized, surviving)
+    reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     if read is not None:
         # The reservation is each tensor at its width after the cast, so a dense tensor is cast as it arrives: reading
         # an fp32 file's dense tensors first and casting them afterwards holds twice what was reserved, in anonymous
@@ -1343,6 +1366,25 @@ def install_int8_convrot_layers(
     cast_unquantized(sd, dtype, surviving)
     swap_in_int8_linears(model, sd, surviving)
     return surviving
+
+
+def _decode_hadamard_bytes(
+    sd: Mapping[str, Any], quantized: Mapping[str, dict[str, Any]], surviving: Mapping[str, Any]
+) -> int:
+    """Host bytes for the derotation matrices the split builds, one per group size it decodes.
+
+    Charged whether or not :func:`shared_regular_hadamard` already holds them, so an admission does not depend on
+    what loaded before it. Refuses a rotation that cannot be undone, so it is not reported as a lack of memory.
+    """
+    sizes: set[int] = set()
+    for path, marker in quantized.items():
+        weight = sd.get(f"{path}.weight")
+        layout = marker_layout(marker)
+        if path in surviving or weight is None or not layout.convrot or weight.dim() != 2:
+            continue
+        check_int8_rotation_width(path, layout, weight)
+        sizes.add(layout.group_size)
+    return sum(_hadamard_build_peak_bytes(size) for size in sizes)
 
 
 def _predict_int8_dequant_peak(

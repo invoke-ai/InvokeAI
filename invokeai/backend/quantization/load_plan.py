@@ -48,7 +48,7 @@ from invokeai.backend.quantization.nvfp4 import (
     predict_nvfp4_install_host_size,
     predict_nvfp4_install_size,
 )
-from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, require_ram_headroom, state_dict_cast_bytes
+from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
 
 
 def side_channel_bytes(fp8_layers: Mapping[str, Fp8ScaledLayer]) -> int:
@@ -324,5 +324,5 @@ def reserve_for_load(
         cast_phase_delta + nvfp4_host_bytes,
         extra_host_bytes,
     )
-    require_ram_headroom(reserve(needed, host_bytes_needed=host_bytes_needed), host_bytes_needed)
+    reserve_host_room(reserve, needed, host_bytes_needed)
     return needed

@@ -14,8 +14,8 @@ from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.util import is_flux_family_vae
 from invokeai.backend.model_manager.load.load_base import LoadedModel
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.diffusers_pipeline import image_resized_to_grid_as_tensor
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import estimate_vae_working_memory_flux, vae_compute_dtype
@@ -135,7 +135,7 @@ class FluxVaeEncodeInvocation(BaseInvocation):
                 "spread over the latent rather than confined to the seams."
             )
             e.__traceback__ = None
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
             latents = self.vae_encode(vae_info=vae_info, image_tensor=image_tensor, tiled=True, tile_size=0)
 
         latents = latents.to("cpu")

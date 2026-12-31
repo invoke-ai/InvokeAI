@@ -1,4 +1,3 @@
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -6,15 +5,15 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers import app_info
 from invokeai.app.api_app import app
 from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.config.config_default import (
-    get_config,
     load_and_migrate_config,
     load_config_from_root,
     load_external_api_keys,
@@ -27,9 +26,10 @@ from invokeai.backend.model_manager.configs.external_api import ExternalApiModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
 
-@pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    config = load_config_from_root(tmp_path)
+    monkeypatch.setattr(app_info, "get_config", lambda: config)
     return TestClient(app)
 
 
@@ -211,7 +211,16 @@ def test_get_external_provider_statuses(monkeypatch: Any, mock_invoker: Invoker,
     ]
 
 
-def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
+@pytest.mark.parametrize(
+    ("provider_id", "starter_sources"),
+    [
+        ("openai", None),
+        ("minimax", ["external://minimax/MiniMax-H3-Image", "external://minimax/MiniMax-H3-Image-Highspeed"]),
+    ],
+)
+def test_external_provider_config_update_and_reset(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, provider_id: str, starter_sources: list[str] | None
+) -> None:
     mock_store = Mock()
     mock_store.search_by_attr.return_value = []
     mock_install = Mock()
@@ -222,45 +231,54 @@ def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoke
     monkeypatch.setattr("invokeai.app.api.routers.app_info.ApiDependencies", MockApiDependencies(mock_invoker))
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
 
-    for provider_id in ("gemini", "openai"):
-        response = client.delete(f"/api/v1/app/external_providers/config/{provider_id}")
+    for reset_provider in ("gemini", provider_id):
+        response = client.delete(f"/api/v1/app/external_providers/config/{reset_provider}")
         assert response.status_code == 200
 
     response = client.get("/api/v1/app/external_providers/config")
     assert response.status_code == 200
     payload = response.json()
-    openai_config = _get_provider_config(payload, "openai")
-    assert openai_config["api_key_configured"] is False
-    assert openai_config["base_url"] is None
+    provider_config = _get_provider_config(payload, provider_id)
+    assert provider_config["api_key_configured"] is False
+    assert provider_config["base_url"] is None
 
     response = client.post(
-        "/api/v1/app/external_providers/config/openai",
-        json={"api_key": "openai-key", "base_url": "https://api.openai.test"},
+        f"/api/v1/app/external_providers/config/{provider_id}",
+        json={"api_key": "provider-key", "base_url": "https://api.provider.test"},
     )
     assert response.status_code == 200
     payload = response.json()
     assert payload["api_key_configured"] is True
-    assert payload["base_url"] == "https://api.openai.test"
+    assert payload["base_url"] == "https://api.provider.test"
 
     response = client.get("/api/v1/app/external_providers/config")
     assert response.status_code == 200
     payload = response.json()
-    openai_config = _get_provider_config(payload, "openai")
-    assert openai_config["api_key_configured"] is True
-    assert openai_config["base_url"] == "https://api.openai.test"
+    provider_config = _get_provider_config(payload, provider_id)
+    assert provider_config["api_key_configured"] is True
+    assert provider_config["base_url"] == "https://api.provider.test"
 
-    config_path = get_config().config_file_path
-    api_keys_path = get_config().api_keys_file_path
+    if starter_sources is not None:
+        assert [call.args[0] for call in mock_install.heuristic_import.call_args_list] == starter_sources
+
+    api_key_field = f"external_{provider_id}_api_key"
+    base_url_field = f"external_{provider_id}_base_url"
+    runtime_response = client.get("/api/v1/app/runtime_config")
+    assert runtime_response.status_code == 200
+    assert runtime_response.json()["config"][api_key_field] == app_info.REDACTED_SECRET
+
+    config_path = app_info.get_config().config_file_path
+    api_keys_path = app_info.get_config().api_keys_file_path
     file_config = load_and_migrate_config(config_path)
-    assert file_config.external_openai_api_key is None
-    assert file_config.external_openai_base_url is None
-    assert "external_openai_api_key" not in config_path.read_text()
-    assert "external_openai_base_url" not in config_path.read_text()
+    assert getattr(file_config, api_key_field) is None
+    assert getattr(file_config, base_url_field) is None
+    assert api_key_field not in config_path.read_text()
+    assert base_url_field not in config_path.read_text()
     api_keys = load_external_api_keys(api_keys_path)
-    assert api_keys["external_openai_api_key"] == "openai-key"
-    assert api_keys["external_openai_base_url"] == "https://api.openai.test"
+    assert api_keys[api_key_field] == "provider-key"
+    assert api_keys[base_url_field] == "https://api.provider.test"
 
-    response = client.delete("/api/v1/app/external_providers/config/openai")
+    response = client.delete(f"/api/v1/app/external_providers/config/{provider_id}")
     assert response.status_code == 200
     payload = response.json()
     assert payload["api_key_configured"] is False
@@ -268,11 +286,11 @@ def test_external_provider_config_update_and_reset(monkeypatch: Any, mock_invoke
 
     file_config = load_and_migrate_config(config_path)
     api_keys = load_external_api_keys(api_keys_path)
-    assert file_config.external_openai_api_key is None
-    assert file_config.external_openai_base_url is None
-    assert "external_openai_api_key" not in config_path.read_text()
-    assert "external_openai_api_key" not in api_keys
-    assert "external_openai_base_url" not in api_keys
+    assert getattr(file_config, api_key_field) is None
+    assert getattr(file_config, base_url_field) is None
+    assert api_key_field not in config_path.read_text()
+    assert api_key_field not in api_keys
+    assert base_url_field not in api_keys
 
 
 def test_reset_external_provider_config_removes_provider_models(
@@ -354,12 +372,12 @@ def test_update_runtime_config_persists_image_subfolder_strategy(
     assert response.status_code == 200
     assert response.json()["config"]["image_subfolder_strategy"] == "date"
 
-    config_path = get_config().config_file_path
+    config_path = app_info.get_config().config_file_path
     file_config = load_and_migrate_config(config_path)
     assert file_config.image_subfolder_strategy == "date"
     assert "image_subfolder_strategy: date" in config_path.read_text()
-    assert get_config().image_subfolder_strategy == "date"
-    assert isinstance(create_subfolder_strategy(get_config().image_subfolder_strategy), DateStrategy)
+    assert app_info.get_config().image_subfolder_strategy == "date"
+    assert isinstance(create_subfolder_strategy(app_info.get_config().image_subfolder_strategy), DateStrategy)
 
 
 def test_update_runtime_config_rejects_null_image_subfolder_strategy(
@@ -399,16 +417,16 @@ def test_update_runtime_config_persists_generation_devices(
     assert response.status_code == 200
     assert response.json()["config"]["generation_devices"] == ["cuda:0", "cuda:1"]
 
-    config_path = get_config().config_file_path
+    config_path = app_info.get_config().config_file_path
     file_config = load_and_migrate_config(config_path)
     assert file_config.generation_devices == ["cuda:0", "cuda:1"]
-    assert get_config().generation_devices == ["cuda:0", "cuda:1"]
+    assert app_info.get_config().generation_devices == ["cuda:0", "cuda:1"]
 
     # "auto" round-trips back to the default.
     response = client.patch("/api/v1/app/runtime_config", json={"generation_devices": "auto"})
     assert response.status_code == 200
     assert response.json()["config"]["generation_devices"] == "auto"
-    assert get_config().generation_devices == "auto"
+    assert app_info.get_config().generation_devices == "auto"
 
 
 @pytest.mark.parametrize("file_multiuser", [None, True, False])
@@ -466,12 +484,12 @@ def test_update_runtime_config_rejects_empty_generation_devices(
     """An empty list is rejected by InvokeAIAppConfig validation at startup; the route must reject
     it up front with a 422 (not a 500) and without touching the config."""
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
-    devices_before = get_config().generation_devices
+    devices_before = app_info.get_config().generation_devices
 
     response = client.patch("/api/v1/app/runtime_config", json={"generation_devices": []})
 
     assert response.status_code == 422
-    assert get_config().generation_devices == devices_before
+    assert app_info.get_config().generation_devices == devices_before
 
 
 def test_update_runtime_config_rejects_unavailable_generation_device(
@@ -483,20 +501,20 @@ def test_update_runtime_config_rejects_unavailable_generation_device(
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
     monkeypatch.setattr(app_info.torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(app_info.torch.cuda, "device_count", lambda: 2)
-    devices_before = get_config().generation_devices
+    devices_before = app_info.get_config().generation_devices
 
     response = client.patch("/api/v1/app/runtime_config", json={"generation_devices": ["cuda:99"]})
 
     assert response.status_code == 422
     assert "cuda:99" in response.json()["detail"]
-    assert get_config().generation_devices == devices_before
+    assert app_info.get_config().generation_devices == devices_before
 
     # No CUDA at all: any cuda device is rejected.
     monkeypatch.setattr(app_info.torch.cuda, "is_available", lambda: False)
     response = client.patch("/api/v1/app/runtime_config", json={"generation_devices": ["cuda:0"]})
 
     assert response.status_code == 422
-    assert get_config().generation_devices == devices_before
+    assert app_info.get_config().generation_devices == devices_before
 
 
 def test_update_runtime_config_rejects_unavailable_mps_device(
@@ -507,13 +525,13 @@ def test_update_runtime_config_rejects_unavailable_mps_device(
     a nonexistent CUDA device."""
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
     monkeypatch.setattr(app_info.torch.backends.mps, "is_available", lambda: False)
-    devices_before = get_config().generation_devices
+    devices_before = app_info.get_config().generation_devices
 
     response = client.patch("/api/v1/app/runtime_config", json={"generation_devices": ["mps"]})
 
     assert response.status_code == 422
     assert "MPS is not available" in response.json()["detail"]
-    assert get_config().generation_devices == devices_before
+    assert app_info.get_config().generation_devices == devices_before
 
 
 def test_get_generation_device_options_lists_devices(
@@ -537,6 +555,9 @@ def test_update_runtime_config_reads_and_writes_yaml_under_config_lock(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient
 ) -> None:
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
+
+    config = app_info.get_config()
+    config.write_file(config.config_file_path)
 
     class TrackingLock:
         is_locked = False
@@ -656,28 +677,28 @@ def _busy_behind_a_routes_own_error() -> None:
         raise HTTPException(status_code=404, detail="Board not found")
 
 
+def _request_error_route(route: Callable[[], None]) -> Response:
+    # The production app's frontend mount can intercept any routes added after startup.
+    test_app = FastAPI(exception_handlers=app.exception_handlers)
+    test_app.add_api_route("/api/v1/test/error", route)
+    with TestClient(test_app) as client:
+        return client.get("/api/v1/test/error")
+
+
 @pytest.mark.parametrize("route", [_busy, _busy_behind_a_routes_own_error])
-def test_a_busy_database_answers_503_with_a_retry_hint(client: TestClient, route: Callable[[], None]) -> None:
-    app.add_api_route("/api/v1/test/busy", route)
-    try:
-        response = client.get("/api/v1/test/busy")
-    finally:
-        app.router.routes.pop()
+def test_a_busy_database_answers_503_with_a_retry_hint(route: Callable[[], None]) -> None:
+    response = _request_error_route(route)
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "1"
     assert response.json() == {"detail": "The database is busy; try again"}
 
 
-def test_a_routes_own_error_is_answered_as_it_is(client: TestClient) -> None:
+def test_a_routes_own_error_is_answered_as_it_is() -> None:
     def missing() -> None:
         raise HTTPException(status_code=404, detail="Board not found")
 
-    app.add_api_route("/api/v1/test/missing", missing)
-    try:
-        response = client.get("/api/v1/test/missing")
-    finally:
-        app.router.routes.pop()
+    response = _request_error_route(missing)
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Board not found"}

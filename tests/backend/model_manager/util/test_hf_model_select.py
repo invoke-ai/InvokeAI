@@ -328,6 +328,26 @@ def test_select_multiple_weights(
     assert set(filtered_files) == {Path(f) for f in expected_files}
 
 
+@pytest.mark.parametrize(
+    "variant,expected_stem",
+    [
+        (ModelRepoVariant.Default, "model"),
+        (ModelRepoVariant.FP32, "model"),
+        (ModelRepoVariant.FP16, "model.fp16"),
+    ],
+)
+def test_select_sharded_weights_of_one_variant(variant: ModelRepoVariant, expected_stem: str) -> None:
+    # Layout of text_encoder_3 in stabilityai/stable-diffusion-3.5-medium
+    folder = Path("stable-diffusion-3.5-medium/text_encoder_3")
+    config = folder / "config.json"
+    shards = {
+        stem: {folder / f"{stem}-0000{i}-of-00002.safetensors" for i in (1, 2)} for stem in ("model", "model.fp16")
+    }
+    files = sorted({config}.union(*shards.values()))
+
+    assert set(filter_files(files, variant)) == {config} | shards[expected_stem]
+
+
 @pytest.fixture
 def flux_schnell_test_files() -> list[Path]:
     return [

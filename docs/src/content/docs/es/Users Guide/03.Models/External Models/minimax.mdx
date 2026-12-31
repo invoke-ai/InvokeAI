@@ -1,0 +1,29 @@
+---
+title: MiniMax H3-Image
+---
+
+MiniMax H3-Image genera imágenes a partir de un prompt y edita imágenes a partir de una o varias referencias. Invoke envía las solicitudes a la API alojada de MiniMax. MiniMax factura el uso.
+
+## Conectar MiniMax
+
+Crea una clave en la [MiniMax API Platform](https://platform.minimax.io/). En Invoke, abre el **Model Manager**, selecciona **API Keys** y guarda la clave en la tarjeta **MiniMax**.
+
+Para configurar la clave en el servidor, añádela a `api_keys.yaml` en el directorio raíz de Invoke y reinicia Invoke.
+
+```yaml
+external_minimax_api_key: "your-minimax-api-key"
+```
+
+Invoke usa `https://api.minimax.io` de forma predeterminada. Para una clave de la [plataforma de MiniMax para China](https://platform.minimax.cn/), añade lo siguiente a `api_keys.yaml` y reinicia Invoke. Usa la URL base sin `/v1`.
+
+```yaml
+external_minimax_base_url: https://api.minimax.cn
+```
+
+## Generar y editar
+
+Selecciona **MiniMax H3-Image** o **MiniMax H3-Image Highspeed** en **Generate**. Ambos modelos usan la misma clave de API de MiniMax y admiten los mismos ajustes de tamaño y de referencias. Escribe un prompt para generar una imagen nueva, o añade hasta 16 imágenes de referencia para guiar una edición. En el **Canvas**, un marco vacío genera a partir del prompt. Para editar en el Canvas, llena el marco de generación con una imagen. Invoke envía la composición como primera entrada, lo que deja espacio para hasta 15 referencias adicionales.
+
+MiniMax reescribe el prompt de forma predeterminada en la generación de texto a imagen y siempre lo reescribe en las ediciones de imágenes. Los metadatos de generación de Invoke registran el prompt que escribiste.
+
+Elige un tamaño con al menos 655.360 píxeles en total y una relación de aspecto entre 1:3 y 3:1. Por ejemplo, tanto 1024 × 1024 como 1280 × 512 funcionan. Invoke admite hasta 4096 píxeles por lado en Generate, Canvas y Workflows. Consulta la [guía de generación de imágenes de MiniMax](https://platform.minimax.io/docs/guides/image-generation) para conocer los límites del proveedor.

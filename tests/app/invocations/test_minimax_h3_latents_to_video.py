@@ -10,10 +10,10 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from diffusers import AutoencoderKLMiniMaxH3
 
-from invokeai.app.invocations.vae.minimax_h3_latents_to_video import decode_video_latents
+from invokeai.app.invocations.vae.minimax_h3_latents_to_video import _decode_under_autocast, decode_video_latents
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import AutoencoderKLMiniMaxH3
 
 LATENT_CHANNELS = 4
 # 7 latent frames (5n+2, one chunk) at 20x20 latents = 320x320 px = four 256-px tiles.
@@ -73,3 +73,18 @@ def test_uncanceled_decode_polls_per_tile_and_leaves_no_hooks(vae):
     assert decoded.shape == (3, 22, 320, 320)
     assert decoded.device.type == "cpu"
     assert not vae.decoder._forward_pre_hooks
+
+
+def test_the_autocast_decode_does_not_round_the_register_tokens(vae):
+    with torch.no_grad():
+        vae.decoder.register_tokens.fill_(0.1)  # not representable in fp16
+    latents = torch.randn(1, LATENT_CHANNELS, 7, 2, 2, generator=torch.Generator().manual_seed(0))
+    block_inputs: list[torch.Tensor] = []
+    vae.decoder.transformer_blocks[0].register_forward_pre_hook(lambda module, args: block_inputs.append(args[0]))
+
+    with torch.inference_mode():
+        _decode_under_autocast(vae, latents, "cpu")
+
+    register_tokens = block_inputs[0][:, -5:-1]
+    assert torch.equal(register_tokens, vae.decoder.register_tokens)
+    assert not vae.decoder.proj_in._forward_hooks

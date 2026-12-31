@@ -12,8 +12,7 @@ with the H3 attention shape (56 heads, head_dim 128, bf16) on the two dev machin
 - NVIDIA RTX 5060 Ti (cu128), N=59500: 34.3 transposed vs 45.3 contiguous — 1.32x. Neutral at
   N=25000 on NVIDIA; still +20% on AMD there.
 
-The patched ``__call__`` below is upstream's byte-for-byte (see the vendoring note in
-``__init__``: the vendored module itself must stay untouched) plus one step before dispatch:
+The patched ``__call__`` below is diffusers 0.43's body plus one step before dispatch:
 re-materialize each tensor so its memory is head-major ("BHSD") contiguous while keeping the
 sequence-major shape dispatch expects — the native backend's permute then yields fully
 contiguous kernel inputs. Tensors are converted one at a time and rebound immediately, so at
@@ -26,8 +25,7 @@ attention-kernel savings that reach seconds per call.
 """
 
 import torch
-
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import (
+from diffusers.models.transformers.transformer_minimax_h3 import (
     MiniMaxH3AttnProcessor,
     _apply_rotary_emb,
     dispatch_attention_fn,
@@ -63,9 +61,9 @@ def _contiguous_qkv_call(
         key = attn.to_k(hidden_states)
         value = attn.to_v(hidden_states)
 
-    query = query.unflatten(-1, (attn.heads, -1))
-    key = key.unflatten(-1, (attn.heads, -1))
-    value = value.unflatten(-1, (attn.heads, -1))
+    query = query.unflatten(-1, (-1, attn.head_dim))
+    key = key.unflatten(-1, (-1, attn.head_dim))
+    value = value.unflatten(-1, (-1, attn.head_dim))
 
     query = attn.norm_q(query)
     key = attn.norm_k(key)
@@ -82,10 +80,6 @@ def _contiguous_qkv_call(
     value = _head_major_contiguous(value)
 
     # --- begin upstream body (unchanged) ---
-    # Without padding rows the packed sequence is a single attention document and no mask is needed (passing an
-    # all-zero float mask here would hard-fail the flash / sage backends). When padding rows are present, the
-    # caller supplies a boolean mask that keeps them in their own attention document, mirroring the reference's
-    # `cu_seqlens = [0, used, S]` split; masked backends (SDPA & co.) are required in that case.
     hidden_states = dispatch_attention_fn(
         query,
         key,

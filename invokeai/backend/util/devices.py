@@ -70,6 +70,43 @@ def _windows_commit_available() -> int | None:
         return None
 
 
+_MEM_COMMIT_AND_RESERVE = 0x3000
+_MEM_RELEASE = 0x8000
+_PAGE_READWRITE = 0x04
+
+
+def windows_can_commit(nbytes: int) -> bool | None:
+    """Whether this process can commit `nbytes` of virtual memory right now, or None when that cannot be asked.
+
+    Reserves and commits the range, then releases it without touching a page, so nothing becomes resident. The
+    range is committed like any allocation of that size, so the answer includes the job and per-process limits that
+    `_windows_commit_available` cannot see.
+    """
+    if sys.platform != "win32":
+        return None
+    if nbytes <= 0:
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        virtual_alloc = kernel32.VirtualAlloc
+        virtual_alloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+        virtual_alloc.restype = ctypes.c_void_p
+        virtual_free = kernel32.VirtualFree
+        virtual_free.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+        virtual_free.restype = ctypes.c_int
+        address = virtual_alloc(None, nbytes, _MEM_COMMIT_AND_RESERVE, _PAGE_READWRITE)
+        if not address:
+            return False
+        if not virtual_free(address, 0, _MEM_RELEASE):
+            # The probe size stays committed until the process ends.
+            InvokeAILogger.get_logger("devices").warning(
+                f"Could not release a {nbytes} byte commit probe (Windows error {ctypes.get_last_error()})."
+            )
+        return True
+    except (AttributeError, OSError):
+        return None
+
+
 def _host_memory_available() -> int:
     """Return conservative host headroom for CPU allocations, including cgroup and Windows commit limits."""
     available = int(psutil.virtual_memory().available)
@@ -168,6 +205,11 @@ def _unusable_rocm_windows_igpu(device: torch.device) -> bool:
     if sys.platform != "win32" or torch.version.hip is None or device_is_integrated(device) is not True:
         return False
     return any(device_is_integrated(torch.device("cuda", i)) is False for i in range(torch.cuda.device_count()))
+
+
+def device_matches(actual: torch.device, target: torch.device) -> bool:
+    """An unindexed placement target accepts any device of its type."""
+    return actual == target if target.index is not None else actual.type == target.type
 
 
 def device_is_integrated(device: torch.device) -> Optional[bool]:
@@ -575,7 +617,7 @@ class TorchDevice:
 
         `force` runs it regardless, for callers whose alternative is worse than stalling a busy peer for the rest of
         its current step: a model about to run without the driver-free working memory it needs, which on Windows
-        hangs instead of failing (see `ModelCache._release_allocator_blocks_for_reserve`), and the opt-in
+        hangs instead of failing (see `MemoryManager._release_allocator_blocks_for_reserve`), and the opt-in
         `clear_vram_after_session` release, whose next session would otherwise budget its first load against memory
         the allocator still holds, and (under cudaMallocAsync) the model cache's offload, once per lock or
         `make_room_in_vram` call and only from a thread that runs a session on the cache's device
@@ -613,7 +655,7 @@ class TorchDevice:
         that asked for it (an eviction, an offload, the Empty Cache request, the release after a session) must still
         complete. A context that stays broken fails the next real operation on its own. A `force` call raises the
         error instead, because its caller cannot proceed as if the release ran: a short working-memory reserve on
-        Windows hangs instead of failing (`ModelCache._release_allocator_blocks_for_reserve`), and the working-memory
+        Windows hangs instead of failing (`MemoryManager._release_allocator_blocks_for_reserve`), and the working-memory
         probe would record a measurement window whose baseline still counts the blocks. (The model cache's trim past a
         busy peer after an offload catches it, since the load after it measures the device for itself; its reserve
         release on Windows does not.) A failed forced call leaves a release that was pending before it pending, so
@@ -832,12 +874,10 @@ class TorchDevice:
         """What this process can hold on a GPU `device`, what it holds there included.
 
         On a device with its own memory (`device_has_dedicated_vram`): what the driver has free plus what torch has
-        allocated. On Windows native CUDA integrated GPUs, ``cudaMemGetInfo`` reports the combined dedicated+shared
-        allocation budget, so that budget is used for GPU transfers. Linux integrated CUDA and integrated XPU use
-        system available RAM plus what the backend holds for this process, since their device totals do not describe
-        host headroom. The model cache budgets from it (`ModelCache._get_vram_available`, which adds the caching
-        allocator's reclaimable blocks on a dedicated device), and a working-memory calibration plan sizes its cases
-        from it. Raises ValueError for a device that is not a GPU.
+        allocated. Integrated CUDA uses `integrated_cuda_memory_free` plus torch's allocations. MPS and integrated
+        XPU use available RAM plus what the backend holds for this process. `MemoryManager._get_vram_available` and
+        `MemoryManager.calibration_capacity` query integrated CUDA separately to account for pending page locks.
+        Raises ValueError for a device that is not a GPU.
         """
         if device.type == "cuda":
             if device_is_integrated_cuda(device):

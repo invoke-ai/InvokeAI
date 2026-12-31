@@ -49,6 +49,8 @@ EXTERNAL_PROVIDER_CONFIG_FIELDS = (
     "external_atlascloud_base_url",
     "external_gemini_api_key",
     "external_gemini_base_url",
+    "external_minimax_api_key",
+    "external_minimax_base_url",
     "external_openai_api_key",
     "external_openai_base_url",
     "external_seedream_api_key",
@@ -158,7 +160,7 @@ class InvokeAIAppConfig(BaseSettings):
         allow_private_download_urls: Allow the download queue to fetch from loopback, link-local and private-network addresses. Disabled by default so that a download URL cannot be used to reach services that are only reachable from the server. Enable this only if you install models from a mirror on your own network.
         download_proxy: Optional HTTP proxy for model downloads. The proxy must enforce the public-address policy because proxy-side DNS cannot be checked by InvokeAI.
         unsafe_disable_picklescan: UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.
-        allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.
+        allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.
         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
         image_index_enabled: Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
@@ -170,6 +172,8 @@ class InvokeAIAppConfig(BaseSettings):
         external_atlascloud_api_key: API key for Atlas Cloud image generation.
         external_atlascloud_base_url: Base URL override for Atlas Cloud image generation.
         external_gemini_api_key: API key for Gemini image generation.
+        external_minimax_api_key: API key for MiniMax image generation.
+        external_minimax_base_url: Base URL override for MiniMax image generation.
         external_openai_api_key: API key for OpenAI image generation.
         external_gemini_base_url: Base URL override for Gemini image generation.
         external_openai_base_url: Base URL override for OpenAI image generation.
@@ -303,7 +307,7 @@ class InvokeAIAppConfig(BaseSettings):
     allow_private_download_urls:   bool = Field(default=False,              description="Allow the download queue to fetch from loopback, link-local and private-network addresses. Disabled by default so that a download URL cannot be used to reach services that are only reachable from the server. Enable this only if you install models from a mirror on your own network.")
     download_proxy:                Optional[str] = Field(default=None,      description="Optional HTTP proxy for model downloads. The proxy must enforce the public-address policy because proxy-side DNS cannot be checked by InvokeAI.")
     unsafe_disable_picklescan:     bool = Field(default=False,              description="UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.")
-    allow_unknown_models:          bool = Field(default=True,              description="Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.")
+    allow_unknown_models:          bool = Field(default=True,              description="Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.")
 
     # MULTIUSER
     multiuser:                     bool = Field(default=True,               description="Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.")
@@ -327,6 +331,10 @@ class InvokeAIAppConfig(BaseSettings):
         default=None, description="Base URL override for Atlas Cloud image generation."
     )
     external_gemini_api_key: Optional[str] = Field(default=None, description="API key for Gemini image generation.")
+    external_minimax_api_key: Optional[str] = Field(default=None, description="API key for MiniMax image generation.")
+    external_minimax_base_url: Optional[str] = Field(
+        default=None, description="Base URL override for MiniMax image generation."
+    )
     external_openai_api_key: Optional[str] = Field(default=None, description="API key for OpenAI image generation.")
     external_gemini_base_url: Optional[str] = Field(
         default=None, description="Base URL override for Gemini image generation."
@@ -786,14 +794,20 @@ def ensure_prompt_files_dir(prompt_files_path: Path) -> None:
         logger.warning("Unable to initialize prompt files directory at %s", prompt_files_path, exc_info=True)
 
 
-def load_config_from_root(root: Path) -> InvokeAIAppConfig:
-    """The config of the install at `root`, from the environment and its `invokeai.yaml` as `get_config` reads them,
-    for the maintenance scripts. Unlike `get_config` it writes no example or default config file and copies no
-    legacy model configs; like it, it migrates an `invokeai.yaml` of an older schema."""
+def load_config_from_root(root: Path, config_file: Optional[Path] = None) -> InvokeAIAppConfig:
+    """The config of the install at `root`, from the environment and its `invokeai.yaml` (or `config_file`, as the
+    server's `--config`) as `get_config` reads them, for the maintenance scripts. Unlike `get_config` it writes no
+    example or default config file and copies no legacy model configs; like it, it migrates an `invokeai.yaml` of an
+    older schema. An explicit `config_file` must exist; only the root's own `invokeai.yaml` may be absent, which gives
+    the defaults. Once a file is there it is read without a catch: a file removed in between, or a failing backup
+    during migration, raises instead of yielding the defaults, which would open another database."""
     config = InvokeAIAppConfig()
     config._root = root
-    if config.config_file_path.exists():
-        config.update_config(load_and_migrate_config(config.config_file_path), clobber=False)
+    config._config_file = config_file
+    path = config.config_file_path
+    if config_file is None and not path.exists():
+        return config
+    config.update_config(load_and_migrate_config(path), clobber=False)
     return config
 
 

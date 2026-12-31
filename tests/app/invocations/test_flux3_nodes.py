@@ -159,7 +159,6 @@ def _run(
     loras = loras or {}
     weight_before = transformer_info.model.proj_out.weight.clone()
     vae_info = MagicMock()
-    vae_info.model_on_device.return_value.__enter__.return_value = (None, MagicMock())
     infos = {"vae": vae_info, "transformer": transformer_info}
     infos |= {key: SimpleNamespace(model=lora, model_in_ram=nullcontext) for key, (lora, _) in loras.items()}
     configs = {
@@ -210,7 +209,7 @@ def _run(
         patch.object(flux3_denoise.TorchDevice, "choose_torch_device", return_value=torch.device("cpu")),
         # float32: CPU bf16 matmuls fault on part of the hosted Windows fleet.
         patch.object(flux3_denoise.TorchDevice, "choose_bfloat16_safe_dtype", return_value=torch.float32),
-        patch.object(flux3_denoise, "read_vae_bn_stats", return_value=(torch.zeros(128), torch.ones(128))),
+        patch.object(flux3_denoise, "load_vae_bn_stats", return_value=(torch.zeros(128), torch.ones(128))),
         patch.object(flux3_denoise, "denoise", denoise),
     ):
         node._run_diffusion(context)

@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 
 import torch
 
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
+
 _BLOCK_TENSORS = {
     "attn_qkv": "attn.qkv",
     "attn_out": "attn.proj",
@@ -38,7 +40,10 @@ _DEEPSTACK_KEY = re.compile(r"v\.deepstack\.(\d+)\.(\w+)\.(weight|bias)")
 
 
 def mmproj_to_vision_tower_state_dict(
-    tensors: Mapping[str, torch.Tensor], deepstack_visual_indexes: Sequence[int]
+    tensors: Mapping[str, torch.Tensor],
+    deepstack_visual_indexes: Sequence[int],
+    *,
+    reserve: HostMemoryReserver | None = None,
 ) -> dict[str, torch.Tensor]:
     """The ``Qwen3VLVisionModel`` state dict an mmproj's plain tensors stand for.
 
@@ -69,5 +74,8 @@ def mmproj_to_vision_tower_state_dict(
     if missing:
         raise ValueError(f"The mmproj lacks the patch embedding tensor(s) {missing}.")
     # Conv3d weight (out, in, time, height, width): frame 0 and frame 1 stacked on the time axis.
-    out["patch_embed.proj.weight"] = torch.stack([tensors[name] for name in _PATCH_EMBED_FRAMES], dim=2)
+    frames = [tensors[name] for name in _PATCH_EMBED_FRAMES]
+    if reserve is not None:
+        reserve_host_room(reserve, 0, sum(frame.nbytes for frame in frames))
+    out["patch_embed.proj.weight"] = torch.stack(frames, dim=2)
     return out

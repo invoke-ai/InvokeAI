@@ -57,27 +57,20 @@ class CustomInvokeLinearNF4(InvokeLinearNF4, CustomModuleMixin):
         if self.compute_dtype is not None:
             x = x.to(self.compute_dtype)
 
-        bias = None if self.bias is None else self.bias.to(self.compute_dtype)
-
-        # HACK(ryand): Casting self.weight to the device also casts the self.weight.quant_state in-place (i.e. it
-        # does not follow the tensor semantics of returning a new copy when converting to a different device). This
-        # means that quant_state elements that started on the CPU would be left on the GPU, which we don't want. To
-        # avoid this side effect we make a shallow copy of the original quant_state so that we can restore it. Fixing
-        # this properly would require more invasive changes to the bitsandbytes library.
-
-        # Make a shallow copy of the quant_state so that we can undo the in-place modification that occurs when casting
-        # to a new device.
-        weight_was_offloaded = self.weight.device.type != x.device.type
-        old_quant_state = copy.copy(self.weight.quant_state)
-        weight = cast_to_device(self.weight, x.device)
-        self.weight.quant_state = old_quant_state
+        weight = self.weight
+        if weight.device != x.device:
+            # Params4bit.to mutates both levels of quantization state before the weight copy can fail.
+            weight = copy.copy(weight)
+            weight.quant_state = copy.copy(weight.quant_state)
+            weight.quant_state.state2 = copy.copy(weight.quant_state.state2)
+            weight = cast_to_device(weight, x.device)
 
         # For some reason, the quant_state.to(...) implementation fails to cast the quant_state.code field. We do this
         # manually here.
         weight.quant_state.code = cast_to_device(weight.quant_state.code, x.device)
 
         bias = cast_to_device(self.bias, x.device)
-        if weight_was_offloaded and x.numel() == x.shape[-1]:
+        if weight is not self.weight and x.numel() == x.shape[-1]:
             # bitsandbytes routes single-vector inputs through gemv_4bit, which can fail with CPU-stored,
             # device-autocasted Params4bit weights on some CUDA/bnb combinations. Use the same dequantized
             # matmul path that bnb.matmul_4bit uses for batched inputs.

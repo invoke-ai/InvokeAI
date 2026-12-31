@@ -48,7 +48,11 @@ from invokeai.backend.model_manager.configs.gemma4_encoder import (
     Gemma4Encoder_Gemma4Encoder_LTX2_Config,
     Gemma4Encoder_GGUF_LTX2_Config,
 )
-from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.configs.identification_utils import (
+    FolderOfModelFilesError,
+    InvalidMatchError,
+    NotAMatchError,
+)
 from invokeai.backend.model_manager.configs.ip_adapter import (
     IPAdapter_Checkpoint_Anima_Config,
     IPAdapter_Checkpoint_FLUX_Config,
@@ -82,6 +86,7 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_Krea2_Config,
     LoRA_LyCORIS_LTX2_Config,
     LoRA_LyCORIS_MiniMaxH3_Config,
+    LoRA_LyCORIS_MiniMaxH3Image_Config,
     LoRA_LyCORIS_MossImage_Config,
     LoRA_LyCORIS_QwenImage21_Config,
     LoRA_LyCORIS_QwenImage_Config,
@@ -107,11 +112,13 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_LTX2_Config,
     Main_Checkpoint_MiniMaxH3_Config,
+    Main_Checkpoint_MiniMaxH3Image_Config,
     Main_Checkpoint_MossImage_Config,
     Main_Checkpoint_QwenImage21_Config,
     Main_Checkpoint_QwenImage_Config,
     Main_Checkpoint_SD1_Config,
     Main_Checkpoint_SD2_Config,
+    Main_Checkpoint_SD3_Config,
     Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_SDXLRefiner_Config,
     Main_Checkpoint_Wan_Config,
@@ -125,6 +132,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_LTX2_Config,
     Main_Diffusers_MiniMaxH3_Config,
+    Main_Diffusers_MiniMaxH3Image_Config,
     Main_Diffusers_MossImage_Config,
     Main_Diffusers_QwenImage21_Config,
     Main_Diffusers_QwenImage_Config,
@@ -201,7 +209,11 @@ from invokeai.backend.model_manager.configs.t5_encoder import (
     T5Encoder_SDNQ_Config,
     T5Encoder_T5Encoder_Config,
 )
-from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
+from invokeai.backend.model_manager.configs.text_llm import (
+    TextLLM_Checkpoint_Config,
+    TextLLM_Diffusers_Config,
+    TextLLM_Qwen3VLEncoder_Config,
+)
 from invokeai.backend.model_manager.configs.textual_inversion import (
     TI_File_SD1_Config,
     TI_File_SD2_Config,
@@ -245,6 +257,7 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import (
     WanT5Encoder_WanT5Encoder_Config,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
+from invokeai.backend.model_manager.search import MODEL_FOLDER_MARKER_FILES
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
@@ -264,6 +277,10 @@ _BUNDLED_COMPONENT_KEY_PREFIXES = ("cond_stage_model.", "conditioner.", "first_s
 
 # Where a diffusers folder keeps its denoiser. A single-component folder (a ControlNet) keeps it at the root.
 _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
+
+# The `.safetensors` twins of the LoRA/embedding markers in MODEL_FOLDER_MARKER_FILES. Not in that set: ModelSearch
+# treats these as single files. Identification still spares a folder that holds one.
+_SAFETENSORS_FOLDER_MARKERS = frozenset({"pytorch_lora_weights.safetensors", "learned_embeds.safetensors"})
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
@@ -405,12 +422,6 @@ _MAX_SEARCH_DEPTH = 2
 # classes are resolved from the installed Diffusers/Transformers exports below.
 _PINNED_MODEL_CLASS_MARKERS = {
     "Krea2Pipeline",
-    # MiniMax H3 classes exist only in an unreleased diffusers branch (vendored under
-    # invokeai/backend/minimax_h3); the installed diffusers cannot resolve them.
-    "MiniMaxH3ModularPipeline",
-    "MiniMaxH3Transformer3DModel",
-    "AutoencoderKLMiniMaxH3",
-    "AutoencoderKLMiniMaxH3Audio",
     # MOSS-Image's pipeline is remote code upstream; its classes are vendored under invokeai/backend/moss_image.
     "MOSSImagePipeline",
 }
@@ -486,6 +497,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Diffusers_Krea2_Config, Main_Diffusers_Krea2_Config.get_tag()],
         Annotated[Main_Diffusers_Flux3_Config, Main_Diffusers_Flux3_Config.get_tag()],
         Annotated[Main_Diffusers_MiniMaxH3_Config, Main_Diffusers_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Diffusers_MiniMaxH3Image_Config, Main_Diffusers_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Diffusers_LTX2_Config, Main_Diffusers_LTX2_Config.get_tag()],
         Annotated[Main_Diffusers_MossImage_Config, Main_Diffusers_MossImage_Config.get_tag()],
         # Main (Pipeline) - checkpoint format
@@ -507,6 +519,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Checkpoint_Flux3_Config, Main_Checkpoint_Flux3_Config.get_tag()],
         Annotated[Main_Checkpoint_Anima_Config, Main_Checkpoint_Anima_Config.get_tag()],
         Annotated[Main_Checkpoint_MiniMaxH3_Config, Main_Checkpoint_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Checkpoint_MiniMaxH3Image_Config, Main_Checkpoint_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Checkpoint_LTX2_Config, Main_Checkpoint_LTX2_Config.get_tag()],
         Annotated[Main_Checkpoint_MossImage_Config, Main_Checkpoint_MossImage_Config.get_tag()],
         # Main (Pipeline) - quantized formats
@@ -526,6 +539,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_GGUF_LTX2_Config, Main_GGUF_LTX2_Config.get_tag()],
         Annotated[Main_GGUF_MossImage_Config, Main_GGUF_MossImage_Config.get_tag()],
         Annotated[Main_GGUF_Anima_Config, Main_GGUF_Anima_Config.get_tag()],
+        Annotated[Main_Checkpoint_SD3_Config, Main_Checkpoint_SD3_Config.get_tag()],
         Annotated[Main_GGUF_SD3_Config, Main_GGUF_SD3_Config.get_tag()],
         # IMPORTANT: FLUX.2 must be listed BEFORE FLUX.1 here. An ambiguous SDNQ transformer
         # checkpoint (prefixed FLUX.2 keys) can look like a FLUX.1 main model, so FLUX.2 must get
@@ -605,6 +619,7 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_LyCORIS_Flux3_Config, LoRA_LyCORIS_Flux3_Config.get_tag()],
         Annotated[LoRA_LyCORIS_LTX2_Config, LoRA_LyCORIS_LTX2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MiniMaxH3_Config, LoRA_LyCORIS_MiniMaxH3_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_MiniMaxH3Image_Config, LoRA_LyCORIS_MiniMaxH3Image_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MossImage_Config, LoRA_LyCORIS_MossImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_ErnieImage_Config, LoRA_LyCORIS_ErnieImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Ideogram4_Config, LoRA_LyCORIS_Ideogram4_Config.get_tag()],
@@ -709,6 +724,7 @@ AnyModelConfig = Annotated[
         Annotated[LlavaOnevision_Diffusers_Config, LlavaOnevision_Diffusers_Config.get_tag()],
         Annotated[TextLLM_Diffusers_Config, TextLLM_Diffusers_Config.get_tag()],
         Annotated[TextLLM_Checkpoint_Config, TextLLM_Checkpoint_Config.get_tag()],
+        Annotated[TextLLM_Qwen3VLEncoder_Config, TextLLM_Qwen3VLEncoder_Config.get_tag()],
         Annotated[ExternalApiModelConfig, ExternalApiModelConfig.get_tag()],
         # Unknown model (fallback)
         Annotated[Unknown_Config, Unknown_Config.get_tag()],
@@ -752,8 +768,9 @@ class ModelClassificationResult:
     def invalid_matches(self) -> list[InvalidMatchError]:
         """Rejections from config classes that recognised the model but found it unusable.
 
-        Non-empty means `config` is None because the file is broken, not because it is unidentifiable
-        — callers can report the specific reason instead of a generic "could not identify".
+        Non-empty means `config` is None because Invoke refused the model (a broken file, or a folder that is
+        not one model), not because it is unidentifiable — callers can report the specific reason instead of a
+        generic "could not identify".
         """
         return [r for r in self.details.values() if isinstance(r, InvalidMatchError)]
 
@@ -840,6 +857,18 @@ class ModelConfigFactory:
                 "one file with llama.cpp's `llama-gguf-split --merge`, then install the joined file."
             )
         return None
+
+    @staticmethod
+    def _plain_folder_refusal(mod: ModelOnDisk) -> FolderOfModelFilesError | None:
+        """The refusal for a folder that matched no config class and is not a model folder, or None.
+
+        Installing it as one Unknown model would move or register the whole folder for no usable model.
+        """
+        if not mod.path.is_dir() or any(
+            (mod.path / name).is_file() for name in (*MODEL_FOLDER_MARKER_FILES, *_SAFETENSORS_FOLDER_MARKERS)
+        ):
+            return None
+        return FolderOfModelFilesError("it is a folder of model files, not one model Invoke recognizes.")
 
     @staticmethod
     def from_dict(fields: dict[str, Any]) -> AnyModelConfig:
@@ -1051,7 +1080,10 @@ class ModelConfigFactory:
         for candidate_class in filter(lambda x: x is not Unknown_Config, Config_Base.CONFIG_CLASSES):
             candidate_name = candidate_class.__name__
             try:
-                candidate_fields = fields
+                # A copy per candidate: candidates pop the overrides they consume, and FLUX.2 LoRA configs fill in a
+                # detected variant. Sharing one dict would hand later candidates whatever earlier ones left behind,
+                # so an override would reach a config or not depending on the set's iteration order.
+                candidate_fields = dict(fields)
                 # Preserve the explicit encoder choice for InvokeAI IP-Adapter probes; this field is not part of
                 # the common model record changes, but re-identification can carry it from the stored config.
                 if (
@@ -1059,7 +1091,7 @@ class ModelConfigFactory:
                     and "image_encoder_model_id" in override_fields
                     and "image_encoder_model_id" in candidate_class.model_fields
                 ):
-                    candidate_fields = {**fields, "image_encoder_model_id": override_fields["image_encoder_model_id"]}
+                    candidate_fields["image_encoder_model_id"] = override_fields["image_encoder_model_id"]
                 # Technically, from_model_on_disk returns a Config_Base, but in practice it will always be a member of
                 # the AnyModelConfig union.
                 candidate = candidate_class.from_model_on_disk(mod, candidate_fields)
@@ -1089,6 +1121,10 @@ class ModelConfigFactory:
                 # A config class recognised the model and rejected it as unusable. That is not the same
                 # as "unidentifiable": falling back to Unknown_Config here would register a file we know
                 # to be broken as a normal model record, so the rejection wins over allow_unknown.
+                return ModelClassificationResult(config=None, details=details)
+            if refusal := ModelConfigFactory._plain_folder_refusal(mod):
+                # Whether or not Unknown is allowed, the specific reason beats the generic one.
+                details["plain_folder"] = refusal
                 return ModelClassificationResult(config=None, details=details)
             if not allow_unknown:
                 # No matches and we are not allowed to fall back to Unknown_Config

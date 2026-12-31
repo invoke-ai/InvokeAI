@@ -62,6 +62,9 @@ IDEAL_SIZE_AT_NODE_DEFAULTS: dict[BaseModelType, tuple[int, int]] = {
     # dimensions as an area keeps it at its own scale. Every other row is unchanged by that,
     # because their declared defaults are square.
     BaseModelType.MiniMaxH3: (1344, 736),
+    # Declared 2048x2048 (4194304 px) at 1.7778 -> height sqrt(2359296) = 1536, width 2730.67 -> 2730 -> 2720 on the
+    # 32 grid.
+    BaseModelType.MiniMaxH3Image: (2720, 1536),
     BaseModelType.MossImage: (1360, 768),
     BaseModelType.QwenImage: (1360, 768),
     # A 32-pixel grid, as CogView4: 1365.3 -> 1365 -> 1344.

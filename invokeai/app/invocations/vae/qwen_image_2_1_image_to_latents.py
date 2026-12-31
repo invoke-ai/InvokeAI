@@ -14,6 +14,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.qwen_image_2_1.vae import (
     SPATIAL_SCALE,
     choose_tile_size,
@@ -21,7 +22,6 @@ from invokeai.backend.qwen_image_2_1.vae import (
     to_reference,
     to_vae_input,
 )
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import patch_qwen_image_vae_tiling
 
 # The VAE downscales 16x and the transformer reads latents in 2x2 slots.
@@ -99,6 +99,6 @@ class QwenImage21ImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoar
             std = torch.tensor(vae.config.latents_std).to(z.device, z.dtype).view(1, -1, 1, 1)
             latents = ((z - mean) / std).float().cpu()
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         name = context.tensors.save(tensor=latents)
         return LatentsOutput(latents=LatentsField(latents_name=name, seed=None), width=width, height=height)

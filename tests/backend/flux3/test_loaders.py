@@ -29,7 +29,7 @@ from tests.backend.flux3.flux3_fixture import (
     to_native,
     write_flux3_gguf,
 )
-from tests.fixtures.loader_seams import Seam, prepare
+from tests.fixtures.loader_seams import Seam, admission_cache, prepare
 
 FLOW_MAP = pytest.mark.parametrize("flow_map", [True, False], ids=["klein", "base"])
 
@@ -52,16 +52,24 @@ def test_diffusers_tokenizer_size_uses_text_encoder_assets(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("storage", "peak_copies"),
+    ("storage", "compute_dtype", "peak_copies"),
     [
-        (gguf.GGMLQuantizationType.F32, 1),
-        (gguf.GGMLQuantizationType.F16, 2),
-        (gguf.GGMLQuantizationType.Q5_1, 1 + HOST_DEQUANT_PEAK_COPIES),
+        (gguf.GGMLQuantizationType.F32, torch.float32, 1),
+        (gguf.GGMLQuantizationType.F16, torch.float32, 2),
+        (gguf.GGMLQuantizationType.BF16, torch.float32, 2),
+        # A BF16 weight in bf16 compute is a view of its bytes, so only the concatenated output is new.
+        (gguf.GGMLQuantizationType.BF16, torch.bfloat16, 1),
+        (gguf.GGMLQuantizationType.Q5_1, torch.float32, 1 + HOST_DEQUANT_PEAK_COPIES),
     ],
 )
 @pytest.mark.parametrize("has_headroom", [False, True], ids=["one-byte-short", "exact-peak"])
 def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(
-    monkeypatch, tmp_path, storage: gguf.GGMLQuantizationType, peak_copies: int, has_headroom: bool
+    monkeypatch,
+    tmp_path,
+    storage: gguf.GGMLQuantizationType,
+    compute_dtype: torch.dtype,
+    peak_copies: int,
+    has_headroom: bool,
 ) -> None:
     native = to_native(tiny_flux3_model(flow_map=True))
     path = tmp_path / "flux3_image_klein_sd_test.gguf"
@@ -77,9 +85,9 @@ def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(
     writer.close()
     monkeypatch.setattr(flux3_loaders.TorchDevice, "choose_torch_device", staticmethod(lambda: torch.device("cpu")))
     monkeypatch.setattr(
-        flux3_loaders.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
+        flux3_loaders.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: compute_dtype)
     )
-    output_bytes = native[adaln_key].numel() * torch.float32.itemsize
+    output_bytes = native[adaln_key].numel() * compute_dtype.itemsize
     conversion_peak_bytes = output_bytes * peak_copies
     available_bytes = conversion_peak_bytes if has_headroom else conversion_peak_bytes - 1
     make_room = MagicMock(
@@ -89,8 +97,8 @@ def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(
     )
     loader = object.__new__(Flux3GGUFCheckpointModel)
     loader._torch_device = torch.device("cpu")
-    loader._torch_dtype = torch.float32
-    loader._ram_cache = SimpleNamespace(make_room=make_room)
+    loader._torch_dtype = compute_dtype
+    loader._ram_cache = admission_cache(make_room)
     loader._logger = MagicMock()
     config = Main_GGUF_Flux3_Config.model_construct(path=str(path), name="flux3", variant=_variant(True))
     converted = False

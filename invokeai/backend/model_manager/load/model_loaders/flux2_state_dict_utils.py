@@ -22,13 +22,45 @@ from invokeai.backend.quantization.fp8_scaled import (
     QKV_SPLIT_SIDECHANNEL_SUFFIXES,
     split_qkv_sidechannel,
 )
+from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
+from invokeai.backend.quantization.gguf.loaders import UNQUANTIZED_GGML_TYPES, ggml_unpack_is_zero_copy
+from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+
+
+def flux2_gguf_conversion_bytes(sd: dict[str, Any]) -> tuple[int, int]:
+    """What `convert_flux2_bfl_to_diffusers` allocates for a GGUF state dict, as ``(cache_bytes, host_bytes)``.
+
+    The converter dequantizes the fused ``qkv`` weights (once each, the parts are views) and the output adaLN
+    weight (the decode, then the concatenated ``[scale, shift]`` copy). The dense results accumulate, and the
+    packed sources stay alive until the loader returns. ``host_bytes`` is what is newly allocated: the results
+    plus the decode temporaries of the largest tensor. ``cache_bytes`` is absolute: that, plus every tensor as
+    stored. A zero-copy unpack allocates nothing, and ``host_bytes`` is 0 when nothing expands.
+    """
+    results = transient = 0
+    for key, value in sd.items():
+        is_qkv = key.startswith("double_blocks.") and key.endswith((".img_attn.qkv.weight", ".txt_attn.qkv.weight"))
+        is_adaln = key == "final_layer.adaLN_modulation.1.weight"
+        if not (is_qkv or is_adaln) or not isinstance(value, GGMLTensor):
+            continue
+        zero_copy = ggml_unpack_is_zero_copy(value)
+        if is_qkv and zero_copy:
+            continue
+        output = value.tensor_shape.numel() * value.compute_dtype.itemsize
+        results += output
+        if value._ggml_quantization_type not in UNQUANTIZED_GGML_TYPES:
+            transient = max(transient, HOST_DEQUANT_PEAK_COPIES * output)
+        elif is_adaln and not zero_copy:
+            transient = max(transient, output)  # the decode, beside the concatenated copy
+    packed = sum(calc_tensor_size(value) for value in sd.values() if isinstance(value, torch.Tensor))
+    host_bytes = results + transient
+    return packed + host_bytes, host_bytes
 
 
 def _flux2_chunk_tensor(tensor, chunks: int):
     """Chunk a tensor along dim 0, dequantizing GGUF tensors first.
 
-    diffusers uses separate Q/K/V projections, so a fused GGUF weight cannot stay
-    quantized through the split.
+    Its rows could be cut while packed, but a fused input-axis DoRA binds only to plain
+    floating-point Q/K/V weights (`FusedInputDoRALayer.bind`) and would be skipped.
     """
     if hasattr(tensor, "get_dequantized_tensor"):
         tensor = tensor.get_dequantized_tensor()

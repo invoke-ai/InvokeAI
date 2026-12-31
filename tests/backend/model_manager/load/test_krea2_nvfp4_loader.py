@@ -23,7 +23,7 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2Checkpo
 from invokeai.backend.model_manager.taxonomy import Krea2VariantType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
-from tests.fixtures.loader_seams import assert_fp8_storage_declined, logged_info
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined, logged_info
 from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
 from tests.fixtures.safetensors_files import served_checkpoint
 
@@ -119,7 +119,7 @@ def _load(monkeypatch: pytest.MonkeyPatch, tmp_path, neighbour: str, fp8_storage
         default_settings=MainModelDefaultSettings(fp8_storage=fp8_storage),
     )
     loader = object.__new__(Krea2CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     # Supplied because the loader reads it when it decides whether to keep fp8 weights packed:
     # a fixture built with `object.__new__` has to provide every attribute that path touches.

@@ -1,6 +1,6 @@
 """The scoped bulk-cancel routes pass the caller's origin prefix through to the service.
 
-The webv2 queue widget cancels a project's items with one request instead of hydrating every id, so
+The frontend queue widget cancels a project's items with one request instead of hydrating every id, so
 a dropped or renamed query parameter would silently turn a project-scoped cancel into a queue-wide one.
 """
 

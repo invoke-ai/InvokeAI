@@ -1,20 +1,21 @@
-from typing import Literal
+from pathlib import Path
+from typing import Literal, cast
 
 import cv2
 import numpy as np
+import torch
 from PIL import Image
 from pydantic import ConfigDict
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
 from invokeai.app.invocations.fields import ImageField, InputField, WithBoard, WithMetadata
 from invokeai.app.invocations.primitives import ImageOutput
+from invokeai.app.services.model_load.checkpoint import load_torch_checkpoint
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.image_util.basicsr.rrdbnet_arch import RRDBNet
 from invokeai.backend.image_util.realesrgan.realesrgan import RealESRGAN
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 
 # TODO: Populate this from disk?
-# TODO: Use model manager to load?
 ESRGAN_MODELS = Literal[
     "RealESRGAN_x4plus.pth",
     "RealESRGAN_x4plus_anime_6B.pth",
@@ -45,79 +46,40 @@ class ESRGANInvocation(BaseInvocation, WithMetadata, WithBoard):
     def invoke(self, context: InvocationContext) -> ImageOutput:
         image = context.images.get_pil(self.image.image_name)
 
-        rrdbnet_model = None
-        netscale = None
-
-        if self.model_name in [
-            "RealESRGAN_x4plus.pth",
-            "ESRGAN_SRx4_DF2KOST_official-ff704c30.pth",
-        ]:
-            # x4 RRDBNet model
-            # RRDBNet is plain torch: it *calls* register_parameter but never installs
-            # the accelerate/init_empty_weights patch itself, so it needs the reader
-            # role, not the writer one — it must only be excluded from a concurrent
-            # construction that would strand these parameters on the meta device. Using
-            # the write lock here would additionally block every other worker's VRAM
-            # moves for no benefit. See _ModelLoadReadWriteLock.
-            with MODEL_LOAD_LOCK.read_lock():
-                rrdbnet_model = RRDBNet(
-                    num_in_ch=3,
-                    num_out_ch=3,
-                    num_feat=64,
-                    num_block=23,
-                    num_grow_ch=32,
-                    scale=4,
-                )
-            netscale = 4
-        elif self.model_name in ["RealESRGAN_x4plus_anime_6B.pth"]:
-            # x4 RRDBNet model, 6 blocks
-            with MODEL_LOAD_LOCK.read_lock():
-                rrdbnet_model = RRDBNet(
-                    num_in_ch=3,
-                    num_out_ch=3,
-                    num_feat=64,
-                    num_block=6,  # 6 blocks
-                    num_grow_ch=32,
-                    scale=4,
-                )
-            netscale = 4
-        elif self.model_name in ["RealESRGAN_x2plus.pth"]:
-            # x2 RRDBNet model
-            with MODEL_LOAD_LOCK.read_lock():
-                rrdbnet_model = RRDBNet(
-                    num_in_ch=3,
-                    num_out_ch=3,
-                    num_feat=64,
-                    num_block=23,
-                    num_grow_ch=32,
-                    scale=2,
-                )
-            netscale = 2
-        else:
+        if self.model_name not in ESRGAN_MODEL_URLS:
             msg = f"Invalid RealESRGAN model: {self.model_name}"
             context.logger.error(msg)
             raise ValueError(msg)
 
-        loadnet = context.models.load_remote_model(
-            source=ESRGAN_MODEL_URLS[self.model_name],
+        def load_network(checkpoint: Path) -> RRDBNet:
+            weights = load_torch_checkpoint(checkpoint, context.config.get(), context.logger.warning)
+            with torch.device("cpu"):
+                model = RRDBNet(
+                    num_in_ch=3,
+                    num_out_ch=3,
+                    num_block=6 if self.model_name == "RealESRGAN_x4plus_anime_6B.pth" else 23,
+                    scale=2 if self.model_name == "RealESRGAN_x2plus.pth" else 4,
+                )
+            model.load_state_dict(weights["params_ema" if "params_ema" in weights else "params"], strict=True)
+            return model.eval()
+
+        path = context.models.download_and_cache_model(source=ESRGAN_MODEL_URLS[self.model_name])
+        loaded = context.models.load_local_model(
+            path,
+            loader=load_network,
+            part_of=(str(path), "rrdbnet"),
+            # The published FP32 checkpoint and the network coexist until load_state_dict finishes.
+            estimate_host_bytes=lambda checkpoint: 2 * checkpoint.stat().st_size,
         )
 
-        with loadnet as loadnet_model:
-            upscaler = RealESRGAN(
-                scale=netscale,
-                loadnet=loadnet_model,
-                model=rrdbnet_model,
-                half=False,
-                tile=self.tile_size,
-            )
+        # Real-ESRGAN uses cv2 internally, and cv2 uses BGR vs RGB for PIL.
+        cv2_image = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2BGR)
+        with loaded.model_on_device() as (_, model):
+            upscaled_image = RealESRGAN(
+                model=cast(RRDBNet, model), device=loaded.compute_device, tile=self.tile_size
+            ).upscale(cv2_image)
 
-            # prepare image - Real-ESRGAN uses cv2 internally, and cv2 uses BGR vs RGB for PIL
-            # TODO: This strips the alpha... is that okay?
-            cv2_image = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2BGR)
-            upscaled_image = upscaler.upscale(cv2_image)
-
-            pil_image = Image.fromarray(cv2.cvtColor(upscaled_image, cv2.COLOR_BGR2RGB)).convert("RGBA")
-
+        pil_image = Image.fromarray(cv2.cvtColor(upscaled_image, cv2.COLOR_BGR2RGB)).convert("RGBA")
         image_dto = context.images.save(image=pil_image)
 
         return ImageOutput.build(image_dto)

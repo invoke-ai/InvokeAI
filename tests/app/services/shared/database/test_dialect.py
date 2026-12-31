@@ -31,7 +31,7 @@ from invokeai.app.services.shared.database.schema.users import users
 def test_an_upsert_refuses_a_table_with_a_unique_key_besides_its_primary_key() -> None:
     # MySQL would update the row whichever unique key matched; the other backends only on the primary key.
     with pytest.raises(ValueError, match="unique key besides its primary key"):
-        upsert("sqlite", users, update=["display_name"])
+        upsert("sqlite", users, update=["username"])
 
 
 def test_an_insert_ignore_refuses_a_table_with_a_unique_key_besides_its_primary_key() -> None:
@@ -94,7 +94,8 @@ def test_fold_case_lowers_each_character_on_its_own() -> None:
 def test_the_unicode_version_is_the_one_the_stored_sort_keys_were_written_with() -> None:
     # `fold_case` is Python's `str.lower()`, which follows the Unicode version of the interpreter. The sort keys that
     # `workflow_library` and `fonts` store hold its result, so a version that changes a lowercase leaves them stale
-    # (the order differs from a freshly written key's). When this fails after an upgrade of Python, compare the
+    # (the order differs from a freshly written key's). So does `users.username_key`, which is unique and the key a
+    # sign-in finds a username by: a stale one breaks that sign-in and lets two usernames collide. When this fails after an upgrade of Python, compare the
     # `fold_case` of every code point between the two versions: if one differs, write a migration that recomputes the
     # keys (`2026_11_23_add_case_folded_name_keys` is the model) before changing the version here.
     assert unicodedata.unidata_version == "15.0.0"

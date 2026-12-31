@@ -490,3 +490,15 @@ def test_the_transient_estimate_covers_what_the_per_forward_decode_allocates(con
     assert weight.dtype is dtype
     # Without convrot one weight is the peak and the estimate keeps a second as margin.
     assert (0.9 * estimate if convrot else 0.45 * estimate) <= measured <= estimate
+
+
+def test_an_integer_input_is_refused_before_it_overwrites_the_stored_codes() -> None:
+    """A forward that casts its input to a packed layer's `weight.dtype` hands it int8. Widening the codes to int8
+    returns the stored tensor itself, which the in-place scaling then destroyed without an error."""
+    codes = torch.randint(-127, 128, (4, 8), dtype=torch.int8)
+    layer = Int8ConvrotLinear(codes.clone(), torch.full((4, 1), 0.01), convrot=False)
+
+    with pytest.raises(TypeError, match="must be floating point"):
+        layer(torch.ones(1, 8, dtype=torch.int8))
+
+    assert torch.equal(layer.weight, codes)

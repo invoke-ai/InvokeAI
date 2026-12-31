@@ -31,7 +31,6 @@ import accelerate
 import torch
 from safetensors import safe_open
 
-from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.main import (
@@ -42,6 +41,8 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import load_qwen3_5_text_encoder
+from invokeai.backend.model_manager.load.model_util import TokenizerSizing
+from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.moss_image.checkpoint_layout import drop_comfy_attention_config, split_fused_qkv
 from invokeai.backend.moss_image.pipeline_moss_image import MOSSImageTransformer
@@ -57,6 +58,10 @@ from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_gg
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import reject_incomplete_load
+
+# OpenMOSS-Team/MOSS-Image-Base 85975793: 316.77 MiB cold tokenizer peak over baseline,
+# including 19.07 MiB of files. Reserve parser overhead separately from file bytes.
+_MOSS_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 330 * 2**20
 
 MOSS_IMAGE_FP8_SKIP_PATTERNS: tuple[str, ...] = (
     "video_embedder",
@@ -133,17 +138,10 @@ def moss_image_component_shards(directory: Path) -> Mapping[Path, list[str] | No
             )
         return {files[0]: None}
 
-    with open(indexes[0], "r", encoding="utf-8") as f:
-        weight_map = json.load(f).get("weight_map")
-    if not isinstance(weight_map, dict) or not weight_map:
-        raise ValueError(f"{indexes[0]} has no weight_map.")
     keys_by_shard: dict[Path, list[str]] = {}
-    for key, name in weight_map.items():
-        # The index is a file on disk like any other; a name that is not a bare filename would read outside the folder.
-        if not isinstance(name, str) or not is_plain_filename(name):
-            raise ValueError(f"{indexes[0]} maps {key!r} to {name!r}, which is not a file in {directory}.")
+    for key, name in read_shard_index_weight_map(indexes[0]).items():
         keys_by_shard.setdefault(directory / name, []).append(key)
-    missing = sorted(path.name for path in keys_by_shard if not path.is_file())
+    missing = sorted(path.relative_to(directory).as_posix() for path in keys_by_shard if not path.is_file())
     if missing:
         raise ValueError(f"{directory} is missing shard(s) its index names: {', '.join(missing)}.")
     return keys_by_shard
@@ -219,7 +217,7 @@ class _MossImageTransformerLoading(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=torchao_fp8,
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
         )
         dtype = self._decision(config, SubModelType.Transformer).dtype
 
@@ -238,7 +236,7 @@ class _MossImageTransformerLoading(ModelLoader):
             model,
             dtype,
             keep_fp8=torchao_fp8 and self._keep_fp8_weights(config, SubModelType.Transformer),
-            reserve=self._ram_cache.make_room,
+            reserve=self._ram_cache.memory_manager.admit_construction,
             source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=self._logger,
@@ -277,6 +275,13 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
         if submodel_type is SubModelType.VAE:
             return TorchDevice.dtype_avoiding_float16(self._torch_dtype, device)
         return super()._select_model_dtype(config, submodel_type, device)
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return TokenizerSizing(model_path / "tokenizer", _MOSS_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_MossImage_Config):
@@ -349,6 +354,7 @@ class MossImageCheckpointModel(_MossImageTransformerLoading):
     """
 
     _default_submodel_type = SubModelType.Transformer
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
@@ -411,7 +417,9 @@ class MossImageGGUFModel(ModelLoader):
         # The released GGUFs hold it; a re-export that leaves it out is still complete.
         sd.setdefault("rope.bands", model.rope.bands)
 
-        unpacked = unpack_ggml_at_load(sd, model, _model_declared_skip_patterns(model), self._ram_cache.make_room)
+        unpacked = unpack_ggml_at_load(
+            sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction
+        )
         model.load_state_dict(sd, strict=True, assign=True)
         sd.clear()
         reject_incomplete_load(model, what=what)

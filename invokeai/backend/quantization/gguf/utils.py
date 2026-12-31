@@ -113,7 +113,8 @@ def dequantize_blocks_Q4_0(
 def dequantize_blocks_BF16(
     blocks: torch.Tensor, block_size: int, type_size: int, dtype: Optional[torch.dtype] = None
 ) -> torch.Tensor:
-    return (blocks.view(torch.int16).to(torch.int32) << 16).view(torch.float32)
+    # The bits are the value: a byte view replaces widening through int32 and float32.
+    return blocks.view(torch.bfloat16)
 
 
 def dequantize_blocks_Q6_K(
