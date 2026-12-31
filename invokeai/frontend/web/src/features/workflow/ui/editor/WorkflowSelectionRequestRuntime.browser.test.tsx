@@ -1,7 +1,7 @@
 import type { InvocationTemplatesSnapshot } from '@features/workflow/react';
 
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { ReactFlowProvider, useStoreApi, type Node } from '@xyflow/react';
+import { ReactFlowProvider, useStoreApi, type Node, type Rect } from '@xyflow/react';
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- test injects stable fakes into the runtime */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -101,6 +101,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
     {
       documentNodes = initialNodes,
       fitOnMount = null,
+      frames,
       isLargeGraph = false,
       projectId = SCOPE.projectId,
       reduceMotion = true,
@@ -108,6 +109,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
     }: {
       documentNodes?: { id: string }[];
       fitOnMount?: ReturnType<typeof target>[] | null;
+      frames?: Rect[];
       isLargeGraph?: boolean;
       projectId?: string;
       reduceMotion?: boolean;
@@ -123,6 +125,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
             documentNodes={documentNodes}
             region="center"
             fitOnMount={fitOnMount}
+            frames={frames}
             flowInstance={flowInstance}
             isLargeGraph={isLargeGraph}
             projectId={projectId}
@@ -143,14 +146,18 @@ describe('WorkflowSelectionRequestRuntime', () => {
       const { fitBounds, flowInstance } = fakeFlow();
       const nodes = [flowNode('failed', 100, 50)];
       revealWorkflowNode('failed', SCOPE);
-      await renderFit(flowInstance, nodes, other);
+      await renderFit(flowInstance, nodes, {
+        ...other,
+        fitOnMount: nodes,
+        frames: [{ x: 300, y: 150, width: 400, height: 300 }],
+      });
       await renderFit(flowInstance, nodes);
-      expect(fitBounds).not.toHaveBeenCalled();
+      expect(fitBounds).toHaveBeenCalledExactlyOnceWith({ x: 100, y: 50, width: 600, height: 400 }, { duration: 0 });
       expect(workflowSelectionStore.getSnapshot().selectionRequest).toBeNull();
     }
   );
 
-  it('replaces the opening fit with the rebuilt node once its template and measurements settle', async () => {
+  it('reveals only the failed node in a grouped workflow once its template and measurements settle', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
     const other = flowNode('other', 0, 0);
     const placeholder = {
@@ -162,6 +169,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
     revealWorkflowNode('failed', SCOPE);
     await renderFit(flowInstance, [other, placeholder], {
       fitOnMount: [target('other', 0, 0), target('failed', 800, 400)],
+      frames: [{ x: 720, y: 320, width: 480, height: 520 }],
       reduceMotion: false,
     });
     expect(fitBounds).not.toHaveBeenCalled();
@@ -294,13 +302,13 @@ describe('WorkflowSelectionRequestRuntime', () => {
     const nodes = [flowNode('a', 0, 0), flowNode('b', 800, 400)];
     await renderFit(flowInstance, nodes);
     act(() => {
-      requestWorkflowFitView(SCOPE, nodes);
+      requestWorkflowFitView(SCOPE, { nodes });
       revealWorkflowNode('b', SCOPE);
     });
     await settleFrames();
     expect(fitBounds).toHaveBeenCalledExactlyOnceWith({ x: 800, y: 400, width: 80, height: 40 }, { duration: 0 });
     act(() => {
-      requestWorkflowFitView({ ...SCOPE, workflowId: 'other' }, nodes);
+      requestWorkflowFitView({ ...SCOPE, workflowId: 'other' }, { nodes });
       revealWorkflowNode('a', SCOPE);
     });
     expect(workflowFitViewRequestStore.getSnapshot().request?.scope.workflowId).toBe('other');
@@ -308,7 +316,7 @@ describe('WorkflowSelectionRequestRuntime', () => {
 
   it('fits a request once the flow shows the requested nodes measured at their positions, then clears it', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, [target('a', 0, 0), target('b', 100, 60)]);
+    requestWorkflowFitView(SCOPE, { nodes: [target('a', 0, 0), target('b', 100, 60)] });
 
     await renderFit(flowInstance, [flowNode('a', 0, 0), flowNode('b', 100, 60)]);
 
@@ -318,7 +326,10 @@ describe('WorkflowSelectionRequestRuntime', () => {
 
   it('waits while the flow still shows other nodes, stale positions, or unmeasured nodes', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, [target('a', 10, 10)]);
+    requestWorkflowFitView(SCOPE, {
+      nodes: [target('a', 10, 10)],
+      visualGroups: [{ x: -100, y: -50, width: 120, height: 80 }],
+    });
 
     await renderFit(flowInstance, [flowNode('a', 0, 0)]);
     expect(fitBounds).not.toHaveBeenCalled();
@@ -331,13 +342,13 @@ describe('WorkflowSelectionRequestRuntime', () => {
     expect(workflowFitViewRequestStore.getSnapshot().request).not.toBeNull();
 
     await renderFit(flowInstance, [flowNode('a', 10, 10)]);
-    expect(fitBounds).toHaveBeenCalledTimes(1);
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith({ x: -100, y: -50, width: 190, height: 100 }, { duration: 0 });
   });
 
   // The editor being replaced can show the same ids and positions (another copy of the same template).
   it('leaves a request for another workflow to that workflow’s editor', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, [target('a', 0, 0)]);
+    requestWorkflowFitView(SCOPE, { nodes: [target('a', 0, 0)] });
 
     await renderFit(flowInstance, [flowNode('a', 0, 0)], { workflowId: 'workflow-2' });
 
@@ -345,9 +356,24 @@ describe('WorkflowSelectionRequestRuntime', () => {
     expect(workflowFitViewRequestStore.getSnapshot().request).not.toBeNull();
   });
 
+  it('fits empty frames on mount and replacement without waiting for node templates', async () => {
+    const { fitBounds, flowInstance } = fakeFlow();
+    const frame = { x: 1000, y: 500, width: 400, height: 300 };
+    templates.status = 'loading';
+    await renderFit(flowInstance, [], { fitOnMount: [], frames: [frame] });
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith(frame, { duration: 0 });
+
+    const replacement = { ...frame, x: -500 };
+    act(() => requestWorkflowFitView(SCOPE, { nodes: [], visualGroups: [replacement] }));
+    await settleFrames();
+    expect(fitBounds).toHaveBeenCalledTimes(2);
+    expect(fitBounds).toHaveBeenLastCalledWith(replacement, { duration: 0 });
+    expect(workflowFitViewRequestStore.getSnapshot().request).toBeNull();
+  });
+
   it('drops a fit request for an empty document instead of leaving it armed', async () => {
     const { fitBounds, flowInstance } = fakeFlow();
-    requestWorkflowFitView(SCOPE, []);
+    requestWorkflowFitView(SCOPE, { nodes: [] });
 
     await renderFit(flowInstance, []);
 

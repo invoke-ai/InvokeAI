@@ -53,6 +53,81 @@ export const getConnectorOutputEdges = (connectorId: string, edges: WorkflowEdge
 export const getConnectorOutputEdgesIndexed = (connectorId: string, index: WorkflowGraphIndex): WorkflowEdge[] =>
   index.connectorOutputsById.get(connectorId) ?? [];
 
+/** Unselected connectors on paths between selected nodes, including chains and fan-out. */
+export const getBridgingConnectorIds = (
+  nodes: WorkflowNode[],
+  index: WorkflowGraphIndex,
+  selectedIds: ReadonlySet<string>
+): Set<string> => {
+  const upstreamCache = new Map<string, boolean>();
+  const downstreamCache = new Map<string, boolean>();
+
+  const isConnectorId = (id: string): boolean => {
+    const node = index.nodesById.get(id);
+    return node !== undefined && isConnectorNode(node);
+  };
+
+  const startsAtSelectedNode = (connectorId: string, visiting: Set<string>): boolean => {
+    const cached = upstreamCache.get(connectorId);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const source = getConnectorInputEdgeIndexed(connectorId, index)?.source;
+    let result = false;
+
+    if (source !== undefined && !visiting.has(source)) {
+      visiting.add(source);
+      result = selectedIds.has(source) || (isConnectorId(source) && startsAtSelectedNode(source, visiting));
+    }
+
+    upstreamCache.set(connectorId, result);
+    return result;
+  };
+
+  const reachesSelectedNode = (connectorId: string, visiting: Set<string>): boolean => {
+    const cached = downstreamCache.get(connectorId);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let result = false;
+
+    for (const edge of getConnectorOutputEdgesIndexed(connectorId, index)) {
+      if (visiting.has(edge.target)) {
+        continue;
+      }
+
+      visiting.add(edge.target);
+
+      if (selectedIds.has(edge.target) || (isConnectorId(edge.target) && reachesSelectedNode(edge.target, visiting))) {
+        result = true;
+        break;
+      }
+    }
+
+    downstreamCache.set(connectorId, result);
+    return result;
+  };
+
+  const bridgingIds = new Set<string>();
+
+  for (const node of nodes) {
+    if (
+      isConnectorNode(node) &&
+      !selectedIds.has(node.id) &&
+      startsAtSelectedNode(node.id, new Set([node.id])) &&
+      reachesSelectedNode(node.id, new Set([node.id]))
+    ) {
+      bridgingIds.add(node.id);
+    }
+  }
+
+  return bridgingIds;
+};
+
 /** Resolves the optional connector representation of a For-to-ForReturn linkage. */
 export const resolveLoopLinkagePath = (
   edge: WorkflowEdge,

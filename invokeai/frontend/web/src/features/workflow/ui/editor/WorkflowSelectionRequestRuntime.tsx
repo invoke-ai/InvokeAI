@@ -3,6 +3,7 @@ import type { WorkflowRegion } from '@features/workflow/ui/contracts';
 import type { InternalNode, Rect, Transform } from '@xyflow/react';
 
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/react';
+import { withWorkflowGroupBounds } from '@features/workflow/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useStoreApi } from '@xyflow/react';
 import { useEffectEvent, useRef, type RefObject } from 'react';
@@ -112,6 +113,7 @@ interface WorkflowSelectionRequestRuntimeProps {
   /** The document's nodes when this editor opened without a remembered viewport; fitted once they are shown. */
   fitOnMount: readonly WorkflowFitViewTarget[] | null;
   flowInstance: WorkflowFlowInstance;
+  frames?: readonly Rect[];
   isLargeGraph: boolean;
   projectId: string;
   reduceMotion: boolean;
@@ -125,6 +127,7 @@ export const WorkflowSelectionRequestRuntime = ({
   region,
   fitOnMount,
   flowInstance,
+  frames,
   isLargeGraph,
   projectId,
   reduceMotion,
@@ -138,37 +141,40 @@ export const WorkflowSelectionRequestRuntime = ({
   const revealRequest = workflowSelectionStore.useSelector(({ selectionRequest }) =>
     region === 'center' ? selectionRequest : null
   );
-  const getBounds = (targets: readonly WorkflowFitViewTarget[]): Rect | null => {
+  const getBounds = (targets: readonly WorkflowFitViewTarget[], groups?: readonly Rect[]): Rect | null => {
+    if (!targets.length) {
+      return withWorkflowGroupBounds(null, groups);
+    }
     const templates = getSettledTemplates();
-    return (
-      templates &&
-      getWorkflowFitBounds(store.getState().nodeLookup, targets, {
-        allowUnmeasured: isLargeGraph,
-        templates,
-      })
-    );
+    if (!templates) {
+      return null;
+    }
+
+    const bounds = getWorkflowFitBounds(store.getState().nodeLookup, targets, {
+      allowUnmeasured: isLargeGraph,
+      templates,
+    });
+    return bounds && withWorkflowGroupBounds(bounds, groups);
   };
   const getRequestTargets = () => {
     const request = workflowFitViewRequestStore.getSnapshot().request;
 
-    return request && request.scope.projectId === projectId && request.scope.workflowId === workflowId
-      ? request.nodes
-      : null;
+    return request && request.scope.projectId === projectId && request.scope.workflowId === workflowId ? request : null;
   };
   // Each target is released before fitting: a zero-duration fit updates the flow store synchronously, which re-enters
   // here.
   const scheduleFit = useScheduleFit();
   const fitReadyTargets = useEffectEvent(() => {
     const mountTargets = pendingMountFit.current;
-    const mountBounds = mountTargets ? getBounds(mountTargets) : null;
+    const mountBounds = mountTargets ? getBounds(mountTargets, frames) : null;
 
     if (mountBounds) {
       pendingMountFit.current = null;
       void fitWorkflowBounds(flowInstance, mountBounds, store.getState(), 0);
     }
 
-    const requestTargets = getRequestTargets();
-    const requestBounds = requestTargets ? getBounds(requestTargets) : null;
+    const request = getRequestTargets();
+    const requestBounds = request ? getBounds(request.nodes, request.visualGroups) : null;
 
     if (requestBounds) {
       clearWorkflowFitViewRequest();
@@ -178,7 +184,7 @@ export const WorkflowSelectionRequestRuntime = ({
   const applyRequestedFit = useEffectEvent((): boolean => {
     const { transform } = store.getState();
 
-    if (pendingMountFit.current?.length === 0) {
+    if (pendingMountFit.current?.length === 0 && !frames?.length) {
       pendingMountFit.current = null;
     }
 
@@ -190,21 +196,21 @@ export const WorkflowSelectionRequestRuntime = ({
       }
     }
 
-    const requestTargets = getRequestTargets();
+    const request = getRequestTargets();
 
-    if (requestTargets?.length === 0) {
+    if (request?.nodes.length === 0 && !request.visualGroups?.length) {
       clearWorkflowFitViewRequest();
     }
 
     const isReady =
-      (pendingMountFit.current !== null && getBounds(pendingMountFit.current) !== null) ||
-      (requestTargets !== null && requestTargets.length > 0 && getBounds(requestTargets) !== null);
+      (pendingMountFit.current !== null && getBounds(pendingMountFit.current, frames) !== null) ||
+      (request !== null && getBounds(request.nodes, request.visualGroups) !== null);
 
     if (isReady) {
       scheduleFit(fitReadyTargets);
     }
 
-    return pendingMountFit.current !== null || (requestTargets !== null && requestTargets.length > 0);
+    return pendingMountFit.current !== null || (request !== null && request.nodes.length > 0);
   });
 
   /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */

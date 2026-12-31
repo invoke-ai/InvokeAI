@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import S
 from invokeai.backend.model_manager.taxonomy import Krea2VariantType, MistralVariantType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.backend.model_manager.load.state_dicts.utils import write_sd1_checkpoint_header
 
 FP8 = torch.float8_e4m3fn
 
@@ -144,6 +145,9 @@ def checkpoint_case(request, monkeypatch, tmp_path):
 def _checkpoint_case(family, monkeypatch, tmp_path):
     """Use a tiny real checkpoint and model geometry with the production reader and loader bodies."""
     import diffusers
+
+    # The simulated GPUs are Ampere or newer; a real machine cannot describe the ones it lacks.
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
 
     from invokeai.backend.ideogram4 import modeling_ideogram4
     from invokeai.backend.model_manager.configs.main import (
@@ -355,7 +359,7 @@ def test_single_file_prefetch_uses_the_same_variant_as_a_later_load(monkeypatch,
     config = Main_Checkpoint_SD1_Config.model_construct(
         key="pipeline",
         name="tiny",
-        path="tiny.safetensors",
+        path=str(write_sd1_checkpoint_header(tmp_path / "tiny.safetensors")),
         variant=ModelVariantType.Normal,
         default_settings=MainModelDefaultSettings(fp8_storage=True),
     )
@@ -381,11 +385,10 @@ def test_single_file_prefetch_respects_cpu_only_for_the_text_encoder(monkeypatch
     monkeypatch.setattr(StableDiffusionPipeline, "from_single_file", pipeline)
     store = SharedCpuWeightsStore()
     loader = _loader(StableDiffusionDiffusersModel, store, RamBudget(10**9, store), "mps", tmp_path, cache_device="mps")
-    (tmp_path / "tiny.safetensors").touch()
     config = Main_Checkpoint_SD1_Config.model_construct(
         key="pipeline",
         name="tiny",
-        path="tiny.safetensors",
+        path=str(write_sd1_checkpoint_header(tmp_path / "tiny.safetensors")),
         variant=ModelVariantType.Normal,
         default_settings=MainModelDefaultSettings(cpu_only=True),
     )

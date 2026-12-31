@@ -18,6 +18,9 @@ from invokeai.backend.util.bundled_tokenizer import load_gzipped_tokenizer_dir
 
 _PACKAGE_DIR = Path(__file__).parent
 
+# The vendored CLIP vocabulary and merges, gzip-compressed (see `bundled_tokenizer`).
+CLIP_TOKENIZER_DIR = _PACKAGE_DIR / "tokenizer"
+
 _TEXT_CONFIG_FILES = {
     ClipVariantType.L: "clip_l_text_config.json",
     ClipVariantType.G: "clip_g_text_config.json",
@@ -34,7 +37,7 @@ def load_bundled_clip_tokenizer(variant: ClipVariantType) -> CLIPTokenizer:
     neighbours: "!!" tokenizes as two "!", not as CLIP-L's single "!!" token.
     """
     overrides = {"pad_token": "!"} if variant is ClipVariantType.G else {}
-    tokenizer = load_gzipped_tokenizer_dir(_PACKAGE_DIR / "tokenizer", **overrides)
+    tokenizer = load_gzipped_tokenizer_dir(CLIP_TOKENIZER_DIR, **overrides)
     assert isinstance(tokenizer, CLIPTokenizer)
     return tokenizer
 

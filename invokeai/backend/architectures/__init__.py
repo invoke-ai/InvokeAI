@@ -51,6 +51,7 @@ from invokeai.backend.architectures.facets.variant import (
     VariantFacet,
     declared_variant_enums,
     get_variant_enum,
+    wan_lora_matches_main,
 )
 from invokeai.backend.architectures.registry import (
     ArchitectureError,
@@ -90,6 +91,7 @@ __all__ = [
     "generation_modes",
     "get_max_unet_downscale",
     "get_variant_enum",
+    "wan_lora_matches_main",
     "latent_space_with_channels",
     "resolve_default_settings",
     "resolve_latent_space",

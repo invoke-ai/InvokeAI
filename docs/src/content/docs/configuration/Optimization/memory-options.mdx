@@ -100,8 +100,9 @@ seconds per switch. If every model you use fits, `enable_partial_loading: false`
 On a GPU, raise `device_working_mem_gb` to 4, or set `clear_vram_after_session: true` if only repeated generations fail.
 [Troubleshooting by symptom](/configuration/optimization/low-vram-mode/#troubleshooting).
 </MemoryOption>
-<MemoryOption id="page-file" title="Windows: keep the page file system-managed">
-Invoke needs a lot of virtual memory. If Invoke exits with error `3221225477`, the page file ran out:
+<MemoryOption id="page-file" title="Windows: give the page file room">
+Invoke needs a lot of virtual memory. If it reports that Windows cannot provide enough, or exits with error `3221225477`,
+keep the page file system-managed on a drive with free space, or set a larger custom size:
 [Windows page file](/configuration/optimization/low-vram-mode/#windows-page-file).
 </MemoryOption>
 </MemoryPicker>

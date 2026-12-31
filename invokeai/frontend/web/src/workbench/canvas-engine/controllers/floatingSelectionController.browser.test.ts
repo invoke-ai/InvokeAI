@@ -44,6 +44,7 @@ const createHarness = (byteBudget = 64 * 1024 * 1024) => {
     createPath2D: (d) => new Path2D(d),
     getDocumentSize: () => ({ height: 100, width: 100 }),
     onChange: () => undefined,
+    reserveRaster: () => ({ release: () => undefined }),
   });
 
   const entry = layers.getOrCreateRect('a', { height: 40, width: 40, x: 0, y: 0 });
