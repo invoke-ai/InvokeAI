@@ -22,7 +22,7 @@ Database migrations `2026_10_29_add_session_queue_request_fingerprint`, `2026_10
 
 ## प्रमाणीकरण
 
-मल्टी-यूज़र मोड में, हर अनुरोध में अनुरोध करने वाले उपयोगकर्ता का InvokeAI bearer token होना चाहिए। वैध token न होने पर HTTP `401` मिलता है। Token पाने के लिए [API से साइन इन करें](/configuration/multi-user-mode/api-guide/#login-endpoint)। Token डिफ़ॉल्ट रूप से 24 घंटे तक और `remember_me: true` के साथ 7 दिन तक वैध रहता है।
+मल्टी-यूज़र मोड में, हर अनुरोध में अनुरोध करने वाले उपयोगकर्ता का InvokeAI bearer token होना चाहिए। वैध token न होने पर HTTP `401` मिलता है। Token पाने के लिए [API से साइन इन करें](/configuration/multi-user-mode/api-guide/#login-endpoint)। Token आमतौर पर 24 घंटे तक वैध रहता है। `remember_me: true` के साथ यह डिफ़ॉल्ट रूप से 30 दिन तक वैध रहता है। Administrator `remember_me_token_days` से यह अवधि बदल सकते हैं।
 
 MCP OAuth साइन-इन या token नवीनीकरण की प्रक्रिया नहीं देता। InvokeAI का API सफलतापूर्वक प्रमाणित `POST`, `PUT`, `PATCH` और `DELETE` प्रतिक्रियाओं में `X-Refreshed-Token` header जोड़ता है; इसमें MCP HTTP `POST` की सफल प्रतिक्रियाएँ भी शामिल हैं। इस नए token को अपनाने वाला client अपना session सक्रिय रख सकता है। स्थानीय app-server परीक्षण में `bearer_token_env_var` के साथ Codex CLI 0.180.0 ने दो synthetic tool calls के दौरान `X-Refreshed-Token` को अनदेखा किया। इस सेटअप में token की अवधि समाप्त होने पर फिर से कनेक्ट करें या Codex को दोबारा कॉन्फ़िगर करें। Native file picker का सत्यापन नहीं हुआ है।
 

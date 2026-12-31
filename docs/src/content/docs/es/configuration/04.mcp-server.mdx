@@ -22,7 +22,7 @@ Las migraciones `2026_10_29_add_session_queue_request_fingerprint`, `2026_10_30_
 
 ## Autenticación
 
-En el modo multiusuario, cada solicitud debe incluir un token bearer de InvokeAI del usuario que la realiza. Si falta un token válido, la respuesta es HTTP `401`. [Inicia sesión a través de la API](/configuration/multi-user-mode/api-guide/#login-endpoint) para obtener un token. Los tokens caducan a las 24 horas de forma predeterminada o a los 7 días con `remember_me: true`.
+En el modo multiusuario, cada solicitud debe incluir un token bearer de InvokeAI del usuario que la realiza. Si falta un token válido, la respuesta es HTTP `401`. [Inicia sesión a través de la API](/configuration/multi-user-mode/api-guide/#login-endpoint) para obtener un token. Los tokens suelen durar 24 horas. Con `remember_me: true`, duran 30 días de forma predeterminada. Los administradores pueden cambiar esta duración con `remember_me_token_days`.
 
 MCP no ofrece inicio de sesión OAuth ni renovación de tokens. La API de InvokeAI añade el encabezado `X-Refreshed-Token` a las respuestas autenticadas correctas de `POST`, `PUT`, `PATCH` y `DELETE`, incluidas las respuestas correctas de solicitudes HTTP `POST` de MCP. Un cliente que adopte este token de reemplazo puede mantener activa su sesión. En una prueba local del servidor de aplicaciones, Codex CLI 0.180.0 con `bearer_token_env_var` ignoró `X-Refreshed-Token` en dos llamadas sintéticas a herramientas. Con esta configuración, vuelve a conectarte o configura Codex de nuevo cuando caduque el token. No se ha verificado un selector de archivos nativo.
 

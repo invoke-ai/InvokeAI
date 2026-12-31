@@ -22,7 +22,7 @@ The `2026_10_29_add_session_queue_request_fingerprint`, `2026_10_30_add_media_up
 
 ## Authentication
 
-In multi-user mode, each request must include an InvokeAI bearer token for the user making the request. A missing or invalid token receives HTTP `401`. [Sign in through the API](/configuration/multi-user-mode/api-guide/#login-endpoint) to get a token. Tokens expire after 24 hours by default or 7 days with `remember_me: true`.
+In multi-user mode, each request must include an InvokeAI bearer token for the user making the request. A missing or invalid token receives HTTP `401`. [Sign in through the API](/configuration/multi-user-mode/api-guide/#login-endpoint) to get a token. Tokens normally last 24 hours. With `remember_me: true`, they last 30 days by default. Administrators can change this lifetime with `remember_me_token_days`.
 
 MCP does not provide OAuth sign-in or token renewal. InvokeAI's API adds an `X-Refreshed-Token` header to successful authenticated `POST`, `PUT`, `PATCH`, and `DELETE` responses, including successful MCP HTTP `POST` responses. A client that adopts this replacement token can keep its session active. In a local app-server test, Codex CLI 0.180.0 with `bearer_token_env_var` ignored `X-Refreshed-Token` across two synthetic tool calls. Reconnect or reconfigure after token expiry when using this setup. A native file picker has not been verified.
 
