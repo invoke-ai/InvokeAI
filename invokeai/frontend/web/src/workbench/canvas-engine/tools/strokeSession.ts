@@ -29,6 +29,7 @@ export interface StrokeSessionConfig {
   opacity: number;
   /** 0 disables pressure sensitivity. */
   thinning: number;
+  streamline: number;
   /** Opt-in: costs a full-region scratch refill per frame. */
   pressureOpacity: boolean;
   /** Ignored by the eraser. */
@@ -191,6 +192,7 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
     opacity,
     pressureOpacity,
     size,
+    streamline,
     thinning,
     tool,
   } = config;
@@ -258,7 +260,12 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
     const isTap = travel < tapCollapseLength;
     const effective: readonly StrokeSamplePoint[] = isTap ? [points[0]!] : points;
     const { bounds, path, polygon } = polygonToPath(
-      strokeOutlineFromSamples(isTap ? effective : decimator.samples(last), { last, size: localSize, thinning }),
+      strokeOutlineFromSamples(isTap ? effective : decimator.samples(last), {
+        last,
+        size: localSize,
+        streamline,
+        thinning,
+      }),
       ctx.createPath2D
     );
     let dirty: Rect | null = roundOut(featherBleed > 0 ? expand(bounds, featherBleed) : bounds);
@@ -357,7 +364,11 @@ export const createStrokeSession = (config: StrokeSessionConfig): StrokeSession 
     } else if (pressureOpacity) {
       // Newer bands win overlaps uncompounded.
       for (const band of getPressureBands(effective)) {
-        const bandPath = strokeToPath(band.points, { last, size: localSize, thinning }, ctx.createPath2D).path;
+        const bandPath = strokeToPath(
+          band.points,
+          { last, size: localSize, streamline, thinning },
+          ctx.createPath2D
+        ).path;
 
         strokeCtx.globalCompositeOperation = 'destination-out';
         strokeCtx.globalAlpha = 1;

@@ -2,7 +2,7 @@
 title: Hardware Requirements
 sidebar:
   order: 1
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-28
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -19,7 +19,7 @@ The requirements below are rough guidelines for best performance. GPUs with less
 - Nvidia GPUs need compute capability 7.5 or newer (GTX 16xx, RTX 20xx and everything after) and a driver from the R580 series or newer. Maxwell, Pascal and Volta cards (GTX 9xx/10xx, Titan V, Tesla P40/P100/V100) are not supported by Invoke's CUDA build: stay on the previous Invoke release, or do a [manual install](../manual) with `--torch-backend=cu126` and without the `cuda` extra, whose PyTorch build still includes these GPUs (not tested by the Invoke team). With a driver that is too old, Invoke starts on the CPU and logs an error saying so; on an unsupported GPU it logs an error at startup and generation fails.
 - AMD GPUs are supported on Windows and Linux `x86_64` through ROCm 10 (see [AMD](#amd) below for the GPUs and drivers). On Linux, Vega-based cards (gfx900/gfx906) are no longer supported. The VRAM requirements are the same as Nvidia GPUs.
 - Intel Arc GPUs (Alchemist, Battlemage and newer) are supported on Windows and Linux `x86_64`. The VRAM requirements are the same as Nvidia GPUs.
-- Linux ARM64 (`aarch64`) devices without NVIDIA CUDA support — e.g. Raspberry Pi 5, other SBCs, ARM servers — are supported in CPU-only mode. NVIDIA DGX Spark is an exception with a Linux ARM64 CUDA build; Invoke GPU generation has not yet been validated by the team on Spark hardware.
+- Linux ARM64 (`aarch64`) devices without NVIDIA CUDA support — e.g. Raspberry Pi 5, other SBCs, ARM servers — are supported in CPU-only mode. NVIDIA DGX Spark is an exception with a Linux ARM64 CUDA build; GPU generation has been exercised on Linux and Windows ARM64 Spark systems; installation and CPU code paths are also exercised in CI on Windows ARM64 runners.
 - Windows on ARM64 with an NVIDIA RTX Spark GPU is available as a **Developer Preview**, consistent with NVIDIA's [RTX Spark Developer Preview announcement]. See [Windows on ARM64](#windows-on-arm64-rtx-spark) below for the requirements and the feature differences.
 
 ### Windows/Linux
@@ -39,6 +39,7 @@ The requirements below are rough guidelines for best performance. GPUs with less
 | ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Single-file transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) plus the Ministral 3B encoder ~7.7GB, which need not fit beside it. The FLUX.2 VAE decode needs ~4.3GB of working memory at 1024x1024 (~9.6GB at 1536x1536). See [ERNIE-Image](/users-guide/models/local-models/ernie-image/) |
 | MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (5.3GB with FP8 Storage) plus the Qwen3.5 9B encoder 16.8GB, which do not fit 24GB together, so Invoke swaps them. ~70s per 1024x1024 image on an RTX 4090. Diffusers ~27GB. See [MOSS-Image](/users-guide/models/local-models/moss-image/) |
 | MiniMax-H3-Image | 2048x2048 | Nvidia 40xx | 24GB | 64GB | int8 transformer ~21GB (about 75% resident on a 24GB card) plus the Qwen3-VL 32B int8 encoder ~27GB and ~2.4GB of components, ~50GB in total. About 4s per step at 2048x2048 on an RTX 4090, 6 steps. With less than ~48GB of RAM cache one of the two is reloaded for each generation. Diffusers bf16 ~69GB. See [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) |
+| SenseNova-U1.6-8B-MoT | 1024x1024 | NVIDIA CUDA (tested) | 24GB (recommended) | 64GB (recommended) | Minimum memory requirements have not been established; native BF16 checkpoint ~35GB on disk. Partial model loading supported. Lower-memory configurations and other accelerator backends have not been validated. See [SenseNova](/users-guide/models/local-models/sensenova/) |
 | Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | Dual-expert MoE; Q4_K_M 12GB; Q8 18GB+; Diffusers requires 32GB+ |
 | Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Single transformer; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |
 
@@ -120,7 +121,7 @@ Go to the [CUDA Toolkit Downloads] and carefully follow the instructions for you
 
 Confirm that `nvidia-smi` displays driver and CUDA versions after installation.
 
-Invoke's CUDA build (PyTorch 2.13 with CUDA 13.0) needs an Nvidia driver from the R580 series or newer. See [Hardware](#hardware) for the supported GPUs.
+Invoke's standard x64 and Linux CUDA builds (PyTorch `2.14.1+cu130`, CUDA 13.0) need an Nvidia driver from the R580 series or newer. Windows ARM64 uses PyTorch `2.14.0+cu134` (CUDA 13.4). See [Hardware](#hardware) for the supported GPUs.
 
 #### Linux - via Nvidia Container Runtime
 
@@ -144,7 +145,9 @@ Differences from Windows x64, all because the underlying package has no Windows 
 - `xformers` is not available; torch's own attention kernels are used.
 - `.woff2` fonts cannot be read: the font list skips them, and an upload is rejected with a message that the format is not supported on this platform. `.ttf`, `.otf` and `.woff` work.
 
-GPU generation on RTX Spark has not yet been validated by the Invoke team on hardware; installation and the CPU code paths are exercised in CI on Windows ARM64 runners.
+GPU generation has been exercised on Linux and Windows ARM64 Spark systems; installation and CPU code paths are also exercised in CI on Windows ARM64 runners.
+
+The community tested native NVFP4 on an RTX 5080 on Linux with a temporary qualification profile and on an RTX 5090 on Windows 11 with unmodified builds. Coverage for other GPUs that meet the same architecture and stack requirements is inferred. On WSL2, InvokeAI uses decoded NVFP4 weights for inference. Native NVFP4 requires host driver qualification specific to WSL2. See [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
 
 #### Windows - Nvidia cuDNN DLLs
 

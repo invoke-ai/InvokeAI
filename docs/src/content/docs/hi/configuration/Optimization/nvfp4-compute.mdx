@@ -1,0 +1,110 @@
+---
+title: NVFP4 गणना
+description: योग्य हार्डवेयर पर समर्थित NVFP4 layers को native FP4 matrix multiplication से चलाएँ।
+lastUpdated: 2026-12-26
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` पहले से install किए गए NVFP4 weights के execution को नियंत्रित करता है। इसका default `false` है,
+जिससे weights को BF16 या FP16 में decode करके चलाया जाता है। योग्य runtime जाँच पास करने वाले device पर native NVFP4
+matrix multiplication माँगने के लिए [`invokeai.yaml`](/configuration/invokeai-yaml/) में इसे `true` करें। यह setting
+dense weights को convert नहीं करती और Weight Storage चयन को नहीं बदलती।
+
+```yaml
+nvfp4_compute: true
+```
+
+NVFP4 weights को packed रखते हुए BF16 में गणना के लिए `nvfp4_compute: false` रहने दें और BF16 inputs इस्तेमाल करें।
+InvokeAI हर call के लिए उस layer को decode करता है और फिर अस्थायी weights हटा देता है। FP16 और FP32 inputs की precision
+बनी रहती है। Native compute आज़माने के बाद इस तरीके पर लौटने के लिए setting को `false` करके InvokeAI फिर शुरू करें।
+Native compute से समान seed पर भी image बदल सकती है। `nvfp4_compute: false` होने पर decoder हर block scale को
+FP32 में लागू करता है और decoded weight को compute dtype में केवल एक बार cast करता है। पुराने releases पहले scale grid
+को cast करते थे, इसलिए native compute बंद होने पर भी पुराने releases से output अलग हो सकता है।
+
+## Blackwell या अन्य NVFP4-सक्षम GPUs पर बेहतर परिणाम के लिए
+
+1. **उपलब्ध होने पर प्रकाशित NVFP4 checkpoint इस्तेमाल करें।** Model Manager में **Weight Storage** →
+   **Default** रखें। इससे प्रकाशित weights बने रहते हैं और reload पर conversion नहीं होता।
+2. **नियमित उपयोग के लिए अपनी copy save करें।** संगत BF16 model के लिए
+   [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) खोलें और dialog में **NVFP4** चुनें।
+   नई copy को **Weight Storage** → **Default** के साथ load करें और तुलना के लिए मूल BF16 file रखें।
+3. **कभी-कभार उपयोग के लिए load पर convert करें।** Copy save किए बिना **Weight Storage** → **NVFP4** करें।
+   Model reload होने पर conversion फिर चलता है, हर generation पर नहीं।
+
+Native compute अलग setting है और केवल Blackwell capability से GPU योग्य नहीं हो जाता, इसलिए [Native execution की
+पात्रता](#native-eligibility) और [पहली बार इस्तेमाल और त्रुटियाँ](#first-use-and-fallback) से device requirements
+और runtime confirmation देखें। आम prompt, seed, resolution और adapters समान रखकर BF16 और NVFP4 के समय तथा output
+की तुलना करें। अंतर
+मायने रखता हो तो BF16 रखें।
+
+## Native execution की पात्रता
+
+InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है। इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) और नीचे दी गई platform stack चाहिए।
+
+WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्तेमाल करता है। NVML Windows host का driver बताता है,
+इसलिए native NVFP4 के लिए WSL2 पर अलग से जाँच ज़रूरी है।
+
+| OS | CPU architecture | PyTorch | CUDA | न्यूनतम NVIDIA driver |
+| --- | --- | --- | --- | --- |
+| Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
+| Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
+| Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
+
+OS, CPU, PyTorch और CUDA builds तालिका से मेल खाने चाहिए। InvokeAI runtime पर driver का न्यूनतम version जाँचता है। Driver version missing, malformed या इससे पुराना हो तो decoded weights इस्तेमाल होते हैं।
+
+Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम पर सीधे परीक्षण किए। x86_64 पर समुदाय ने SM 12.0 वाले दो कार्ड जाँचे।
+[Linux पर RTX 5080 के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) में अस्थायी qualification profile इस्तेमाल हुई।
+[Windows 11 पर RTX 5090 का परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894) बिना किसी स्थानीय बदलाव के हुआ।
+`531de1bb89` पर हार्डवेयर और कर्नेल के 52 परीक्षण पास हुए। `c96783c30f` पर ड्राइवर 621.47 के साथ
+Z-Image Turbo ने native NVFP4 और fused activation packing का इस्तेमाल किया।
+
+इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
+और जाँचे गए सॉफ़्टवेयर संयोजनों से लगाया गया है। सभी नए ड्राइवरों को सीधे नहीं जाँचा गया है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
+
+Partial loading से native गणना नहीं बदलती। InvokeAI ज़रूरत के अनुसार RAM से packed weights और scales ट्रांसफ़र करता है।
+Activation scale और rows के समूह वही रहते हैं जो weights के पहले से GPU पर होने पर इस्तेमाल होते हैं।
+
+## पहली बार इस्तेमाल और त्रुटियाँ
+
+InvokeAI पहले GPU पर एक छोटा multiplication आज़माता है। फिर shape, layout और packing विधि के हर नए संयोजन के पहले
+वास्तविक परिणाम के कुछ हिस्सों की तुलना स्वतंत्र गणना से करता है। इस जाँच और वैकल्पिक Triton compilation से नए आकार
+की पहली generation में देर हो सकती है। केवल runtime संदेश `Native NVFP4 scaled_mm is active on <device>.`, जो पहली सफल native call के बाद प्रति device एक बार लिखा जाता है, पुष्टि करता है कि native code चला। Load के समय का compute report, उदाहरण के लिए `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, केवल योग्य layers गिनता है। न यह गिनती और न अकेली सफल GPU जाँच native execution या गति बढ़ने की पुष्टि करती है। [Load log पढ़ना](/configuration/optimization/fp8-storage/#reading-the-load-log) देखें।
+
+- GPU जाँच की अस्थायी विफलता पर InvokeAI अगली बार model load होने पर फिर जाँचता है। असमर्थित shape या scales के
+  असुरक्षित गुणनफल पर केवल प्रभावित inputs के लिए weights decode होते हैं।
+- Activation packing का PyTorch eager fallback fused Triton path से धीमा है। वैकल्पिक Triton activation packer
+  की जाँच विफल हो तो InvokeAI आंशिक परिणाम हटाकर पूरी layer को PyTorch के सामान्य packer से फिर चलाता है।
+- Supported Blackwell Linux और Windows configurations में fused activation packing के लिए Triton 3.8.0 चाहिए। Windows
+  build में `triton-windows==3.8.0.post29` भी चाहिए; अन्यथा InvokeAI धीमा PyTorch eager packer इस्तेमाल करता है।
+- Native multiplication की जाँच विफल हो या backend में कोई ज्ञात सुधार योग्य त्रुटि हो, तो InvokeAI एक बार चेतावनी देता है (`Native NVFP4 scaled_mm disabled on <device> until restart.`)।
+  उस GPU पर अगले restart तक native NVFP4 multiplication बंद रहता है और मूल input व decoded weights से layer की गणना
+  फिर होती है। अन्य formats उपलब्ध रहते हैं।
+- Memory की कमी, cancellation, अमान्य data, गंभीर GPU त्रुटि या अनपेक्षित त्रुटि होने पर काम रुक जाता है।
+
+## मापे गए परिणाम
+
+**Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** Native NVFP4 का समय, छवि की समानता और checkpoint का आकार जानने के लिए [BF16, scaled FP8 और INT8 के साथ तुलना](/configuration/optimization/fp8-storage/#measured-configurations) देखें।
+
+**ARM64 Spark सिस्टम पर LTX-2.5 Dev।** तालिका में एक तय सीड और 30 चरणों के साथ denoising का समय दिया गया है। BF16 मान उसी device के पुराने controls हैं। Convert किए NVFP4 native मान दो warm runs का औसत हैं। 9-frame clip 512x320 और 33-frame clip 768x512 है। Loading, conversion, encoding और decoding शामिल नहीं हैं।
+
+| System | Frames | पुराना BF16 control | load पर BF16 से convert, native NVFP4 औसत | NVFP4 peak allocated memory |
+| --- | ---: | ---: | ---: | ---: |
+| Linux aarch64, NVIDIA GB10 | 9 | 46.53 s | 37.43 s | 10.68 GiB |
+| Linux aarch64, NVIDIA GB10 | 33 | 167.00 s | 125.08 s | 10.91 GiB |
+| Windows ARM64, NVIDIA RTX Spark N1X | 9 | 54.86 s | 61.27 s | 10.68 GiB |
+| Windows ARM64, NVIDIA RTX Spark N1X | 33 | 187.04 s | 143.62 s | 10.91 GiB |
+
+Windows का छोटा clip BF16 से धीमा है। बड़ा clip दोनों systems पर तेज़ है। ये दो workloads सामान्य speedup या crossover point साबित नहीं करते। Native NVFP4 समान seed पर image details बदल सकता है। Z-Image और Krea-2 के माप [Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations) में देखें।
+
+## Scales, adapters और batches
+
+InvokeAI जिन weights को NVFP4 में बदलता है, उनके लिए वह पूरे input के सबसे बड़े निरपेक्ष मान से dynamic activation scale
+निकालता है। इसलिए batch का दूसरा sample बदलने से भी आपकी image बदल सकती है। समर्थित checkpoints एक तय calibrated scale
+दे सकते हैं। Scale न हो या placeholder `1.0` हो तो dynamic scaling इस्तेमाल होती है। अमान्य या परस्पर विरोधी
+[checkpoint metadata](/users-guide/models/model-format-support/#main-models) होने पर model load नहीं होता।
+
+Calibrated scale producer के calibration inputs पर आधारित होती है। Model में पहले लागू LoRA या अन्य adapter activations बदल सकता है जबकि scale fixed रहती है। इससे clipping बढ़ सकती है और image quality बदल सकती है। Scale adapter के अनुसार खुद को नहीं बदलती। हर adapter के साथ और बिना उसी prompt और seed की तुलना करें, और activation clipping तथा image quality जाँचें। Adapters compute precision में लागू होते हैं और packed weights में शामिल नहीं होते।
+
+Storage विकल्पों और समर्थित loaders के लिए [Weight Storage](/configuration/optimization/fp8-storage/) देखें।

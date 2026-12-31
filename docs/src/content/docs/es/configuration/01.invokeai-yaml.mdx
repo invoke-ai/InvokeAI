@@ -230,6 +230,22 @@ attention_backend 'flash' is not possible for attention in flux_denoise: this Py
 
 La atención del decodificador PiD se ordena de la misma manera, pero no se informa. Las imágenes pueden diferir ligeramente entre kernels con la misma semilla. En la CPU y en Apple Silicon, PyTorch elige sus kernels por sí mismo y el orden no se aplica.
 
+#### Velocidad de SD1.5 y SDXL
+
+Dos ajustes opcionales aceleran SD1.5 y SDXL, y pueden cambiar la imagen con la misma semilla. [Velocidad de SD1.5 y SDXL](/configuration/optimization/sd-speed/) tiene las mediciones y los detalles.
+
+`fp16_accumulation` ejecuta las multiplicaciones de matrices en float16 del UNet de SD1.5, SDXL y el refinador de SDXL con acumulación en float16, medido de 1,15 a 1,2 veces más rápido por paso de eliminación de ruido en una RTX 4090. Solo afecta a los modelos float16 en GPU NVIDIA: no a los modelos bfloat16, SD2, AMD (ROCm), la CPU ni Apple Silicon. La opción de PyTorch vale para todo el proceso, así que otro trabajo del mismo proceso que se ejecute mientras hay un denoise de SD1.5 o SDXL en curso (otra sesión, un modelo de expansión de prompts) también acumula en float16 durante ese tiempo.
+
+```yaml
+fp16_accumulation: false # default value
+```
+
+`sd_vae_half_precision` elige el tipo de dato de media precisión de los nodos VAE de SD1.5 y SDXL (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) cuando no se ejecutan en float32. La interfaz de Invoke los ejecuta en float32 salvo que VAE Precision esté en FP16, así que ahí el ajuste solo actúa entonces; con `bfloat16`, ese FP16 significa bfloat16. `float16` es el valor predeterminado y el más preciso; algunos VAE se desbordan en él y producen imágenes negras. `bfloat16` tiene el rango de float32, así que ese desbordamiento no ocurre, y es algo menos preciso. En ambos casos, un VAE que se desborda en float16 se vuelve a ejecutar una vez en bfloat16 y se recuerda hasta el reinicio; la alternativa y el propio `bfloat16` son float32 en la CPU y en dispositivos sin hardware bfloat16 (GPU NVIDIA anteriores a Ampere (serie RTX 30, A100)). En AMD con MIOpen, bfloat16 puede necesitar más memoria de trabajo que float16: hasta unas 3 veces en las decodificaciones en Windows. Las GPU AMD de todas las generaciones mantienen bfloat16; no está medido en las más antiguas, como la serie RX 6000.
+
+```yaml
+sd_vae_half_precision: float16 # default value
+```
+
 #### Estrategia de subcarpetas de imágenes
 
 De forma predeterminada, las imágenes generadas se guardan en un único directorio plano en `outputs/images/`. El ajuste `image_subfolder_strategy` te permite organizar automáticamente en subcarpetas las imágenes recién creadas. Puedes editar este ajuste en `invokeai.yaml` o, como usuario administrador, en **Settings → Server → Image storage**.

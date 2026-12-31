@@ -5,6 +5,7 @@ MOSS-Image ships it (`language_model.*` beside a `visual.*` tower, final norm in
 encoder (bare keys, a projection head under `norm.*`, the last layer without its MLP).
 """
 
+import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors import safe_open
 from safetensors.torch import save_file
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
 
@@ -112,6 +114,9 @@ def tensors_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         def keys(self) -> list[str]:
             return self._file.keys()
 
+        def metadata(self) -> dict[str, str] | None:
+            return self._file.metadata()
+
         def get_tensor(self, key: str) -> torch.Tensor:
             read.append(key)
             return self._file.get_tensor(key)
@@ -158,6 +163,25 @@ def test_a_multimodal_export_loads_its_language_model_and_never_reads_the_vision
     mapped_storage_ids = reservations[0]["source_tensors_mapped"]
     assert isinstance(mapped_storage_ids, set)
     assert mapped_storage_ids
+
+
+def test_an_fp8_file_is_never_mapped(tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its tensors are read with pread, so no Windows commit check runs for it: listing them must not map it either."""
+    weights = _reference(final_norm=True).state_dict()
+    name = next(k for k in weights if k.endswith("q_proj.weight"))
+    path = tmp_path / "fp8.safetensors"
+    save_file({f"language_model.{k}": v.to(torch.float8_e4m3fn) if k == name else v for k, v in weights.items()}, path)
+    backends: list[str] = []
+
+    def record_open(*args, **kwargs):
+        backends.append(kwargs.get("backend", "mmap"))
+        return safe_open(*args, **kwargs)
+
+    monkeypatch.setattr(loader_module, "safe_open", record_open)
+
+    load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    assert backends == ["pread"]
 
 
 def test_shards_load_as_one_checkpoint(tmp_path: Path, loader, tensors_read: list[str]) -> None:
@@ -390,6 +414,61 @@ def test_an_int8_whole_model_file_computes_what_its_dequantized_weights_compute(
     )
 
 
+def test_int8_precision_hint_survives_shard_merge_and_language_prefix_removal(tmp_path: Path, loader) -> None:
+    sd = _int8_whole_model_file(_reference(final_norm=True))
+    layer = f"{_PREFIX}layers.0.mlp.gate_proj"
+    first, second = tmp_path / "first.safetensors", tmp_path / "second.safetensors"
+    for shard, data, hint in ((first, {f"{layer}.weight": sd.pop(f"{layer}.weight")}, True), (second, sd, False)):
+        header = {
+            layer: {"full_precision_matrix_mult": hint},
+            "model.visual.other": {"format": "float8_e4m3fn", "full_precision_matrix_mult": "unrelated"},
+        }
+        save_file(data, shard, metadata={"_quantization_metadata": json.dumps({"layers": header})})
+
+    model = load_qwen3_5_text_encoder(loader, [first, second], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    assert model.layers[0].mlp.gate_proj.full_precision_matmul
+    assert not model.layers[0].mlp.up_proj.full_precision_matmul
+
+
+@pytest.mark.parametrize("sharded", [False, True], ids=["single_file", "sharded"])
+def test_mixed_int8_and_raw_fp8_keeps_the_fp8_precision_hint(
+    tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch, sharded: bool
+) -> None:
+    from invokeai.backend.quantization import fp8_scaled
+
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    loader._fp8_kept_reason = lambda: "test safety hint"
+    reference = _reference(final_norm=True)
+    sd = _int8_whole_model_file(reference)
+    layer = f"{_PREFIX}layers.0.mlp.gate_proj"
+    sd[f"{layer}.weight"] = reference.layers[0].mlp.gate_proj.weight.detach().clone().to(torch.float8_e4m3fn)
+    for suffix in (".weight_scale", ".input_scale", ".comfy_quant"):
+        del sd[f"{layer}{suffix}"]
+
+    header = {
+        "layers": {
+            layer: {"format": "float8_e4m3fn", "full_precision_matrix_mult": True},
+        }
+    }
+    if sharded:
+        fp8_path, int8_path = tmp_path / "fp8.safetensors", tmp_path / "int8.safetensors"
+        fp8_file = {f"{layer}.weight": sd.pop(f"{layer}.weight")}
+        save_file(fp8_file, fp8_path, metadata={"_quantization_metadata": json.dumps(header)})
+        save_file(sd, int8_path)
+        files = [fp8_path, int8_path]
+    else:
+        path = tmp_path / "mixed.safetensors"
+        save_file(sd, path, metadata={"_quantization_metadata": json.dumps(header)})
+        files = [path]
+
+    model = load_qwen3_5_text_encoder(loader, files, _config(), final_norm=True, keep_fp8=True, what="test")
+
+    projection = model.layers[0].mlp.gate_proj
+    assert projection.weight.dtype is torch.float8_e4m3fn
+    assert projection._fp8_full_precision_matmul
+
+
 def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_export(
     tmp_path: Path, loader, tensors_read: list[str]
 ) -> None:
@@ -412,9 +491,11 @@ def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_ex
 def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(tmp_path: Path, loader) -> None:
     reference = _reference(final_norm=True)
     file = _int8_whole_model_file(reference)
-    del file[f"{_PREFIX}layers.0.mlp.gate_proj.comfy_quant"]
+    layer = f"{_PREFIX}layers.0.mlp.gate_proj"
+    del file[f"{layer}.comfy_quant"]
     path = tmp_path / "qwen3.5_9b_int8_convrot.safetensors"
-    save_file(file, path)
+    header = {"layers": {layer: {"format": "int8_tensorwise", "convrot": True, "full_precision_matrix_mult": True}}}
+    save_file(file, path, metadata={"_quantization_metadata": json.dumps(header)})
 
     with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
         load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")

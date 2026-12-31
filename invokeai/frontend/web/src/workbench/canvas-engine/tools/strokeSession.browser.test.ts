@@ -68,6 +68,7 @@ const paint = (
     opacity: opts.opacity,
     size: opts.size,
     pressureOpacity: false,
+    streamline: 0.5,
     thinning: opts.thinning,
     tool: 'brush',
   });
@@ -118,6 +119,7 @@ const tapCoverage = (
     opacity: 1,
     pressureOpacity: options.pressureOpacity ?? false,
     size: options.size ?? 0.1,
+    streamline: 0.5,
     thinning: 0,
     tool: composite === 'source-over' ? 'brush' : 'eraser',
   });

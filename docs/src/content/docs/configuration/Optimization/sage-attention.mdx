@@ -77,15 +77,14 @@ this SageAttention wheel compatible with Windows ARM64.
    ```
 </Steps>
 
-A manual install without the `cuda` extra also needs Triton for Windows, matching PyTorch. Windows x64 with PyTorch
-2.13 uses Triton 3.7; Windows ARM64 Spark with PyTorch 2.14 uses Triton 3.8:
+The Windows x64 `cuda` extra uses PyTorch 2.14 with Triton 3.8.x. A manual Windows x64 install without the extra
+that uses PyTorch 2.13 needs Triton 3.7.x; install the matching package with:
 
 ```powershell
-# Windows x64
 uv pip install --python .venv\Scripts\python.exe "triton-windows>=3.7,<3.8"
-# Windows ARM64 (RTX Spark)
-uv pip install --python .venv\Scripts\python.exe "triton-windows>=3.8,<3.9"
 ```
+
+Windows ARM64 with RTX Spark uses the `cuda` extra, PyTorch 2.14.0 and Triton 3.8.x.
 
 ### Linux
 
