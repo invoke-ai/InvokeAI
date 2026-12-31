@@ -47,6 +47,7 @@ export interface UpscaleWidgetValues {
   batchCount: number;
   seed: number;
   seedMode: SeedMode;
+  cfgRescaleMultiplier: number;
   clipSkip: number;
   vae: VaeModelConfig | null;
   vaePrecision: VaePrecision;

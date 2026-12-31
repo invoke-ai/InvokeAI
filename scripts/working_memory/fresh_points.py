@@ -245,9 +245,11 @@ def row(line: Mapping[str, Any], head: str) -> str:
     if status == "invalid":
         return f"{head} {'invalid':>10} {cold:>8} {warm:>8}  {', '.join(line['reasons'])}"
     if status == "skipped":
+        # Negative on Windows when less is free than CUDA keeps for itself (`TorchDevice.cuda_mem_get_info`).
+        free = max(raw["free_bytes"], 0)
         return (
-            f"{head} {'skipped':>10}  needs ~{raw['predicted_bytes'] / GIB:.1f} GiB, {raw['free_bytes'] / GIB:.1f} GiB "
-            "free (--force runs it)"
+            f"{head} {'skipped':>10}  needs ~{raw['predicted_bytes'] / GIB:.1f} GiB, {free / GIB:.1f} GiB free "
+            "(--force runs it)"
         )
     return f"{head} {'FAILED':>10}  {line['error']}"
 

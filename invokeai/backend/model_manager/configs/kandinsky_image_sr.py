@@ -21,7 +21,7 @@ from typing import Any, Literal, Self
 import torch
 from diffusers import AutoencoderKL
 from pydantic import BaseModel, Field
-from safetensors import SafetensorError, safe_open
+from safetensors import SafetensorError
 
 from invokeai.backend.flux.util import is_flux_family_vae_config, is_rgb_vae_config
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
@@ -49,6 +49,7 @@ from invokeai.backend.model_manager.model_on_disk import (
     ModelOnDisk,
     StateDict,
     read_safetensors_header,
+    read_safetensors_index,
     read_shard_index_weight_map,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
@@ -353,14 +354,15 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
 
 def _file_metadata(mod: ModelOnDisk) -> Mapping[str, Any]:
     """A single file's metadata. `ModelOnDisk.metadata` answers a safetensors file it cannot read with an empty dict, so
-    that one is read here: an `OSError` propagates, and a file that is not complete safetensors is a `ValueError`."""
+    that one is read here, from its header alone, without mapping the file: an `OSError` propagates, and a file that is
+    not complete safetensors is a `ValueError`."""
     if mod.path.suffix.lower() == ".gguf":
         return mod.metadata()
     try:
-        with safe_open(mod.path, framework="pt", device="cpu") as f:
-            return f.metadata() or {}
+        _, metadata = read_safetensors_index(mod.path)
     except SafetensorError as e:
         raise ValueError(f"{mod.path.name} is not a complete safetensors file ({e})") from None
+    return metadata or {}
 
 
 def _raise_invalid_unless_loadable_file(mod: ModelOnDisk) -> None:

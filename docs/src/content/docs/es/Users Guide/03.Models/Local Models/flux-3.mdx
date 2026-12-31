@@ -22,8 +22,9 @@ del panel Generate para adoptar los nuevos valores predeterminados.
 
 Ambos checkpoints se publican bajo la **FLUX Kommunity License v1.0**: uso no comercial, o uso comercial
 para empresas con ingresos anuales inferiores a 5 millones de US$. Los repositorios de Black Forest Labs tienen acceso restringido: acepta la licencia en
-la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en el Model Manager. Las copias
-GGUF no tienen acceso restringido, pero se aplica la misma licencia.
+la página del modelo en HuggingFace. Las instalaciones por repositorio usan un token de HuggingFace en **API Keys** en el Model Manager. Los archivos iniciales
+NVFP4 de Comfy-Org con acceso restringido usan la regla coincidente de `remote_api_tokens` que se muestra abajo. Las copias GGUF no tienen acceso restringido,
+pero se aplica la misma licencia.
 
 Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo
 con fines comerciales.
@@ -35,7 +36,7 @@ con fines comerciales.
 | bf16 (Diffusers o un solo archivo) | ≈ 10.3 GiB | calidad de referencia                  |
 | int8 (modelo inicial)       | ≈ 5.4 GiB        | permanece en int8 en todas las GPU      |
 | fp8r (Black Forest Labs)    | ≈ 5.8 GiB        | con FP8 Storage (se activa al instalar) o `fp8_compute`; ≈ 10.3 GiB en otro caso |
-| nvfp4 (modelo inicial, o Black Forest Labs) | ≈ 4.9 GiB | pesos de 4 bits, decodificados en cada paso |
+| nvfp4 (modelo inicial, o Black Forest Labs) | ≈ 4.9 GiB | pesos de 4 bits, decodificados por defecto en cada paso |
 | GGUF Q8_0 (modelo inicial)  | ≈ 5.6 GiB        | cercano a bf16                          |
 | GGUF Q4_K_M (modelo inicial) | ≈ 3.1 GiB       | la menor VRAM; el detalle fino difiere de bf16 |
 
@@ -100,20 +101,32 @@ no están rellenados. Un modelo Diffusers usa sus componentes incluidos, salvo q
 
 Las versiones int8 y nvfp4 de Comfy-Org de ambos checkpoints son modelos iniciales. Black Forest Labs también publica una versión fp8
 (`fp8r`) y una nvfp4 de cada uno, en la carpeta `variants/` de sus repositorios. No son modelos iniciales,
-porque los archivos de Klein y de Klein Base se llaman ambos `model.safetensors`. Instala uno por URL en el Model Manager
-y después cámbiale el nombre para poder distinguir los modelos. Las URL están fijadas a las revisiones con las que se comprobó InvokeAI:
+porque los archivos de Klein y de Klein Base se llaman ambos `model.safetensors`. Cambia el nombre del modelo instalado para distinguirlos.
+Las URL están fijadas a las revisiones con las que se comprobó InvokeAI:
 el archivo de Klein se cargó completo, y el de Klein Base se comparó con él por su cabecera.
 
 - Klein: `https://huggingface.co/black-forest-labs/flux-3-image-klein/resolve/337337621b8526e120f2275d250242f4a6bedd75/variants/fp8r/model.safetensors`
 - Klein Base: `https://huggingface.co/black-forest-labs/flux-3-image-klein-base/resolve/3f7fa5ee22ca1d5a5cc095ac7cc96e6a173b4c86/variants/fp8r/model.safetensors`
 
-Como todos los repositorios de Black Forest Labs, estos necesitan tu token de HuggingFace. Para nvfp4, prefiere el modelo inicial
-de Comfy-Org a `variants/nvfp4/`: InvokeAI convierte el archivo de Black Forest Labs exactamente en los bytes de Comfy-Org al cargarlo, una
-pasada adicional sobre los pesos en cada carga.
+Ambos archivos están restringidos. Inicia sesión en Hugging Face, descarga el archivo que quieras y luego instálalo desde el disco en el Model Manager.
+
+Los modelos iniciales NVFP4 de Comfy-Org usan una URL de archivo con acceso restringido. Añade una regla coincidente de `remote_api_tokens` en
+`invokeai.yaml` y reinicia InvokeAI. El token de **API Keys** se usa para instalaciones por repositorio. Esta regla limita el acceso a las URL HTTPS del
+repositorio FLUX.3 de Comfy-Org.
+
+```yaml
+remote_api_tokens:
+  - url_regex: '^https://huggingface\.co/black-forest-labs/flux-3-image-klein-comfy/resolve/'
+    token: your_huggingface_token
+```
+
+Para NVFP4, prefiere el modelo inicial de Comfy-Org a `variants/nvfp4/`. InvokeAI convierte el archivo de Black Forest Labs exactamente en los bytes de
+Comfy-Org al cargarlo, una pasada adicional sobre los pesos en cada carga.
 
 - **int8** mantiene sus capas cuantizadas en int8 en todas las GPU y las decodifica en cada paso. En una RTX serie 30 o
   más reciente, [int8 Compute](/configuration/optimization/int8-compute/) las multiplica en int8 en su lugar.
-- **nvfp4** mantiene 33 de los 43 bloques del transformer en 4 bits y los decodifica en cada paso, en todas las GPU.
+- [**nvfp4**](/users-guide/models/model-format-support/#main-models) mantiene 33 de los 43 bloques del transformer en 4 bits y los decodifica por defecto en cada paso.
+  [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) puede usar multiplicación de matrices FP4 nativa si está activado y la ejecución lo admite.
 - **fp8r** guarda pesos fp8 con una escala por fila. Con [FP8 Storage](/configuration/optimization/fp8-storage/), que
   se activa al instalarlo, o con `fp8_compute`, los pesos permanecen en fp8; si no, se amplían a bf16 cuando se
   carga el modelo.
@@ -151,8 +164,8 @@ siempre se codifican en mosaicos de 512 px. Los mosaicos mantienen la memoria ac
 ## LoRAs
 
 Los LoRAs de FLUX.3 se instalan como cualquier otro y aparecen en **Concepts** en el panel Generate. Instala el archivo
-`.safetensors` del LoRA, por ejemplo pegando su URL de descarga en el Model Manager, o una carpeta de LoRA de Diffusers
-(`pytorch_lora_weights.safetensors`). Un LoRA puede nombrar las capas del transformer de una de estas dos formas:
+`.safetensors` del LoRA, por ejemplo pegando su URL de descarga en el Model Manager, o una
+[carpeta de LoRA de Diffusers](/users-guide/models/model-format-support/#loras-and-adapters). Un LoRA puede nombrar las capas del transformer de una de estas dos formas:
 
 - los nombres de módulo de diffusers: bajo `transformer.`, como guardan el LoRA de un pipeline los entrenadores de diffusers y de SimpleTuner;
   sin prefijo, como diffusers guarda el adaptador propio del transformer (`save_lora_adapter`) y PEFT el state dict

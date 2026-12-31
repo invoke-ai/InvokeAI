@@ -25,8 +25,15 @@ from invokeai.backend.model_manager.load.model_util import (
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
 )
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_index
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import safetensors_backend
+from invokeai.backend.quantization.compute_report import packed_storage_line
+from invokeai.backend.quantization.fp8_scaled import (
+    parse_quantization_metadata,
+    safetensors_backend,
+    strip_layer_path_prefix,
+)
+from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT, precision_hints_for_formats
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys, reject_incomplete_load
@@ -74,8 +81,8 @@ def load_qwen3_5_text_encoder(
     """Build a `Qwen35Encoder` from the language-model tensors of a safetensors file or of a model's shards.
 
     Nothing else is read, so a multimodal export's vision tower, an LM head and a multi-token-prediction
-    head never reach RAM. A ComfyUI `int8_tensorwise` build keeps its marked Linears int8, dequantizing
-    per forward; the embedding, which is not a Linear, is widened on load.
+    head never reach RAM. A ComfyUI `int8_tensorwise` build keeps its marked Linears int8, decoding
+    per forward unless `int8_compute` covers them; the embedding, which is not a Linear, is widened on load.
 
     Args:
         loader: The calling loader; the load reserves room in its RAM cache.
@@ -93,14 +100,27 @@ def load_qwen3_5_text_encoder(
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
     keys_by_file: dict[Path, list[str]] = {}
+    metadata_by_file: list[dict[str, dict[str, object]]] = []
     for path in files:
-        with safe_open(path, framework="pt", device="cpu") as f:
-            keys_by_file[path] = list(f.keys())
+        # Opening a shard for names and precision hints would map it without the Windows commit check.
+        header, metadata = read_safetensors_index(path)
+        keys_by_file[path] = list(header)
+        metadata_by_file.append(parse_quantization_metadata(metadata))
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:
         raise ValueError(f"{what} is not a Qwen3.5 language model checkpoint.")
     names = _encoder_names(all_keys, prefix, final_norm=final_norm)
+    encoder_paths = {name.removesuffix(".weight") for name in names.values() if name.endswith(".weight")}
+    hints: dict[str, dict[str, bool]] = {}
+    for entries in metadata_by_file:
+        relevant_entries = {
+            path: entry
+            for path, entry in entries.items()
+            if (path[len(prefix) :] if path.startswith(prefix) else path) in encoder_paths
+        }
+        relevant = strip_layer_path_prefix(relevant_entries, prefixes=(prefix,))
+        hints.update(precision_hints_for_formats(relevant, (INT8_TENSORWISE_FORMAT, "float8_e4m3fn")))
 
     sd: dict[str, torch.Tensor] = {}
     mapped_storage_ids: set[int] = set()
@@ -134,7 +154,7 @@ def load_qwen3_5_text_encoder(
     checkpoint = SingleFileCheckpoint.recover(
         sd,
         what="Qwen3.5",
-        header_layers={},
+        header_layers=hints,
         int8_in_header=False,
         int8=True,
         accept_int4=False,
@@ -160,8 +180,15 @@ def load_qwen3_5_text_encoder(
     )
     if installed.int8_marked:
         loader._logger.info(
-            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
-            "checkpoint, dequantized per forward); the embedding is widened on load."
+            packed_storage_line(
+                what,
+                "int8",
+                kept=len(installed.int8_layers),
+                marked=installed.int8_marked,
+                dtype=model_dtype,
+                details=("int8_tensorwise checkpoint", "the embedding is widened on load"),
+                decoded_reason="protected module paths",
+            )
         )
     if installed.fp8_kept:
         loader._logger.info(

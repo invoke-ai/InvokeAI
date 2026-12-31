@@ -51,6 +51,7 @@ from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
     write_pipeline,
 )
 from tests.fixtures.loader_seams import Seam, admission_cache, prepare
+from tests.fixtures.safetensors_files import record_reads
 
 
 def assert_transformer_dtypes(model: torch.nn.Module) -> None:
@@ -671,6 +672,28 @@ def test_an_int8_layout_that_changed_after_install_is_refused_on_a_cold_load(tmp
     )
 
 
+@pytest.mark.parametrize("write", [write_int8, write_pipeline], ids=["int8 file", "diffusers folder"])
+def test_identification_opens_nothing_through_safetensors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: Callable
+) -> None:
+    """Opening a file through safetensors maps all of it, which fails where address space is short."""
+    path = tmp_path / "tiny.safetensors" if write is write_int8 else tmp_path
+    write(path)
+    # The modules that read the file while it is identified, and safetensors' own loader.
+    reads = record_reads(
+        monkeypatch,
+        config_module.__name__,
+        model_on_disk.__name__,
+        "invokeai.backend.quantization.int8_convrot",
+        "safetensors.torch",
+    )
+
+    config = _install(path)
+
+    assert isinstance(config, (KandinskyImageSR_Checkpoint_Config, KandinskyImageSR_Diffusers_Config))
+    assert reads.events == []
+
+
 def _denied(*_args, **_kwargs):
     raise PermissionError("access denied")
 
@@ -678,11 +701,11 @@ def _denied(*_args, **_kwargs):
 def _deny_first(real: Callable) -> Callable:
     calls = []
 
-    def opened(*args, **kwargs):
+    def read(*args, **kwargs):
         calls.append(args)
         return _denied() if len(calls) == 1 else real(*args, **kwargs)
 
-    return opened
+    return read
 
 
 @pytest.mark.parametrize("reader", ["header", "metadata", "metadata, once", "markers"])
@@ -699,14 +722,13 @@ def test_a_file_that_cannot_be_read_is_not_reported_as_changed(
     elif reader == "markers":
         monkeypatch.setattr(ModelOnDisk, "comfy_quant_markers", _denied)
     else:
-        # Both modules open the file for its metadata; "once" fails only the first of them to do so.
-        opened = _denied if reader == "metadata" else _deny_first(config_module.safe_open)
-        monkeypatch.setattr(model_on_disk, "safe_open", opened)
-        monkeypatch.setattr(config_module, "safe_open", opened)
+        # The load reads the file's metadata once. "once" lets a second read succeed, so a retry cannot hide the error.
+        read = _denied if reader == "metadata" else _deny_first(config_module.read_safetensors_index)
+        monkeypatch.setattr(config_module, "read_safetensors_index", read)
 
     with pytest.raises(PermissionError, match="access denied"):
         _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
-    if reader in ("header", "markers"):
+    if reader != "metadata, once":  # whose one failure the load has used up
         # At identification the error is the reason, rather than an unknown model registered without one.
         result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), {"hash": "blake3:test"}, allow_unknown=True)
         assert result.config is None
@@ -806,6 +828,19 @@ def test_a_truncated_file_is_refused_with_the_reinstall_advice(tmp_path: Path) -
     with pytest.raises(
         ValueError, match="no longer matches.*tiny.safetensors is not a complete safetensors.*Reinstall"
     ):
+        _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
+
+
+@pytest.mark.parametrize("metadata", [{"format": "pt"}, None], ids=["other metadata", "no metadata"])
+def test_a_file_that_lost_its_config_after_install_is_refused_with_the_reinstall_advice(
+    tmp_path: Path, metadata: dict[str, str] | None
+) -> None:
+    path = tmp_path / "tiny.safetensors"
+    tensors = write_int8(path)
+    config = _install(path)
+    save_file(tensors, str(path), metadata=metadata)
+
+    with pytest.raises(ValueError, match="no longer matches.*the file carries no .* entry.*Reinstall"):
         _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
 
 

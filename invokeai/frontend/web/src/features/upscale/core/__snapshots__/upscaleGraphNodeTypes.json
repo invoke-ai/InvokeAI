@@ -579,6 +579,9 @@
         "width"
       ],
       "literalInputs": {
+        "cfg_rescale_multiplier": [
+          0.3
+        ],
         "cfg_scale": [
           1,
           2,
@@ -1653,7 +1656,7 @@
       ],
       "literalInputs": {
         "cfg_rescale_multiplier": [
-          0
+          0.3
         ],
         "cfg_scale": [
           2

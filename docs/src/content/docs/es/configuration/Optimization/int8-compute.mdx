@@ -1,7 +1,7 @@
 ---
 title: int8 Compute
 description: Ejecuta las versiones int8 de ComfyUI en los tensor cores int8 de las GPU NVIDIA RTX serie 30 y posteriores, hasta el doble de rápido.
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-28
 sidebar:
   order: 6
 ---
@@ -17,6 +17,8 @@ de precisión completa.
 `int8_compute` es un ajuste global que hace también los **cálculos** en int8, en los tensor cores int8 de la GPU, para las versiones int8
 **cuantizadas con convrot**: el marcador `comfy_quant` de cada capa indica `"convrot": true`, como en las versiones publicadas. Cada
 capa rota entonces su entrada y la cuantiza a int8 por token, y multiplica int8 por int8.
+
+Este ajuste está desactivado de forma predeterminada y no cambia la elección de [Weight Storage](/configuration/optimization/fp8-storage/) del modelo. Solo los casos indicados con RTX 4090 tienen mediciones de rendimiento y calidad. La copia INT8 guardada de Krea-2 Turbo en una GB10, en [Configuraciones medidas](/configuration/optimization/fp8-storage/#measured-configurations), solo tiene cifras de tiempo y memoria. No se han medido de forma exhaustiva otros dispositivos, compilaciones ni familias int8. Las LoRA conservan la precisión de cómputo. La escala de activación por token es independiente de otras muestras del lote.
 
 <BenchmarkChart title="Tiempo de eliminación de ruido en una RTX 4090, BF16, versiones int8 convrot enteras en VRAM" setting="int8_compute">
   <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1024²" before={5.04} after={2.93} />
@@ -43,7 +45,7 @@ de bytes que el peso desempaquetado, y se calcula exactamente igual que una resi
 Otras familias int8 usan las mismas capas, pero no se han medido. Un codificador de texto int8 convrot
 (`qwen_3_8b_int8_convrot` con FLUX.2 Klein 9B) también funciona con él; su velocidad no se ha medido.
 
-Es **opcional** porque cuantizar las entradas cambia los números: las imágenes hechas con `int8_compute` no son
+Las copias INT8 rotadas que escribe **Save quantized copy** usan las mismas capas y este interruptor. Es **opcional** porque cuantizar las entradas cambia los números: las imágenes hechas con `int8_compute` no son
 idénticas píxel a píxel a las de la ruta predeterminada con la misma semilla. En las mediciones de Z-Image, FLUX.1 y Krea-2 anteriores eran
 visualmente equivalentes (PSNR de 30–46dB frente a la ruta predeterminada). FLUX.3 Klein se comparó en cambio con bf16: un PSNR medio de
 34.5dB con `int8_compute` y de 33.2dB sin él. Cada ruta es idéntica bit a bit de una ejecución a otra, y la parte del modelo que está
@@ -53,14 +55,14 @@ en VRAM no cambia la imagen.
 
 - **Una GPU NVIDIA con capacidad de cómputo 8.0 o superior**: RTX serie 30, RTX serie 40, RTX serie 50, A100,
   H100. Medido en una RTX 4090.
-- **Triton.** La instalación de InvokeAI para NVIDIA en Windows x64 y Linux lo incluye (en Windows, el paquete
-  `triton-windows`). Una [instalación manual](/start-here/manual/) en Windows sin el extra `cuda` no lo tiene: instala la
-  versión de `triton-windows` que corresponda al PyTorch de InvokeAI como se describe en
+- **Triton.** El extra CUDA de InvokeAI incluye Triton en Windows x64, Windows ARM64 y Linux. En Windows, el
+  paquete se llama `triton-windows`. En una [instalación manual](/start-here/manual/) sin el extra `cuda`, instala
+  la versión compatible con el PyTorch de InvokeAI siguiendo las instrucciones de
   [SageAttention](/configuration/optimization/sage-attention/#windows).
 - **Una versión int8 cuantizada con convrot**, como lo son todas las versiones publicadas.
 
 Todo lo demás recurre automáticamente a la ruta predeterminada: AMD (ROCm), Apple silicon (MPS), Intel (XPU), la CPU,
-las GPU NVIDIA más antiguas y Windows en ARM64, cuya instalación no tiene Triton.
+las GPU NVIDIA más antiguas y las instalaciones manuales de Windows ARM64 sin el extra `cuda` en las que falta Triton.
 
 ## Activarlo
 
@@ -78,8 +80,9 @@ int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor co
 
 Si un dispositivo no puede usarlo, el registro indica el motivo una vez (por ejemplo, que falta Triton:
 `int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), y ese dispositivo mantiene la
-ruta predeterminada. Cuando un modelo se carga con capas que no cubre, el registro las cuenta, por ejemplo
-`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+ruta predeterminada. Una carga en frío desde disco, o que otra GPU adopte pesos ya cargados, registra además un informe de cómputo (no en un acierto de caché), `<load name>: <sentence>`, que cuenta las capas empaquetadas aptas e indica por qué las demás no lo son, por ejemplo
+`int8_compute is on and cuda:0 passes the static INT8 checks: 262 of 264 packed layer(s) are eligible for native execution with float16 or bfloat16 activations once the first-use validation succeeds; 2 decode per forward (2 marked full_precision_matrix_mult).`
+Apta no significa ejecutada: el informe nunca dice que una capa se ejecute de forma nativa. Solo el mensaje `int8 compute: … run on the int8 tensor cores.` de arriba confirma que los kernels se ejecutaron, y la comprobación del primer uso aún puede devolver una capa a la ruta predeterminada. Consulta [Leer el registro de carga](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 :::note[La primera imagen se detiene un momento]
 Los kernels se ajustan una vez por forma de capa y por grupo de número de tokens. La primera imagen después de activarlo tarda unos
@@ -95,12 +98,21 @@ tamaños del mismo grupo no vuelven a pagarlo.
 | Capa | Por qué |
 | --- | --- |
 | Cuantizada sin convrot | Sin la rotación, un único canal atípico establece la escala de todo un token, que es donde la cuantización por token pierde más. No se ha medido ninguna versión así. |
-| Marcada como de precisión completa por el checkpoint (`full_precision_matrix_mult`) | El autor del modelo la marcó como sensible. |
+| Marcada como de precisión completa por el checkpoint (`full_precision_matrix_mult`) | El valor `true` en la marca de la capa o en la cabecera del checkpoint tiene prioridad. El ajuste `fp8_compute_full_precision_hints` solo se aplica a FP8. |
 | Rotada en grupos distintos de 256 | Los kernels están hechos para 256, que es lo que usan todas las versiones publicadas. |
 | Ejecutándose en FP32 | Los kernels solo funcionan en BF16 y FP16. |
 
+**Pesos decodificados a FP16.** Cuando una capa INT8 rotada decodifica sus pesos para inferencia en FP16, InvokeAI
+aplica las escalas y deshace la rotación en FP32 por bloques de filas. Luego redondea a FP16. Así conserva pesos
+pequeños que antes podían redondearse a cero. El resultado puede cambiar con la misma semilla incluso con
+`int8_compute: false`. La decodificación a BF16 conserva la misma aritmética.
+
+En una RTX 4090, la decodificación a FP16 tardó por sí sola entre 2,0 y 3,7 veces lo que tardaba antes en las capas
+probadas. Para una capa de 12 288 × 3072 pesos y 4096 tokens, la pasada hacia delante en FP16 pasó de 2,65 a
+3,18 ms, mientras que su uso máximo de memoria de GPU bajó un 25 %.
+
 Los LoRAs funcionan como siempre: se aplican junto a la capa int8 con la precisión de cálculo, nunca se cuantizan, y no cambian
-la ruta que sigue la capa. Los parches DoRA también funcionan, con o sin `int8_compute`: reciben el peso descuantizado. Las capas DoRA sobre un transformer cuantizado vuelven a descuantizar su peso en cada paso, así que son más lentas que las capas LoRA normales: con un LoRA DoRA de 400 capas, Anima-2.9B int8 hace la eliminación de ruido de 1024² en 30 pasos en unos 30 s, frente a 18 s con el mismo LoRA como LoRA normal.
+la ruta que sigue la capa. Los parches DoRA y las capas LoKr y LoHa con magnitud DoRA reciben el peso descuantizado con o sin `int8_compute`. Las capas DoRA sobre un transformer cuantizado vuelven a descuantizar su peso en cada paso, así que son más lentas que las capas LoRA normales: con un LoRA DoRA de 400 capas, Anima-2.9B int8 hace la eliminación de ruido de 1024² en 30 pasos en unos 30 s, frente a 18 s con el mismo LoRA como LoRA normal.
 
 <details>
 <summary>Memoria</summary>

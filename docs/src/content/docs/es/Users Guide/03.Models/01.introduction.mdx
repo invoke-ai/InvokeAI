@@ -1,7 +1,7 @@
 ---
 title: Gestionar modelos de generación de contenido
 description: Instala modelos de imagen y video, añade sus claves de API, edítalos y mantenlos en el Model Manager.
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -94,13 +94,14 @@ Pega un origen en **Search or add**. El campo reconoce lo que has escrito y ofre
 | Un término de búsqueda | `flux` | Ninguno | Filtra los modelos iniciales. |
 | Una URL de descarga | `https://civitai.com/api/download/models/…` | **Pull** | Descarga e instala el archivo. Un botón de llave junto al campo asocia un token de acceso de un solo uso a esta descarga. |
 | Un ID de repositorio de HuggingFace | `stabilityai/sdxl-turbo` | **Pull** | Un repositorio de diffusers se instala completo y un repositorio con un solo archivo de modelo instala ese archivo. Un repositorio con varios archivos los muestra para que instales uno o todos. |
-| Un archivo del servidor, por ruta absoluta | `/data/loras/style.safetensors` | **Pull** | Instala el archivo. |
-| Una carpeta del servidor, por ruta absoluta | `/data/loras/` | **Scan** | Muestra los archivos de modelo de la carpeta y cuáles están instalados, para instalar uno o todos. **Stop** cancela un escaneo lento. |
+| Un archivo de modelo del servidor, por ruta absoluta | `/data/loras/style.safetensors` | **Pull** | Instala el archivo. Una ruta cuenta como archivo solo si termina en una extensión de archivo de modelo (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`). Las rutas que terminan en `.pkl` o `.sft` también cuentan como archivos, y su instalación se rechaza indicando el motivo. |
+| Una carpeta del servidor, por ruta absoluta | `/data/loras/Illustrious v1.0` | **Scan** | Cualquier ruta absoluta que no termine en una extensión de archivo de modelo es una carpeta, aunque lleve un punto en el nombre. Muestra los archivos de modelo de la carpeta y cuáles están instalados, para instalar uno o todos. **Stop** cancela un escaneo lento. |
 
-El texto que empieza por `./` o `../`, o que termina en una extensión de archivo de modelo como `.safetensors`, se trata como término de búsqueda salvo que sea una ruta absoluta o una URL. Cualquier otro texto con la forma `owner/name` se interpreta como ID de repositorio de HuggingFace, así que usa rutas absolutas para los archivos locales. Antes de una instalación aparecen dos opciones:
+El texto que empieza por `./` o `../`, o que termina en una extensión de archivo de modelo como `.safetensors`, se trata como término de búsqueda salvo que sea una ruta absoluta o una URL. Cualquier otro texto con la forma `owner/name` se interpreta como ID de repositorio de HuggingFace, así que usa rutas absolutas para los archivos locales. Funcionan las rutas entre comillas, como las da **Copiar como ruta de acceso** del Explorador de Windows, y, si Invoke se ejecuta en Windows, también las rutas de red `\\server\share`.
 
 - **Install in place** (archivos locales): registra el archivo donde está. Está activada de forma predeterminada y siempre activada dentro de la carpeta de modelos. Si la desactivas, Invoke mueve el archivo a su carpeta de modelos.
-- **FP8 storage**: guarda los pesos en FP8 para reducir aproximadamente a la mitad el uso de VRAM, cuando el cargador del modelo lo admite.
+- **Almacenamiento de pesos** ofrece opciones como **FP8 (escalado)** en los modelos compatibles. Elegir un ajuste distinto de **Sin cambios** desactiva **Almacenamiento FP8 heredado**.
+- **Almacenamiento FP8 heredado** activa la conversión FP8 anterior sin escala en los cargadores que la admiten. Activarlo borra el ajuste elegido en **Almacenamiento de pesos**.
 
 :::tip[Un modelo en una subcarpeta del repositorio]
 Añade `::` y la subcarpeta al ID del repositorio. Para el modelo de la carpeta `v2` de `monster-labs/control_v1p_sd15_qrcode_monster`, introduce `monster-labs/control_v1p_sd15_qrcode_monster::v2`.
@@ -158,6 +159,16 @@ Haz clic en un modelo de la biblioteca para abrirlo. Su menú **⋯**, y el clic
 | Volver a identificar | **Re-identify model** en el menú | Vuelve a leer los archivos para detectar de nuevo la base, el tipo, el formato, la variante y los roles. |
 | Eliminar | **Delete model** en el menú y después confirma | Quita el modelo de Invoke. Sus archivos solo se eliminan si están dentro de la carpeta de modelos de Invoke, donde va todo lo que el Model Manager descarga o mueve; un modelo instalado en su lugar en otra ubicación conserva sus archivos. |
 | Actuar sobre varios modelos | Marca sus filas o **Select all**, y después **Re-identify** o **Delete** | Pide confirmación una sola vez para todos. Los modelos que fallan siguen seleccionados, y un aviso indica los recuentos y el primer error. |
+
+### Guardar una copia cuantizada
+
+Los administradores pueden elegir **Save quantized copy** en el menú de detalles de checkpoints safetensors de un solo archivo compatibles de Krea-2 o Z-Image. Para LTX-2.5 Dev y Distilled, la acción también admite el transformer BF16 de un archivo `.safetensors` individual o de una carpeta de modelo con la estructura oficial. Elige **FP8 (scaled)**, **INT8** o **NVFP4** e introduce un nombre para el modelo nuevo. Los formatos disponibles dependen del modelo y sus pesos densos. El nuevo transformer es un archivo individual independiente y conserva Dev o Distilled. No se guardan componentes. No se convierten checkpoints mixtos ni ya cuantizados.
+
+Invoke lee el checkpoint original y escribe una copia safetensors independiente. El archivo de origen, el registro del modelo, sus ajustes predeterminados y las preferencias de carga no cambian. La copia guarda el formato de pesos elegido, por lo que al cargarla no se repite la conversión. El formato es independiente de los interruptores globales de cómputo y no cambia la elección de almacenamiento al cargar.
+
+La operación está reservada a administradores. El progreso aparece en la cola de operaciones, donde se puede cancelar el trabajo. Invoke verifica la copia temporal antes de añadirla a la biblioteca. Si falla la conversión, la verificación o el registro, se muestra el error y se limpian los archivos incompletos. La copia necesita espacio adicional en disco mientras se escribe. Asegúrate de que la carpeta de modelos tenga sitio para otro checkpoint.
+
+Antes de codificar, Invoke comprueba que el sistema de archivos de modelos admite la publicación atómica sin reemplazo y se detiene pronto si no está disponible. Un cierre forzado puede dejar una carpeta temporal marcada dentro de `.convert_tmp`; al iniciar, Invoke solo elimina carpetas abandonadas cuyo marcador y contenido coinciden con la estructura segura esperada y que no estén registradas ni reclamadas. El contenido inesperado se conserva.
 
 **Source URL** registra de dónde procede un modelo, como su página de Civitai o HuggingFace, y se muestra como enlace en los detalles del modelo. No afecta a la carga ni a las actualizaciones.
 

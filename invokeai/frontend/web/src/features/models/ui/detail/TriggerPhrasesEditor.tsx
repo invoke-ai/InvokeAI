@@ -107,7 +107,7 @@ export const TriggerPhrasesEditor = ({
         <TagsInput.HiddenInput />
       </TagsInput.Root>
       {value.length === 0 ? (
-        <Text color="fg.subtle" fontSize="xs">
+        <Text color="fg.muted" fontSize="xs">
           {t('models.noTriggerPhrasesYet')}
         </Text>
       ) : null}

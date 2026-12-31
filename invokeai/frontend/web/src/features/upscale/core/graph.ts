@@ -29,6 +29,7 @@ import type { CompiledUpscaleGraph, SpandrelModelConfig, SrModelConfig, UpscaleW
 import {
   activeUpscaleComponents,
   coerceUpscaleScheduler,
+  effectiveUpscaleCfgRescale,
   getSpandrelNativeScale,
   getUpscaleValidationReasons,
   srModelNeedsVae,
@@ -36,6 +37,7 @@ import {
   upscaleDenoiseDimension,
   upscaleDenoiseGrid,
   upscaleNegativePromptUsage,
+  upscaleShowsCfgRescale,
   wiresUpscaleNegativePrompt,
 } from './settings';
 
@@ -125,6 +127,7 @@ const addUpscaleMetadata = (
       : { cfg_scale: settings.cfgScale };
   const metadata = addNode(graph, {
     ...guidanceField,
+    ...(upscaleShowsCfgRescale(settings.model) ? { cfg_rescale_multiplier: settings.cfgRescaleMultiplier } : {}),
     // The loaders hold the encoders and the VAE, under the keys Generate records them with.
     ...getRecordedComponents(graph),
     ...getRecordedVaePrecision(graph),
@@ -180,12 +183,12 @@ const fitFrameToDenoiseSize = (
   return fitted;
 };
 
-/** The widget's values in the pipeline's terms. Upscale has no component source, and leaves CFG rescale off. */
+/** The widget's values in the pipeline's terms. Upscale has no component source. */
 const toPipelineSettings = (settings: UpscaleWidgetValues, model: MainModelConfig): FamilyPipelineSettings => {
   const components = activeUpscaleComponents(settings);
 
   return {
-    cfgRescaleMultiplier: 0,
+    cfgRescaleMultiplier: effectiveUpscaleCfgRescale(settings),
     cfgScale: settings.cfgScale,
     clipEmbedModel: components.clipEmbedModel,
     clipSkip: settings.clipSkip,
