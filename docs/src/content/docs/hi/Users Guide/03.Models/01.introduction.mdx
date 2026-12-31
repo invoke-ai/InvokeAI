@@ -1,7 +1,7 @@
 ---
 title: मीडिया जनरेशन models को मैनेज करना
 description: Model Manager में इमेज और वीडियो models इंस्टॉल करें, उनकी API keys जोड़ें, उन्हें एडिट करें और उनका रखरखाव करें।
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, LinkCard, Steps } from '@astrojs/starlight/components';
@@ -97,10 +97,11 @@ Model Manager, administrators के लिए है: [multi-user मोड](/c
 | server पर कोई model फ़ाइल, absolute path से | `/data/loras/style.safetensors` | **Pull** | फ़ाइल इंस्टॉल करता है। Path तभी फ़ाइल माना जाता है जब वह model फ़ाइल extension (`.safetensors`, `.ckpt`, `.pt`, `.pth`, `.bin`, `.gguf`, `.onnx`) पर खत्म हो। `.pkl` या `.sft` पर खत्म होने वाले path भी फ़ाइल माने जाते हैं, और उनका इंस्टॉल कारण बताकर अस्वीकार किया जाता है। |
 | server पर कोई फ़ोल्डर, absolute path से | `/data/loras/Illustrious v1.0` | **Scan** | जो absolute path model फ़ाइल extension पर खत्म नहीं होता, वह फ़ोल्डर है, नाम में बिंदु हो तब भी। फ़ोल्डर की model फ़ाइलें और उनमें से कौन सी इंस्टॉल हैं, सूचीबद्ध करता है, ताकि एक या सभी इंस्टॉल किए जा सकें। **Stop** धीमे scan को रद्द करता है। |
 
-`./` या `../` से शुरू होने वाले, या `.safetensors` जैसे model फ़ाइल extension पर खत्म होने वाले टेक्स्ट को सर्च शब्द माना जाता है, जब तक वह absolute path या URL न हो। `owner/name` जैसे आकार वाले दूसरे टेक्स्ट को HuggingFace repo ID माना जाता है, इसलिए लोकल फ़ाइलों के लिए absolute paths का उपयोग करें। Quotes में लिपटे paths, जैसे Windows Explorer का **Copy as path** देता है, काम करते हैं, और अगर Invoke Windows पर चलता है तो `\\server\share` network paths भी। इंस्टॉल से पहले दो विकल्प दिखते हैं:
+`./` या `../` से शुरू होने वाले, या `.safetensors` जैसे model फ़ाइल extension पर खत्म होने वाले टेक्स्ट को सर्च शब्द माना जाता है, जब तक वह absolute path या URL न हो। `owner/name` जैसे आकार वाले दूसरे टेक्स्ट को HuggingFace repo ID माना जाता है, इसलिए लोकल फ़ाइलों के लिए absolute paths का उपयोग करें। Quotes में लिपटे paths, जैसे Windows Explorer का **Copy as path** देता है, काम करते हैं, और अगर Invoke Windows पर चलता है तो `\\server\share` network paths भी।
 
 - **Install in place** (लोकल फ़ाइलें): फ़ाइल को जहाँ है वहीं रजिस्टर करता है। यह डिफ़ॉल्ट रूप से चालू रहता है और models फ़ोल्डर के अंदर हमेशा चालू रहता है। इसे बंद करने पर, Invoke फ़ाइल को अपने models फ़ोल्डर में ले जाता है।
-- **FP8 storage**: VRAM उपयोग को लगभग आधा करने के लिए weights को FP8 में सहेजता है, जहाँ model का loader इसे सपोर्ट करता है।
+- **Weight storage** समर्थित models के लिए **FP8 (scaled)** जैसे विकल्प देता है। कोई storage override चुनने पर **Legacy FP8 storage** बंद हो जाता है।
+- **Legacy FP8 storage** उन loaders पर पहले वाला unscaled FP8 conversion चालू करता है जो इसे सपोर्ट करते हैं। इसे चालू करने पर **Weight storage** का चुना हुआ override हट जाता है।
 
 :::tip[Repo के subfolder में model]
 Repo ID में `::` और subfolder जोड़ें। `monster-labs/control_v1p_sd15_qrcode_monster` के `v2` फ़ोल्डर वाले model के लिए, `monster-labs/control_v1p_sd15_qrcode_monster::v2` डालें।
@@ -158,6 +159,16 @@ Keys server पर सहेजी जाती हैं और उस provider
 | Re-identify | मेनू में **Re-identify model** | Base, type, format, variant और roles को फिर से पहचानने के लिए फ़ाइलें दोबारा पढ़ता है। |
 | डिलीट | मेनू में **Delete model**, फिर पुष्टि करें | Model को Invoke से हटाता है। इसकी फ़ाइलें केवल तभी डिलीट होती हैं जब वे Invoke के models फ़ोल्डर के अंदर हों, जहाँ Model Manager द्वारा डाउनलोड या खिसकाई गई हर चीज़ जाती है; कहीं और उसी जगह इंस्टॉल किया गया model अपनी फ़ाइलें रखता है। |
 | कई models पर action | उनकी पंक्तियों पर टिक करें या **Select all**, फिर **Re-identify** या **Delete** | सभी के लिए एक बार पूछता है। विफल होने वाले models चुने रहते हैं, और एक सूचना गिनती और पहली error बताती है। |
+
+### Quantized copy सेव करें
+
+प्रशासक योग्य Krea-2 या Z-Image single-file safetensors checkpoints के विवरण मेनू से **Save quantized copy** चुन सकते हैं। LTX-2.5 Dev और Distilled के लिए यह सुविधा single `.safetensors` फ़ाइल या आधिकारिक संरचना वाले model folder के BF16 transformer पर भी लागू होती है। **FP8 (scaled)**, **INT8** या **NVFP4** चुनें और नए model का नाम दर्ज करें। उपलब्ध formats model और उसके dense weights पर निर्भर करते हैं। नया transformer स्वतंत्र single-file रहता है और Dev या Distilled variant बनाए रखता है। Components सेव नहीं होते। Mixed या पहले से quantized checkpoints convert नहीं होते।
+
+Invoke मूल checkpoint पढ़ता है और अलग safetensors copy लिखता है। Source file, model record, model defaults और load preferences अपरिवर्तित रहते हैं। Copy अपना चुना हुआ weight format सहेजती है, इसलिए लोड करते समय conversion दोबारा नहीं होता। यह format global compute switches से स्वतंत्र है और load-time storage choice नहीं बदलता।
+
+यह काम केवल प्रशासक कर सकते हैं। Progress operation queue में दिखता है, जहाँ job cancel किया जा सकता है। Invoke copy को library में जोड़ने से पहले अस्थायी output verify करता है। Conversion, verification या registration विफल होने पर error दिखता है और अधूरी files साफ़ की जाती हैं। लिखते समय copy के लिए अतिरिक्त disk space चाहिए। सुनिश्चित करें कि model folder में एक और checkpoint के लिए जगह हो।
+
+Encode करने से पहले Invoke, models filesystem पर atomic no-replace publication की जाँच करता है और समर्थन न मिलने पर जल्दी रुक जाता है। जबरन बंद होने पर `.convert_tmp` में marked staging folder बच सकता है। Startup केवल वही abandoned folders हटाता है जिनका marker और contents अपेक्षित सुरक्षित संरचना से मेल खाते हैं और जो registered या claimed नहीं हैं। अनपेक्षित contents सुरक्षित रखे जाते हैं।
 
 **Source URL** दर्ज करता है कि model कहाँ से आया, जैसे उसका Civitai या HuggingFace पेज, और model के विवरण में एक लिंक के रूप में दिखता है। यह लोडिंग या अपडेट को प्रभावित नहीं करता।
 

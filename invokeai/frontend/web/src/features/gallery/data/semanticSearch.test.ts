@@ -1,4 +1,5 @@
 import { registerExternalImageFile, registerImageCluster } from '@features/gallery/core/semanticImageQuery';
+import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -21,7 +22,7 @@ import {
   listSemanticGalleryItemNames,
   searchGallerySemantic,
 } from './backend';
-import { canonicalizeGalleryItemsFilter, type GalleryItemsFilter } from './queries';
+import { canonicalizeGalleryItemsFilter, galleryItemNamesOptions, type GalleryItemsFilter } from './queries';
 
 const backendImage = (name: string) => ({
   created_at: '2026-08-02',
@@ -134,6 +135,39 @@ describe('semantic search scope', () => {
       '/api/v1/image_map/search?created_date=2026-08-02&include_videos=true&limit=500&q=boats',
       '/api/v1/image_map/search?include_videos=true&limit=500&q=boats',
     ]);
+  });
+
+  it('sends metadata, both bounds and starred-only to the ranking endpoint before its limit', async () => {
+    const client = new QueryClient();
+    const filter: GalleryItemsFilter = {
+      boardId: 'board-a',
+      createdFrom: '2026-07-03',
+      createdTo: '2026-07-10',
+      galleryView: 'images',
+      mediaKind: 'image',
+      searchTerm: ' watercolor ',
+      semanticQuery: { kind: 'text', query: 'red fox' },
+      starred: true,
+    };
+    await client.fetchQuery(galleryItemNamesOptions(filter));
+    await client.fetchQuery(galleryItemNamesOptions({ ...filter, starred: false }));
+
+    const [starred, all] = mocks.apiFetchJson.mock.calls.map(
+      ([path]) => new URL(path, 'https://example.test').searchParams
+    );
+    expect(Object.fromEntries(starred!)).toEqual({
+      board_id: 'board-a',
+      created_from: '2026-07-03',
+      created_to: '2026-07-10',
+      include_videos: 'true',
+      limit: '500',
+      media_kind: 'image',
+      q: 'red fox',
+      search_term: 'watercolor',
+      starred: 'true',
+    });
+    expect(all!.has('starred')).toBe(false);
+    client.clear();
   });
 
   it('scopes by-image searches the same way', async () => {
