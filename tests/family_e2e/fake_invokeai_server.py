@@ -210,9 +210,13 @@ class FakeInvoke:
             self.resident.clear()
             return reply({"models_cleared": 0, "bytes_freed": 0})
         if path == "/api/v1/images/upload":
+            file = body.split(b"\r\n\r\n", 1)[1]
+            with Image.open(io.BytesIO(file)) as image:
+                width, height = image.size
             with self.lock:
                 self.uploads += 1
-                return reply({"image_name": f"upload-{self.uploads}.png"}, status="201 Created")
+                dto = {"image_name": f"upload-{self.uploads}.png", "width": width, "height": height}
+                return reply(dto, status="201 Created")
         if path == "/api/v1/queue/default/enqueue_batch":
             return reply({"item_ids": [self.enqueue(json.loads(body)["batch"])]}, status="201 Created")
         if match := re.fullmatch(r"/api/v2/models/i/([^/]+)/working_memory/calibrate", path):

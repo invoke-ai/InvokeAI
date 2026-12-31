@@ -210,7 +210,7 @@ def test_run_survives_a_server_crash_retries_foreign_load_and_resumes(
     case = requests[0]["cases"][0]
     assert (case["id"], case["width"], case["height"], case["seed"]) == (CASE_KEY, 64, 48, 1234)
     # Reference images go as they are; a control image is resized to the case size first, as the canvas would.
-    assert case["reference_images"] == ["upload-1.png"]
+    assert case["reference_images"] == [{"image_name": "upload-1.png", "width": 8, "height": 8}]
     assert case["control"] == [
         {"model_key": "fake-controlnet", "image_name": "upload-2.png", "weight": 1.0, "begin": 0.0, "end": 1.0}
     ]
