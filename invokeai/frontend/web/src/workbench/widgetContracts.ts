@@ -98,6 +98,8 @@ export interface WidgetImplementation {
   headerLabel?: WidgetHeaderLabel;
   headerMenu?: WidgetHeaderMenu;
   footer?: WidgetFooter;
+  /** Mounted once with its effects while the browser is idle, before the view is rendered hidden for a first visit. */
+  Prepare?: ComponentType;
 }
 
 export type WidgetImplementationLoadStatus = DeferredResourceStatus;

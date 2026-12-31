@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
-/** Bound kept mounts because each retains DOM and widgets may retain decoded images and measurement caches. */
-export const MOUNTED_INSTANCE_LIMIT = 3;
+/** Per region. The built-in layouts place at most five together; the rest leaves room for widgets the user adds. */
+export const MOUNTED_INSTANCE_LIMIT = 8;
 
 /** Recently shown instances, reset per project because instance ids repeat across projects. */
 export const useMountedInstanceIds = (
@@ -26,6 +26,19 @@ export const useMountedInstanceIds = (
   return next;
 };
 
+/** Prepared instances take only the slots recently shown ones leave free. */
+export const withPreparedInstances = (
+  mountedIds: string[],
+  preparedIds: readonly string[],
+  limit = MOUNTED_INSTANCE_LIMIT
+): string[] => {
+  const added = preparedIds
+    .filter((id) => !mountedIds.includes(id))
+    .slice(0, Math.max(0, limit - Math.max(1, mountedIds.length)));
+
+  return added.length === 0 ? mountedIds : [...mountedIds, ...added];
+};
+
 /** Excludes instances active in another region or floating window, so none mounts twice. */
 export const withoutInstancesShownElsewhere = (
   mountedIds: string[],
@@ -40,7 +53,7 @@ export const withoutInstancesShownElsewhere = (
 /** The `activeInstanceId` of every region except `region`, plus every floating instance id. */
 export const getActiveInstanceIdsOutside = (
   widgetRegions: Record<string, { activeInstanceId: string }>,
-  region: string,
+  region: string | undefined,
   floatingWidgets?: Record<string, unknown>
 ): string[] => [
   ...Object.entries(widgetRegions)

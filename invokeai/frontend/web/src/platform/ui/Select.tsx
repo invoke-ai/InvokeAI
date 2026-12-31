@@ -9,11 +9,12 @@ import type {
 } from '@chakra-ui/react';
 import type { Key, ReactNode } from 'react';
 
-import { Portal, Select as ChakraSelect, Separator, useFieldContext } from '@chakra-ui/react';
+import { Portal, Select as ChakraSelect, Separator, useFieldContext, useSelectContext } from '@chakra-ui/react';
 import { Fragment, useCallback, useRef } from 'react';
 
 import { FieldInsideLabel, INSIDE_LABEL_INSET, useInsideFieldLabel } from './Field';
 import { Scrollable } from './Scrollable';
+import { useRegisterWidgetOverlay } from './widgetOverlays';
 
 const getDefaultItemKey = <T extends CollectionItem>(item: T, index: number): Key => {
   const keyedItem = item as { id?: Key; value?: Key };
@@ -151,7 +152,7 @@ export const Select = <T extends CollectionItem>({
       </ChakraSelect.Control>
       <Portal disabled={!portalled}>
         <ChakraSelect.Positioner {...positionerProps}>
-          <ChakraSelect.Content {...contentProps}>
+          <SelectContent {...contentProps}>
             <SelectItems ref={itemsRef} maxH={itemsMaxH ?? undefined}>
               {groupBy
                 ? partitionByGroup(collection.items, groupBy).map(({ group, items, startIndex }) => {
@@ -182,11 +183,19 @@ export const Select = <T extends CollectionItem>({
                     </ChakraSelect.Item>
                   ))}
             </SelectItems>
-          </ChakraSelect.Content>
+          </SelectContent>
         </ChakraSelect.Positioner>
       </Portal>
     </ChakraSelect.Root>
   );
+};
+
+/** Closes with its owning widget, as menus and popovers do. */
+const SelectContent = (props: SelectContentProps) => {
+  const select = useSelectContext();
+  const stale = useRegisterWidgetOverlay(select.open, select.setOpen);
+
+  return stale ? null : <ChakraSelect.Content {...props} />;
 };
 
 // Zag tabs the viewport until it measures no overflow; opening focus must land on the listbox, which owns the arrow keys.

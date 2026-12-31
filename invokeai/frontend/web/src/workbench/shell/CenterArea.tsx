@@ -1,3 +1,4 @@
+import type { Project } from '@workbench/projectContracts';
 import type { RegisteredWidget } from '@workbench/widgetContracts';
 import type {
   PlacedWidgetRegionItem,
@@ -9,6 +10,7 @@ import { Box, Flex, HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { Button, IconButton, MenuContent } from '@platform/ui';
 import { ClippedTooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
+import { WidgetOverlayOwnerContext } from '@platform/ui/widgetOverlays';
 import { useFocusRegionProps, useWorkbenchFocus } from '@workbench/focusRegions';
 import { WidgetIcon } from '@workbench/iconResolver';
 import {
@@ -22,25 +24,16 @@ import {
 import { areWidgetRenderInstancesEqual } from '@workbench/widget-frame/widgetRenderInstance';
 import { resolveDockLabel, resolveWidgetLabel } from '@workbench/widgetLabels';
 import { closeWidgetPlacement, openWidgetPlacement, revealWidgetPlacement } from '@workbench/widgetPlacementCommands';
-import { areWidgetPlacementProjectsEqual, getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
-import {
-  createWidgetRegionViewModelFromState,
-  getWidgetRegionItems,
-  isRequiredCenterView,
-} from '@workbench/widgetRegionViewModel';
+import { getWidgetRegionItems, isRequiredCenterView } from '@workbench/widgetRegionViewModel';
 import { getWidgetById, getWidgetsForRegion } from '@workbench/widgetRegistry';
-import { useActiveProjectId, useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
+import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
 import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import { Activity, Suspense, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ChromeIsland, getChromeIslandMinWidth } from './ChromeIsland';
-import {
-  areInstanceIdListsEqual,
-  getActiveInstanceIdsOutside,
-  useMountedInstanceIds,
-  withoutInstancesShownElsewhere,
-} from './useMountedInstanceIds';
+import { useKeptInstanceIds } from './useKeptInstanceIds';
+import { useReadPlacementProject, useRegionViewModel } from './useRegionPlacement';
 
 type CenterWidgetItem = PlacedWidgetRegionItem<WidgetPlacementInstanceMeta>;
 
@@ -77,21 +70,12 @@ const END_ISLAND_MAX_WIDTH = `calc(100% - ${START_ISLAND_MIN_WIDTH} - {spacing.2
 
 export const CenterArea = () => {
   const { t } = useTranslation();
-  const placementProject = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
-  const centerRegion = useActiveProjectSelector((project) => project.widgetRegions.center);
+  const readPlacement = useReadPlacementProject();
+  const activeInstanceId = useActiveProjectSelector((project) => project.widgetRegions.center.activeInstanceId);
+  // The center emptied because its last view floated away: say so, rather than call the view unavailable.
+  const floatedView = useActiveProjectSelector(getFloatedCenterView);
   const { widgets } = useWorkbenchCommands();
-  const getWidgetLabel = useCallback(
-    (manifest: Parameters<typeof resolveWidgetLabel>[0]) => resolveWidgetLabel(manifest, t),
-    [t]
-  );
-
-  const centerRegionViewModel = createWidgetRegionViewModelFromState({
-    getWidgetLabel,
-    region: 'center',
-    regionState: centerRegion,
-    widgetInstances: placementProject.widgetInstances,
-    widgets: getWidgetsForRegion('center'),
-  });
+  const centerRegionViewModel = useRegionViewModel('center');
 
   const centerWidgetMenuItems = useMemo(() => getWidgetRegionItems(centerRegionViewModel), [centerRegionViewModel]);
 
@@ -110,25 +94,11 @@ export const CenterArea = () => {
     [enabledCenterWidgetItems]
   );
 
-  const activeCenterViewId = centerViewItems.some((item) => item.id === centerRegion.activeInstanceId)
-    ? centerRegion.activeInstanceId
+  const activeCenterViewId = centerViewItems.some((item) => item.id === activeInstanceId)
+    ? activeInstanceId
     : centerViewItems[0]?.id;
   const activeItem = centerViewItems.find((item) => item.id === activeCenterViewId);
-  // The center emptied because its last view floated away: say so, rather than call the view unavailable.
-  const floatedInstance =
-    centerRegion.instanceIds.length === 0 ? placementProject.widgetInstances[centerRegion.activeInstanceId] : undefined;
-  const floatedPlacement = floatedInstance && placementProject.floatingPlacements?.[floatedInstance.id];
-  const floatedWidget = floatedInstance && getWidgetById(floatedInstance.typeId);
-  const projectId = useActiveProjectId();
-  const activeIdsElsewhere = useActiveProjectSelector(
-    (project) => getActiveInstanceIdsOutside(project.widgetRegions, 'center', project.floatingWidgets),
-    areInstanceIdListsEqual
-  );
-  const mountedCenterIds = withoutInstancesShownElsewhere(
-    useMountedInstanceIds(activeCenterViewId, projectId),
-    activeCenterViewId,
-    activeIdsElsewhere
-  );
+  const keptCenterIds = useKeptInstanceIds('center', activeCenterViewId);
   const focusRegionProps = useFocusRegionProps('center');
 
   const openCenterWidget = useCallback(
@@ -149,11 +119,11 @@ export const CenterArea = () => {
     (instanceId: string) =>
       revealWidgetPlacement({
         instanceId: instanceId as CenterWidgetItem['id'],
-        project: placementProject,
+        project: readPlacement(),
         region: 'center',
         widgets,
       }),
-    [placementProject, widgets]
+    [readPlacement, widgets]
   );
 
   const closeActiveCenterView = useCallback(() => {
@@ -162,11 +132,11 @@ export const CenterArea = () => {
         widgets,
         getWidgetById,
         instanceId: activeCenterViewId,
-        project: placementProject,
+        project: readPlacement(),
         region: 'center',
       });
     }
-  }, [activeCenterViewId, placementProject, widgets]);
+  }, [activeCenterViewId, readPlacement, widgets]);
 
   const isActiveViewRequired = activeItem
     ? isRequiredCenterView(activeItem as WidgetRegionItem, centerViewItems.length)
@@ -192,21 +162,14 @@ export const CenterArea = () => {
     >
       <Box flex="1" minH="0" position="relative">
         <Box aria-label={t('widgets.centerRegion')} h="full" role="region">
-          {activeCenterViewId !== undefined && mountedCenterIds.length > 0 ? (
-            mountedCenterIds.map((instanceId) => (
+          {activeCenterViewId !== undefined ? (
+            keptCenterIds.map((instanceId) => (
               <Activity key={instanceId} mode={instanceId === activeCenterViewId ? 'visible' : 'hidden'}>
                 <KeptCenterViewSlot instanceId={instanceId} />
               </Activity>
             ))
-          ) : floatedInstance && floatedPlacement ? (
-            <FloatedCenterView
-              dockLabel={resolveDockLabel(floatedPlacement.returnRegion, t)}
-              instanceId={floatedInstance.id}
-              label={
-                floatedInstance.title ?? (floatedWidget ? getWidgetLabel(floatedWidget.manifest) : floatedInstance.id)
-              }
-              typeId={floatedInstance.typeId}
-            />
+          ) : floatedView ? (
+            <FloatedCenterView {...floatedView} />
           ) : (
             <FallbackCenterView />
           )}
@@ -239,9 +202,7 @@ export const CenterArea = () => {
               {activeItem ? (
                 <>
                   <WidgetSourceLockBadge typeId={activeItem.typeId} />
-                  <Suspense fallback={null}>
-                    <WidgetChromeSlotById instanceId={activeItem.id} slot="label" widget={activeItem.widget} />
-                  </Suspense>
+                  <KeptCenterChrome activeId={activeItem.id} keptIds={keptCenterIds} slot="label" />
                 </>
               ) : null}
             </ChromeIsland>
@@ -258,9 +219,7 @@ export const CenterArea = () => {
                   region="center"
                 />
               ))}
-              <Suspense fallback={null}>
-                <WidgetChromeSlotById instanceId={activeItem.id} slot="actions" widget={activeItem.widget} />
-              </Suspense>
+              <KeptCenterChrome activeId={activeItem.id} keptIds={keptCenterIds} slot="actions" />
             </ChromeIsland>
           ) : null}
         </Flex>
@@ -305,7 +264,7 @@ const CenterViewMenu = ({
   );
 
   return (
-    <Menu.Root ids={triggerIds} positioning={CENTER_MENU_POSITIONING}>
+    <Menu.Root ids={triggerIds} lazyMount positioning={CENTER_MENU_POSITIONING} unmountOnExit>
       <ClippedTooltip content={triggerLabel} ids={triggerIds} isClipped={isLabelHidden}>
         <Menu.Trigger asChild>
           <IconButton
@@ -441,19 +400,52 @@ const KeptCenterViewSlot = ({ instanceId }: { instanceId: string }) => {
   return <WidgetRendererById instanceId={instance.id} widget={widget} region="center" />;
 };
 
+/** Each kept view's header slot, hidden with its view so switching back remounts nothing; its menus close first. */
+const KeptCenterChrome = ({
+  activeId,
+  keptIds,
+  slot,
+}: {
+  activeId: string;
+  keptIds: string[];
+  slot: 'actions' | 'label';
+}) => (
+  <WidgetOverlayOwnerContext value>
+    {keptIds.map((instanceId) => (
+      <Activity key={instanceId} mode={instanceId === activeId ? 'visible' : 'hidden'}>
+        <Suspense fallback={null}>
+          <CenterChromeSlot instanceId={instanceId} slot={slot} />
+        </Suspense>
+      </Activity>
+    ))}
+  </WidgetOverlayOwnerContext>
+);
+
+const CenterChromeSlot = ({ instanceId, slot }: { instanceId: string; slot: 'actions' | 'label' }) => {
+  const typeId = useActiveProjectSelector((project) => project.widgetInstances[instanceId]?.typeId);
+  const widget = typeId === undefined ? undefined : getWidgetById(typeId);
+
+  return widget?.status === 'enabled' ? (
+    <WidgetChromeSlotById instanceId={instanceId} slot={slot} widget={widget} />
+  ) : null;
+};
+
+const getFloatedCenterView = ({ floatingWidgets, widgetInstances, widgetRegions: { center } }: Project) => {
+  const instance = center.instanceIds.length === 0 ? widgetInstances[center.activeInstanceId] : undefined;
+  const window = instance && floatingWidgets?.[instance.id];
+
+  return window
+    ? { instanceId: instance.id, returnRegion: window.returnRegion, title: instance.title, typeId: instance.typeId }
+    : null;
+};
+
 /** The empty center while its last view is a floating window: where the view went, and the two ways back. */
 const FloatedCenterView = ({
-  dockLabel,
   instanceId,
-  label,
+  returnRegion,
+  title,
   typeId,
-}: {
-  /** The Dock button's label, naming where the window returns to. */
-  dockLabel: string;
-  instanceId: string;
-  label: string;
-  typeId: string;
-}) => {
+}: NonNullable<ReturnType<typeof getFloatedCenterView>>) => {
   'use no memo';
   // A cold path that renders only while the center's last view floats: it needs no memo cache, and skipping one keeps
   // it small in the editor's startup chunk, whose size budget guards it.
@@ -470,6 +462,8 @@ const FloatedCenterView = ({
     widgets.dockFloating(instanceId);
     focusRegion('center', typeId);
   }, [focusRegion, instanceId, typeId, widgets]);
+  const manifest = getWidgetById(typeId)?.manifest;
+  const label = title ?? (manifest ? resolveWidgetLabel(manifest, t) : instanceId);
 
   return (
     <Flex align="center" direction="column" gap="3" h="full" justify="center" px="6" textAlign="center" w="full">
@@ -481,7 +475,7 @@ const FloatedCenterView = ({
           {t('widgets.floating.showWindow')}
         </Button>
         <Button variant="outline" onClick={handleDock}>
-          {dockLabel}
+          {resolveDockLabel(returnRegion, t)}
         </Button>
       </HStack>
     </Flex>

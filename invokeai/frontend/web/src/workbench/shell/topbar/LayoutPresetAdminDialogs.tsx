@@ -5,7 +5,7 @@ import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { getLayoutPresetSourceOptions } from '@workbench/layoutPresetRouting';
 import { getLayoutPresetLabel, layoutPresets } from '@workbench/layoutPresets';
 import { resolveSavedLayoutPreset } from '@workbench/layoutPresetSnapshots';
-import { useWorkbenchCommands, useWorkbenchSelector } from '@workbench/WorkbenchContext';
+import { useWorkbenchCommands } from '@workbench/WorkbenchContext';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -13,6 +13,7 @@ import type { LayoutPresetDialogValue } from './layoutPresetDialogModel';
 
 import { LayoutPresetDialog } from './LayoutPresetDialog';
 import { closeLayoutPresetAdmin, layoutPresetManagerStore } from './layoutPresetManagerStore';
+import { usePresetAccount } from './useLayoutDrift';
 
 const EMPTY_LAYOUT_PRESETS: LayoutPreset[] = [];
 
@@ -20,7 +21,7 @@ const EMPTY_LAYOUT_PRESETS: LayoutPreset[] = [];
 export const LayoutPresetAdminDialogs = () => {
   const { t } = useTranslation();
   const { layout } = useWorkbenchCommands();
-  const account = useWorkbenchSelector((snapshot) => snapshot.account);
+  const account = usePresetAccount();
   const customPresets = account.customLayoutPresets ?? EMPTY_LAYOUT_PRESETS;
   const { deletePresetId, editPresetId } = layoutPresetManagerStore.useSelector((snapshot) => snapshot);
   const editDialog = useExitRetainedValue(editPresetId);

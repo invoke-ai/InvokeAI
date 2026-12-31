@@ -1,7 +1,8 @@
 import type { LayoutPresetId } from '@workbench/layoutContracts';
-import type { Project } from '@workbench/projectContracts';
+import type { AccountState, Project } from '@workbench/projectContracts';
 import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 
+import { shallowEqual } from '@platform/state/selectors';
 import {
   areLayoutPresetSnapshotsEqual,
   createLayoutPresetSnapshot,
@@ -13,10 +14,6 @@ import { useMemo } from 'react';
 
 /** How long the live layout must hold still before the drift dot reacts. */
 const DRIFT_SETTLE_MS = 250;
-
-export interface LayoutDriftState {
-  hasDrifted: boolean;
-}
 
 /** Whose drift it is travels with it, so a value is never read as another preset's or project's. */
 interface DriftSelection {
@@ -87,22 +84,31 @@ export const useActiveLayoutPresetId = (): LayoutPresetId =>
   useWorkbenchSelector(selectActiveLayoutPresetId, Object.is);
 
 /** Debounce drift across multi-dispatch gestures so only the settled arrangement changes the indicator. */
-export const useLayoutDrift = (): LayoutDriftState => {
+const useHasLayoutDrifted = (): boolean => {
   const selectDrift = useMemo(() => createDriftSelector(), []);
 
-  return {
-    hasDrifted: useDebouncedWorkbenchSelector(selectDrift, DRIFT_SETTLE_MS, isSameDrift, isNewSubject).hasDrifted,
-  };
+  return useDebouncedWorkbenchSelector(selectDrift, DRIFT_SETTLE_MS, isSameDrift, isNewSubject).hasDrifted;
 };
 
-/** Inactive presets the active project holds unsaved arrangements of; reruns only on preset and account changes. */
-export const useUnsavedInactiveLayoutPresetIds = (): ReadonlySet<LayoutPresetId> => {
-  const presetWorkingLayouts = useWorkbenchSelector(selectPresetWorkingLayouts, Object.is);
-  const account = useWorkbenchSelector(selectAccount, Object.is);
-  const presetId = useActiveLayoutPresetId();
+const areAccountPresetsEqual = (left: AccountState, right: AccountState): boolean =>
+  shallowEqual({ ...left, activeLayoutPresetId: null }, { ...right, activeLayoutPresetId: null });
 
-  return useMemo(
-    () => new Set(getUnsavedInactiveLayoutPresetIds(presetWorkingLayouts, presetId, account)),
-    [account, presetId, presetWorkingLayouts]
+export const usePresetAccount = (): AccountState => useWorkbenchSelector(selectAccount, areAccountPresetsEqual);
+
+/** Presets the active project arranges differently from how they are saved: the active one by drift, others by copy. */
+export const useUnsavedLayoutPresetIds = (): ReadonlySet<LayoutPresetId> => {
+  const presetWorkingLayouts = useWorkbenchSelector(selectPresetWorkingLayouts, Object.is);
+  const account = usePresetAccount();
+  const presetId = useActiveLayoutPresetId();
+  const hasDrifted = useHasLayoutDrifted();
+  // Joined, so a switch that leaves the same presets unsaved keeps the set's identity.
+  const key = useMemo(
+    () =>
+      [...getUnsavedInactiveLayoutPresetIds(presetWorkingLayouts, presetId, account), ...(hasDrifted ? [presetId] : [])]
+        .sort()
+        .join(),
+    [account, hasDrifted, presetId, presetWorkingLayouts]
   );
+
+  return useMemo(() => new Set(key.split(',')), [key]);
 };

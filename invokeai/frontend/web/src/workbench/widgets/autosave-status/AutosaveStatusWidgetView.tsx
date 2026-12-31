@@ -40,20 +40,20 @@ const getAttentionReasonLabel = (reason: ProjectSyncAttention, t: TFunction): st
 
 export const AutosaveStatusWidgetView = ({ presentation }: WidgetViewProps) => {
   const { t } = useTranslation();
-  const autosave = useWorkbenchSelector((snapshot) => snapshot.autosave);
-  const label = getStatusLabel(autosave.status, t);
+  const status = useWorkbenchSelector((snapshot) => snapshot.autosave.status);
+  const label = getStatusLabel(status, t);
 
   if (presentation === 'tooltip') {
-    return <AutosaveStatusDetails autosave={autosave} label={label} />;
+    return <AutosaveStatusDetails label={label} />;
   }
 
   const icon =
-    autosave.status === 'error' || autosave.status === 'attention'
+    status === 'error' || status === 'attention'
       ? CloudAlertIcon
-      : autosave.status === 'pending' || autosave.status === 'saving'
+      : status === 'pending' || status === 'saving'
         ? CloudUploadIcon
         : CloudCheckIcon;
-  const tone = autosave.status === 'error' ? 'error' : autosave.status === 'attention' ? 'warning' : undefined;
+  const tone = status === 'error' ? 'error' : status === 'attention' ? 'warning' : undefined;
 
   return (
     <StatusWidgetChip icon={icon} tone={tone}>
@@ -62,8 +62,9 @@ export const AutosaveStatusWidgetView = ({ presentation }: WidgetViewProps) => {
   );
 };
 
-const AutosaveStatusDetails = ({ autosave, label }: { autosave: AutosaveState; label: string }) => {
+const AutosaveStatusDetails = ({ label }: { label: string }) => {
   const { t } = useTranslation();
+  const autosave = useWorkbenchSelector((snapshot) => snapshot.autosave);
   const attention = useProjectSyncAttention();
   // Names by id, compared shallowly, so edits that leave every name alone do not rerender the tooltip.
   const projectNames = useWorkbenchSelector((snapshot) =>

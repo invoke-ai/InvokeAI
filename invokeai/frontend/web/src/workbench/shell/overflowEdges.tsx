@@ -132,7 +132,9 @@ const createHiddenEdgesStore = ({ itemSelector, keepInViewSelector }: OverflowEd
         if (records.some((record) => record.type === 'attributes')) {
           reveal();
         }
-        measure();
+        // Observing again reports once the page is laid out; measuring here would force that layout early.
+        resizes.unobserve(element);
+        resizes.observe(element);
       });
       mutations.observe(element, {
         characterData: true,

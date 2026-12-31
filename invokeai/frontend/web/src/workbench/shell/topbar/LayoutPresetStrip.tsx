@@ -1,10 +1,5 @@
 import type { DragEndEvent } from '@dnd-kit/core';
-import type {
-  BuiltInLayoutPresetId,
-  LayoutPreset,
-  LayoutPresetId,
-  LayoutPresetSnapshot,
-} from '@workbench/layoutContracts';
+import type { BuiltInLayoutPresetId, LayoutPreset, LayoutPresetId } from '@workbench/layoutContracts';
 import type { Project } from '@workbench/projectContracts';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
@@ -41,9 +36,9 @@ import {
   getLayoutPresetLabel,
   isBuiltInLayoutPresetId,
 } from '@workbench/layoutPresets';
-import { findLayoutPresetWorkingCopy } from '@workbench/layoutPresetSnapshots';
+import { getLayoutPresetArrangement } from '@workbench/layoutPresetSnapshots';
 import { CUE_WIDTH, OverflowCue, useOverflowEdges } from '@workbench/shell/overflowEdges';
-import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchSelector } from '@workbench/WorkbenchContext';
+import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import {
   ArrowRightIcon,
   ChevronDownIcon,
@@ -64,7 +59,7 @@ import { resolveLayoutPresetIcon } from './layoutPresetIcons';
 import { openLayoutPresetDelete, openLayoutPresetEdit, openLayoutPresetManager } from './layoutPresetManagerStore';
 import { HIDE_BELOW_PRESET_LABEL_WIDTH } from './topbarBreakpoints';
 import { TopbarShortcutKeys } from './TopbarShortcutKeys';
-import { useActiveLayoutPresetId, useLayoutDrift, useUnsavedInactiveLayoutPresetIds } from './useLayoutDrift';
+import { useActiveLayoutPresetId, usePresetAccount, useUnsavedLayoutPresetIds } from './useLayoutDrift';
 
 const PRESET_MENU_ATTRIBUTE = 'data-preset-menu';
 const TAB_FILL_TRANSITION =
@@ -110,8 +105,6 @@ const subscribeLabelHidden = (onChange: () => void): (() => void) => {
 };
 const getLabelHidden = (): boolean => matchLabelHidden().matches;
 
-const selectPresetWorkingLayouts = (project: Project) => project.presetWorkingLayouts;
-
 const selectPlacedGraphWidgetSources = (project: Project) => {
   const placedTypeIds = getPlacedWidgetTypeIds(project);
 
@@ -126,9 +119,9 @@ export const LayoutPresetStrip = () => {
   const [menuTarget, setMenuTarget] = useState<PresetMenuTarget | null>(null);
   const menuTicket = useRef(0);
 
-  const account = useWorkbenchSelector((snapshot) => snapshot.account);
+  const queries = useWorkbenchQueries();
+  const account = usePresetAccount();
   const invocation = useActiveProjectSelector((project) => project.invocation);
-  const presetWorkingLayouts = useActiveProjectSelector(selectPresetWorkingLayouts, Object.is);
   const sourceOptions = useActiveProjectSelector(selectPlacedGraphWidgetSources);
   // Labels as shown: a built-in preset not renamed by the account reads in the current language.
   const presets = useMemo(
@@ -136,21 +129,16 @@ export const LayoutPresetStrip = () => {
     [account, t]
   );
   const presetIds = useMemo(() => presets.map(({ id }) => id), [presets]);
-  const { hasDrifted } = useLayoutDrift();
   const activePresetId = useActiveLayoutPresetId();
-  const unsavedInactiveIds = useUnsavedInactiveLayoutPresetIds();
   // Judged against the store's active preset, not the optimistic tab, so a dot never jumps ahead of the switch.
-  const isPresetUnsaved = useCallback(
-    (presetId: LayoutPresetId) => (presetId === activePresetId ? hasDrifted : unsavedInactiveIds.has(presetId)),
-    [activePresetId, hasDrifted, unsavedInactiveIds]
-  );
+  const unsavedPresetIds = useUnsavedLayoutPresetIds();
   const [isReordering, setIsReordering] = useState(false);
   const isLabelHidden = useSyncExternalStore(subscribeLabelHidden, getLabelHidden);
   // Like the top bar's other labelled controls, a visible label is not repeated: beside it, a preset has a tip only for
   // what the label does not say (a built-in's shortcut and purpose, unsaved changes).
   const hasTip = useCallback(
-    (presetId: LayoutPresetId) => isLabelHidden || isBuiltInLayoutPresetId(presetId) || isPresetUnsaved(presetId),
-    [isLabelHidden, isPresetUnsaved]
+    (presetId: LayoutPresetId) => isLabelHidden || isBuiltInLayoutPresetId(presetId) || unsavedPresetIds.has(presetId),
+    [isLabelHidden, unsavedPresetIds]
   );
   // Quiet while a preset's menu is open or a tab is being dragged, where it would cover the menu or trail the drag.
   const isTipShown = useCallback(
@@ -158,8 +146,8 @@ export const LayoutPresetStrip = () => {
     [hasTip, isReordering, menuTarget]
   );
   const presetTip = useMemo(
-    () => <PresetTipContent hasTip={hasTip} isUnsaved={isPresetUnsaved} presets={presets} />,
-    [hasTip, isPresetUnsaved, presets]
+    () => <PresetTipContent hasTip={hasTip} unsavedPresetIds={unsavedPresetIds} presets={presets} />,
+    [hasTip, presets, unsavedPresetIds]
   );
   const tabsIdPrefix = useId();
   // Named so the strip's tooltip can anchor to each tab's own id instead of replacing it.
@@ -191,14 +179,13 @@ export const LayoutPresetStrip = () => {
     () => ({ destination: invocation.destination, sourceId: invocation.sourceId }),
     [invocation.destination, invocation.sourceId]
   );
-  // The latest tab press; a frame-deferred activation that a newer press superseded does not start.
   const requestedPresetIdRef = useRef<LayoutPresetId | null>(null);
   /** Acknowledge the tab press before rearranging the workspace so a blocking layout commit cannot delay feedback. */
   const requestPreset = useCallback(
     (presetId: LayoutPresetId) => {
       // Pressing the preset the workbench is still on, while another is pending, means stay: cancel the pending switch.
       // Applying it would reapply its saved arrangement and discard its unsaved changes.
-      if (presetId === activePresetId) {
+      if (presetId === queries.getSnapshot().activeProject.layout.presetId) {
         requestedPresetIdRef.current = null;
         layout.cancelPresetActivation();
         setPendingPresetId(null);
@@ -207,7 +194,7 @@ export const LayoutPresetStrip = () => {
 
       requestedPresetIdRef.current = presetId;
       setPendingPresetId(presetId);
-      requestAnimationFrame(() => {
+      const activate = () => {
         if (requestedPresetIdRef.current !== presetId) {
           return;
         }
@@ -218,9 +205,12 @@ export const LayoutPresetStrip = () => {
             setPendingPresetId((pending) => (pending === presetId ? null : pending));
           }
         });
-      });
+      };
+
+      // A frame callback runs before its paint; the task it queues runs after.
+      requestAnimationFrame(() => setTimeout(activate));
     },
-    [activePresetId, layout]
+    [layout, queries]
   );
   const applyPreset = useCallback(
     (preset: LayoutPreset) => {
@@ -321,13 +311,8 @@ export const LayoutPresetStrip = () => {
                         <PresetTab
                           key={preset.id}
                           isActive={preset.id === selectedPresetId}
-                          isUnsaved={isPresetUnsaved(preset.id)}
+                          isUnsaved={unsavedPresetIds.has(preset.id)}
                           preset={preset}
-                          workingArrangement={
-                            preset.id === activePresetId
-                              ? undefined
-                              : findLayoutPresetWorkingCopy(presetWorkingLayouts, preset.id)
-                          }
                           onOpenMenu={openMenu}
                           onRequest={requestPreset}
                         />
@@ -376,7 +361,7 @@ export const LayoutPresetStrip = () => {
         <PresetMenu
           key={menuTarget.ticket}
           isActive={menuTarget.preset.id === selectedPresetId}
-          isUnsaved={isPresetUnsaved(menuTarget.preset.id)}
+          isUnsaved={unsavedPresetIds.has(menuTarget.preset.id)}
           target={menuTarget}
           onApply={applyPreset}
           onClose={closeMenu}
@@ -409,13 +394,10 @@ const PresetTab = ({
   onOpenMenu,
   onRequest,
   preset,
-  workingArrangement,
 }: {
   isActive: boolean;
   isUnsaved: boolean;
   preset: LayoutPreset;
-  /** This project's working copy, which switching to the preset lays out and so is what preloading warms. */
-  workingArrangement: LayoutPresetSnapshot | undefined;
   onOpenMenu: (target: Omit<PresetMenuTarget, 'ticket'>) => void;
   onRequest: (presetId: LayoutPresetId) => void;
 }) => {
@@ -439,9 +421,14 @@ const PresetTab = ({
     }),
     [isDragging, transform, transition]
   );
+  const queries = useWorkbenchQueries();
   const handlePreload = useCallback(
-    () => preloadLayoutPresetWidgets(workingArrangement ? { ...preset, snapshot: workingArrangement } : preset),
-    [preset, workingArrangement]
+    () =>
+      preloadLayoutPresetWidgets({
+        ...preset,
+        snapshot: getLayoutPresetArrangement(queries.getSnapshot().activeProject, preset),
+      }),
+    [preset, queries]
   );
   const unsavedLabel = t('topbar.presets.unsavedLayoutChanges');
 
@@ -572,12 +559,12 @@ const UNSAVED_DOT_CSS = { boxShadow: `0 0 0 1.5px var(${PRESET_TAB_SURFACE})` } 
 /** The strip's single tip for the tab it is on: name, shortcut, built-in purpose and unsaved state. */
 const PresetTipContent = ({
   hasTip,
-  isUnsaved,
   presets,
+  unsavedPresetIds,
 }: {
   hasTip: (presetId: LayoutPresetId) => boolean;
-  isUnsaved: (presetId: LayoutPresetId) => boolean;
   presets: readonly LayoutPreset[];
+  unsavedPresetIds: ReadonlySet<LayoutPresetId>;
 }) => {
   const { t } = useTranslation();
   const { triggerValue } = useTooltipContext();
@@ -605,7 +592,7 @@ const PresetTipContent = ({
           {t(BUILT_IN_PRESET_DESCRIPTION_KEYS[preset.id])}
         </Text>
       ) : null}
-      {isUnsaved(preset.id) ? (
+      {unsavedPresetIds.has(preset.id) ? (
         <HStack as="span" gap="1.5">
           <Box aria-hidden="true" bg="accent.solid" boxSize="1.5" flexShrink={0} rounded="full" />
           <Text as="span">{t('topbar.presets.unsavedLayoutChanges')}</Text>

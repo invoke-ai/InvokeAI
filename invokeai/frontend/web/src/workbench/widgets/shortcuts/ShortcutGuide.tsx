@@ -9,7 +9,11 @@ import { chipLabelStyles } from '@theme/recipes';
 import { useCurrentWorkbenchFocusTarget } from '@workbench/focusRegions';
 import { firstPartyHotkeyCatalog } from '@workbench/hotkeys/catalog';
 import { useExtensionHotkeyDefinitions } from '@workbench/hotkeys/extensionHotkeys';
-import { useShortcutHintSource, useShortcutFocusElement } from '@workbench/hotkeys/hintSources';
+import {
+  useShortcutFocusElement,
+  useShortcutFocusRestore,
+  useShortcutHintSource,
+} from '@workbench/hotkeys/hintSources';
 import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { isEditableHotkeyTarget } from '@workbench/hotkeys/keys';
 import { applyCustomHotkeys } from '@workbench/hotkeys/resolve';
@@ -25,10 +29,10 @@ import {
   useCompactWidgetCapacity,
   useCompactWidgetCapacityResource,
 } from '@workbench/widget-frame/compactWidgetCapacity';
-import { areWidgetPlacementProjectsEqual, getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
+import { getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
 import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
 import { KeyboardIcon } from 'lucide-react';
-import { type KeyboardEvent, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const GLOBAL_HINTS: ShortcutHintSnapshot = {
@@ -75,32 +79,47 @@ const SURFACE_HINTS: Record<string, ShortcutHintSnapshot> = {
 };
 
 export const ShortcutGuide = ({ presentation = 'compact' }: Pick<WidgetViewProps, 'presentation'> = {}) => {
-  const project = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
-  return <ConnectedShortcutGuide key={project.projectId} presentation={presentation} project={project} />;
+  const projectId = useActiveProjectSelector((project) => project.id);
+  return <ConnectedShortcutGuide key={projectId} presentation={presentation} projectId={projectId} />;
 };
 
+const areHintsEqual = (left: readonly ResolvedShortcutHint[], right: readonly ResolvedShortcutHint[]): boolean =>
+  JSON.stringify(left) === JSON.stringify(right);
+
 const ConnectedShortcutGuide = ({
-  project,
+  projectId,
   presentation,
 }: {
-  project: ReturnType<typeof getWidgetPlacementProject>;
+  projectId: string;
   presentation: WidgetViewProps['presentation'];
 }) => {
   const focusTarget = useCurrentWorkbenchFocusTarget();
   const element = useShortcutFocusElement();
   const customHotkeys = useWorkbenchPreferenceSelector((preferences) => preferences.customHotkeys);
   const extensionHotkeys = useExtensionHotkeyDefinitions();
-  const target = useMemo(
-    () => resolveHotkeyTarget({ focusTarget, project, targetWidget: getHotkeyTargetWidget(element) }),
-    [element, focusTarget, project]
+  const { activeInstanceId, activeWidgetTypeId, canvasInstance, focusedRegion } = useActiveProjectSelector(
+    (activeProject) => {
+      const project = getWidgetPlacementProject(activeProject);
+      const { activeInstanceId, activeWidgetTypeId, focusedRegion } = resolveHotkeyTarget({
+        focusTarget,
+        project,
+        targetWidget: getHotkeyTargetWidget(element),
+      });
+
+      return {
+        activeInstanceId,
+        activeWidgetTypeId,
+        canvasInstance:
+          activeWidgetTypeId === 'layers'
+            ? (Object.values(project.widgetInstances).find((instance) => instance.typeId === 'canvas')?.id ?? null)
+            : activeWidgetTypeId === 'canvas'
+              ? activeInstanceId
+              : null,
+        focusedRegion,
+      };
+    }
   );
-  const isProperties = target.activeWidgetTypeId === 'layers';
-  const canvasInstance = isProperties
-    ? (Object.values(project.widgetInstances).find((instance) => instance.typeId === 'canvas')?.id ?? null)
-    : target.activeWidgetTypeId === 'canvas'
-      ? target.activeInstanceId
-      : null;
-  const canvasHints = useShortcutHintSource(project.projectId ?? '', canvasInstance);
+  const canvasHints = useShortcutHintSource(projectId, canvasInstance);
   const hotkeys = useMemo(
     () => [...firstPartyHotkeyCatalog, ...extensionHotkeys].map((hotkey) => applyCustomHotkeys(hotkey, customHotkeys)),
     [customHotkeys, extensionHotkeys]
@@ -108,8 +127,8 @@ const ConnectedShortcutGuide = ({
   // Without a mounted canvas source the guide lists only global hints, so it must not title itself as on-canvas.
   const onCanvas =
     canvasHints !== null &&
-    (isProperties || (target.activeWidgetTypeId === 'canvas' && isEditableHotkeyTarget(element)));
-  const snapshot = canvasHints ?? SURFACE_HINTS[target.activeWidgetTypeId ?? ''] ?? GLOBAL_HINTS;
+    (activeWidgetTypeId === 'layers' || (activeWidgetTypeId === 'canvas' && isEditableHotkeyTarget(element)));
+  const snapshot = canvasHints ?? SURFACE_HINTS[activeWidgetTypeId ?? ''] ?? GLOBAL_HINTS;
   const resolved = useMemo(() => {
     const hints: readonly ShortcutHint[] = canvasHints
       ? snapshot.hints.filter((hint) => !onCanvas || !('commandId' in hint))
@@ -118,19 +137,29 @@ const ConnectedShortcutGuide = ({
       hints,
       hotkeys,
       // The status-bar host unmounts this preserve-focus widget while a modal is present.
-      { ...target, isModalPresent: false, projectId: project.projectId ?? '' },
+      { activeInstanceId, activeWidgetTypeId, focusedRegion, isModalPresent: false, projectId },
       element
     );
-  }, [canvasHints, element, hotkeys, onCanvas, project.projectId, snapshot, target]);
-  return (
-    <ShortcutGuideContent
-      hints={resolved}
-      onCanvas={onCanvas}
-      returnFocus={element instanceof HTMLElement ? element : null}
-      presentation={presentation}
-      titleKey={snapshot.titleKey}
-    />
+  }, [
+    activeInstanceId,
+    activeWidgetTypeId,
+    canvasHints,
+    element,
+    focusedRegion,
+    hotkeys,
+    onCanvas,
+    projectId,
+    snapshot,
+  ]);
+  const [hints, setHints] = useState(resolved);
+  if (hints !== resolved && !areHintsEqual(hints, resolved)) {
+    setHints(resolved);
+  }
+  // Focus and placement move several times within one layout switch; the guide follows once that has painted.
+  const content = useDeferredValue(
+    useMemo(() => ({ hints, onCanvas, titleKey: snapshot.titleKey }), [hints, onCanvas, snapshot.titleKey])
   );
+  return <ShortcutGuideContent {...content} presentation={presentation} />;
 };
 
 const Hint = ({ hint, compact = false }: { hint: ResolvedShortcutHint; compact?: boolean }) => {
@@ -163,13 +192,11 @@ export const ShortcutGuideContent = ({
   hints,
   onCanvas = false,
   presentation = 'compact',
-  returnFocus = null,
   titleKey,
 }: {
   hints: readonly ResolvedShortcutHint[];
   onCanvas?: boolean;
   presentation?: WidgetViewProps['presentation'];
-  returnFocus?: HTMLElement | null;
   titleKey: string;
 }) => {
   const { t } = useTranslation();
@@ -178,6 +205,7 @@ export const ShortcutGuideContent = ({
   const [showFallbackLabel, setShowFallbackLabel] = useState(true);
   // The bottom-only manifest guarantees both presentations are hosted by the same Popover.Root.
   const popover = usePopoverContext();
+  const getReturnFocus = useShortcutFocusRestore();
   const capacity = useCompactWidgetCapacity();
   const capacityResource = useCompactWidgetCapacityResource();
   const title = onCanvas ? t('workbench.shortcuts.onCanvas', { tool: t(titleKey) }) : t(titleKey);
@@ -216,8 +244,8 @@ export const ShortcutGuideContent = ({
   }, []);
   const openSettings = useCallback(() => {
     popover.setOpen(false);
-    openWorkbenchSettings('hotkeys', returnFocus ?? undefined);
-  }, [popover, returnFocus]);
+    openWorkbenchSettings('hotkeys', getReturnFocus() ?? undefined);
+  }, [getReturnFocus, popover]);
   if (presentation !== 'compact') {
     return (
       <Box data-shortcut-guide data-workbench-focus-preserve p="3" onKeyDown={stopKeyPropagation}>

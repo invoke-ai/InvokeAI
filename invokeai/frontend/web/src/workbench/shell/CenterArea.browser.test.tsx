@@ -51,7 +51,7 @@ const centerAreaMocks = vi.hoisted(() => {
     id: 'test-project',
     invocation: { sourceId: 'generate' },
     queue: { items: [] },
-    widgetInstances: {},
+    widgetInstances: { [activeItem.id]: { id: activeItem.id, typeId: activeItem.typeId } },
     widgetRegions: {
       center: { activeInstanceId: activeItem.id, instanceIds: [activeItem.id], isCollapsed: false, sizePx: 0 },
     },
@@ -127,6 +127,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useWorkbenchCommands: () => ({
     widgets: { dockFloating: centerAreaMocks.dockFloating, revealFloating: centerAreaMocks.revealFloating },
   }),
+  useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: centerAreaMocks.project }) }),
   useWorkbenchSelector: (selector: (snapshot: { backendConnection: { status: string } }) => unknown) =>
     selector({ backendConnection: { status: 'connected' } }),
 }));
@@ -359,7 +360,6 @@ describe('CenterArea with its last view floating', () => {
 
   afterEach(() => {
     centerAreaMocks.project.floatingWidgets = undefined;
-    centerAreaMocks.project.widgetInstances = {};
     centerAreaMocks.project.widgetRegions.center = dockedCenter;
     centerAreaMocks.dockFloating.mockClear();
     centerAreaMocks.focusFloating.mockClear();
@@ -369,9 +369,6 @@ describe('CenterArea with its last view floating', () => {
 
   const floatLastView = () => {
     centerAreaMocks.project.floatingWidgets = { 'preview-instance': { returnIndex: 2, returnRegion: 'right' } };
-    centerAreaMocks.project.widgetInstances = {
-      'preview-instance': { id: 'preview-instance', typeId: 'preview' },
-    };
     centerAreaMocks.project.widgetRegions.center = { ...dockedCenter, instanceIds: [] };
   };
   const button = (name: string) =>
