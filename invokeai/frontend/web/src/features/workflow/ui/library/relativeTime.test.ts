@@ -36,6 +36,18 @@ describe('formatRelativeTime', () => {
     }
   });
 
+  it('moves to the next unit when the rounded value would reach the boundary', () => {
+    for (const [elapsed, caption] of [
+      [59 * SECOND + 600, '1 minute ago'],
+      [23 * HOUR + 40 * MINUTE, 'yesterday'],
+      [355 * DAY, 'last year'],
+    ] as const) {
+      expect(formatRelativeTime(ago(elapsed), NOW)).toBe(caption);
+    }
+
+    expect(formatRelativeTime(ahead(59 * MINUTE + 40 * SECOND), NOW)).toBe('in 1 hour');
+  });
+
   it('uses the natural phrasing for the single-unit steps', () => {
     expect(formatRelativeTime(ago(DAY), NOW)).toBe('yesterday');
     expect(formatRelativeTime(ago(8 * DAY), NOW)).toBe('last week');
