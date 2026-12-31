@@ -87,7 +87,7 @@ keine davon.
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Jedes Modell, das Sie verwenden, in den VRAM passt und Sie es vollständig laden möchten. | Deaktiviert: Einem Modell, das größer als der freie VRAM ist, geht der Speicher aus. |
 | `device_working_mem_gb` | `3` | Während der Generierung Out-of-Memory-Fehler auftreten. | Mehr VRAM für Berechnungen lässt weniger VRAM für Modellschichten übrig, sodass mehr davon aus dem RAM gestreamt werden. |
-| `reserve_vram_gb` | `0` | Ein anderes GPU-Programm VRAM benötigt, den Invoke nicht anrühren soll. | Modelle werden früher ausgelagert oder teilweise geladen. |
+| `reserve_vram_gb` | `0` | Andere GPU-Programme später VRAM belegen könnten, den Invoke ihnen lassen soll. | Modelle werden früher ausgelagert oder teilweise geladen, und das automatische Kacheln beginnt früher. |
 | `max_cache_vram_gb` | nicht gesetzt: gemessen | Invoke weniger VRAM verwenden soll, als es könnte. | Bei einer dedizierten GPU kann der Cache den Speicherbedarf anderer Programme übersehen. |
 | `max_cache_ram_gb` | Automatisch die Hälfte des RAM minus 2 GB, innerhalb von Grenzen. Spark nutzt den gemeinsamen Speicher. | Sie mehr Modellgewichte zwischenspeichern oder weniger RAM verwenden möchten. | Mehr Modelle bleiben geladen. Auf integrierten GPUs wie Spark belegen sie Speicher, den auch die GPU nutzt. |
 | `model_cache_keep_alive_min` | `0` (kein Zeitlimit) | Invoke bei Inaktivität Speicher für andere Programme freigeben soll. | Nach Ablauf der Frist werden die Gewichte beim nächsten Zugriff neu geladen. |
@@ -137,7 +137,11 @@ der Schätzung und `device_working_mem_gb` ein und addiert `reserve_vram_gb`. De
 <summary><span>`reserve_vram_gb`: VRAM außerhalb des Modell-Caches</span></summary>
 
 Diese zusätzliche Reserve hält VRAM für andere GPU-Programme frei. Das Beispiel reserviert 1 GiB zusätzlich zum
-Speicher für Berechnungen.
+Speicher für Berechnungen. Sie ist zusätzlicher Platz für das, was andere Programme später belegen könnten: Was sie
+jetzt belegen, berücksichtigt Invoke von selbst, mit zwei Ausnahmen. Unter Windows mit einer NVIDIA-Karte braucht es
+dafür NVML, das mit dem Treiber kommt; ohne NVML nutzt Invoke den Wert von PyTorch, der andere Programme übersehen
+kann. Und auf einer dedizierten GPU legt `max_cache_vram_gb` das Budget des Caches fest, egal was andere Programme
+belegen. Das automatische Kacheln lässt die Reserve ebenfalls frei.
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +157,8 @@ Alle GPUs eines Invoke-Prozesses teilen sich das Budget `max_cache_ram_gb`. Geme
 können den gesamten Speicherverbrauch über diese Budgets hinaus erhöhen.
 
 - **VRAM**: Sofern Sie `max_cache_vram_gb` nicht setzen, misst Invoke vor jedem Ladevorgang den freien VRAM und berücksichtigt dabei,
-  was andere Programme verwenden (bei einem ROCm-Build unter Windows das Budget, das Windows Invoke gewährt).
+  was andere Programme verwenden (unter Windows mit einer NVIDIA-Karte über NVML; bei einem ROCm-Build dort das Budget, das
+  Windows Invoke gewährt).
 - **RAM** wird ohne `max_cache_ram_gb` auf die Hälfte des System-RAM minus 2 GB angesetzt. Bei dediziertem Speicher gilt als
   Obergrenze der VRAM abzüglich `device_working_mem_gb` oder das gesetzte `max_cache_vram_gb`, sonst 32 GB. Das Minimum
   beträgt 4 GB. Beim Start erscheint `Calculated model RAM cache size: … MB` im Log.
@@ -404,8 +409,9 @@ gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren
 | Wan 2.2 | Videodekodierung (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- **Automatisches** Kacheln beginnt nur, wenn eine ungekachelte Dekodierung den größten Teil des Speichers beanspruchen würde, den die GPU resident hält; es
-  greift also nur bei Bildern, die zu groß für die Karte sind: bei Z-Image auf einer 16GB-GPU ab etwa 1850x1850 bei NVIDIA und ab
+- **Automatisches** Kacheln beginnt, wenn eine ungekachelte Dekodierung den größten Teil des Speichers beanspruchen würde, den die GPU resident hält,
+  unter Windows auf einer NVIDIA-Karte nicht neben andere Programme passt oder weniger als `reserve_vram_gb` freiließe. Ohne das
+  greift es nur bei Bildern, die zu groß für die Karte sind: bei Z-Image auf einer 16GB-GPU ab etwa 1850x1850 bei NVIDIA und ab
   etwa 1500x1500 bei AMD, dessen Faltungsbibliothek mehr Speicher benötigt. Anima kachelt etwas früher, weil seine ungekachelte
   Dekodierung das Anima-Modell auf 8GB-Karten aus dem VRAM verdrängt. Wan-Videos werden auf 8GB-Karten ab 832x480 und auf
   16GB-Karten ab 720p gekachelt.
@@ -424,7 +430,7 @@ auto_tiled_decode: false
 ```
 
 Dekodierungen laufen dann ungekachelt, sofern kein Kacheln angefordert wird. Einer Dekodierung, die zu groß für die Karte ist, geht der Speicher aus: Die Dekodierungen von FLUX.1,
-FLUX.2 und Z-Image werden gekachelt wiederholt (das Log meldet `VAE decode ran out of memory; retrying with tiling`), die anderen
+FLUX.2 und Z-Image werden gekachelt wiederholt (das Log meldet `VAE decode ran out of memory; retrying in tiles of the default size`), die anderen
 schlagen fehl, und unter Windows verschiebt der Treiber die Dekodierung möglicherweise stattdessen in den Systemspeicher und führt sie sehr langsam aus. Bei einem ROCm-Build
 unter Windows vergleicht das automatische Kacheln mit dem Videospeicher-Budget, das Windows Invoke gewährt; dieses ist niedriger als der
 Gesamtspeicher der Karte und nochmals niedriger, während ein anderes Programm die GPU verwendet.
