@@ -76,6 +76,7 @@ from invokeai.backend.model_manager.load.load_default import (
     _model_declared_skip_patterns,
     resolve_submodel_path,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
@@ -938,6 +939,7 @@ def _with_unrotated_int8_default(header_layers: Mapping[str, Any]) -> dict[str, 
 class FluxCheckpointModel(ModelLoader):
     """Class to load main models."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16
@@ -954,20 +956,27 @@ class FluxCheckpointModel(ModelLoader):
         submodel_type: Optional[SubModelType] = None,
         *,
         include_host: bool,
-    ) -> tuple[int, int | None]:
+    ) -> tuple[int, HostMemoryEstimate]:
+        def whole_file() -> tuple[int, HostMemoryEstimate]:
+            size = super(FluxCheckpointModel, self).get_size_fs(config, model_path, submodel_type)
+            return size, self._mapped_safetensors_demand(config, model_path, submodel_type, size)
+
         if (
             submodel_type is not SubModelType.Transformer
             or not model_path.is_file()
             or model_path.suffix != ".safetensors"
         ):
-            return super().get_size_fs(config, model_path, submodel_type), None
+            return whole_file()
         header = read_safetensors_header(model_path)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return super().get_size_fs(config, model_path, submodel_type), None
+            return whole_file()
         selected = _transformer_of_flux_bundle(header)
         source_bytes = safetensors_payload_bytes(model_path, selected)
-        if not include_host:
-            return source_bytes, None
+        # The transformer is a subset, but the mapping covers the whole file.
+        demand = self._mapped_safetensors_demand(config, model_path, submodel_type, source_bytes)
+        # A mapped demand needs no scale figure: the converted scales are a few kB, within its construction bytes.
+        if not include_host or demand is not None:
+            return source_bytes, demand
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()
@@ -1137,6 +1146,8 @@ class FluxGGUFCheckpointModel(ModelLoader):
 class FluxBnbQuantizednf4bCheckpointModel(ModelLoader):
     """Class to load main models."""
 
+    _safetensors_readers = {SubModelType.Transformer: "mmap"}
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -1272,6 +1283,7 @@ class Flux2DiffusersModel(GenericDiffusersLoader):
 class Flux2CheckpointModel(ModelLoader):
     """Class to load FLUX.2 transformer models from single-file checkpoints (safetensors)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16

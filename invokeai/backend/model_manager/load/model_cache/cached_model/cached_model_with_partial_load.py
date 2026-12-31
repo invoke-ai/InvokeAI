@@ -393,6 +393,16 @@ class CachedModelWithPartialLoad:
         _, required_bytes = self._required_load(self._state_dict_for_residency())
         return required_bytes
 
+    def required_weight_bytes(self) -> int:
+        """The bytes of the weights that are on the compute device whenever the model runs: those of the modules that
+        cannot stream them (a 3D convolution, for one), and the names tied to them."""
+        keys = {
+            name
+            for key in self._keys_in_modules_that_do_not_support_autocast
+            for name in self._aliases.get(key, (key,))
+        }
+        return sum(self._state_dict_bytes[key] for key in keys)
+
     def _set_autocast_enabled_in_all_modules(self, enabled: bool):
         """Set autocast_enabled flag in all modules that support device autocasting."""
         for module in self._modules_that_support_autocast.values():

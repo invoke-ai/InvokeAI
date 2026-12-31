@@ -54,6 +54,7 @@ def _build_context(vae: AutoencoderKLWan, latents: torch.Tensor):
     # The invocation places latents on the VAE's intended compute device (see #9373), so this must
     # be a real torch.device rather than a MagicMock for `latents.to(device=...)` to work.
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
     cm = MagicMock()
     cm.__enter__ = MagicMock(return_value=(None, vae))
     cm.__exit__ = MagicMock(return_value=None)
@@ -112,7 +113,8 @@ def test_a_tiled_decode_applies_the_calibrated_geometry_and_restores_it():
     decode has to run at that geometry -- and hand the cached module back unchanged."""
     vae = _build_tiny_vae()
     before = _tiling_state(vae)
-    context = _build_context(vae, torch.zeros(1, 16, 8, 8))
+    # 768px: a frame whose tiles need less than the whole pass, so the node tiles it when the room is short.
+    context = _build_context(vae, torch.zeros(1, 16, 96, 96))
 
     real_decode = vae.decode
     during: list[tuple] = []
@@ -136,6 +138,7 @@ def _build_encode_context(vae: AutoencoderKLWan):
     vae_info = MagicMock()
     vae_info.model = vae
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
     cm = MagicMock()
     cm.__enter__ = MagicMock(return_value=(None, vae))
     cm.__exit__ = MagicMock(return_value=None)
