@@ -557,6 +557,46 @@ def test_ltx2_generated_fp8_decodes_on_unsupported_device(monkeypatch, tmp_path)
     assert model.transformer_blocks[0].attn1.to_q.weight.dtype is torch.float32
 
 
+def _int8_overflow_weight(generator: torch.Generator) -> torch.Tensor:
+    weight = torch.randn(_LAYER_SHAPE, generator=generator) * 5000
+    weight[:, 0] = 65504
+    return weight.to(torch.float16)
+
+
+def test_krea2_copy_rejects_int8_overflow_on_pre_ampere(monkeypatch, tmp_path) -> None:
+    from invokeai.backend.model_manager.load.model_loaders import krea2
+    from tests.backend.model_manager.load.test_krea2_loader_boundaries import _pre_ampere_gpu
+
+    initialized = torch.cuda.is_initialized()
+    device = _pre_ampere_gpu(monkeypatch)
+    monkeypatch.setattr(krea2, "_build_krea2_transformer", lambda: _meta_model(_KreaTinyTransformer))
+    source_path = tmp_path / "krea2.safetensors"
+    destination = tmp_path / "copy.safetensors"
+    weight = _int8_overflow_weight(torch.Generator().manual_seed(73))
+    save_file({"transformer_blocks.0.attn.to_q.weight": weight}, source_path)
+    config = _config("krea2", source_path)
+    ram_cache = fake_ram_cache([], execution_device=device)
+
+    def write() -> None:
+        quantized_copy.write_quantized_copy(
+            config,
+            source_path,
+            destination,
+            "int8",
+            ram_cache=ram_cache,
+            check_cancelled=lambda: None,
+            report_progress=lambda _progress: None,
+        )
+
+    # Both GPUs accept BF16, but Krea-2 decodes into FP16 on the older one. Its only layer must stay dense.
+    with pytest.raises(ValueError, match="No INT8 weights could be encoded safely"):
+        write()
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device: (8, 0))
+    write()
+    assert "transformer_blocks.0.attn.to_q" in read_comfy_quant_markers(destination)
+    assert torch.cuda.is_initialized() is initialized
+
+
 def test_export_uses_loader_safe_dtype_for_int8_overflow_fallback(monkeypatch, tmp_path) -> None:
     from invokeai.backend.model_manager.load.model_loaders import z_image
 
@@ -567,9 +607,7 @@ def test_export_uses_loader_safe_dtype_for_int8_overflow_fallback(monkeypatch, t
         lambda device: torch.float16 if device.type == "cuda" else torch.bfloat16,
     )
     generator = torch.Generator().manual_seed(73)
-    to_q = torch.randn(_LAYER_SHAPE, generator=generator) * 5000
-    to_q[:, 0] = 65504
-    to_q = to_q.to(torch.float16)
+    to_q = _int8_overflow_weight(generator)
     to_k = (torch.randn(_LAYER_SHAPE, generator=generator) * 0.05).to(torch.float16)
     source_path = tmp_path / "source_z_image_fp16.safetensors"
     save_file(
@@ -678,7 +716,7 @@ def test_fp32_loader_dtype_disables_fp8_and_int8_options(monkeypatch, tmp_path, 
     save_file(_source_state_dict(family), source_path)
 
     options = quantized_copy.quantized_copy_options(
-        _config(family, source_path), source_path, execution_device=torch.device("cuda")
+        _config(family, source_path), source_path, execution_device=torch.device("mps")
     )
 
     assert "requires FP16 or BF16" in (options["fp8_invokeai"] or "")

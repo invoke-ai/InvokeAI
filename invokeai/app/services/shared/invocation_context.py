@@ -669,7 +669,11 @@ class ModelsInterface(InvocationContextInterface):
             return self._services.model_manager.store.exists(identifier.key)
 
     def load(
-        self, identifier: Union[str, "ModelIdentifierField"], submodel_type: Optional[SubModelType] = None
+        self,
+        identifier: Union[str, "ModelIdentifierField"],
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        model_family: Optional[BaseModelType] = None,
     ) -> LoadedModel:
         """Load a model.
 
@@ -677,6 +681,7 @@ class ModelsInterface(InvocationContextInterface):
             identifier: The key or ModelField representing the model. A ModelField's `type` is the type the model is
                 loaded as, its own type or a role it serves as (see `Config_Base.roles`).
             submodel_type: The submodel of the model to get.
+            model_family: Runtime family consuming a shared component, for its opt-in dtype policy.
 
         Returns:
             An object representing the loaded model.
@@ -695,7 +700,12 @@ class ModelsInterface(InvocationContextInterface):
         if submodel_type:
             message += f" ({submodel_type.value})"
         self._util.signal_progress(message)
-        return self._services.model_manager.load.load_model(model, submodel_type, user_id=self._data.queue_item.user_id)
+        return self._services.model_manager.load.load_model(
+            model,
+            submodel_type,
+            user_id=self._data.queue_item.user_id,
+            **({"model_family": model_family} if model_family is not None else {}),
+        )
 
     def load_by_attrs(
         self, name: str, base: BaseModelType, type: ModelType, submodel_type: Optional[SubModelType] = None

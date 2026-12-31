@@ -8,6 +8,7 @@ import { type ModelsUiAdapter, ModelsUiProvider, NO_DEFAULTS_RULES } from '@feat
 import { auditAccessibility } from '@platform/browser/auditAccessibility.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act, Activity, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,6 +33,7 @@ const { getQuantizedCopyOptions, saveQuantizedCopy, updateModel } = vi.hoisted((
 }));
 vi.mock('@features/models/data/api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  getModelIdentification: () => Promise.resolve({ changed: false, proposed: null, refusal: null }),
   getQuantizedCopyOptions,
   saveQuantizedCopy,
   updateModel,
@@ -154,8 +156,10 @@ const NON_ADMIN_MANAGER: ModelsUiAdapter = { ...MANAGER, canManageModels: false 
 describe('ModelDetail', () => {
   let host: HTMLDivElement;
   let root: Root;
+  let queryClient: QueryClient;
 
   beforeEach(() => {
+    queryClient = new QueryClient();
     accountLifecycle.activate('model-detail-test', ':user:model-detail-test');
     setModelsSnapshotForTests({ models: [MAIN], status: 'loaded' });
     host = document.createElement('div');
@@ -183,9 +187,11 @@ describe('ModelDetail', () => {
     act(() =>
       root.render(
         <ChakraProvider value={system}>
-          <ModelsUiProvider adapter={canManageModels ? MANAGER : NON_ADMIN_MANAGER}>
-            <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
-          </ModelsUiProvider>
+          <QueryClientProvider client={queryClient}>
+            <ModelsUiProvider adapter={canManageModels ? MANAGER : NON_ADMIN_MANAGER}>
+              <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={ignoreConfirm} />
+            </ModelsUiProvider>
+          </QueryClientProvider>
         </ChakraProvider>
       )
     );
@@ -194,9 +200,11 @@ describe('ModelDetail', () => {
     act(() =>
       root.render(
         <ChakraProvider value={system}>
-          <ModelsUiProvider adapter={MANAGER}>
-            <ActivityModelDetail modelKey={modelKey} />
-          </ModelsUiProvider>
+          <QueryClientProvider client={queryClient}>
+            <ModelsUiProvider adapter={MANAGER}>
+              <ActivityModelDetail modelKey={modelKey} />
+            </ModelsUiProvider>
+          </QueryClientProvider>
         </ChakraProvider>
       )
     );

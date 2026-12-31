@@ -1,7 +1,7 @@
 ---
 title: Weight Storage
 description: Choose how supported model weights are retained or converted when loaded.
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-31
 sidebar:
   order: 3
 ---
@@ -61,6 +61,9 @@ defaults and the install queue reports that the choice was skipped. An explicit 
 rejected if its loader does not offer it. Do not infer storage behavior from a filename. Availability is determined by
 the identified model and its loader.
 
+Previewing a model's identification leaves its storage settings unchanged. Re-identifying the model keeps your
+storage choice if the new loader supports it. Otherwise InvokeAI uses the new loader's default.
+
 :::caution[MXFP8 and FP8 (legacy)]
 A checkpoint whose FP8 weights are all MXFP8 is not converted to scaled FP8. **FP8 (legacy)** re-encodes the decoded BF16 weights without the MXFP8 block scales; values in blocks with small scales can underflow to zero and reduce quality. Wan 2.2 is the exception: its loader keeps unpacked MXFP8 layers at compute precision, so FP8 Storage does not recast those layers. See [By file format](#by-file-format).
 :::
@@ -97,7 +100,12 @@ in the compute dtype and are not included in packed stored weights. A fixed acti
 does not adapt to a LoRA, which can cause clipping; see
 [Scales, adapters, and batches](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
 
-To keep NVFP4 weights packed and compute in BF16, leave `nvfp4_compute: false`.
+With `nvfp4_compute: false`, InvokeAI decodes packed NVFP4 weights to the input precision on each call.
+
+On NVIDIA GPUs older than Ampere (RTX 20 series and earlier), Krea-2 uses FP16 to avoid emulated BF16 math.
+This applies to its transformer (including GGUF builds) and its Qwen3-VL text encoder and vision tower, whether
+bundled or standalone. The GTX 1650 and 1660 keep the usual BF16 policy. Devices or model families that use
+different compute precisions for these weights cache separate copies in RAM.
 
 With partial loading, the FP8 compute path depends on which weights fit on the GPU, so FP8 results are repeatable only
 when the model is fully resident. Native NVFP4 and INT8 compute use the same math for streamed and resident weights. See [FP8 Compute](/configuration/optimization/fp8-compute/),

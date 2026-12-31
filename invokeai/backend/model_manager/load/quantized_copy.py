@@ -56,6 +56,11 @@ def _recipe_for_copy(config: AnyModelConfig, source_path: Path | None) -> DenseW
     return recipe
 
 
+def _copy_dtype(recipe: DenseWeightsRecipe, device: torch.device) -> torch.dtype:
+    choose_dtype = recipe.choose_compute_dtype or TorchDevice.choose_bfloat16_safe_dtype
+    return choose_dtype(device)
+
+
 def _build_meta_model(recipe: DenseWeightsRecipe, *, wait_for_lock: bool = True) -> torch.nn.Module:
     """Build the loader's model shape while serializing accelerate's process-global init patches."""
     if wait_for_lock:
@@ -106,7 +111,7 @@ def quantized_copy_options(
         return {storage: str(error) for storage in DENSE_STORAGES}
     formats = quantized_copy_formats(config)
     model = _build_meta_model(recipe, wait_for_lock=wait_for_model_lock)
-    dtype = TorchDevice.choose_bfloat16_safe_dtype(execution_device)
+    dtype = _copy_dtype(recipe, execution_device)
     choices: dict[str, str | None] = {}
     for storage in DENSE_STORAGES:
         if storage not in formats:
@@ -141,7 +146,7 @@ def write_quantized_copy(
     if storage not in quantized_copy_formats(config):
         raise ValueError(f"This model does not offer {storage} weight storage.")
     model = _build_meta_model(recipe)
-    dtype = TorchDevice.choose_bfloat16_safe_dtype(ram_cache.execution_device)
+    dtype = _copy_dtype(recipe, ram_cache.execution_device)
     with ram_cache.memory_manager.construction_reserver() as reserve:
         write_quantized_checkpoint(
             source_path,

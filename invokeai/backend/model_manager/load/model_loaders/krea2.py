@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
+from invokeai.backend.model_manager.load.qwen3_vl_dtype import Qwen3VLModelLoader
 from invokeai.backend.model_manager.qwen3_vl_labels import variant_label
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -572,6 +573,16 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
 
     _bfloat16_safe = True
 
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        # The VAE keeps the shared bfloat16-safe policy; only the components the Krea-2 nodes run opt into float16.
+        if submodel_type is SubModelType.Transformer:
+            return TorchDevice.choose_krea2_transformer_dtype(is_gguf=False, device=device)
+        if submodel_type in (SubModelType.TextEncoder, SubModelType.VisionEncoder):
+            return TorchDevice.choose_krea2_text_encoder_dtype(device)
+        return super()._select_model_dtype(config, submodel_type, device)
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
@@ -685,7 +696,15 @@ class Krea2CheckpointModel(ModelLoader):
             select=_select_krea2_transformer_weights,
             convert=lambda: _krea2_dense_conversion(logger),
             output_config_type=Main_Checkpoint_Krea2_Config,
+            choose_compute_dtype=lambda device: TorchDevice.choose_krea2_transformer_dtype(
+                is_gguf=False, device=device
+            ),
         )
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        return TorchDevice.choose_krea2_transformer_dtype(is_gguf=False, device=device)
 
     def _load_model(
         self,
@@ -913,6 +932,15 @@ class Krea2GGUFCheckpointModel(ModelLoader):
     whatever GGML-quantized layers the same file mixes in.
     """
 
+    # The compute dtype is baked into the GGUF tensors, so the cache key must carry it: a second device with
+    # a different dtype would otherwise adopt the first device's CPU weights.
+    _bfloat16_safe = True
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        return TorchDevice.choose_krea2_transformer_dtype(is_gguf=True, device=device)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -933,8 +961,7 @@ class Krea2GGUFCheckpointModel(ModelLoader):
             raise TypeError(f"Expected Main_GGUF_Krea2_Config, got {type(config).__name__}.")
 
         model_path = Path(config.path)
-        target_device = TorchDevice.choose_torch_device()
-        compute_dtype = TorchDevice.choose_krea2_transformer_dtype(is_gguf=True, device=target_device)
+        compute_dtype = self._decision(config, SubModelType.Transformer).dtype
 
         # GGMLTensor wrappers (kept on CPU; dequantized on-the-fly by the cache during inference).
         sd = gguf_sd_loader(model_path, compute_dtype=compute_dtype, convrot="decode")
@@ -990,7 +1017,7 @@ class Krea2GGUFCheckpointModel(ModelLoader):
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3VLEncoder, format=ModelFormat.Qwen3VLEncoder)
-class Qwen3VLEncoderLoader(ModelLoader):
+class Qwen3VLEncoderLoader(Qwen3VLModelLoader):
     """Class to load standalone Qwen3-VL text encoder models for Krea-2 (directory format).
 
     Besides the tokenizer and the tower-less text encoder it serves the vision tower and a processor, which
@@ -1043,12 +1070,11 @@ class Qwen3VLEncoderLoader(ModelLoader):
                 return _load_qwen3vl_visual_tower(
                     qwen3vl_visual_tower_files(text_encoder_path),
                     AutoConfig.from_pretrained(text_encoder_path, local_files_only=True).vision_config,
-                    TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device()),
+                    self._decision(config, SubModelType.VisionEncoder).dtype,
                     reserve=self._ram_cache.memory_manager.admit_construction,
                 )
             case SubModelType.TextEncoder:
-                target_device = TorchDevice.choose_torch_device()
-                model_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
+                model_dtype = self._decision(config, SubModelType.TextEncoder).dtype
                 te_config = _normalize_qwen3vl_rope_config(
                     AutoConfig.from_pretrained(text_encoder_path, local_files_only=True)
                 )
@@ -1108,7 +1134,7 @@ _Qwen3VLSingleFileConfig = TypeVar(
 )
 
 
-class _Qwen3VLEncoderSingleFileLoader(ModelLoader, Generic[_Qwen3VLSingleFileConfig]):
+class _Qwen3VLEncoderSingleFileLoader(Qwen3VLModelLoader, Generic[_Qwen3VLSingleFileConfig]):
     """Shared plumbing for the two single-file Qwen3-VL encoder loaders (safetensors and GGUF).
 
     Neither container ships a config or tokenizer, so both take them from the assets vendored in
@@ -1200,6 +1226,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
 
     CONFIG_CLASS = Qwen3VLEncoder_Checkpoint_Config
 
+    _safetensors_readers = {SubModelType.TextEncoder: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
     _encoder_layerwise_storage = True
@@ -1212,7 +1239,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
         return _load_qwen3vl_visual_tower(
             [model_path],
             self._load_te_config(config).vision_config,
-            TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device()),
+            self._decision(config, SubModelType.VisionEncoder).dtype,
             reserve=self._ram_cache.memory_manager.admit_construction,
         )
 
@@ -1445,8 +1472,7 @@ class Qwen3VLEncoderGGUFLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEncoder_GG
     def _load_text_encoder(self, config: Qwen3VLEncoder_GGUF_Config) -> AnyModel:
         from transformers import Qwen3VLModel
 
-        target_device = TorchDevice.choose_torch_device()
-        model_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
+        model_dtype = self._decision(config, SubModelType.TextEncoder).dtype
 
         # Before the file is read, not after. This is the one step that can need the network, and
         # `gguf_sd_loader` copies every tensor into RAM -- so resolving the config first turns a

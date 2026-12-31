@@ -101,8 +101,10 @@ describe('weight storage API negotiation', () => {
 
   it('uses API 2 for model reads, capability reads, updates, installs, and job responses', async () => {
     const {
+      bulkGetModelIdentification,
       convertModelToDiffusers,
       getFp8StorageSupport,
+      getModelIdentification,
       listMissingModels,
       listModelInstalls,
       listModelKeysByDateAdded,
@@ -120,6 +122,8 @@ describe('weight storage API negotiation', () => {
     await listMissingModels();
     await getFp8StorageSupport();
     await updateModel('model-a', { default_settings: { weight_storage: 'nvfp4' } });
+    await getModelIdentification('model-a');
+    await bulkGetModelIdentification(['model-a']);
     await reidentifyModel('model-a');
     await convertModelToDiffusers('model-a');
     await listModelInstalls();
@@ -134,6 +138,8 @@ describe('weight storage API negotiation', () => {
       '/api/v2/models/missing?weight_storage_api=2',
       '/api/v2/models/fp8_storage_support?weight_storage_api=2',
       '/api/v2/models/i/model-a?weight_storage_api=2',
+      '/api/v2/models/i/model-a/identification?weight_storage_api=2',
+      '/api/v2/models/i/bulk_identification?weight_storage_api=2',
       '/api/v2/models/i/model-a/reidentify?weight_storage_api=2',
       '/api/v2/models/convert/model-a?weight_storage_api=2',
       '/api/v2/models/install?weight_storage_api=2',

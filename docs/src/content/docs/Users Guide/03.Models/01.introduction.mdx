@@ -173,7 +173,9 @@ Before encoding, Invoke tests atomic no-replace publishing on the models filesys
 **Source URL** records where a model came from, such as its Civitai or HuggingFace page, and shows as a link in the model's details. It doesn't affect loading or updates.
 
 :::caution[Re-identify resets settings]
-Re-identify keeps the name, description, cover image, trigger phrases, install source and the CPU and FP8 storage choices, and the default VAE and default components while the base stays the same. It resets the custom variant and the other default settings, and clears the **Source URL**: note it first. Re-identifying several models asks for confirmation first; the single-model action runs at once.
+The identification preview is read-only. **Apply** in the preview asks for confirmation, as does **Re-identify** for selected library rows. **Re-identify model** in a single model's menu runs immediately.
+
+Re-identify keeps the name, description, cover image, trigger phrases, install source and CPU choice. It keeps your **Weight storage** or **Legacy FP8 storage** choice if the new loader supports it. Otherwise it uses the new loader's default. It keeps the default VAE and components only if the base stays the same. It resets the custom variant and other default settings and clears the **Source URL**, so note it first.
 
 Re-identify also recomputes the model's roles (see below). Changing a model's **Type** by hand in the edit form discards its roles; Re-identify restores them.
 :::

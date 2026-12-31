@@ -153,8 +153,8 @@ def _stacked_conditioning(outputs, device: torch.device) -> torch.Tensor:
     stacked = torch.stack([hidden_states_tuple[i] for i in KREA2_SELECT_LAYERS], dim=2)
 
     # Drop the system-prompt prefix tokens, and match the device-safe compute dtype used by the denoise loop
-    # (falls back from bf16 to fp16/fp32 on devices without bf16 support) rather than forcing bfloat16.
-    return stacked[:, KREA2_START_IDX:].to(dtype=TorchDevice.choose_bfloat16_safe_dtype(device))
+    # (fp16 on pre-Ampere NVIDIA GPUs, and fp16/fp32 on devices without bf16 support) rather than forcing bfloat16.
+    return stacked[:, KREA2_START_IDX:].to(dtype=TorchDevice.choose_float16_on_pre_ampere_dtype(device))
 
 
 def prepare_vlm_reference(image: Image.Image) -> torch.Tensor:

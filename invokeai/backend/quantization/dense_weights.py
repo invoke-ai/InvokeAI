@@ -96,6 +96,8 @@ class DenseWeightsRecipe:
     """The written file uses the source's key names instead of model-space names."""
     output_key_map: Mapping[str, str] | None = None
     """Model-space key to source key, for a copy written with `output_keys_are_source`."""
+    choose_compute_dtype: Callable[[torch.device], torch.dtype] | None = None
+    """The loader's decode dtype policy when it differs from the bfloat16-safe default."""
 
 
 @dataclass
