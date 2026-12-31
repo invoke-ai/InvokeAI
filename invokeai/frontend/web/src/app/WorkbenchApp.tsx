@@ -21,6 +21,7 @@ import { GalleryRealtimeRuntime } from './GalleryRealtimeRuntime';
 import { GenerateWidgetSyncRuntime } from './GenerateWidgetSyncRuntime';
 import { QueueRuntimeAdapter } from './QueueRuntimeAdapter';
 import { RecallParametersRuntime } from './RecallParametersRuntime';
+import { WhatsNewGate } from './WhatsNewGate';
 import { WidgetModelSyncRuntime } from './WidgetModelSyncRuntime';
 import { WorkbenchUiPorts } from './workbenchPorts';
 
@@ -57,6 +58,7 @@ export const WorkbenchApp = () => {
             <WorkbenchSessionController search={search} />
             <WidgetHosts />
             <WorkbenchShell />
+            <WhatsNewGate />
             <StartupLaunchSettled />
           </WorkbenchUiPorts>
         </WorkbenchFocusProvider>

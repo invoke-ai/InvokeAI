@@ -40,7 +40,7 @@ const MAC_MODIFIER_ICONS: Record<string, LucideIcon> = {
 
 /** The icon for a canonical hotkey part (`enter`, `cmd`, …), or null when the part reads better as text. */
 export const getShortcutKeyIcon = (part: string, isMacOs: boolean = IS_MAC_OS): LucideIcon | null =>
-  UNIVERSAL_KEY_ICONS[part] ?? (isMacOs ? (MAC_MODIFIER_ICONS[part] ?? null) : null);
+  UNIVERSAL_KEY_ICONS[part.toLowerCase()] ?? (isMacOs ? (MAC_MODIFIER_ICONS[part] ?? null) : null);
 
 /** Spoken names for keys whose visual form is an icon. */
 export const SHORTCUT_KEY_ARIA_LABELS: Record<string, string> = {
@@ -70,7 +70,7 @@ export const ShortcutKeyGlyph = ({ fallback, part }: { fallback?: ReactNode; par
   return (
     <>
       <Icon aria-hidden="true" as={GlyphIcon} boxSize="2.5" verticalAlign="middle" />
-      <chakra.span srOnly>{SHORTCUT_KEY_ARIA_LABELS[part] ?? part}</chakra.span>
+      <chakra.span srOnly>{SHORTCUT_KEY_ARIA_LABELS[part.toLowerCase()] ?? part}</chakra.span>
     </>
   );
 };

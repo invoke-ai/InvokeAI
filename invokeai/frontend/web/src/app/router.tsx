@@ -66,6 +66,7 @@ import { startArchiveRecovery } from './archiveRecovery';
 import { RouterErrorScreen } from './RouterErrorScreen';
 import { SocketHubRuntime } from './SocketHubRuntime';
 import { createStartupRedirects } from './startupRedirect';
+import { WhatsNewGate } from './WhatsNewGate';
 
 /** Lazy /app keeps editor code out of the Launchpad; hash history needs no server deep-path fallback. */
 
@@ -302,9 +303,14 @@ const requireLaunchpadCapability = async (
 const compileCalibrationGraphs: CalibrationGraphCompiler = (cases, models, signal) =>
   import('./calibrationGraphs').then((module) => module.compileCalibrationGraphs(cases, models, signal));
 
+const openLaunchpadHotkeys = () => {
+  void router.navigate({ to: '/preferences/$section', params: { section: 'hotkeys' }, search: {} });
+};
+
 const LaunchpadRoute = () => (
   <CalibrationGraphCompilerProvider compile={compileCalibrationGraphs}>
     <Launchpad />
+    <WhatsNewGate onOpenHotkeys={openLaunchpadHotkeys} />
   </CalibrationGraphCompilerProvider>
 );
 

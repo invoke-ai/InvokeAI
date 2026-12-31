@@ -63,11 +63,18 @@ describe('physical shortcut plans', () => {
     expect(applied.bindings.get('two')).toEqual([{ code: 'KeyW', modifiers: ['shift'], label: 'z' }]);
   });
 
+  it('maps shifted legacy US symbols but leaves ambiguous Option glyphs for reassignment', () => {
+    expect(profileShortcut('mod+shift+!', 'us')).toEqual({ code: 'Digit1', label: '!', modifiers: ['mod', 'shift'] });
+    expect(profileShortcut('shift+?', 'us')).toEqual({ code: 'Slash', label: '?', modifiers: ['shift'] });
+    expect(profileShortcut('shift++', 'us')).toEqual({ code: 'Equal', label: '+', modifiers: ['shift'] });
+    expect(profileShortcut('alt+å', 'us')).toEqual({ legacy: 'alt+å', reason: 'unknown' });
+  });
+
   it('keeps the first legacy alias per command and reports later conflicts at the compacted index', () => {
     const plan = planHotkeys({
       layout: 'us',
-      catalog: [command('one'), command('two', ['z'])],
-      custom: { one: ['s', 'ы', 'я'] },
+      catalog: [command('one'), command('two')],
+      custom: { one: ['s', 'ы', 'я'], two: ['z'] },
     });
     expect(plan.custom.one).toEqual([
       { code: 'KeyS', label: 's', modifiers: [] },
@@ -98,11 +105,12 @@ describe('physical shortcut plans', () => {
     expect(planHotkeys({ layout: 'us', catalog, custom: plan.custom }).custom).toEqual(plan.custom);
   });
 
-  it('blocks a conflicting migration but keeps a previously active override when a profile moves a default', () => {
+  it('keeps the custom assignment active when migration or a profile collides with a default', () => {
     const catalog = [command('undo', ['mod+z']), command('action')];
     const preview = planHotkeys({ layout: 'us', catalog, custom: { action: ['ctrl+я'] }, isMacOs: false });
-    expect(preview.custom.action).toEqual([{ legacy: 'ctrl+я', reason: 'conflict' }]);
     const action = { code: 'KeyZ', label: 'я', modifiers: ['ctrl'] } as const;
+    expect(preview.custom.action).toEqual([action]);
+    expect(preview.conflicts.size).toBe(2);
     const custom = { action: [action] };
     const active = planHotkeys({ layout: 'us', catalog, custom, isMacOs: false });
     expect(active.bindings.get('action')).toEqual([action]);

@@ -45,6 +45,8 @@ vi.mock('@workbench/settings/store', async () => {
 const session = vi.hoisted(() => ({ multiuserEnabled: false }));
 vi.mock('@features/identity', () => ({ useAuthSession: () => session }));
 
+vi.mock('@workbench/WorkbenchContext', () => ({ useOptionalWorkbenchExtensions: () => null }));
+
 vi.mock('@platform/transport/http', () => ({
   apiFetchJson: vi.fn((path: string) =>
     path === '/api/v1/app/version'

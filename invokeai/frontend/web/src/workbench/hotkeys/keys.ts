@@ -60,6 +60,35 @@ export const isShortcutEvent = (event: KeyboardEvent, isMacOs = IS_MAC_OS): bool
   event.keyCode !== 229 &&
   (!event.getModifierState?.('AltGraph') || (isMacOs && event.altKey) || (event.ctrlKey && event.altKey));
 
+const NUMPAD_NAVIGATION_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Insert',
+  'Delete',
+]);
+
+// The numeric keypad shares named navigation keys when NumLock is off.
+export const shortcutCode = (code: string, key: string): string => {
+  if (code === 'NumpadEnter') {
+    return 'Enter';
+  }
+  if (/^Numpad[0-9]$/.test(code) || code === 'NumpadDecimal') {
+    if (NUMPAD_NAVIGATION_KEYS.has(key)) {
+      return key;
+    }
+    if (code !== 'NumpadDecimal' && /^[0-9]$/.test(key)) {
+      return `Digit${code.at(-1)}`;
+    }
+  }
+  return code;
+};
+
 const physicalBinding = (code: string, ctrl: boolean, meta: boolean, shift: boolean, alt: boolean): string =>
   `${ctrl ? 'Control+' : ''}${meta ? 'Meta+' : ''}${shift ? 'Shift+' : ''}${alt ? 'Alt+' : ''}${code}`;
 
@@ -72,7 +101,7 @@ const compileShortcuts = (hotkeys: readonly string[], isMacOs: boolean) => {
     }
     const held = (modifier: Modifier) => saved.modifiers.includes(modifier);
     const binding = physicalBinding(
-      saved.code,
+      shortcutCode(saved.code, saved.label),
       held('ctrl') || (!isMacOs && held('mod')),
       held('meta') || (isMacOs && held('mod')),
       held('shift'),
@@ -87,8 +116,10 @@ const compileShortcuts = (hotkeys: readonly string[], isMacOs: boolean) => {
 
 // tinykeys also compares event.key. Confirm the physical position and exact modifier flags.
 const matchShortcuts = (bindings: ReadonlyMap<string, string[]>, event: KeyboardEvent, isMacOs: boolean): string[] =>
-  isShortcutEvent(event, isMacOs)
-    ? (bindings.get(physicalBinding(event.code, event.ctrlKey, event.metaKey, event.shiftKey, event.altKey)) ?? [])
+  isShortcutEvent(event, isMacOs) && !isMacOptionTextInput(event, isMacOs)
+    ? (bindings.get(
+        physicalBinding(shortcutCode(event.code, event.key), event.ctrlKey, event.metaKey, event.shiftKey, event.altKey)
+      ) ?? [])
     : [];
 
 export const createHotkeyMatcher = (hotkeys: readonly string[], isMacOs = IS_MAC_OS) => {
@@ -108,7 +139,9 @@ export const toTinykeysBindings = (
       }
     }
   };
-  return Object.fromEntries([...bindings.keys()].map((binding) => [binding, handler]));
+  return Object.fromEntries(
+    [...bindings.keys()].map((binding) => [binding.replace(/Digit([0-9])$/, '(Digit$1|Numpad$1)'), handler])
+  );
 };
 
 /** The `mod` key's platform name; a bare modifier normalizes to nothing, so use this rather than formatting 'mod'. */
@@ -137,7 +170,10 @@ export const formatHotkeyForPlatform = (hotkey: string, isMacOs: boolean = IS_MA
           .filter(Boolean)
           .map((part) => formatPart(part, isMacOs))
       : 'legacy' in saved
-        ? [saved.legacy]
+        ? saved.legacy
+            .split('+')
+            .filter(Boolean)
+            .map((part) => formatPart(part, isMacOs))
         : [...saved.modifiers.map((part) => formatPart(part, isMacOs)), saved.label];
 
   if (!isMacOs) {
@@ -169,7 +205,7 @@ const OTHER_KEY_LABELS: Record<string, string> = {
 
 /** One formatted part's text label, for render sites that draw icons for some keys and need text for the rest. */
 export const formatHotkeyPartLabel = (part: string, isMacOs: boolean = IS_MAC_OS): string =>
-  (isMacOs ? MAC_KEY_LABELS[part] : OTHER_KEY_LABELS[part]) ?? part.toUpperCase();
+  (isMacOs ? MAC_KEY_LABELS[part.toLowerCase()] : OTHER_KEY_LABELS[part.toLowerCase()]) ?? part.toUpperCase();
 
 /** A binding as one line of text, e.g. ⌘K on macOS and Ctrl+K elsewhere, for tooltips and inline copy. */
 export const formatHotkeyLabel = (hotkey: string, isMacOs: boolean = IS_MAC_OS): string =>
@@ -188,7 +224,7 @@ const ARIA_KEY_LABELS: Record<string, string> = {
 
 export const formatHotkeyAriaLabel = (hotkey: string, isMacOs: boolean = IS_MAC_OS): string =>
   formatHotkeyForPlatform(hotkey, isMacOs)
-    .map((part) => ARIA_KEY_LABELS[part] ?? (part.length === 1 ? part.toUpperCase() : part))
+    .map((part) => ARIA_KEY_LABELS[part.toLowerCase()] ?? (part.length === 1 ? part.toUpperCase() : part))
     .join('+');
 
 /** Inputs that take no typed text: a switch or checkbox owning focus has no native undo/shortcut to protect. */
@@ -255,3 +291,11 @@ export const isEditableHotkeyTarget = (target: EventTarget | null): boolean => {
     !(editable.tagName === 'INPUT' && NON_TEXT_INPUT_TYPES.has((editable as HTMLInputElement).type))
   );
 };
+
+const isMacOptionTextInput = (event: KeyboardEvent, isMacOs: boolean): boolean =>
+  isMacOs &&
+  event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  (event.key === 'Dead' || /^.$/u.test(event.key)) &&
+  isEditableHotkeyTarget(event.target);

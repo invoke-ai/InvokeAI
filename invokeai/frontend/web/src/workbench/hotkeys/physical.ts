@@ -1,6 +1,6 @@
 import type { Modifier, PhysicalShortcut, SavedShortcut } from './shortcutCodec';
 
-import { IS_MAC_OS, isShortcutEvent, normalizeHotkeyString, SYMBOL_CODES } from './keys';
+import { IS_MAC_OS, isShortcutEvent, normalizeHotkeyString, shortcutCode, SYMBOL_CODES } from './keys';
 import { MODIFIER_ORDER } from './shortcutCodec';
 
 export type KeyboardLayout = 'us' | 'de' | 'fr';
@@ -78,14 +78,27 @@ const profileCode = (key: string, layout: KeyboardLayout): string | undefined =>
   return namedCodes.get(key) ?? (Object.hasOwn(legends[layout], key) ? legends[layout][key] : undefined);
 };
 
+const shiftedUsKeys = new Map(
+  [...'!@#$%^&*()_+{}|:"<>?~'].map((key, index) => {
+    const base = `1234567890-=[]\\;',./\``[index]!;
+    return [key, SYMBOL_CODES.get(base) ?? `Digit${base}`];
+  })
+);
+
 export const profileShortcut = (value: string, layout: KeyboardLayout): SavedShortcut => {
-  const parts = normalizeHotkeyString(value).split('+');
-  const key = parts.pop()!;
-  const code = profileCode(key, layout);
+  const literalPlus = value.trimEnd().endsWith('++');
+  const raw = literalPlus ? value.trimEnd().slice(0, -2) : value;
+  const parts = normalizeHotkeyString(literalPlus ? `${raw}+equal` : raw).split('+');
+  const key = literalPlus ? '+' : parts.at(-1)!;
+  parts.pop();
+  const code =
+    parts.includes('alt') && /\P{ASCII}/u.test(key)
+      ? undefined
+      : (profileCode(key, layout) ?? (layout === 'us' && parts.includes('shift') ? shiftedUsKeys.get(key) : undefined));
   const modifiers = MODIFIER_ORDER.filter((modifier) => parts.includes(modifier));
-  const label = value
-    .split('+')
-    .filter((part) => !MODIFIER_ORDER.some((modifier) => modifier === part.trim().toLowerCase()));
+  const label = literalPlus
+    ? ['+']
+    : raw.split('+').filter((part) => !MODIFIER_ORDER.some((modifier) => modifier === part.trim().toLowerCase()));
   if (!code || label.length !== 1 || modifiers.length !== parts.length) {
     return { legacy: value, reason: 'unknown' };
   }
@@ -99,7 +112,8 @@ export const recordPhysicalShortcut = (event: KeyboardEvent, isMacOs = IS_MAC_OS
     !code ||
     code === 'Unidentified' ||
     !isShortcutEvent(event, isMacOs) ||
-    /^(?:Shift|Control|Alt|Meta)(?:Left|Right)$/.test(code)
+    /^(?:Shift|Control|Alt|Meta)(?:Left|Right)$/.test(code) ||
+    /^(?:Shift|Control|Alt|AltGraph|Meta)$/.test(key)
   ) {
     return null;
   }
@@ -117,11 +131,11 @@ export const recordPhysicalShortcut = (event: KeyboardEvent, isMacOs = IS_MAC_OS
     modifiers.push('alt');
   }
   const label = !key.trim() || key === 'Dead' || key === 'Unidentified' ? code : key;
-  return { code, modifiers, label };
+  return { code: shortcutCode(code, key), modifiers, label };
 };
 
 export const shortcutIdentity = (binding: PhysicalShortcut, isMacOs = IS_MAC_OS): string =>
-  toPlatformHotkey([...binding.modifiers, binding.code].join('+'), isMacOs);
+  toPlatformHotkey([...binding.modifiers, shortcutCode(binding.code, binding.label)].join('+'), isMacOs);
 
 /** Platform keys (`mod` is Cmd or Ctrl), so `mod+x` and `ctrl+x` resolve as one press, not shadowing each other. */
 export const toPlatformHotkey = (hotkey: string, isMacOs = IS_MAC_OS): string =>

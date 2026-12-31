@@ -7,6 +7,7 @@ import { DOCS_URL, getReleaseNotesUrl } from '@platform/runtime/appMetadata';
 import { Button, CloseButton } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
 import { firstPartyHotkeyCatalog } from '@workbench/hotkeys/catalog';
+import { mergeHotkeyCatalog, useExtensionHotkeyDefinitions } from '@workbench/hotkeys/extensionHotkeys';
 import { HotkeyLayoutSelector } from '@workbench/settings/HotkeyLayoutSelector';
 import { openWorkbenchSettings } from '@workbench/settings/settingsDialogStore';
 import { patchWorkbenchPreferences } from '@workbench/settings/store';
@@ -19,7 +20,7 @@ import {
   ScrollTextIcon,
   UsersIcon,
 } from 'lucide-react';
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useWhatsNew } from './useWhatsNew';
@@ -58,8 +59,16 @@ const HIGHLIGHTS: readonly { descriptionKey: string; icon: LucideIcon; multiuser
 const readItems = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 
-export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void }) => {
+export const WhatsNewDialog = ({
+  onExitComplete,
+  onOpenHotkeys,
+}: {
+  onExitComplete?: () => void;
+  onOpenHotkeys?: () => void;
+}) => {
   const { t } = useTranslation();
+  const contributedHotkeys = useExtensionHotkeyDefinitions();
+  const catalog = useMemo(() => mergeHotkeyCatalog(firstPartyHotkeyCatalog, contributedHotkeys), [contributedHotkeys]);
   const { isOpen, isUnseen, version } = useWhatsNew();
   const isMultiuser = useAuthSession().multiuserEnabled;
   const highlights = HIGHLIGHTS.filter((highlight) => isMultiuser || !highlight.multiuser);
@@ -90,8 +99,12 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
 
   const openHotkeys = useCallback(() => {
     handleOpenChange({ open: false });
-    openWorkbenchSettings('hotkeys');
-  }, [handleOpenChange]);
+    if (onOpenHotkeys) {
+      onOpenHotkeys();
+    } else {
+      openWorkbenchSettings('hotkeys');
+    }
+  }, [handleOpenChange, onOpenHotkeys]);
   return (
     <Dialog.Root
       initialFocusEl={getInitialFocusEl}
@@ -180,11 +193,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
               py="3"
             >
               {isOpen && (
-                <HotkeyLayoutSelector
-                  catalog={firstPartyHotkeyCatalog}
-                  label={t('hotkeys.keyboardLayout')}
-                  onConflicts={openHotkeys}
-                />
+                <HotkeyLayoutSelector catalog={catalog} label={t('hotkeys.keyboardLayout')} onConflicts={openHotkeys} />
               )}
               <Flex flexWrap="wrap" justify="flex-end" gap="1.5" ms="auto" maxW="full">
                 <Button asChild size="md" textStyle="md" px="2" color="fg" variant="outline">

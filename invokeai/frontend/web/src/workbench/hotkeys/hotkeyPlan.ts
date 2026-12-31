@@ -107,10 +107,10 @@ export const planHotkeys = ({
         if (other === candidate || !canScopesOverlap(definition, other.definition)) {
           continue;
         }
-        if (legacy !== undefined) {
+        if (legacy !== undefined && other.customized) {
           overrides[definition.id]![index] = { legacy, reason: 'conflict' };
           flag(definition.id, index);
-        } else if (other.legacy === undefined) {
+        } else if (!other.customized || other.legacy === undefined) {
           // Existing custom bindings stay active. Resolution already prefers them at equal scope.
           flag(definition.id, index);
           flag(other.definition.id, other.index);

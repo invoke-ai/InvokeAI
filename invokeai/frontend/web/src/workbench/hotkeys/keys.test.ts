@@ -58,6 +58,24 @@ describe('hotkey keys', () => {
     expect(fired).toEqual([shortcuts[0], shortcuts[2], shortcuts[3], shortcuts[4]]);
   });
 
+  it('shares digits and named navigation with the numpad through the runtime bindings', () => {
+    const shortcuts = ['ctrl+enter', '1', 'end'].map((key) => encodeShortcut(profileShortcut(key, 'us')));
+    const fired: string[] = [];
+    const handle = createKeybindingsHandler(
+      toTinykeysBindings(shortcuts, (_event, key) => {
+        fired.push(key);
+      })
+    );
+    handle(press({ code: 'NumpadEnter', key: 'Enter', ctrlKey: true }));
+    handle(press({ code: 'Numpad1', key: '1' }));
+    handle(press({ code: 'Numpad1', key: 'End' }));
+    expect(fired).toEqual(shortcuts);
+    const recorded = recordPhysicalShortcut(press({ code: 'NumpadEnter', key: 'Enter', ctrlKey: true }), false);
+    expect(recorded).toEqual({ code: 'Enter', label: 'Enter', modifiers: ['mod'] });
+    expect(formatHotkeyLabel(encodeShortcut({ ...recorded!, modifiers: ['mod'] }), true)).toBe('⌘↵');
+    expect(recordPhysicalShortcut(press({ code: 'CapsLock', key: 'Control', ctrlKey: true }), false)).toBeNull();
+  });
+
   it('distinguishes Firefox Option from AltGraph typing on the physical bracket key', () => {
     const option = {
       ...press({ code: 'BracketLeft', key: '«', altKey: true }),
@@ -84,7 +102,7 @@ describe('hotkey keys', () => {
     expect(
       createHotkeyMatcher(['@1:broken', rejected, token])(press({ code: 'Equal', key: '=', shiftKey: true }))
     ).toEqual([token]);
-    expect(formatHotkeyForPlatform(rejected)).toEqual(['shift+=']);
+    expect(formatHotkeyForPlatform(rejected)).toEqual(['shift', '=']);
   });
 
   it('shows macOS modifiers in Control, Option, Shift, Command order and leaves other platforms alone', () => {

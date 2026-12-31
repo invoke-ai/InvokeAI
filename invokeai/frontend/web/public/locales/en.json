@@ -1012,6 +1012,8 @@
       "workflows": "Workflows"
     },
     "conflictsWith": "Conflicts with {{title}}",
+    "inactiveConflict": "Shortcut inactive because it conflicts with another assignment. Record it again to resolve the conflict.",
+    "inactiveUnmapped": "Shortcut inactive because its physical key could not be determined. Record it again to activate it.",
     "custom": "Custom",
     "deleteHotkey": "Delete hotkey",
     "description": "Shortcuts follow your account into every project. A bare Space or Enter on a focused button or tile always presses it, whatever the shortcut.",

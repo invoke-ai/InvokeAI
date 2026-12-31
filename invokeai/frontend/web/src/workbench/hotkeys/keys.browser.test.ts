@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { isEditableHotkeyTarget, isNativeControlKeyPress } from './keys';
+import { createHotkeyMatcher, isEditableHotkeyTarget, isNativeControlKeyPress } from './keys';
+import { encodeShortcut } from './shortcutCodec';
 
 describe('isEditableHotkeyTarget', () => {
   const host = document.createElement('div');
@@ -32,6 +33,16 @@ describe('isEditableHotkeyTarget', () => {
     expect(isEditableHotkeyTarget(mount('<button data-target type="button">x</button>'))).toBe(false);
     expect(isEditableHotkeyTarget(null)).toBe(false);
   });
+});
+
+it('leaves Option text input to the editor while keeping physical Option bindings outside it', () => {
+  const match = createHotkeyMatcher([encodeShortcut({ code: 'KeyA', label: 'a', modifiers: ['alt'] })], true);
+  const event = () => new KeyboardEvent('keydown', { code: 'KeyA', key: 'å', altKey: true });
+  const input = document.createElement('textarea');
+  const inside = event();
+  input.dispatchEvent(inside);
+  expect(match(inside)).toEqual([]);
+  expect(match(event())).toHaveLength(1);
 });
 
 describe('isNativeControlKeyPress', () => {

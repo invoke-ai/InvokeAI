@@ -330,6 +330,11 @@ const HotkeyListRow = ({
   const isEditing = editingIndex !== null;
   const isDirty = draftKeys.join('\n') !== effectiveKeys.join('\n');
   const identities = draftKeys.map((key) => identity(key, layout));
+  const inactive = draftKeys.some((key, index) => Boolean(key) && identities[index] === undefined);
+  const inactiveConflict = draftKeys.some((key) => {
+    const saved = decodeShortcut(key);
+    return typeof saved !== 'string' && 'legacy' in saved && saved.reason === 'conflict';
+  });
   const comparableIdentities = identities.filter((key) => key !== undefined);
   const hasDuplicate = new Set(comparableIdentities).size !== comparableIdentities.length;
   const matchesByKey = identities.map((key) =>
@@ -402,6 +407,11 @@ const HotkeyListRow = ({
         <Text color="fg.muted" fontSize="xs" truncate>
           {hotkey.description ?? hotkey.id}
         </Text>
+        {inactive && (
+          <Text color="fg.error" fontSize="xs">
+            {t(inactiveConflict ? 'hotkeys.inactiveConflict' : 'hotkeys.inactiveUnmapped')}
+          </Text>
+        )}
         {conflict ? (
           <Text color="fg.error" fontSize="xs">
             {t('hotkeys.conflictsWith', { title: conflict.title })}
