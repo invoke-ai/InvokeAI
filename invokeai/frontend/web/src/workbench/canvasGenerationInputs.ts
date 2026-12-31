@@ -208,8 +208,7 @@ export const createCanvasInputJudge = ({
     },
     maskGuidance: (layer) => {
       const { guidance } = layer;
-      // Hosted inpainting is refused for the mask itself, so its guidance adds no refusal of its own.
-      if (isHosted || !guidance?.isEnabled) {
+      if (!guidance?.isEnabled) {
         return { status: 'skipped' };
       }
       return judgeRegion(layer.name, {
