@@ -850,6 +850,11 @@ class Krea2CheckpointModel(ModelLoader):
                 )
             )
 
+        if installed.nvfp4_packed:
+            from invokeai.backend.krea2.nvfp4_projections import install_nvfp4_projections
+
+            install_nvfp4_projections(model)
+
         if installed.fp8_kept and not installed.fp8_layers:
             # Raw fp8: no scales to attach, but say so — otherwise the tensor-core path is invisible,
             # and the only other fp8 log line (the scaled one below) never fires for this checkpoint.

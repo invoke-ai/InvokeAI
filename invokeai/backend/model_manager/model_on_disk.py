@@ -1,3 +1,4 @@
+import copy
 import json
 import math
 import os
@@ -118,7 +119,7 @@ def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) 
     raw_header, _ = _read_safetensors_header_bytes(path, max_header_bytes=max_header_bytes)
     try:
         header = json.loads(raw_header)
-    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+    except (ValueError, RecursionError) as e:  # bad JSON or UTF-8, or JSON nested past the interpreter's limit
         raise ValueError(f"{not_safetensors}: its header is not valid JSON ({e})") from e
 
     if not isinstance(header, dict):
@@ -278,7 +279,7 @@ def read_shard_index_weight_map(index_path: Path) -> dict[str, str]:
     """
     try:
         index = json.loads(index_path.read_text(encoding="utf-8"))
-    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+    except (ValueError, RecursionError) as e:  # bad JSON or UTF-8, or JSON nested past the interpreter's limit
         raise ValueError(f"{index_path} is not valid JSON ({e})") from e
     return validate_shard_index_weight_map(index_path, index, is_contained_filename)
 
@@ -402,6 +403,8 @@ class ModelOnDisk:
         self._metadata_errors: dict[_CacheKey, str] = {}
         self._gguf_duplicate_header_errors: dict[_CacheKey, str] = {}
         self._gguf_state_errors: dict[_CacheKey, str] = {}
+        # For `header_state_dict`, which tells a file that cannot be read from one that does not parse.
+        self._gguf_os_errors: dict[_CacheKey, OSError] = {}
 
     def hash(self) -> str:
         return ModelHash(algorithm=self.hash_algo).hash(self.path)
@@ -444,6 +447,8 @@ class ModelOnDisk:
             metadata = {}
             # Keep only the message so the error never retains the reader through traceback frames.
             self._metadata_errors[key] = f"{type(e).__name__}: {e}"
+            if isinstance(e, OSError):
+                self._gguf_os_errors[key] = copy.copy(e)  # a copy has no traceback
 
         self._metadata_cache[key] = metadata
 
@@ -513,6 +518,25 @@ class ModelOnDisk:
             if x.suffix == ".onnx":
                 return ModelRepoVariant.ONNX
         return ModelRepoVariant.Default
+
+    def header_state_dict(self, path: Optional[Path] = None) -> StateDict:
+        """A safetensors or GGUF file's tensor names, shapes and dtypes, from its header alone.
+
+        Unlike `load_state_dict`, a safetensors header that cannot be read, or that names a dtype this build does not
+        know, is an error here, never a reason to read the whole file.
+
+        Raises:
+            ValueError: The header could not be parsed. OSError: The file could not be read.
+        """
+        path = self.resolve_weight_file(path)
+        if path.suffix.lower() == ".gguf":
+            try:
+                return self.load_state_dict(path)
+            except ValueError:
+                if (error := self._gguf_os_errors.get(_cache_key(path))) is not None:
+                    raise copy.copy(error) from None
+                raise
+        return safetensors_meta_state_dict(path)
 
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
         path = self.resolve_weight_file(path)

@@ -198,14 +198,13 @@ def test_validated_stack_near_misses_never_probe(monkeypatch, validated_stack, p
     assert probes == []
 
 
-def test_a_newer_driver_passes_the_native_probe_once_and_logs_its_unverified_status(
-    monkeypatch, validated_stack, probes, caplog
-):
+def test_a_newer_driver_passes_the_native_probe_once_and_logs_the_platform_minimum(validated_stack, probes, caplog):
     minimum = validated_stack.driver
-    parts = minimum.split(".")
-    parts[-1] = f"{int(parts[-1]) + 1:0{len(parts[-1])}d}"
-    validated_stack.driver = ".".join(parts)
-    caps._device_identity.cache_clear()
+    driver = {"580.178.04": "580.178.05", "620.70.06": "620.85.02", "621.47": "621.48"}[minimum]
+    validated_stack.driver = driver
+    if driver == "620.85.02":
+        validated_stack.properties.name = "NVIDIA GeForce RTX 5090"
+        validated_stack.properties.minor = 0
 
     key = _key()
     assert caps._native_compute_available(key)
@@ -213,12 +212,9 @@ def test_a_newer_driver_passes_the_native_probe_once_and_logs_its_unverified_sta
     assert caps._native_compute_available(_key())
     assert probes == [key]
 
-    records = _messages(caplog)
-    assert len(records) == 1
-    assert validated_stack.driver in records[0]
-    assert minimum in records[0]
-    assert "probe passed" in records[0].lower()
-    assert "newer" in records[0].lower() and "unverified" in records[0].lower()
+    (record,) = [record for record in caplog.records if record.name == caps.__name__]
+    assert record.levelno == logging.INFO
+    assert record.message == f"Native NVFP4 probe passed on driver {driver}, newer than the platform minimum {minimum}."
 
 
 @pytest.mark.parametrize(

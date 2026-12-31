@@ -11,7 +11,7 @@ import json
 from contextlib import contextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -21,7 +21,10 @@ from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux
 
 from invokeai.app.invocations.vae.image_to_latents import ImageToLatentsInvocation
 from invokeai.app.invocations.vae.z_image_latents_to_image import ZImageLatentsToImageInvocation
+from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
+from invokeai.backend.util import vae_strips, vae_working_memory
+from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_tiling_scope import scoped_vae_tiling
 from invokeai.backend.working_memory.bounds import evaluate_point
 from invokeai.backend.working_memory.coefficients import MeasuredPoint, shipped_data
@@ -139,6 +142,79 @@ def test_the_vae_runs_the_tile_its_node_sets_and_the_estimate_prices_that_tile(f
     runs = {None: SIDE, 256: 256, 0: TINY_SD_SAMPLE_SIZE if family == "sd" else 512}[tile]
     assert max(seen) == runs
     assert script.estimate(point, vae, tensor, CPU).features["tile"] == (None if tile is None else runs)
+
+
+@pytest.fixture
+def strips_run():
+    """Strips where a CUDA or ROCm device would run them, for the dispatch and the estimator both."""
+    with (
+        patch("invokeai.backend.util.vae_strips.runs_in_strips", return_value=True),
+        patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=True),
+    ):
+        yield
+
+
+@pytest.mark.parametrize("operation", ["decode", "encode"])
+def test_the_strips_family_runs_the_untiled_pass_in_strips_and_prices_it_on_their_lines(operation, strips_run) -> None:
+    vae = _tiny_vae("flux2")
+    point = Point("flux2_strips", operation, "float32", SIDE, None)
+    tensor = script.host_input(point, vae)
+    function = "decode_in_strips" if operation == "decode" else "encode_in_strips"
+
+    with (
+        torch.no_grad(),
+        patch(f"invokeai.backend.util.vae_strips.{function}", wraps=getattr(vae_strips, function)) as strips,
+    ):
+        script.operation(point, vae, tensor, CPU)()
+
+    strips.assert_called_once()
+    estimate = script.estimate(point, vae, tensor, CPU)
+    assert (estimate.estimator, estimate.features["tile"]) == ("vae.strips", None)
+
+
+@pytest.mark.parametrize("operation", ["decode", "encode"])
+def test_the_flux2_untiled_reference_stays_the_whole_pass_the_tiled_lines_sit_on(operation, strips_run) -> None:
+    """On a GPU the nodes run the untiled pass of this family over strips: the reference calls the VAE itself and is
+    priced on the whole pass's lines."""
+    vae = _tiny_vae("flux2")
+    point = Point("flux2", operation, "float32", SIDE, None)
+    tensor = script.host_input(point, vae)
+    seen = _record_tiles(vae, operation)
+
+    with (
+        torch.no_grad(),
+        patch("invokeai.backend.util.vae_strips.decode_in_strips") as decode,
+        patch("invokeai.backend.util.vae_strips.encode_in_strips") as encode,
+    ):
+        script.operation(point, vae, tensor, CPU)()
+
+    decode.assert_not_called()
+    encode.assert_not_called()
+    assert seen == [SIDE]
+    estimate = script.estimate(point, vae, tensor, CPU)
+    assert (estimate.estimator, estimate.features["tile"]) == ("vae.flux2", None)
+
+
+@pytest.mark.platform_independent
+def test_the_strips_family_plans_one_untiled_point_per_side_in_both_dtypes() -> None:
+    points = script.plan(families=["flux2_strips"], sizes=[1024, 2048], tiles=[512, 1024])
+
+    assert [(p.operation, p.dtype, p.side, p.tile) for p in points] == [
+        (operation, dtype, side, None)
+        for dtype in ("bfloat16", "float32")
+        for operation in ("decode", "encode")
+        for side in (1024, 2048)
+    ]
+
+
+def test_the_strips_family_is_left_out_of_a_default_run(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    def planned(*arguments: str) -> str:
+        monkeypatch.setattr("sys.argv", ["calibrate", "--dry-run", "--sizes", "1024", "--tiles", "512", *arguments])
+        script.main()
+        return capsys.readouterr().out
+
+    assert "flux2_strips" not in planned()
+    assert "flux2_strips" in planned("--families", "flux2_strips")
 
 
 def _z_image_context(vae: AutoencoderKL, latents: torch.Tensor) -> MagicMock:
@@ -294,3 +370,17 @@ def test_a_tiled_point_above_its_estimate_raises_its_estimators_tiled_line(tmp_p
     out = capsys.readouterr().out
     assert "line vae.json: vae.sd {'conv_backend': 'cudnn', 'allocator': 'native'} tiled_encode_fp16:" in out
     assert "raised" in out and " encode_fp16:" not in out
+
+
+def test_a_strips_point_is_measured_in_strips_with_the_vae_strips_setting_off(monkeypatch) -> None:
+    """The measuring process up to its point's line, on a GPU without free memory, so nothing runs on it."""
+    monkeypatch.setattr(get_config(), "vae_strips", False)
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda *_: torch.device("cuda"))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", lambda *_: (0, 0))
+    monkeypatch.setattr(script, "build_vae", lambda family: _tiny_vae("flux2"))
+    monkeypatch.setattr(fresh_points, "runtime_facts", lambda *_: {"device": "a GPU"})
+    monkeypatch.setattr(vae_working_memory, "sdpa_score_matrix_bytes", lambda **_: 0)
+
+    line = script._measure(Point("flux2_strips", "decode", "float32", SIDE, None), force=False)
+
+    assert (line["status"], line["estimator"]) == ("skipped", "vae.strips")
