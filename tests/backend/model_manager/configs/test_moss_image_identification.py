@@ -33,6 +33,7 @@ from invokeai.backend.model_manager.configs.textual_inversion import (
 from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.moss_image.engrams import load_artist_engram_table
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from tests.backend.model_manager.load.moss_image_fixtures import CONVROT_MARKER, fuse_qkv_keys, int8_convrot_keys
 from tests.backend.model_manager.load.state_dicts import moss_image_dit_keys, moss_image_vae_keys
@@ -608,3 +609,21 @@ def test_a_file_that_is_not_an_engram_table_is_not_a_moss_image_embedding(tmp_pa
 
     with pytest.raises(NotAMatchError):
         TI_File_MossImage_Config.from_model_on_disk(ModelOnDisk(path), {})
+
+
+@pytest.mark.parametrize("layout", ["embedded", "standalone"])
+def test_a_table_whose_only_count_is_negative_identifies_and_loads(tmp_path: Path, layout: str) -> None:
+    document = json.loads(vocab_json(ARTISTS))
+    document["counts"] = {ARTISTS[0]: -1}
+    metadata = {"vocab_json": json.dumps(document), "engram.tensor_key": "moss_engrams.weight"}
+    if layout == "embedded":
+        path = write_shrunk_safetensors(tmp_path / "MossTard_v1_bf16.safetensors", _dit())
+        _with_engram_table(path, metadata=metadata)
+    else:
+        path = write_engram_file(tmp_path / "engrams_only.safetensors", metadata={"vocab_json": metadata["vocab_json"]})
+
+    config = _identify(path).config
+
+    expected = Main_Checkpoint_MossImage_Config if layout == "embedded" else TI_File_MossImage_Config
+    assert type(config) is expected
+    assert load_artist_engram_table(path).index.counts == {}

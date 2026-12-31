@@ -28,7 +28,7 @@ from typing import Any
 import torch
 from safetensors import safe_open
 
-from invokeai.backend.model_manager.model_on_disk import safetensors_meta_state_dict
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_index, safetensors_meta_state_dict
 from invokeai.backend.moss_image.engram_triggers import FuzzyEngramIndex, ResolvedEngram
 from invokeai.backend.raw_model import RawModel
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
@@ -52,6 +52,9 @@ LENGTH_REFERENCE_TOKENS = 64
 LENGTH_BIAS_CAP = 0.85
 
 _BIAS_EPSILON = 1e-6
+
+_MAX_PROMPT_COUNT = 2**63 - 1
+"""Above any real count, and well inside what `math.log1p` can take."""
 
 _TABLE_DTYPES = frozenset(
     {torch.float64, torch.float32, torch.float16, torch.bfloat16, torch.float8_e4m3fn, torch.float8_e5m2}
@@ -109,6 +112,10 @@ def _vocab_sha256(artists: list[str], version: int) -> str:
 def parse_engram_vocab(vocab_json: str, what: str) -> tuple[list[str], dict[str, int]]:
     """The artist names and their prompt counts from a `vocab_json` document.
 
+    A count is a JSON integer from 0 to 2**63 - 1. An entry with anything else (a negative number, a boolean, a float
+    such as 3.0, NaN or an infinity, a string) is left out, so that artist has no count; the other entries stay. Counts
+    only order and break ties between artists a search finds, so none of them is worth refusing the file for.
+
     A sha256 that does not match the names is logged, not refused: the names are what the rows mean, whatever tool
     computed the hash.
     """
@@ -122,15 +129,17 @@ def parse_engram_vocab(vocab_json: str, what: str) -> tuple[list[str], dict[str,
     raw_counts = document.get("counts")
     counts: dict[str, int] = {}
     if isinstance(raw_counts, dict):
-        try:
-            counts = {str(name): int(count) for name, count in raw_counts.items()}
-        except (TypeError, ValueError):
-            counts = {}
+        # `type`, not `isinstance`: a JSON `true` is a `bool`, which is an `int`.
+        counts = {
+            str(name): count
+            for name, count in raw_counts.items()
+            if type(count) is int and 0 <= count <= _MAX_PROMPT_COUNT
+        }
     expected = document.get("sha256")
     if isinstance(expected, str) and expected:
         try:
             version = int(document.get("version", 1))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             version = 1
         actual = _vocab_sha256(artists, version)
         if actual != expected:
@@ -179,9 +188,12 @@ def read_engram_header(
 
 
 def engram_table_key(path: Path) -> str | None:
-    """The tensor of a safetensors file that holds its engram table, if it has one."""
-    with safe_open(path, framework="pt", device="cpu") as f:
-        return engram_tensor_key(list(f.keys()), dict(f.metadata() or {}))
+    """The tensor of a safetensors file that holds its engram table, if it has one.
+
+    Reads the header only. `safe_open` would map the whole checkpoint, which Windows charges against commit.
+    """
+    header, metadata = read_safetensors_index(path)
+    return engram_tensor_key(list(header), metadata or {})
 
 
 def engram_table_bytes(path: Path) -> int:

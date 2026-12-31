@@ -1,10 +1,11 @@
 """MOSS-TARD engram tables: reading them from safetensors files, and the conditioning they add to a prompt encoding."""
 
+import json
 from pathlib import Path
 
 import pytest
 import torch
-from safetensors import safe_open
+from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
 
 from invokeai.backend.moss_image import engrams as engrams_module
@@ -12,12 +13,18 @@ from invokeai.backend.moss_image.engram_triggers import ResolvedEngram
 from invokeai.backend.moss_image.engrams import (
     ArtistEngramTable,
     apply_artist_engrams,
+    engram_table_bytes,
+    engram_table_key,
     load_artist_engram_table,
     select_artist_rows,
 )
 from invokeai.backend.raw_model import RawModel
 from tests.backend.moss_image.engram_fixtures import ARTISTS, DIM, engram_rows, vocab_json, write_engram_file
-from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, tensors_reading_the_file
+from tests.fixtures.safetensors_files import (
+    needs_mapping_that_shows_file_writes,
+    record_reads,
+    tensors_reading_the_file,
+)
 
 
 def _artist(index: int, weight: float = 1.0) -> ResolvedEngram:
@@ -197,6 +204,67 @@ class TestLoading:
 
         # `moss_engrams.weight` comes before `weight`.
         assert torch.equal(load_artist_engram_table(both).weight, engram_rows())
+
+    @pytest.mark.parametrize("key", ["moss_engrams.weight", "weight"], ids=["embedded", "standalone"])
+    @pytest.mark.parametrize(
+        "count",
+        [
+            "-1",
+            "true",
+            "3.0",
+            "3.5",
+            '"3"',
+            '"many"',
+            "null",
+            "[3]",
+            "NaN",
+            "Infinity",
+            "-Infinity",
+            "1e400",
+            "1" + "0" * 400,
+        ],
+        ids=lambda value: value if len(value) < 20 else "beyond_float",
+    )
+    def test_a_count_that_is_no_prompt_count_is_ignored(self, tmp_path: Path, key: str, count: str) -> None:
+        document = json.loads(vocab_json(ARTISTS))
+        document["counts"] = {ARTISTS[0]: "@", ARTISTS[1]: 7}
+        path = write_engram_file(
+            tmp_path / "counts.safetensors",
+            key=key,
+            # Spliced in as text: NaN, infinities and huge numbers are what another tool's JSON writer put there.
+            metadata={"vocab_json": json.dumps(document).replace('"@"', count)},
+        )
+
+        table = load_artist_engram_table(path)
+
+        assert table.index.counts == {ARTISTS[1]: 7}
+
+    def test_a_vocabulary_version_that_is_no_number_does_not_stop_the_load(self, tmp_path: Path) -> None:
+        document = vocab_json(ARTISTS).replace('"version": 1', '"version": 1e400')
+        path = write_engram_file(tmp_path / "version.safetensors", metadata={"vocab_json": document})
+
+        assert load_artist_engram_table(path).index.names == ARTISTS
+
+    def test_the_key_and_size_lookups_do_not_map_the_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A MOSS-TARD checkpoint is about 10 GB; a mapping of it is charged against commit on Windows.
+        path = write_engram_file(tmp_path / "MossTard_v1_bf16.safetensors", key="moss_engrams.weight")
+        # Every way to the mapping: this module's own import, the header helpers' module, and `load_file`.
+        reads = record_reads(
+            monkeypatch, engrams_module.__name__, "invokeai.backend.model_manager.model_on_disk", "safetensors.torch"
+        )
+
+        assert engram_table_key(path) == "moss_engrams.weight"
+        assert engram_table_bytes(path) == len(ARTISTS) * 2 * DIM * 2
+        assert reads.backends == []
+
+    def test_a_broken_file_is_refused_by_name_when_its_key_is_looked_up(self, tmp_path: Path) -> None:
+        path = tmp_path / "truncated.safetensors"
+        path.write_bytes(b"\x10")
+
+        with pytest.raises(SafetensorError, match="truncated.safetensors is not a safetensors file"):
+            engram_table_key(path)
 
     @needs_mapping_that_shows_file_writes
     def test_the_loaded_table_does_not_pin_its_file(self, tmp_path: Path) -> None:
