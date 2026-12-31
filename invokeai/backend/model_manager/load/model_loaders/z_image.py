@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import accelerate
 import torch
-from transformers import AutoTokenizer, Qwen3ForCausalLM
+from transformers import AutoTokenizer, PreTrainedTokenizerBase, Qwen3ForCausalLM
 
 from invokeai.backend.fun_controlnet.z_image import ZImageFunControl
 from invokeai.backend.model_manager.checkpoint_prefix import COMFYUI_KEY_PREFIXES
@@ -24,6 +24,7 @@ from invokeai.backend.model_manager.configs.qwen3_encoder import (
     Qwen3Encoder_Qwen3Encoder_Config,
     Qwen3Encoder_SDNQ_Config,
     Qwen3Encoder_SDNQ_Folder_Config,
+    resolve_qwen3_encoder_dir,
 )
 from invokeai.backend.model_manager.load.fp8_capability import Unimplemented
 from invokeai.backend.model_manager.load.load_default import (
@@ -34,7 +35,13 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
+from invokeai.backend.model_manager.load.model_util import (
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TokenizerSizing,
+    is_fast_vocabulary_name,
+    iter_tokenizer_assets,
+    iter_vocabulary_files,
+)
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -75,6 +82,7 @@ from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.qwen3.qwen3_tokenizer import _TOKENIZER_DIR, load_bundled_qwen3_tokenizer
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import reraise_allocation_failure
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
 
 
@@ -1065,17 +1073,121 @@ class ZImageSDNQCheckpointModel(ModelLoader):
         return model
 
 
+class _Qwen3BundledTokenizerLoader(ModelLoader):
+    """Common tokenizer policy for encoder containers using the vendored vocabulary."""
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        if submodel_type is SubModelType.Tokenizer:
+            if load_bundled_qwen3_tokenizer.cache_info().currsize:
+                return TokenizerSizing(None, 0)
+            return TokenizerSizing(_TOKENIZER_DIR, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
+
+
+def _qwen3_tokenizer_dir(model_path: Path) -> Path:
+    """Where a Qwen3 encoder folder keeps its tokenizer files: tokenizer/ beside text_encoder/, else the root."""
+    is_nested = resolve_qwen3_encoder_dir(model_path) != model_path
+    return model_path / "tokenizer" if is_nested else model_path
+
+
+def _is_usable_tokenizer(tokenizer: PreTrainedTokenizerBase) -> bool:
+    """Whether a parsed tokenizer has a vocabulary and encodes text: none that turns "a" into no tokens passes.
+
+    The vocabulary must hold a token that is neither added nor special. Without vocabulary files AutoTokenizer can
+    still return a tokenizer, whose `vocab_size` need not be 0 and whose tokenizer_config.json may add tokens that are
+    not special. Such a token can also be the class's own unknown token, so "a" is encoded too: it is a single byte,
+    which every byte-level BPE vocabulary (Qwen's kind) holds.
+    """
+    declared = set(tokenizer.get_added_vocab()) | set(tokenizer.all_special_tokens)
+    if not set(tokenizer.get_vocab()) - declared:
+        return False
+    try:
+        return bool(tokenizer("a", add_special_tokens=False).input_ids)
+    except Exception as e:
+        reraise_allocation_failure(e)
+        return False
+
+
+def _names_a_qwen3_vocabulary(names: set[str]) -> bool:
+    """Whether casefolded file names include a vocabulary Transformers reads without being told."""
+    return (
+        bool(names & {"tokenizer.json", "tokenizer.model", "tiktoken.model"}) or {"vocab.json", "merges.txt"} <= names
+    )
+
+
+def _has_standard_qwen3_vocabulary(tokenizer_dir: Path) -> bool:
+    """Whether such a vocabulary is directly in the tokenizer folder, in any letter case. Opens no file."""
+    files = iter_tokenizer_assets(tokenizer_dir, "*")
+    return _names_a_qwen3_vocabulary({path.name.casefold() for path in files if path.is_file()})
+
+
+def _may_load_local_qwen3_tokenizer(tokenizer_dir: Path) -> bool:
+    """Whether the folder's own tokenizer is parsed, and therefore sized. Opens no file.
+
+    That takes a standard vocabulary, or a tokenizer_config.json and, anywhere below the folder, which the config may
+    name, a standard or versioned one. The config can also name a vocabulary this does not count: outside the folder,
+    behind a link to a folder, or under another name. It is read only if the folder is parsed for another file; outside
+    the folder, behind a link, or under a name no estimate counts, its bytes are not charged. A folder with only the
+    config gets the bundled tokenizer.
+    """
+    if _has_standard_qwen3_vocabulary(tokenizer_dir):
+        return True
+    if not (tokenizer_dir / "tokenizer_config.json").is_file():
+        return False
+    names = {path.name.casefold() for path in iter_vocabulary_files(tokenizer_dir)}
+    return _names_a_qwen3_vocabulary(names) or any(map(is_fast_vocabulary_name, names))
+
+
+def _holds_tokenizer_files(tokenizer_dir: Path) -> bool:
+    """Whether the folder brings anything of a tokenizer, so that replacing it is worth a warning."""
+    metadata = {"tokenizer_config.json", "special_tokens_map.json", "added_tokens.json"}
+    if any(path.name.casefold() in metadata for path in iter_tokenizer_assets(tokenizer_dir, "*")):
+        return True
+    return any(iter_vocabulary_files(tokenizer_dir))
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Qwen3Encoder)
-class Qwen3EncoderLoader(ModelLoader):
+class Qwen3EncoderLoader(_Qwen3BundledTokenizerLoader):
     """Class to load standalone Qwen3 Encoder models for Z-Image (directory format)."""
 
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # A few small tokenizer files, or the vendored one: the generic sizing would charge the whole model.
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
         if submodel_type is SubModelType.Tokenizer:
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
+            tokenizer_dir = _qwen3_tokenizer_dir(model_path)
+            # Sizing precedes memory admission, so it opens no file. The load parses the folder and checks the result.
+            if _may_load_local_qwen3_tokenizer(tokenizer_dir):
+                return TokenizerSizing(tokenizer_dir, TOKENIZER_RUNTIME_OVERHEAD_BYTES, search_subfolders=True)
+        return super()._tokenizer_sizing(config, model_path, submodel_type)
+
+    def _load_folder_tokenizer(self, tokenizer_dir: Path) -> PreTrainedTokenizerBase:
+        """The folder's tokenizer where it is parsed and usable, else the bundled one.
+
+        Which files the parser reads is its own business, so the result is checked rather than predicted. An error
+        surfaces if the folder has a standard vocabulary: a tokenizer of its own under a default name is not replaced
+        because it fails to load.
+        """
+        if _may_load_local_qwen3_tokenizer(tokenizer_dir):
+            try:
+                # Use local_files_only=True to prevent network requests for validation
+                tokenizer = AutoTokenizer.from_pretrained(tokenizer_dir, local_files_only=True)
+            except Exception as e:
+                reraise_allocation_failure(e)
+                if _has_standard_qwen3_vocabulary(tokenizer_dir):
+                    raise
+                problem = f"could not be loaded ({e})"
+            else:
+                if _is_usable_tokenizer(tokenizer):
+                    return tokenizer
+                problem = "yielded no usable tokenizer"
+        elif _holds_tokenizer_files(tokenizer_dir):
+            problem = "include no vocabulary that is loaded"
+        else:
+            return load_bundled_qwen3_tokenizer()
+        self._logger.warning(f"The tokenizer files in {tokenizer_dir} {problem}; using the bundled Qwen3 tokenizer.")
+        return load_bundled_qwen3_tokenizer()
 
     def _load_model(
         self,
@@ -1087,31 +1199,16 @@ class Qwen3EncoderLoader(ModelLoader):
 
         model_path = Path(config.path)
 
-        # Support both structures:
-        # 1. Full model: model_root/text_encoder/ and model_root/tokenizer/
-        # 2. Standalone download: model_root/ contains text_encoder files directly
-        text_encoder_path = model_path / "text_encoder"
-        tokenizer_path = model_path / "tokenizer"
-
-        # Check if this is a standalone text_encoder download (no nested text_encoder folder)
-        is_standalone = not text_encoder_path.exists() and (model_path / "config.json").exists()
-
-        if is_standalone:
-            text_encoder_path = model_path
-            tokenizer_path = model_path  # Tokenizer files should also be in root
-
         match submodel_type:
             case SubModelType.Tokenizer:
-                # Use local_files_only=True to prevent network requests for validation
-                # The tokenizer files should already exist locally in the model directory
-                return AutoTokenizer.from_pretrained(tokenizer_path, local_files_only=True)
+                return self._load_folder_tokenizer(_qwen3_tokenizer_dir(model_path))
             case SubModelType.TextEncoder:
                 # Determine safe dtype based on target device capabilities
                 target_device = TorchDevice.choose_torch_device()
                 model_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
                 # Use local_files_only=True to prevent network requests for validation
                 return Qwen3ForCausalLM.from_pretrained(
-                    text_encoder_path,
+                    resolve_qwen3_encoder_dir(model_path),
                     torch_dtype=model_dtype,
                     low_cpu_mem_usage=True,
                     local_files_only=True,
@@ -1151,19 +1248,6 @@ class ZImageFunControlNetLoader(ModelLoader):
         control = ZImageFunControl.from_state_dict(sd, dtype=TorchDevice.choose_bfloat16_safe_dtype(self._torch_device))
         self._logger.info(f"Z-Image ControlNet {path.name}: the {control.variant.name} layout")
         return control
-
-
-class _Qwen3BundledTokenizerLoader(ModelLoader):
-    """Common tokenizer policy for encoder containers using the vendored vocabulary."""
-
-    def _tokenizer_sizing(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
-    ) -> TokenizerSizing | None:
-        if submodel_type is SubModelType.Tokenizer:
-            if load_bundled_qwen3_tokenizer.cache_info().currsize:
-                return TokenizerSizing(None, 0)
-            return TokenizerSizing(_TOKENIZER_DIR, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
-        return super()._tokenizer_sizing(config, model_path, submodel_type)
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.Checkpoint)

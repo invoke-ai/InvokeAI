@@ -202,7 +202,7 @@ at the folder root, such as a download of `Qwen/Qwen3-4B`) installs as a Text LL
 of its size: 0.6B for Anima, 4B for Z-Image and FLUX.2 Klein 4B, 8B for FLUX.2 Klein 9B. Quantized folders (a
 `quantization_config` in `config.json`, or SDNQ) and other sizes get no encoder role. Roles are recorded at install or
 Re-identify, so a folder installed earlier gets the role when re-identified. A folder holding only the text encoder (no
-tokenizer at its root) still installs as a Qwen3 encoder.
+tokenizer at its root) still installs as a Qwen3 encoder and then uses the Qwen3 tokenizer that comes with InvokeAI.
 
 The role depends only on architecture and size, so any Qwen3 fine-tune of that size (chat, abliterated, distilled) is
 offered too, and conditioning follows its weights. Anima's own encoder is Qwen3-0.6B Base (`qwen_3_06b_base`); a
