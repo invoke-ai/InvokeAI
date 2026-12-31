@@ -21,6 +21,7 @@ from invokeai.backend.model_manager.model_on_disk import (
     safetensors_payload_bytes,
 )
 from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.safetensors_files import record_reads
 
 
@@ -289,12 +290,13 @@ def test_every_dtype_safetensors_writes_reads_back_from_the_header(tmp_path: Pat
     [
         (b"not json", "not valid JSON"),
         (b"\xff\xfe", "not valid JSON"),
+        (JSON_NESTED_TOO_DEEP.encode(), "not valid JSON"),
         (b"[1, 2]", "not a JSON object"),
         (b'{"a": 1}', "header entry 'a'"),
         (b'{"a": {"dtype": "F32", "shape": [1]}}', "header entry 'a'"),
         (b'{"a": {"dtype": "F32", "shape": [1], "data_offsets": [0]}}', "header entry 'a'"),
     ],
-    ids=["text", "bytes", "array", "bare number", "no offsets", "short offsets"],
+    ids=["text", "bytes", "nested too deep", "array", "bare number", "no offsets", "short offsets"],
 )
 def test_a_file_that_is_not_safetensors_is_refused_with_one_error_naming_it(
     tmp_path: Path, header: bytes, reason: str
@@ -444,6 +446,7 @@ def test_a_shard_index_returns_its_weight_map(tmp_path: Path) -> None:
         {"weight_map": ["a.safetensors"]},
         ["weight_map"],
         "not json{",
+        JSON_NESTED_TOO_DEEP,
     ],
     ids=[
         "parent",
@@ -459,6 +462,7 @@ def test_a_shard_index_returns_its_weight_map(tmp_path: Path) -> None:
         "not-a-dict",
         "not-an-object",
         "not-json",
+        "nested-too-deep",
     ],
 )
 def test_a_shard_index_with_an_unusable_weight_map_is_refused(tmp_path: Path, content: object) -> None:

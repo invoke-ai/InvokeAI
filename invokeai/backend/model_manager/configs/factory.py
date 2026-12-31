@@ -1058,7 +1058,7 @@ class ModelConfigFactory:
             path: The path to validate
 
         Raises:
-            ValueError: If the path doesn't look like a model
+            ValueError: If the path doesn't look like a model, or a root config file is nested too deeply to read
         """
         if path.is_file():
             # For files, just check the extension
@@ -1082,9 +1082,11 @@ class ModelConfigFactory:
                     config = json.loads(config_path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-                recognized_root_config = _is_known_model_marker(config_name, config)
-                if recognized_root_config:
-                    break
+                except RecursionError as e:
+                    # Not skipped: without its root config a pipeline folder is claimed by one of its components.
+                    raise ValueError(f"{config_path} is not valid JSON: it is nested too deeply to read") from e
+                # Every root config is read, so that which one is unreadable does not depend on the set's order.
+                recognized_root_config = recognized_root_config or _is_known_model_marker(config_name, config)
             if recognized_root_config:
                 return
 
