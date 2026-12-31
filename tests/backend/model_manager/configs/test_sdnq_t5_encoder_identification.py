@@ -20,9 +20,12 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
-from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_SDNQ_Config
+from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_SDNQ_Config, T5Encoder_T5Encoder_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.quantization.sdnq.loaders import sdnq_sd_loader
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 _REQUIRED_FIELDS = {
     "hash": "blake3:fakehash",
@@ -143,3 +146,79 @@ def test_sharded_sdnq_encoder_is_identified_even_when_the_pair_straddles_shards(
     config = T5Encoder_SDNQ_Config.from_model_on_disk(ModelOnDisk(root), {**_REQUIRED_FIELDS, "path": root.as_posix()})
 
     assert config is not None
+
+
+@pytest.mark.parametrize("marker", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_an_encoder_whose_weights_cannot_be_unpacked_is_refused(tmp_path: Path, marker: str):
+    """The marker beside the weights holds the settings the loader unpacks them with."""
+    root = _make_standalone_bundle(tmp_path / "bundle")
+    (root / "text_encoder_2" / "quantization_config.json").write_text(marker, encoding="utf-8")
+    weights_dir = T5Encoder_SDNQ_Config.resolve_text_encoder_dir(root)
+    assert weights_dir is not None
+
+    with pytest.raises(ValueError, match="quantization_config.json"):
+        sdnq_sd_loader(weights_dir, compute_dtype=torch.float32)
+    result = ModelConfigFactory.from_model_on_disk(root)
+    assert result.config is None
+    assert "quantization_config.json" in str(result.invalid_matches[0])
+
+
+def _make_sharded_bundle(root: Path, marker: str) -> Path:
+    """An SDNQ T5 in two shards with the index file transformers writes, which an unquantized folder has too."""
+    te_dir = root / "text_encoder_2"
+    _write_sharded_t5_encoder_dir(te_dir, split_the_pair=True)
+    (te_dir / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {}}), encoding="utf-8")
+    (te_dir / "quantization_config.json").write_text(marker, encoding="utf-8")
+    weight = torch.full((64, 32), 6, dtype=torch.int8)
+    save_file(
+        {"encoder.block.0.layer.0.SelfAttention.q.weight": weight},
+        str(te_dir / "model-00001-of-00002.safetensors"),
+    )
+    save_file(
+        {"encoder.block.0.layer.0.SelfAttention.q.scale": torch.full((64, 1), 0.25)},
+        str(te_dir / "model-00002-of-00002.safetensors"),
+    )
+    _write_tokenizer_dir(root / "tokenizer_2")
+    return root
+
+
+def test_a_sharded_sdnq_encoder_with_an_index_is_not_taken_for_an_unquantized_one(tmp_path: Path):
+    root = _make_sharded_bundle(tmp_path / "bundle", json.dumps({"quant_method": "sdnq"}))
+
+    with pytest.raises(NotAMatchError, match="SDNQ-quantized"):
+        T5Encoder_T5Encoder_Config.from_model_on_disk(ModelOnDisk(root), {**_REQUIRED_FIELDS, "path": root.as_posix()})
+    config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+    assert isinstance(config, T5Encoder_SDNQ_Config)
+    weights = sdnq_sd_loader(root / "text_encoder_2", compute_dtype=torch.float32)
+    layer = weights["encoder.block.0.layer.0.SelfAttention.q.weight"]
+    assert torch.equal(layer.dequantize(), torch.full((64, 32), 1.5))
+
+
+@pytest.mark.parametrize("marker", ["{not json", JSON_NESTED_TOO_DEEP, "[]"], ids=["text", "nested-too-deep", "array"])
+def test_a_sharded_sdnq_encoder_whose_weights_cannot_be_unpacked_is_refused(tmp_path: Path, marker: str):
+    root = _make_sharded_bundle(tmp_path / "bundle", marker)
+
+    result = ModelConfigFactory.from_model_on_disk(root)
+
+    assert result.config is None
+    assert "quantization_config.json" in str(result.invalid_matches[0])
+
+
+def test_a_marker_naming_sdnq_is_enough_to_leave_a_folder_to_the_sdnq_config(tmp_path: Path):
+    root = _make_sharded_bundle(tmp_path / "bundle", json.dumps({"quant_method": "sdnq"}))
+    (root / "text_encoder_2" / "model-00002-of-00002.safetensors").unlink()
+
+    config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+    assert isinstance(config, T5Encoder_SDNQ_Config)
+
+
+def test_an_unquantized_sharded_encoder_with_a_stray_marker_stays_accepted(tmp_path: Path):
+    root = _make_sharded_bundle(tmp_path / "bundle", JSON_NESTED_TOO_DEEP)
+    te_dir = root / "text_encoder_2"
+    (te_dir / "model-00002-of-00002.safetensors").unlink()
+
+    config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+    assert isinstance(config, T5Encoder_T5Encoder_Config)

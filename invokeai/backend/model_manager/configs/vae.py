@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 from typing import (
     Literal,
     Self,
@@ -18,6 +19,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_for_override_fields,
     raise_if_not_dir,
     raise_if_not_file,
+    raise_if_sdnq_settings_unreadable,
     state_dict_has_any_keys_starting_with,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -26,7 +28,18 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelFormat,
     ModelType,
 )
+from invokeai.backend.quantization.sdnq.detection import folder_has_sdnq_keys
 from invokeai.backend.sd3.vae import is_sd3_vae_config
+
+
+def _raise_if_sdnq_vae_unreadable(folder: Path) -> None:
+    """Refuse an SDNQ VAE folder whose `quantization_config.json` cannot be read: `VAELoader` unpacks it with that file.
+
+    A VAE whose tensor names are not SDNQ's is left alone, whatever lies beside it.
+    """
+    if folder_has_sdnq_keys(folder):
+        raise_if_sdnq_settings_unreadable(folder)
+
 
 REGEX_TO_BASE: dict[str, BaseModelType] = {
     r"xl": BaseModelType.StableDiffusionXL,
@@ -499,6 +512,7 @@ class VAE_Diffusers_QwenImage21_Config(Diffusers_Config_Base, Config_Base):
         raise_for_override_fields(cls, override_fields)
 
         raise_for_class_name(common_config_paths(mod.path), {"AutoencoderKLQwenImage21"})
+        _raise_if_sdnq_vae_unreadable(mod.path)
 
         return cls(**override_fields)
 
@@ -525,6 +539,7 @@ class VAE_Diffusers_Config_Base(Diffusers_Config_Base):
         )
 
         cls._validate_base(mod, override_fields)
+        _raise_if_sdnq_vae_unreadable(mod.path)
 
         return cls(**override_fields)
 
@@ -626,5 +641,6 @@ class VAE_Diffusers_Flux2_Config(Diffusers_Config_Base, Config_Base):
                 "AutoencoderKLFlux2",
             },
         )
+        _raise_if_sdnq_vae_unreadable(mod.path)
 
         return cls(**override_fields)
