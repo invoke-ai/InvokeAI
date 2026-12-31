@@ -53,7 +53,13 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { WorkingMemoryCalibrateDialog } from './WorkingMemoryCalibrateDialog';
-import { LineMeasurements, LineStateBadge, SharedModelsList, useCaseLabel } from './WorkingMemoryParts';
+import {
+  LineMeasurements,
+  LineStateBadge,
+  SharedModelsList,
+  UncoveredDecodes,
+  useCaseLabel,
+} from './WorkingMemoryParts';
 
 const INDICATOR_OPEN_STYLES = { transform: 'rotate(90deg)' } as const;
 const EMPTY_LIVE_REGION = { position: 'absolute' } as const;
@@ -507,6 +513,7 @@ const WorkingMemoryBody = ({
 
       <Stack color="fg.subtle" fontSize="xs" gap="1">
         {plan.not_covered.length > 0 ? <Text>{t('models.workingMemory.encodeNotCovered')}</Text> : null}
+        <UncoveredDecodes plan={plan} />
         <Text>{t('models.workingMemory.floorNote')}</Text>
       </Stack>
 

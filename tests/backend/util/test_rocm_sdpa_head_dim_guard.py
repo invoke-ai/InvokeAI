@@ -536,7 +536,7 @@ class TestClassicVaeEstimators:
         latents = torch.zeros(1, 4, 2048 // 8, 2048 // 8)
         linear = self._cudnn_decode_bytes(2048)
         with_guard = estimate_vae_working_memory_sd15_sdxl(
-            "decode", latents, self._vae(AutoencoderKL), None, fp32=False
+            "decode", latents, self._vae(AutoencoderKL), None, run_dtype=torch.float16
         ).reservation_bytes
         assert with_guard == self._score_bytes(2048) > linear
 
@@ -548,7 +548,7 @@ class TestClassicVaeEstimators:
         monkeypatch.setattr(torch, "empty", lambda *a, device=None, **kw: real_empty(*a, **kw))
         assert (
             estimate_vae_working_memory_sd15_sdxl(
-                "decode", latents, self._vae(AutoencoderKL), None, fp32=False
+                "decode", latents, self._vae(AutoencoderKL), None, run_dtype=torch.float16
             ).reservation_bytes
             == linear
         )
@@ -579,7 +579,7 @@ class TestClassicVaeEstimators:
 
         latents = torch.zeros(1, 4, 2048 // 8, 2048 // 8)
         assert estimate_vae_working_memory_sd15_sdxl(
-            "decode", latents, self._vae(AutoencoderTiny), None, fp32=False
+            "decode", latents, self._vae(AutoencoderTiny), None, run_dtype=torch.float16
         ).reservation_bytes == self._cudnn_decode_bytes(2048)
 
     def test_flux1_decode_prices_the_score_matrix_by_tile_when_tiled(self):

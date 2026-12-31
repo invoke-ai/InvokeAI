@@ -75,6 +75,7 @@ from invokeai.backend.stable_diffusion.schedulers import SCHEDULER_MAP
 from invokeai.backend.stable_diffusion.schedulers.schedulers import SCHEDULER_NAME_VALUES
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import get_model_compute_dtype
+from invokeai.backend.util.fp16_accumulation import fp16_accumulation_scope
 from invokeai.backend.util.hotfixes import ControlNetModel
 from invokeai.backend.util.mask import to_standard_float_mask
 from invokeai.backend.util.sage_attention import sage_attention_scope
@@ -1051,7 +1052,10 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             ):
                 # SageAttention is validated on SDXL only; SD1.5's head sizes never qualify, SD2 is unmeasured.
                 with (
-                    sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext()
+                    sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext(),
+                    fp16_accumulation_scope(
+                        context.config.get().fp16_accumulation, self.unet.unet.base, unet_dtype, device
+                    ),
                 ):
                     result_latents = pipeline.latents_from_embeddings(
                         latents=latents,
