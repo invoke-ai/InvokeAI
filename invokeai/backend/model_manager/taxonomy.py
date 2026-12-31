@@ -82,6 +82,8 @@ class BaseModelType(str, Enum):
     LTX2 = "ltx-2"
     """Indicates the model is associated with the Lightricks LTX-2 family (LTX-2.5 in this version), a
     dual-stream video+audio DiT conditioned by a Gemma text encoder through learned connectors."""
+    SenseNova = "sensenova"
+    """SenseNova NEO-unify pixel-space image generation."""
     MossImage = "moss-image"
     """Indicates the model is associated with the OpenMOSS MOSS-Image architecture: a single-stream DiT on the
     FLUX.2 VAE latent, conditioned by Qwen3.5-9B."""

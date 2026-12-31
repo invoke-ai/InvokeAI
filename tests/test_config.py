@@ -594,3 +594,10 @@ def test_base_url_validator_rejects_reserved_prefix(reserved: str, patch_rootdir
     """A `base_url` whose first segment collides with a real route prefix must fail fast, not brick the server."""
     with pytest.raises(ValidationError, match="reserved path segment"):
         InvokeAIAppConfig(base_url=reserved)
+
+
+@pytest.mark.parametrize("days", [0, 3651])
+def test_remember_me_token_days_rejects_out_of_range(days: int, patch_rootdir: None):
+    """Out-of-range lifetimes fail at startup instead of minting already-expired or overflowing tokens."""
+    with pytest.raises(ValidationError, match="remember_me_token_days"):
+        InvokeAIAppConfig(remember_me_token_days=days)

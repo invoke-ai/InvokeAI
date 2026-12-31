@@ -149,7 +149,8 @@ export const validateImportData = (data: unknown): data is Record<string, unknow
 /** PATCH only supported config fields and report incompatible ones; upload cover images separately. */
 export const partitionImportableFields = (
   data: Record<string, unknown>,
-  model: ModelConfig
+  model: ModelConfig,
+  fp8StorageSupported = false
 ): { body: Record<string, unknown>; skipped: string[] } => {
   const body: Record<string, unknown> = {};
   const skipped: string[] = [];
@@ -159,10 +160,66 @@ export const partitionImportableFields = (
       continue;
     }
 
-    if (field in model) {
-      body[field] = data[field];
-    } else {
+    if (!(field in model)) {
       skipped.push(field);
+    } else if (field === 'default_settings') {
+      const settings = data.default_settings as Record<string, unknown>;
+      const storageOptions = model.weight_storage_options ?? [];
+      const imported: Record<string, unknown> = { ...settings };
+      const hasStorageSelector = settings.weight_storage !== undefined && settings.weight_storage !== null;
+      const storageSelector = settings.weight_storage === 'fp8_scaled' ? 'fp8_invokeai' : settings.weight_storage;
+      const selectorAvailable =
+        typeof storageSelector === 'string' && storageOptions.some((option) => option === storageSelector);
+      const hasFp8Shadow = Object.hasOwn(settings, 'fp8_storage') && settings.fp8_storage !== undefined;
+      const hasFp8Setting = hasFp8Shadow && settings.fp8_storage !== null;
+      const hasLegacySelectorPair = settings.weight_storage === null && hasFp8Shadow;
+      const conflictsWithSavedSelector =
+        !hasStorageSelector &&
+        settings.fp8_storage === true &&
+        model.default_settings?.weight_storage === 'fp8_invokeai';
+
+      // Record exports include a null FP8 shadow. Sending it as a patch can clear the target's FP8 choice.
+      if (hasFp8Shadow && !hasFp8Setting) {
+        delete imported.fp8_storage;
+      }
+
+      if (hasStorageSelector && !selectorAvailable) {
+        delete imported.weight_storage;
+        skipped.push('default_settings.weight_storage');
+        if (hasFp8Setting) {
+          delete imported.fp8_storage;
+          skipped.push('default_settings.fp8_storage');
+        }
+      } else {
+        if (conflictsWithSavedSelector) {
+          delete imported.fp8_storage;
+          delete imported.weight_storage;
+          skipped.push('default_settings.fp8_storage');
+          if (settings.weight_storage === null) {
+            skipped.push('default_settings.weight_storage');
+          }
+        } else {
+          if (hasLegacySelectorPair) {
+            delete imported.weight_storage;
+            if (hasFp8Setting && !fp8StorageSupported) {
+              skipped.push('default_settings.weight_storage');
+            }
+          }
+          if (hasFp8Setting && !fp8StorageSupported) {
+            delete imported.fp8_storage;
+            skipped.push('default_settings.fp8_storage');
+          }
+        }
+        if (settings.weight_storage === 'fp8_scaled' && selectorAvailable) {
+          imported.weight_storage = storageSelector;
+        }
+      }
+
+      if (Object.keys(imported).length > 0) {
+        body.default_settings = imported;
+      }
+    } else {
+      body[field] = data[field];
     }
   }
 
