@@ -267,14 +267,12 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     bit8_files = {f for f in all_files if ".8bit." in f.name or ".8bit-" in f.name}
     other_files = set(all_files) - fp16_files - bit8_files
 
-    if not variant:  # ModelRepoVariant.DEFAULT evaluates to empty string for compatability with HF
-        files = other_files
-    elif variant == "fp16":
+    if variant == "fp16":
         files = fp16_files
     elif variant == "8bit":
         files = bit8_files
     else:
-        raise NotImplementedError(f"Unknown variant: {variant}")
+        files = other_files
 
     # try read from index if exists
     index_postfix = ".index.json"
