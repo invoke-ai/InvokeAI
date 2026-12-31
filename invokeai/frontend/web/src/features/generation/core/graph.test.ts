@@ -761,6 +761,7 @@ describe('compileGenerateGraph', () => {
   });
 
   it('wires FLUX Kontext reference images into denoise', () => {
+    const secondImage = { original: { image: { height: 512, image_name: 'reference-2.png', width: 768 } } };
     const graph = compile(fluxKontextModel, {
       clipEmbedModel: clipEmbed,
       referenceImages: [
@@ -769,19 +770,23 @@ describe('compileGenerateGraph', () => {
           isEnabled: true,
           config: { image: refImage, model: fluxKontextModel, type: 'flux_kontext_reference_image' },
         },
+        {
+          id: 'ref-kontext-2',
+          isEnabled: true,
+          config: { image: secondImage, model: fluxKontextModel, type: 'flux_kontext_reference_image' },
+        },
       ],
       t5EncoderModel: t5Encoder,
       vae: fluxVae,
     });
 
-    const kontext = getNodeByType(graph, 'flux_kontext');
-    expect(kontext).toBeDefined();
     expect(getEdge(graph, 'denoise_latents', 'kontext_conditioning')?.source.node_id).toContain('flux_kontext_collect');
-    const prep = getEdge(graph, kontext?.id ?? '', 'image')?.source.node_id ?? '';
-    expect(graph.nodes[prep]).toMatchObject({
-      images: [{ image_name: 'reference.png' }],
-      type: 'flux_kontext_image_prep',
-    });
+    const kontexts = Object.values(graph.nodes).filter((node) => node.type === 'flux_kontext');
+    const preps = kontexts.map(({ id }) => graph.nodes[getEdge(graph, id, 'image')?.source.node_id ?? '']);
+    expect(preps).toMatchObject([
+      { images: [{ image_name: 'reference.png' }], type: 'flux_kontext_image_prep' },
+      { images: [{ image_name: 'reference-2.png' }], type: 'flux_kontext_image_prep' },
+    ]);
   });
 
   it('wires FLUX.2 built-in reference images into denoise', () => {
