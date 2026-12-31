@@ -322,3 +322,28 @@ def write_mp4_tags(
             raise Mp4MetadataError(f"ffmpeg produced no output for {dst.name}") from e
     finally:
         ffmeta_path.unlink(missing_ok=True)
+
+
+def is_mp4_file(path: Path, *, direct: bool = False) -> bool:
+    try:
+        major_brand = read_ftyp_major_brand(path)
+    except OSError:
+        return False
+    if direct:
+        # Direct uploads declare MP4. Multipart also accepts other ISO media containers for normalization.
+        return major_brand in {
+            b"isom",
+            b"iso2",
+            b"iso3",
+            b"iso4",
+            b"iso5",
+            b"iso6",
+            b"iso7",
+            b"iso8",
+            b"iso9",
+            b"mp41",
+            b"mp42",
+            b"avc1",
+            b"M4V ",
+        }
+    return major_brand is not None and major_brand != b"qt  "

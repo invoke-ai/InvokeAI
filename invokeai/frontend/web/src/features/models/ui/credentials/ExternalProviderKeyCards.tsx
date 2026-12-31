@@ -2,10 +2,10 @@ import type { ExternalProviderConfig } from '@features/models/data/api';
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { ElementType } from 'react';
 
-import { HStack, Input, Stack, Switch, Text } from '@chakra-ui/react';
+import { HStack, Input, NativeSelect, Stack, Switch, Text } from '@chakra-ui/react';
 import {
   clearExternalProviderConfig,
-  ensureExternalProvidersLoaded,
+  refreshExternalProviders,
   saveExternalProviderConfig,
   useExternalProvidersSelector,
 } from '@features/models/data/externalProvidersStore';
@@ -22,6 +22,10 @@ import { AlibabaCloudIcon, ByteDanceIcon, GoogleGeminiIcon } from '@platform/ui/
 import { BotIcon, CloudIcon, HexagonIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
+const MINIMAX_GLOBAL_URL = 'https://api.minimax.io';
+const MINIMAX_CHINA_URL = 'https://api.minimax.cn';
+const normalizedProviderUrl = (url: string) => url.trim().replace(/\/+$/, '');
 
 interface ProviderPresentation {
   icon: ElementType;
@@ -49,9 +53,19 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
   const status = useExternalProvidersSelector((snapshot) => snapshot.status);
 
   useMountEffect(() => {
-    ensureExternalProvidersLoaded().catch(() => {
-      // The snapshot records the failure; rendered inline below.
-    });
+    const refresh = () => {
+      if (document.visibilityState === 'visible') {
+        // The snapshot records the failure; rendered inline below.
+        void refreshExternalProviders().catch(() => undefined);
+      }
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    const interval = window.setInterval(refresh, 30_000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(interval);
+    };
   });
 
   // Only a settled failure renders as an error — a retry in flight after a remount shows nothing rather than the
@@ -135,13 +149,27 @@ const ExternalProviderKeyCard = ({
     },
     [isHighlighted]
   );
-  const [apiKeyDraft, setApiKeyDraft] = useState('');
-  const [baseUrlDraft, setBaseUrlDraft] = useState(config.base_url ?? '');
-  const [overrideBaseUrl, setOverrideBaseUrl] = useState(config.base_url !== null);
+  // Keep a typed key paired with the destination shown when entry began. Untouched fields follow other admins.
+  const [keyDraft, setKeyDraft] = useState<{ key: string; destination: string | null } | null>(null);
+  const [urlDraft, setUrlDraft] = useState<string | null>();
+  const apiKeyDraft = keyDraft?.key ?? '';
+  const destination = urlDraft !== undefined ? urlDraft : keyDraft ? keyDraft.destination : config.base_url;
+  const overrideBaseUrl = destination !== null;
+  const baseUrlDraft = destination ?? '';
   const { isBusy, run } = useScopedAction();
 
   const hasApiKeyDraft = apiKeyDraft.trim().length > 0;
   const hasBaseUrlChange = overrideBaseUrl ? baseUrlDraft.trim() !== (config.base_url ?? '') : config.base_url !== null;
+
+  const isMiniMax = config.provider_id === 'minimax';
+  const effectiveUrl = overrideBaseUrl ? normalizedProviderUrl(baseUrlDraft) : MINIMAX_GLOBAL_URL;
+  const miniMaxEndpoint = [MINIMAX_GLOBAL_URL, MINIMAX_CHINA_URL].includes(effectiveUrl) ? effectiveUrl : 'custom';
+  const newEndpointNeedsKey =
+    isMiniMax &&
+    config.api_key_configured &&
+    !hasApiKeyDraft &&
+    effectiveUrl !== normalizedProviderUrl(config.base_url || MINIMAX_GLOBAL_URL);
+  const canSave = (hasApiKeyDraft || hasBaseUrlChange) && !newEndpointNeedsKey && !(isMiniMax && !effectiveUrl);
 
   const runProviderAction = (
     action: () => Promise<ExternalProviderConfig>,
@@ -152,15 +180,17 @@ const ExternalProviderKeyCard = ({
         const nextConfig = await action();
 
         assertAccountScopeCurrent(owner);
-        setApiKeyDraft('');
-        setBaseUrlDraft(nextConfig.base_url ?? '');
-        setOverrideBaseUrl(nextConfig.base_url !== null);
+        setKeyDraft(null);
+        setUrlDraft(undefined);
         onSuccess?.(nextConfig, owner);
       },
       (_message, error) => onError(getApiErrorMessage(error, t('common.somethingWentWrong')))
     );
 
   const handleSave = async () => {
+    if (!canSave || isBusy) {
+      return;
+    }
     const apiKey = apiKeyDraft.trim();
     const baseUrl = baseUrlDraft.trim();
     const nextConfig: { api_key?: string; base_url?: string | null } = {};
@@ -169,7 +199,10 @@ const ExternalProviderKeyCard = ({
       nextConfig.api_key = apiKey;
     }
 
-    if (!overrideBaseUrl && config.base_url !== null) {
+    if (isMiniMax && apiKey) {
+      // Pair the typed secret with the destination shown here even if another admin changes it before Save.
+      nextConfig.base_url = overrideBaseUrl ? baseUrl : MINIMAX_GLOBAL_URL;
+    } else if (!overrideBaseUrl && config.base_url !== null) {
       nextConfig.base_url = '';
     } else if (overrideBaseUrl && baseUrl !== (config.base_url ?? '')) {
       nextConfig.base_url = baseUrl;
@@ -216,7 +249,10 @@ const ExternalProviderKeyCard = ({
             placeholder={config.api_key_configured ? t('models.apiKeyConfigured') : placeholder}
             type="password"
             value={apiKeyDraft}
-            onChange={(event) => setApiKeyDraft(event.currentTarget.value)}
+            onChange={(event) => {
+              const key = event.currentTarget.value;
+              setKeyDraft(key ? { key, destination } : null);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
@@ -225,34 +261,49 @@ const ExternalProviderKeyCard = ({
             }}
           />
         </HStack>
-        <Switch.Root
-          checked={overrideBaseUrl}
-          disabled={isBusy}
-          onCheckedChange={(event) => {
-            const checked = event.checked === true;
-
-            setOverrideBaseUrl(checked);
-
-            if (!checked) {
-              setBaseUrlDraft('');
-            }
-          }}
-        >
-          <Switch.HiddenInput />
-          <Switch.Control _checked={{ bg: 'accent.solid' }}>
-            <Switch.Thumb />
-          </Switch.Control>
-          <Switch.Label color="fg.muted" fontSize="xs">
-            {t('models.overrideBaseUrl')}
-          </Switch.Label>
-        </Switch.Root>
-        {overrideBaseUrl ? (
+        {isMiniMax ? (
+          <Stack gap="1">
+            <Text fontSize="sm" color="fg.muted">
+              {t('models.miniMaxRegion')}
+            </Text>
+            <NativeSelect.Root disabled={isBusy}>
+              <NativeSelect.Field
+                aria-label={t('models.miniMaxRegion')}
+                value={miniMaxEndpoint}
+                onChange={(event) => {
+                  const next = event.currentTarget.value;
+                  setUrlDraft(next === MINIMAX_GLOBAL_URL ? null : next === MINIMAX_CHINA_URL ? next : '');
+                }}
+              >
+                <option value={MINIMAX_GLOBAL_URL}>{t('models.miniMaxGlobal')}</option>
+                <option value={MINIMAX_CHINA_URL}>{t('models.miniMaxChina')}</option>
+                <option value="custom">{t('models.miniMaxCustom')}</option>
+              </NativeSelect.Field>
+              <NativeSelect.Indicator />
+            </NativeSelect.Root>
+          </Stack>
+        ) : (
+          <Switch.Root
+            checked={overrideBaseUrl}
+            disabled={isBusy}
+            onCheckedChange={(event) => setUrlDraft(event.checked ? '' : null)}
+          >
+            <Switch.HiddenInput />
+            <Switch.Control _checked={{ bg: 'accent.solid' }}>
+              <Switch.Thumb />
+            </Switch.Control>
+            <Switch.Label color="fg.muted" fontSize="xs">
+              {t('models.overrideBaseUrl')}
+            </Switch.Label>
+          </Switch.Root>
+        )}
+        {overrideBaseUrl && (!isMiniMax || miniMaxEndpoint === 'custom') ? (
           <Input
             aria-label={t('models.baseUrlFor', { title })}
             disabled={isBusy}
             placeholder="https://api.example.com"
             value={baseUrlDraft}
-            onChange={(event) => setBaseUrlDraft(event.currentTarget.value)}
+            onChange={(event) => setUrlDraft(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
@@ -261,15 +312,15 @@ const ExternalProviderKeyCard = ({
             }}
           />
         ) : null}
+        {newEndpointNeedsKey && (
+          <Text fontSize="sm" color="fg.muted">
+            {t('models.miniMaxNewEndpointKey')}
+          </Text>
+        )}
       </Stack>
 
       <HStack gap="1.5">
-        <Button
-          disabled={(!hasApiKeyDraft && !hasBaseUrlChange) || isBusy}
-          loading={isBusy}
-          variant="solid"
-          onClick={() => void handleSave()}
-        >
+        <Button disabled={!canSave || isBusy} loading={isBusy} variant="solid" onClick={() => void handleSave()}>
           {t('common.save')}
         </Button>
         {canClear ? (

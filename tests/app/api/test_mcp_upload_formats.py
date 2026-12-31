@@ -10,6 +10,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image, PngImagePlugin
 
+from invokeai.app.util import video_thumbnails
 from tests.app.api import test_mcp_uploads as uploads
 from tests.app.util import test_mp4_metadata
 
@@ -126,3 +127,17 @@ def test_video_requires_mp4_major_brand_even_for_decodable_tracks(gallery: Any, 
         with pytest.raises(ToolError, match="video"):
             _upload(gallery, "video/mp4", data)
         assert not gallery.services.events.events
+
+
+@pytest.mark.ffmpeg
+def test_direct_video_rejects_oversized_frames_before_decode(
+    gallery: Any, tiny_mp4: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reject_decode(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("An oversized direct upload reached thumbnail decoding")
+
+    monkeypatch.setattr(video_thumbnails, "probe_video_with_codec", lambda path: (4097, 4096, 1.0, 8.0, "h264"))
+    monkeypatch.setattr(video_thumbnails, "extract_representative_video_frame", reject_decode)
+    with pytest.raises(ToolError, match="pixel"):
+        _upload(gallery, "video/mp4", tiny_mp4.read_bytes())
+    assert not gallery.services.events.events

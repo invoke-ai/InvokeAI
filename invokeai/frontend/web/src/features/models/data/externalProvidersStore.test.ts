@@ -59,6 +59,24 @@ describe('external providers store', () => {
     expect(store.getExternalProvidersSnapshot().configs).toEqual([config('openai'), config('gemini')]);
   });
 
+  it('keeps a saved MiniMax endpoint when a previous refresh arrives late', async () => {
+    const previous = config('minimax', true);
+    const saved = { ...previous, base_url: 'https://api.minimax.cn' };
+    let resolve!: (configs: (typeof previous)[]) => void;
+    const pending = new Promise<(typeof previous)[]>((done) => {
+      resolve = done;
+    });
+    api.getExternalProviderConfigs.mockResolvedValueOnce([previous]).mockReturnValueOnce(pending);
+    api.setExternalProviderConfig.mockResolvedValueOnce(saved);
+    const store = await import('./externalProvidersStore');
+    await store.ensureExternalProvidersLoaded();
+    const refreshing = store.refreshExternalProviders();
+    await store.saveExternalProviderConfig('minimax', { api_key: 'china-secret', base_url: saved.base_url });
+    resolve([previous]);
+    await refreshing;
+    expect(store.getExternalProvidersSnapshot().configs).toEqual([saved]);
+  });
+
   it('clears the cache on account switch', async () => {
     const account = await import('@platform/state/accountLifecycle');
     account.accountLifecycle.activate('user-a');

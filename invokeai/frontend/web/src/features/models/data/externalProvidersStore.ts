@@ -13,6 +13,7 @@ import {
   setExternalProviderConfig,
   type ExternalProviderConfig,
 } from './api';
+import { invalidateMiniMaxStatus } from './modelsStore';
 
 /** Share provider config state so credential saves immediately update installation affordances. */
 
@@ -42,16 +43,19 @@ export const refreshExternalProviders = (): Promise<void> =>
   refreshFlight.run(() => {
     const owner = captureAccountScope();
 
-    store.patchSnapshot({ status: store.getSnapshot().configs ? 'loaded' : 'loading' });
+    // A successful save or clear replaces the list. Never overwrite it with a read started before that write.
+    const previousConfigs = store.getSnapshot().configs;
+    const isCurrent = () => isAccountScopeCurrent(owner) && store.getSnapshot().configs === previousConfigs;
+    store.patchSnapshot({ status: previousConfigs ? 'loaded' : 'loading' });
 
     return getExternalProviderConfigs(owner.signal)
       .then((configs) => {
-        if (isAccountScopeCurrent(owner)) {
+        if (isCurrent()) {
           store.patchSnapshot({ configs, error: null, status: 'loaded' });
         }
       })
       .catch((error: unknown) => {
-        if (isAccountScopeCurrent(owner)) {
+        if (isCurrent()) {
           store.patchSnapshot({
             // Nullable by design: consumers render their own copy when absent.
             error: getApiErrorMessage(error, '') || null,
@@ -93,6 +97,9 @@ export const saveExternalProviderConfig = async (
 
   if (isAccountScopeCurrent(owner)) {
     replaceConfigInStore(next);
+    if (providerId === 'minimax') {
+      await invalidateMiniMaxStatus(owner);
+    }
   }
 
   return next;
@@ -105,6 +112,9 @@ export const clearExternalProviderConfig = async (providerId: string): Promise<E
 
   if (isAccountScopeCurrent(owner)) {
     replaceConfigInStore(next);
+    if (providerId === 'minimax') {
+      await invalidateMiniMaxStatus(owner);
+    }
   }
 
   return next;

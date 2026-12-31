@@ -21,6 +21,9 @@ export const VideoHeaderActions = ({ instance }: { instance?: { id: string } }) 
   // Wait for authoritative catalog data so reset cannot remove a valid accelerator pair.
   const modelsLoaded = useModelsSelector((snapshot) => snapshot.status) === 'loaded';
   const values = resolveVideoWidgetValues(rawValues, modelsLoaded ? models : undefined);
+  if (values.hostedH3) {
+    return null;
+  }
   const model = values.model;
   const defaults =
     modelsLoaded && model ? { ...getVideoSettingsWithModelDefaults(values, model, models), model } : null;
