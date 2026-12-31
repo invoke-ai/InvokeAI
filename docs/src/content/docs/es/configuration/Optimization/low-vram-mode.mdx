@@ -87,7 +87,7 @@ ninguno.
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Todos los modelos que usas caben en la VRAM y quieres que se carguen enteros. | Desactivado, un modelo más grande que la VRAM libre se queda sin memoria. |
 | `device_working_mem_gb` | `3` | Recibes errores de memoria insuficiente durante la generación. | Más memoria de trabajo deja menos VRAM para las capas del modelo, así que se transmiten más desde la RAM. |
-| `reserve_vram_gb` | `0` | Otro programa de GPU necesita VRAM que Invoke debería dejar libre. | Los modelos se descargan o se cargan parcialmente antes. |
+| `reserve_vram_gb` | `0` | Otros programas de GPU podrían ocupar después VRAM que Invoke debería dejarles. | Los modelos se descargan o se cargan parcialmente antes, y los mosaicos automáticos empiezan antes. |
 | `max_cache_vram_gb` | sin definir: se mide | Quieres que Invoke use menos VRAM de la que podría. | En una GPU dedicada, la caché puede pasar por alto el consumo de memoria de otros programas. |
 | `max_cache_ram_gb` | Por defecto, la mitad de la RAM menos 2 GB, dentro de unos límites. Spark usa su memoria compartida. | Quieres guardar más pesos en caché o usar menos RAM. | Mantener más modelos cargados consume más RAM. En una GPU integrada como Spark, esa memoria también la usa la GPU. |
 | `model_cache_keep_alive_min` | `0` (sin caducidad) | Quieres que Invoke libere memoria para otros programas cuando esté inactivo. | Transcurrido ese tiempo, los pesos se vuelven a cargar la próxima vez que se usan. |
@@ -137,7 +137,11 @@ su estimación y `device_working_mem_gb` y suma `reserve_vram_gb`. Aun así, la 
 <summary><span>`reserve_vram_gb`: VRAM que queda fuera de la caché de modelos</span></summary>
 
 Esta reserva deja VRAM libre para otros programas que usan la GPU. El ejemplo reserva 1 GiB además de la memoria
-de trabajo.
+de trabajo. Es espacio extra para lo que otros programas puedan ocupar después: lo que usan ahora, Invoke ya lo tiene en
+cuenta, con dos excepciones. En Windows con una tarjeta NVIDIA necesita NVML, que se incluye con el controlador; sin
+NVML, Invoke usa la cifra de PyTorch, que puede pasar por alto a otros programas. Y en una GPU dedicada,
+`max_cache_vram_gb` fija el presupuesto de la caché, sin importar lo que usen otros programas. Los mosaicos automáticos
+también dejan libre la reserva.
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +157,8 @@ Todas las GPU de un proceso de Invoke comparten el presupuesto de `max_cache_ram
 pueden hacer que el consumo total de memoria supere esos presupuestos.
 
 - **VRAM**: a menos que configures `max_cache_vram_gb`, Invoke mide la VRAM libre antes de cada carga, teniendo en cuenta
-  lo que usan otros programas (con una versión para ROCm en Windows, el presupuesto que Windows concede a Invoke).
+  lo que usan otros programas (en Windows con una tarjeta NVIDIA, a través de NVML; con una versión para ROCm allí, el
+  presupuesto que Windows concede a Invoke).
 - La **RAM** asignada por defecto si omites `max_cache_ram_gb` es la mitad de la RAM del sistema menos 2 GB. En GPU con
   memoria dedicada, el límite es la VRAM menos `device_working_mem_gb` o el valor de `max_cache_vram_gb` si lo configuras.
   En los demás casos es de 32 GB. El mínimo es de 4 GB. Al iniciar, el registro muestra `Calculated model RAM cache size: … MB`.
@@ -405,7 +410,8 @@ en una RTX 4090, e Invoke reserva al menos esa cantidad. Los mosaicos cuestan al
 | Wan 2.2 | decodificación de video (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- Los mosaicos **automáticos** solo se activan cuando una decodificación sin mosaicos ocuparía la mayor parte de la memoria que la GPU mantiene residente, así que
+- Los mosaicos **automáticos** se activan cuando una decodificación sin mosaicos ocuparía la mayor parte de la memoria que la GPU mantiene residente,
+  no cabría junto a otros programas en una tarjeta NVIDIA en Windows o dejaría libre menos de `reserve_vram_gb`. Sin eso,
   solo entran en juego con imágenes demasiado grandes para la tarjeta: con Z-Image en una GPU de 16GB, a partir de unos 1850x1850 en NVIDIA y a partir de
   unos 1500x1500 en AMD, cuya biblioteca de convoluciones necesita más memoria. Anima usa mosaicos un poco antes, porque su decodificación sin mosaicos
   expulsa el modelo Anima de la VRAM en tarjetas de 8GB. Los videos de Wan usan mosaicos a partir de 832x480 en tarjetas de 8GB y a partir de 720p en
@@ -425,7 +431,7 @@ auto_tiled_decode: false
 ```
 
 Entonces las decodificaciones se ejecutan sin mosaicos a menos que se soliciten. Una decodificación demasiado grande para la tarjeta se queda sin memoria: las decodificaciones de FLUX.1,
-FLUX.2 y Z-Image se reintentan con mosaicos (el registro dice `VAE decode ran out of memory; retrying with tiling`), las demás
+FLUX.2 y Z-Image se reintentan con mosaicos (el registro dice `VAE decode ran out of memory; retrying in tiles of the default size`), las demás
 fallan, y en Windows el driver puede mover la decodificación a la memoria del sistema y ejecutarla muy despacio en su lugar. Con una versión para ROCm
 en Windows, los mosaicos automáticos comparan con el presupuesto de memoria de video que Windows concede a Invoke, que es menor que el
 total de la tarjeta, y menor aún mientras otro programa usa la GPU.
@@ -454,19 +460,58 @@ Pero la misma semilla no reproducirá exactamente un resultado sin mosaicos.
 | La generación es muy lenta y el Administrador de tareas muestra memoria de GPU compartida en uso (Windows) | En las GPU NVIDIA discretas, desactiva el sysmem fallback. En AMD, cierra otros programas que usen la GPU y consulta las notas sobre AMD. Ambas opciones se explican en [Notas por plataforma](#platform-notes). |
 | Cambiar, por ejemplo, entre SDXL y FLUX.1 tarda unos segundos cada vez | Si ambos caben juntos en la VRAM, `offload_on_architecture_switch: false`. |
 | El uso de RAM es alto de forma constante | `keep_ram_copy_of_weights: false`, o un `max_cache_ram_gb` más bajo. |
-| Invoke se cierra con el código de error `3221225477` en Windows, o se bloquea con `0xc0000005` en `eventvwr.msc` | Se agotó el archivo de paginación de Windows: consulta más abajo. |
+| Invoke se cierra con el código de error `3221225477` en Windows, se bloquea con `0xc0000005` en `eventvwr.msc` o se detiene con «Windows cannot provide enough virtual memory to read …» | Windows se quedó sin memoria confirmada (RAM más archivo de paginación): consulta más abajo. |
 
 ### Archivo de paginación de Windows
 
-Invoke necesita mucha memoria virtual (también llamada memoria confirmada). En Windows, esto puede alcanzar el límite de tamaño del archivo de paginación,
-e Invoke se bloquea; la [incidencia #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) contiene los detalles técnicos.
-El bloqueo suele ir acompañado del código de error de Windows `3221225477`, o de ningún error y un error `0xc0000005` (el mismo
-código en hexadecimal) en `eventvwr.msc`.
+Invoke necesita mucha memoria virtual (también llamada memoria confirmada: RAM más archivo de paginación). En Windows, esto puede alcanzar el límite de memoria
+confirmada; la [incidencia #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) contiene los detalles técnicos.
 
-- Asegúrate de que el disco tenga espacio para que el archivo de paginación crezca. Vigila el uso del disco mientras se ejecuta Invoke: si sube casi al 100%
+Dos cosas la consumen más rápido de lo que cabría esperar:
+
+- Invoke lee la mayoría de los modelos grandes de un solo archivo (un archivo `.safetensors`) mediante una asignación de archivo (file mapping). Mientras lee, Windows carga brevemente
+  alrededor del doble del tamaño del archivo a la memoria confirmada, y después alrededor del tamaño del archivo. Leer el codificador de texto de MiniMax H3 de 25,3 GiB
+  alcanzó un pico de unos 52 GiB.
+- En Windows, la VRAM que retiene PyTorch también cuenta para la memoria confirmada.
+
+Para evitar un bloqueo, Invoke comprueba en Windows, antes de una lectura así, que Windows pueda confirmar lo que la lectura necesita. Si no puede,
+Invoke libera la memoria de GPU que PyTorch mantiene en caché y descarga los modelos en caché inactivos, también los inactivos en caché para otra GPU, y después libera
+una vez más lo que pueda. Los modelos bloqueados o en uso nunca se descargan. Solo si aun así no basta, la generación
+se detiene con este error (texto original en inglés):
+
+```text
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+```
+
+Las partes «and only about M GiB is available» y «by about D GiB» solo aparecen cuando Windows informa de menos de lo que necesita la lectura. D es la diferencia:
+ampliar el archivo de paginación al menos en esa cantidad basta para esta lectura. Si ni siquiera descargar todo podría hacer sitio,
+Invoke normalmente se detiene sin descargar nada y conserva los modelos en caché. El mensaje dice entonces «by up to about D GiB»: D se mide con esos modelos aún en caché, así que puede ser mayor que el mínimo. Invoke no se detiene antes de tiempo mientras otro modelo en caché esté en uso, otro dispositivo esté trabajando o se desconozca el tamaño de una entrada en caché (un LoRA, por ejemplo). La interfaz muestra el mensaje con el prefijo
+`Loading model '<name>' failed:`. En las GPU integradas (por ejemplo RTX Spark), en su lugar una comprobación anterior de memoria del host rechaza esas cargas, con
+«Insufficient host memory for a mapped safetensors load …».
+
+La comprobación cubre los modelos grandes de un solo archivo que Invoke lee por sí mismo, como FLUX, Qwen-Image, Krea-2, MiniMax-H3 y LTX-2, y sus codificadores de texto. No cubre los checkpoints de un solo
+archivo de SD 1.5 y SDXL, que lee diffusers, ni los modelos cuantizados con SDNQ, los ControlNet, los IP-Adapter, los LoRA, los VAE ni la mayoría de los modelos almacenados como carpetas. El tokenizador de un codificador de texto Mistral de un solo archivo se lee sin asignar ese archivo. Incluso en las lecturas cubiertas, otro programa, o una generación en otra GPU,
+puede ocupar memoria mientras Invoke lee. La memoria confirmada aún puede agotarse y el proceso termina con el código de error de Windows `3221225477`, o sin ningún error y con un error `0xc0000005`
+(el mismo código en hexadecimal) en `eventvwr.msc`.
+
+Un patrón típico: la primera generación funciona y una posterior falla o se bloquea cuando hay que volver a leer un componente grande, por ejemplo tras cambiar el
+prompt. La caché de RAM era demasiado pequeña para conservarlo, así que Invoke lo lee de nuevo. En una GPU de 16 GB la caché de RAM predeterminada es como máximo de unos 13 GB, menor que
+el codificador de texto de 27 GB y el transformer de 21 GB de MiniMax-H3-Image, así que ambos se leen de nuevo con cada prompt nuevo. A 2048×2048 con MiniMax-H3-Image int8 en una RTX 4090 limitada
+a 16 GB (para que se comporte como una tarjeta de 16 GB), la memoria confirmada de Invoke alcanzó un pico de unos 54 GiB en la primera generación y de unos 62 GiB en las posteriores.
+
+Como regla general, la RAM más el archivo de paginación deben cubrir el pico de Invoke y todo lo demás que se esté ejecutando. El pico de Invoke es
+aproximadamente el doble del mayor archivo de modelo individual que lee, más los modelos que mantiene en RAM, más la VRAM en uso.
+
+- Asegúrate de que la unidad que contiene el archivo de paginación tenga espacio libre para que crezca. Vigila el uso del disco mientras se ejecuta Invoke: si sube casi al 100%
   antes del bloqueo, es muy probable que esa sea la causa. Libera espacio en el disco.
-- Deja el archivo de paginación en **System managed** (predeterminado) para que Windows pueda ampliarlo cuando haga falta.
-  Las asignaciones grandes de CUDA en RTX Spark aún pueden alcanzar el límite de memoria confirmada.
+- Un archivo de paginación **System managed** (predeterminado) es suficiente mientras la unidad tenga espacio: Windows lo amplía a medida que sube la memoria confirmada, pero puede que no lo haga a tiempo
+  para una lectura grande: [Microsoft documenta](https://learn.microsoft.com/troubleshoot/windows-client/performance/slow-page-file-growth-memory-allocation-errors) que las asignaciones de memoria pueden fallar donde esa ampliación es lenta. Las asignaciones grandes de CUDA en RTX Spark aún pueden alcanzar el límite de memoria confirmada; consulta la nota de abajo.
+- Si el error o el bloqueo siguen ocurriendo, establece un tamaño personalizado: Propiedades del sistema > Opciones avanzadas > Rendimiento > Configuración > Opciones avanzadas > Memoria virtual > Cambiar.
+  Desmarca «Administrar automáticamente el tamaño del archivo de paginación para todas las unidades», elige la unidad y selecciona «Tamaño personalizado». Antes de iniciar Invoke, mira cuánta memoria ya está confirmada:
+  Administrador de tareas > Rendimiento > Memoria > «Confirmada». Pon el tamaño inicial en al menos el pico de Invoke más ese valor, menos tu RAM, y el máximo en al menos el tamaño inicial (un máximo mayor permite que siga creciendo).
+  Por ejemplo, MiniMax-H3-Image en una tarjeta de 16 GB alcanza un pico de unos 62 GiB. Con 64 GB de RAM y 15 GB ya confirmados, son unos 13 GB, así que redondea con holgura, por ejemplo 32 GB de tamaño inicial.
+  Si el mensaje te dio D, también puedes poner el tamaño inicial en al menos el tamaño asignado actualmente más D. El mismo cuadro de diálogo muestra ese tamaño en la parte inferior, como «Asignado actualmente» (cuenta en MB; 1 GiB son 1024 MB). Léelo justo después del mensaje, con Invoke y tus otros programas aún en ejecución: Windows vuelve a reducir un archivo de paginación que ha ampliado en cuanto se libera la memoria (en cuestión de segundos), y entonces el valor es demasiado pequeño.
+  Con el tamaño inicial establecido, Windows no tiene que ampliar el archivo de paginación en mitad de una lectura. Pulsa «Establecer», luego «Aceptar», y reinicia Windows.
 
 :::note[Windows en ARM64 (RTX Spark)]
 Windows puede alcanzar el límite de memoria confirmada antes de que CUDA agote el presupuesto de memoria de la GPU de Spark.

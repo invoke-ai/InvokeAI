@@ -92,7 +92,7 @@ none of them.
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Every model you use fits in VRAM and you want them loaded whole. | Off, a model larger than free VRAM runs out of memory. |
 | `device_working_mem_gb` | `3` | You get out-of-memory errors during generation. | More working memory leaves less VRAM for model layers, so more of them stream from RAM. |
-| `reserve_vram_gb` | `0` | Another GPU program needs VRAM that Invoke should leave alone. | Models are offloaded or partially loaded sooner. |
+| `reserve_vram_gb` | `0` | Other GPU programs may take VRAM later that Invoke should leave to them. | Models are offloaded or partially loaded sooner, and automatic tiling starts sooner. |
 | `max_cache_vram_gb` | unset: measured | You want Invoke to use less VRAM than it could. | On a dedicated GPU, the cache can miss memory pressure from other programs. |
 | `max_cache_ram_gb` | unset: half your RAM minus 2 GB, within limits; Spark uses its shared pool | You want more model weights cached, or Invoke to use less system RAM. | More can keep models warm longer, but uses more RAM - on an integrated GPU like Spark, that is the same memory the GPU uses. |
 | `model_cache_keep_alive_min` | `0` (keep models indefinitely) | You want Invoke to release cached models while it is idle, e.g. so another app can use the memory. | After the timeout, the next model use reloads its weights. |
@@ -142,7 +142,10 @@ A large VAE decode can need more than 3 GiB. For each operation, Invoke budgets 
 <summary><span>`reserve_vram_gb`: VRAM kept outside the model cache</span></summary>
 
 This reserve leaves VRAM available for other GPU workloads. The example sets aside 1 GiB in addition to the
-working memory budget.
+working memory budget. It is extra room for what other programs may take later: what they use now, Invoke counts by
+itself, with two exceptions. On Windows with an NVIDIA card it needs NVML, which ships with the driver; without it
+Invoke uses PyTorch's figure, which can miss other programs. And on a dedicated GPU `max_cache_vram_gb` fixes the
+cache's budget, whatever other programs use. Automatic tiling keeps the reserve free too.
 
 ```yaml
 reserve_vram_gb: 1
@@ -158,7 +161,8 @@ All GPUs in one Invoke process share the `max_cache_ram_gb` budget. Shared CPU w
 can take total memory use above these budgets.
 
 - **VRAM**: unless you set `max_cache_vram_gb`, Invoke measures the free VRAM before each load, taking into account
-  what other programs use (with a ROCm build on Windows, the budget Windows grants Invoke).
+  what other programs use (on Windows with an NVIDIA card through NVML; with a ROCm build there, the budget
+  Windows grants Invoke).
 - **RAM**: unless you set `max_cache_ram_gb`, the cache gets half your system RAM minus 2GB. On a GPU with dedicated
   memory that is capped at its VRAM minus `device_working_mem_gb` (or at `max_cache_vram_gb` if you set it), elsewhere
   at 32GB, and it is never below 4GB. The log shows this calculation at startup:
@@ -415,11 +419,12 @@ on an RTX 4090, and Invoke reserves at least that. Tiling costs some speed on sm
 | Wan 2.2 | video decode (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- **Automatic** tiling starts only when an untiled decode would take most of the memory the GPU keeps resident, so it
-  kicks in only for images too large for the card: for Z-Image on a 16GB GPU, from about 1850x1850 on NVIDIA and from
-  about 1500x1500 on AMD, whose convolution library needs more memory. Anima tiles a little earlier, because its untiled
-  decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from 832x480 on 8GB cards and from 720p on
-  16GB cards.
+- **Automatic** tiling starts when an untiled decode would take most of the memory the GPU keeps resident, when it would
+  not fit beside other programs on an NVIDIA card under Windows, or when it would leave less than `reserve_vram_gb`
+  free. Without those, it kicks in only for images too large for the card: for Z-Image on a 16GB GPU, from about
+  1850x1850 on NVIDIA and from about 1500x1500 on AMD, whose convolution library needs more memory. Anima tiles a
+  little earlier, because its untiled decode pushes the Anima model out of VRAM on 8GB cards. Wan videos tile from
+  832x480 on 8GB cards and from 720p on 16GB cards.
 - **Krea-2** decodes with the Qwen-Image **Latents to Image** node, so it follows that node's settings and field.
 - **MOSS-Image** encodes and decodes with the FLUX.2 **Latents to Image** and **Image to Latents** nodes, so it
   follows the FLUX.2 row for decodes and encodes.
@@ -435,7 +440,7 @@ auto_tiled_decode: false
 ```
 
 Decodes then run untiled unless tiling is requested. A decode too large for the card runs out of memory: the FLUX.1,
-FLUX.2 and Z-Image decodes retry tiled (the log says `VAE decode ran out of memory; retrying with tiling`), the others
+FLUX.2 and Z-Image decodes retry tiled (the log says `VAE decode ran out of memory; retrying in tiles of the default size`), the others
 fail, and on Windows the driver may move the decode into system memory and run it very slowly instead. On a ROCm build
 under Windows, automatic tiling compares against the video-memory budget Windows grants Invoke, which is lower than the
 card's total and lower again while another program uses the GPU.
@@ -464,19 +469,75 @@ But the same seed will not reproduce an untiled result exactly.
 | Generation is very slow and Task Manager shows shared GPU memory in use (Windows) | Discrete NVIDIA GPUs: turn off the sysmem fallback. AMD: close other programs using the GPU and see the AMD notes. Both under [Platform notes](#platform-notes). |
 | Switching between, say, SDXL and FLUX.1 takes a few seconds every time | If both fit in VRAM together, `offload_on_architecture_switch: false`. |
 | RAM use is consistently high | `keep_ram_copy_of_weights: false`, or a lower `max_cache_ram_gb`. |
-| Invoke exits with error code `3221225477` on Windows, or crashes with `0xc0000005` in `eventvwr.msc` | The Windows page file ran out: see below. |
+| Invoke exits with error code `3221225477` on Windows, crashes with `0xc0000005` in `eventvwr.msc`, or stops with "Windows cannot provide enough virtual memory to read …" | Windows ran out of committed memory (RAM plus page file): see below. |
 
 ### Windows page file
 
-Invoke needs a lot of virtual memory (also called committed memory). On Windows this can hit the page file's size
-limit, and Invoke crashes; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) has the technical details.
-The crash usually comes with Windows error code `3221225477`, or with no error at all and an error `0xc0000005` (the same
-code in hex) in `eventvwr.msc`.
+Invoke needs a lot of virtual memory (also called committed memory: RAM plus page file). On Windows this can hit the
+commit limit; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) has the technical details.
 
-- Make sure the disk has room for the page file to grow. Watch disk usage while Invoke runs: if it climbs to near 100%
-  before the crash, this is very likely the cause. Free up disk space.
-- Keep the page file **System managed** (the default) so Windows can grow it as needed. Large CUDA allocations on RTX Spark
-  can still hit the commit limit; see the note below.
+Two things use it up faster than you might expect:
+
+- Invoke reads most large single-file models (one `.safetensors` file) through a file mapping. While it reads, Windows
+  briefly charges about twice the file's size to committed memory, and about the file's size afterwards. Reading the
+  25.3 GiB MiniMax H3 text encoder peaked at about 52 GiB.
+- On Windows, the VRAM that PyTorch holds also counts toward committed memory.
+
+To avoid a crash, Invoke checks before such a read on Windows that Windows can commit what the read needs. If it cannot,
+Invoke releases the GPU memory PyTorch keeps cached and unloads idle cached models, including idle ones cached for
+another GPU, then frees what it can once more. Models that are locked or in use are never unloaded. Only if that is
+still not enough does the generation stop with this error:
+
+```text
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+```
+
+The "and only about M GiB is available" and "by about D GiB" parts appear only when Windows reports less than the read
+needs. D is the difference: enlarging the page file by at least that much covers this read. When even unloading
+everything could not make room, Invoke normally stops without unloading anything and keeps the cached models. The message then
+says "by up to about D GiB": D is measured with those models still cached, so it can be more than the minimum. Invoke
+does not stop early while another cached model is in use, another device is working, or the size of a cached entry is
+unknown (a LoRA, for example). The UI shows
+the message prefixed with `Loading model '<name>' failed:`. On integrated GPUs (for example RTX Spark) an older
+host-memory check refuses such loads instead, with "Insufficient host memory for a mapped safetensors load …".
+
+The check covers the large single-file models Invoke reads itself, such as FLUX, Qwen-Image, Krea-2, MiniMax-H3 and
+LTX-2, and their text encoders. It does not cover SD 1.5 and SDXL single-file checkpoints (diffusers reads those),
+SDNQ-quantized models, ControlNets, IP-Adapters, LoRAs, VAEs, or most models stored as folders. The tokenizer in a
+single-file Mistral text encoder is read without mapping that file. Even for covered reads,
+another program, or a generation running on another GPU, can take memory while Invoke reads. Committed memory can then
+still run out, and the process ends with Windows error code `3221225477`, or with no error at all and an error
+`0xc0000005` (the same code in hex) in `eventvwr.msc`.
+
+A typical pattern: the first generation works, and a later one fails or crashes when a large component has to be read
+again, for example after you change the prompt. The RAM cache was too small to keep it, so Invoke reads it again. On a
+16 GB GPU the default RAM cache is at most about 13 GB, smaller than MiniMax-H3-Image's 27 GB text encoder and 21 GB
+transformer, so both are read again for each new prompt. At 2048×2048 with MiniMax-H3-Image int8 on an RTX 4090 limited
+to 16 GB (to behave like a 16 GB card), Invoke's committed memory peaked at about 54 GiB on the first generation and
+about 62 GiB on later ones.
+
+As a rule of thumb, RAM plus page file must cover Invoke's peak and everything else that is running. Invoke's peak is
+about twice the largest single model file it reads, plus the models it holds in RAM, plus the VRAM in use.
+
+- Make sure the drive that holds the page file has free space for it to grow. Watch disk usage while Invoke runs: if it
+  climbs to near 100% before the crash, this is very likely the cause. Free up disk space.
+- A **System managed** page file (the default) is fine while the drive has room: Windows grows it as commit rises, but
+  it may not grow it in time for one large read:
+  [Microsoft documents](https://learn.microsoft.com/troubleshoot/windows-client/performance/slow-page-file-growth-memory-allocation-errors)
+  that memory allocations can fail where that growth is slow. Large CUDA allocations on RTX Spark can still hit the
+  commit limit; see the note below.
+- If the error or the crash still happens, set a custom size: System Properties > Advanced > Performance Settings >
+  Advanced > Virtual memory > Change. Untick "Automatically manage paging file size for all drives", choose the drive
+  and select Custom size. Before you start Invoke, check what is already committed: Task Manager > Performance > Memory
+  > "Committed". Set the initial size to at least Invoke's peak plus that value, minus your RAM, and the maximum to at
+  least the initial size (a larger maximum lets it grow further). For example, MiniMax-H3-Image on a 16 GB card peaks at
+  about 62 GiB. With 64 GB RAM and 15 GB already committed, that is about 13 GB, so round up generously, for example
+  32 GB initial. If the message gave you D, you can also set the initial size to at least the size currently allocated
+  plus D. The same dialog shows that size at the bottom, as "Currently allocated" (it counts in MB; 1 GiB is 1024 MB).
+  Read it right after the message, while Invoke and your other programs are still running: Windows shrinks a page file
+  it has grown again once the memory is released (within seconds), and the value is then too
+  small. With the initial size set, Windows does not have to grow the page file in the middle of a read. Click Set,
+  then OK, and restart Windows.
 
 :::note[Windows on ARM64 (RTX Spark)]
 Windows can run out of system commit before CUDA exhausts the Spark GPU memory budget. A [reply on NVIDIA's Developer Forum](https://forums.developer.nvidia.com/t/rtx-spark-on-windows-cuda-allocations-consume-system-commit-even-with-96-gib-dedicated-gpu-memory/386453/6)
