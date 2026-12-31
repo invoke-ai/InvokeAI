@@ -64,6 +64,8 @@ Add up to 16 reference images in the Generate tab to edit or combine images. In 
 **Picture 1**, **Picture 2** and so on, in the order they are listed: the text encoder prefixes each image with
 "Picture N: ".
 
+- **Edit preset.** The Edit preset runs MiniMax-H3-Image as an instruction editor: the image you edit is Picture 1, and you can add up to 15 more. The preset shows each image's tag, `<Picture 1>`, `<Picture 2>` and so on, to write in the instruction. It runs the fixed 6 steps, so it has no **Steps**, **Guidance** or scheduler setting. As in Generate, a size below 2048×2048 is rendered on a larger canvas and resized back, so the result has the size the Edit preset shows; a painted area is pasted back at that size. It uses the same text encoder and component source as Generate. Results record `minimax_h3_image_edit` as their generation mode.
+
 ## Canvas
 
 Image-to-image, inpainting and outpainting all work. The 6 steps are fixed, so the Canvas **Strength** maps onto
