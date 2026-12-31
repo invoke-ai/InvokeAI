@@ -15551,7 +15551,7 @@ export type components = {
             end_step_percent?: number;
             /**
              * Tiled
-             * @description Encode the control images in tiles. The denoise encodes them at generation size, where an untiled FLUX.2 VAE encode takes several GB.
+             * @description Encode the control images in tiles. The denoise encodes them at generation size. Untiled, a 2048x2048 FLUX.2 VAE encode in row strips (the default on NVIDIA and AMD GPUs) takes 2.2 to 2.6 GiB in bf16 and 4.1 to 4.3 GiB in fp32. In one pass (the `vae_strips` setting off, or a VAE the strips do not support) it takes 8.3 to 13.2 GiB in bf16 on those GPUs. Other devices always encode in one pass.
              * @default false
              */
             tiled?: boolean;
@@ -25900,6 +25900,7 @@ export type components = {
          *         sd_vae_half_precision: The half-precision dtype in which the SD1.5/SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) run when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting and the fallback act there once it is, and in workflows or API calls with fp32 off; under `bfloat16` that FP16 (and the metadata's vae_precision fp16) means bfloat16. `float16` is the more precise of the two, but some VAEs overflow in it, which produces black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise (49-55 dB PSNR against float32 for SDXL VAE decodes; a whole 1440p two-pass workflow matched the float32 image at 31 dB). Its working memory equals float16's on NVIDIA; on AMD (MIOpen) shipped measurements show up to about 3x for decodes on Windows, about 1.5x for encodes, and about the same on Linux; it is not measured on older AMD GPUs such as the RX 6000 series. Runs as float32 on the CPU and on a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). With either value, a VAE that overflows in float16 on finite latents is rerun once in bfloat16 (float32 on the CPU and without bfloat16) and remembered until InvokeAI restarts, so later runs skip the failed attempt.<br>Valid values: `float16`, `bfloat16`
          *         force_tiled_decode: Whether to enable tiled VAE decode (reduces memory consumption with some performance penalty). A tiled decode is not pixel-identical to a single-pass one: a VAE decoder normalises and attends over the whole image, so the difference is spread across it rather than confined to the tile seams. Also tiles the encode. Read by the SD1.5/SDXL, FLUX.1, FLUX.2, Z-Image, Qwen-Image and Qwen-Image-2.1 VAE nodes, the Anima encode, the Z-Image control encode and the Krea-2 style reference; other model families ignore it.
          *         auto_tiled_decode: Decode large images in tiles when an untiled decode's estimated working memory would take most of the GPU's memory (FLUX.1, FLUX.2, Z-Image, Qwen-Image, Qwen-Image-2.1, Krea-2 and Wan decodes, and Qwen-Image-2.1 encodes). Turn off to decode untiled unless tiling is requested; the FLUX.1, FLUX.2 and Z-Image decodes then still retry tiled after running out of memory. Anima keeps tiling a decode too large for its GPU either way, because tiling is what makes that case fast there.
+         *         vae_strips: Run untiled FLUX.2 VAE decodes and encodes in row strips on NVIDIA and AMD GPUs (FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a standalone VAE): the same image up to rounding, at about a quarter of the memory. Turn off only if strips cause a problem: the whole image then runs in one pass, which needs several times the memory. That can push the model out of VRAM and slow generations down, and large FLUX.2 decodes are tiled much sooner, on NVIDIA GPUs large FLUX.3 reference images too. Tiling changes the result slightly.
          *         pil_compress_level: The compress_level setting of PIL.Image.save(), used for PNG encoding. All settings are lossless. 0 = no compression, 1 = fastest with slightly larger filesize, 9 = slowest with smallest filesize. 1 is typically the best setting.
          *         max_queue_size: Maximum number of items in the session queue.
          *         session_queue_mode: Session queue mode. Use 'FIFO' for traditional first-in-first-out, or 'round_robin' to serve each user's jobs in turn. In single-user mode, FIFO is always used regardless of this setting.<br>Valid values: `FIFO`, `round_robin`
@@ -26444,6 +26445,12 @@ export type components = {
              * @default true
              */
             auto_tiled_decode?: boolean;
+            /**
+             * Vae Strips
+             * @description Run untiled FLUX.2 VAE decodes and encodes in row strips on NVIDIA and AMD GPUs (FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image and Ideogram 4 with a standalone VAE): the same image up to rounding, at about a quarter of the memory. Turn off only if strips cause a problem: the whole image then runs in one pass, which needs several times the memory. That can push the model out of VRAM and slow generations down, and large FLUX.2 decodes are tiled much sooner, on NVIDIA GPUs large FLUX.3 reference images too. Tiling changes the result slightly.
+             * @default true
+             */
+            vae_strips?: boolean;
             /**
              * Pil Compress Level
              * @description The compress_level setting of PIL.Image.save(), used for PNG encoding. All settings are lossless. 0 = no compression, 1 = fastest with slightly larger filesize, 9 = slowest with smallest filesize. 1 is typically the best setting.
@@ -63990,7 +63997,7 @@ export type components = {
             env_id: string;
             /**
              * State
-             * @description in_use: the user line applies; stale: it applies, but the soft facts of the newest finished run that contributed a window differ from the current ones; unusable: hard facts differ from the current environment (or no GPU of this class generates here), so shipped values apply; insufficient: the windows of finished, complete attempts cannot fit a line (yet); `problem` says why
+             * @description in_use: the user line applies; stale: it applies, but the soft facts of the newest finished run that contributed a window differ from the current ones; unusable: hard facts differ from the current environment, no GPU of this class generates here, or the model's decode no longer prices on this estimator version, so shipped values apply; insufficient: the windows of finished, complete attempts cannot fit a line (yet); `problem` says why
              * @enum {string}
              */
             state: "in_use" | "stale" | "unusable" | "insufficient";
@@ -64001,7 +64008,7 @@ export type components = {
             changed_facts: string[];
             /**
              * Problem
-             * @description Why no line could be fitted, when it could not
+             * @description Why no line could be fitted, or why an unusable one whose facts all match is not used
              */
             problem: string | null;
             /** @description The sizes the user line was fitted on, over every model's windows of the line from finished runs */
@@ -64102,6 +64109,16 @@ export type components = {
             excluded_windows: number;
             /** Runs */
             runs: components["schemas"]["WorkingMemoryCalibrationModelRun"][];
+            /**
+             * Decode Lines
+             * @description The `line` names (<operation>_<dtype>, such as decode_fp32) the model's untiled decode prices with in the current environment. Empty without a current environment, or for a model whose decode no GPU calibration covers. A current decode line outside these is historical: the decode no longer runs in that dtype here
+             */
+            decode_lines: string[];
+            /**
+             * Decodes On Cpu
+             * @description The model's generations decode on the CPU (a `cpu_only` VAE), so no GPU line prices its decode: every line is unusable for that reason, and calibrating again through a GPU VAE does not change it. False where nothing is stored for the device class
+             */
+            decodes_on_cpu: boolean;
         };
         /** WorkingMemoryCalibrationPixelRange */
         WorkingMemoryCalibrationPixelRange: {
