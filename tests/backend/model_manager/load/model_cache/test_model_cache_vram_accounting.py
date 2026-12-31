@@ -12,6 +12,7 @@ import logging
 import re
 import sys
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +23,7 @@ from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.util import devices as devices_module
+from invokeai.backend.util import nvml
 from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 
@@ -562,6 +564,30 @@ class TestReserveRelease:
     def test_other_devices_are_left_alone(self, monkeypatch, device):
         assert self._release(monkeypatch, driver_free_mb=0, releasable_mb=4096, working_mb=4096, device=device) == []
 
+    def test_another_program_holding_the_card_makes_the_reserve_short_although_torch_sees_room(self, monkeypatch):
+        """Next to another program torch reports free memory that is not there (measured on an RTX 4090 next to a
+        program holding 7 GiB: 22.4 GiB by torch, 14.85 by NVML). The reserve is judged on NVML's figure, so the
+        cached blocks go back to the driver before cuDNN loads its kernels."""
+        cache = self._cache("cuda")
+        calls: list = []
+        monkeypatch.setattr(torch.version, "hip", None)
+        monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+        monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (6 * GB, 24 * GB))
+        monkeypatch.setattr(nvml, "free_memory", lambda device: 2 * GB)
+        monkeypatch.setattr(cache.memory_manager, "_get_reclaimable_allocator_bytes", lambda: 3 * GB)
+        monkeypatch.setattr(memory_manager, "expandable_segments_enabled", lambda: False)
+        monkeypatch.setattr(
+            TorchDevice, "empty_cache", classmethod(lambda cls, force=False: calls.append(force) or True)
+        )
+
+        cache.memory_manager._release_allocator_blocks_for_reserve(4 * GB)
+        assert calls == [True]
+
+        calls.clear()
+        monkeypatch.setattr(nvml, "free_memory", lambda device: None)
+        cache.memory_manager._release_allocator_blocks_for_reserve(4 * GB)
+        assert calls == [], "with NVML unknown, torch's 6 GiB cover the 4 GiB reserve"
+
     def test_off_windows_the_release_waits_for_a_busy_peer(self, monkeypatch):
         """Where a driver allocation that does not fit fails instead of hanging, a forced release would only bring
         back the cross-GPU empty_cache convoy."""
@@ -966,6 +992,41 @@ def test_on_windows_a_reserve_short_by_a_sliver_after_a_deferred_trim_is_left_al
 
     assert pool.trims == [False]
     assert [model.on_device for model in resident.values()] == list(models.values())
+
+
+@pytest.mark.parametrize(
+    ("host", "busy", "reserve", "models", "driver_free_after", "trims"),
+    [
+        ("win32", None, 14 * GB, {"idle": 4 * GB}, 16 * GB, [False, False]),
+        ("linux", None, 14 * GB, {"idle": 4 * GB}, 16 * GB, [False, False]),
+        ("win32", "peer", 14 * GB, {"idle": 4 * GB}, 16 * GB, [False, False, True]),
+        ("win32", None, 12 * GB + 100 * MB, {"idle": 4 * GB}, 12 * GB, []),
+        ("win32", None, 14 * GB, {}, 12 * GB, []),
+        ("win32", "own", 14 * GB, {"idle": 4 * GB}, 12 * GB, []),
+    ],
+    ids=["alone", "alone-off-windows", "busy-peer", "short-by-a-sliver", "nothing-to-offload", "outside-a-session"],
+)
+def test_a_pool_trimmed_before_the_reserve_release_does_not_keep_it_from_offloading(
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    busy: str | None,
+    reserve: int,
+    models: dict[str, int],
+    driver_free_after: int,
+    trims: list[bool],
+):
+    """An offload for the cache cap, or the tiling check of the decode about to run, has just returned all the pool had
+    unused. 12 GB are driver-free, and the cap leaves the idle model where it is: what the reserve is short of can only
+    come from its weights. Without any to offload there is nothing to trim the pool for, past a busy device or not."""
+    monkeypatch.setattr(sys, "platform", host)
+    pool = _Pool(monkeypatch, backend="cudaMallocAsync", reserved=12 * GB, allocated=12 * GB, fragmented=0, busy=busy)
+    cache = _pool_cache(max_vram_cache_size_gb=40.0)
+    _resident_models(monkeypatch, cache, pool, models)
+
+    cache.memory_manager._release_allocator_blocks_for_reserve(reserve)
+
+    assert pool.driver_free == driver_free_after
+    assert pool.trims == trims
 
 
 def test_off_windows_a_release_deferred_by_a_busy_peer_changes_nothing(monkeypatch: pytest.MonkeyPatch):
@@ -1429,7 +1490,7 @@ def test_a_trim_past_a_busy_peer_that_the_backend_refuses_does_not_fail_the_offl
 
         assert models["idle"].on_device == 0
         assert pool.trims.count(True) == 1
-        assert "Could not return the offloaded weights to the driver: CUDA out of memory" in caplog.text
+        assert "Could not return the allocator's unused memory to the driver: CUDA out of memory" in caplog.text
     finally:
         cache._cached_models.pop("idle", None)
         cache._execution_device = torch.device("cpu")
@@ -1652,3 +1713,47 @@ def test_a_calibration_on_a_dedicated_card_counts_the_models_its_offload_moves_o
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 2 * GB)
 
     assert _calibrating_cache("cuda", None).calibration_capacity() == 7.5 * GB
+
+
+def test_the_weight_budget_next_to_another_program_is_the_same_before_and_after_the_allocator_blocks_go_back(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """NVML reads 128 MiB free: 384 MiB short of the 512 MiB margin the cache leaves. The 4 GiB of unused allocator
+    blocks first fill that, then 3 GiB of working memory are taken: 640 MiB of weights. After the same blocks went
+    back to the driver NVML reads 4 GiB + 128 MiB free, and the budget must not change. Clamping the short free
+    figure at zero admitted 1024 MiB before the release."""
+    cache = _pool_cache()
+    state = {"nvml_free": 128 * MB, "unused": 4 * GB}
+    allocated = 2 * GB
+    monkeypatch.setattr(devices_module, "sys", SimpleNamespace(platform="win32", maxsize=sys.maxsize))
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda device: False)
+    monkeypatch.setattr(memory_manager, "expandable_segments_enabled", lambda: False)
+    monkeypatch.setattr(cache.memory_manager, "_uses_cuda_async_pool", lambda: False)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (10 * GB, 24 * GB))  # torch does not see the program
+    monkeypatch.setattr(nvml, "free_memory", lambda device: state["nvml_free"])
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: allocated)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: allocated + state["unused"])
+    monkeypatch.setattr(torch.cuda, "memory_stats", lambda device=None: {"inactive_split_bytes.all.current": 0})
+
+    before = cache.memory_manager._get_vram_available(3 * GB)
+
+    state["nvml_free"] += state["unused"]
+    state["unused"] = 0
+    after = cache.memory_manager._get_vram_available(3 * GB)
+
+    assert before == after == 640 * MB
+
+
+def test_a_release_next_to_another_program_does_not_log_a_negative_driver_free_figure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """With less free than the margin the cache leaves, the figure the budget uses is negative; the log says 0MB."""
+    cache = _pool_cache(logging.getLogger("negative_free"))
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (-384 * MB, 24 * GB)))
+
+    with caplog.at_level(logging.DEBUG, logger="negative_free"):
+        released = cache.memory_manager._log_reserve_release(0, 4 * GB, 3 * GB)
+
+    assert released == -384 * MB
+    assert _megabytes(caplog, "Returned") == [[0, 4096, 0, 3072]]

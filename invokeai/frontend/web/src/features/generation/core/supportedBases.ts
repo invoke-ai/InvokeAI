@@ -21,6 +21,7 @@ export const SUPPORTED_GENERATE_BASES = [
   'anima',
   'moss-image',
   'minimax-h3-image',
+  'sensenova',
 ] as const satisfies readonly KnownGenerationModelBase[];
 
 export type SupportedGenerateBase = (typeof SUPPORTED_GENERATE_BASES)[number];

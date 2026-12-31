@@ -1,5 +1,9 @@
 from pydantic import BaseModel, Field
 
+ModelCacheRevision = tuple[object, int]
+InvocationCacheRevision = int | ModelCacheRevision
+InvocationCacheKey = int | str | tuple[ModelCacheRevision, int | str]
+
 
 class InvocationCacheStatus(BaseModel):
     size: int = Field(description="The current size of the invocation cache")

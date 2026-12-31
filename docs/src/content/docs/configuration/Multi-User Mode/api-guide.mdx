@@ -119,7 +119,7 @@ Content-Type: application/json
 Tokens have a limited lifetime:
 
 - **Default**: 24 hours (86400 seconds)
-- **Remember Me**: 7 days (604800 seconds)
+- **Remember Me**: 30 days (2592000 seconds) by default, configurable with `remember_me_token_days`
 
 **Handling Expiration:**
 
@@ -650,6 +650,7 @@ Occurs when:
   "setup_required": true,
   "multiuser_enabled": true,
   "strict_password_checking": true,
+  "remember_me_days": 30,
   "admin_email": null,
   "has_single_user_work": true
 }
@@ -661,6 +662,7 @@ Occurs when:
   "setup_required": false,
   "multiuser_enabled": true,
   "strict_password_checking": true,
+  "remember_me_days": 30,
   "admin_email": null,
   "has_single_user_work": false
 }

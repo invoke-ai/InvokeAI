@@ -54,6 +54,10 @@ class DequantizingLinear(torch.nn.Module, abc.ABC):
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
         """Peak bytes one forward of this layer allocates beyond its resident buffers."""
 
+    def forward_transient_bytes(self, compute_dtype: torch.dtype, *, include_streamed_weights: bool) -> int:
+        """Execution reserve, including any optional native path and its fallback."""
+        return self.dequant_transient_bytes(compute_dtype)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         weight = self._dequantized_weight(x.device, x.dtype)
         bias = copy_weight_to_device(self.bias, x.device, dtype=x.dtype) if self.bias is not None else None
@@ -92,7 +96,9 @@ def _loaded_bnb_linear_types() -> tuple[type, ...]:
     return tuple(found)
 
 
-def peak_dequant_transient_bytes(model: torch.nn.Module, compute_dtype: torch.dtype) -> int:
+def peak_dequant_transient_bytes(
+    model: torch.nn.Module, compute_dtype: torch.dtype, *, include_streamed_weights: bool = True
+) -> int:
     """Peak bytes one forward transiently needs to dequantize this model's quantized linears.
 
     A :class:`DequantizingLinear` materializes its weight per forward, and so does a Linear whose weight
@@ -102,12 +108,14 @@ def peak_dequant_transient_bytes(model: torch.nn.Module, compute_dtype: torch.dt
     the peak is the largest single layer's transient. Zero when the model holds no such layer.
     ``compute_dtype`` applies to the module-level schemes; a GGUF weight carries its own.
 
-    Not covered: the matmul's own cuBLAS workspace, which a dense Linear of the same shape allocates too
-    and which a node's activation estimate already includes.
+    NVFP4 reserves its streamed operands here unless the estimator already prices the streamed
+    layer separately or guarantees residency. Model placement accounts for host staging and
+    in-flight asynchronous transfers. The activation estimate owns the final output and common
+    cuBLAS workspace.
     """
     dequantizing = max(
         (
-            module.dequant_transient_bytes(compute_dtype)
+            module.forward_transient_bytes(compute_dtype, include_streamed_weights=include_streamed_weights)
             for module in model.modules()
             if isinstance(module, DequantizingLinear)
         ),

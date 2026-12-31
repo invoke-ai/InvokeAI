@@ -50,7 +50,6 @@ from invokeai.app.services.video_records.video_records_default import VideoRecor
 from invokeai.app.services.wildcard_records.wildcard_records_default import WildcardRecordsStorage
 from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
 from invokeai.backend.util.devices import install_cuda_stream_capture_shim
-from invokeai.backend.util.host_platform import is_windows_arm64
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.backend.model_manager.model_manager_fixtures import *  # noqa: F403
 from tests.fixtures.database import (  # noqa: F401
@@ -69,12 +68,8 @@ from tests.test_nodes import TestEventService
 # Splits CI runs by test file (`--shard`); inert without that option.
 pytest_plugins = ["tests.sharding"]
 
-# The app installs this from apply_monkeypatches(); the suite runs real transformers forwards on the CPU, so on a
-# CUDA torch build without a device (NVIDIA's Windows ARM64 build on a GPU-less runner) it needs the same shim.
-# Only there: every other CUDA build raises rather than crashes, and a process-wide patch would hide what the
-# rest of the suite runs against (Linux CI is a CUDA build without a GPU, too).
-if is_windows_arm64():
-    install_cuda_stream_capture_shim()
+# Real Transformers CPU forwards need the same Windows CUDA workaround as app startup.
+install_cuda_stream_capture_shim()
 
 # torch's own SDPA priority order, read as the session starts and before anything in it installs one. It is torch's
 # state, not code under test, and its layout differs by release, so `sdpa_orders` picks literal expectations by it.
@@ -157,6 +152,16 @@ def _clear_deferred_empty_cache():
     TorchDevice._empty_cache_deferred.clear()
     yield
     TorchDevice._empty_cache_deferred.clear()
+
+
+@pytest.fixture(autouse=True)
+def _cuda_free_memory_from_the_test_not_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under Windows `TorchDevice.cuda_mem_get_info` caps torch's free figure by NVML's, read from the real card at
+    the fake device's index. Tests that fake torch's figures would then depend on what else runs on the machine.
+    They start with NVML unknown; tests of the cap set what NVML reports."""
+    from invokeai.backend.util import nvml
+
+    monkeypatch.setattr(nvml, "free_memory", lambda device: None)
 
 
 @pytest.fixture
