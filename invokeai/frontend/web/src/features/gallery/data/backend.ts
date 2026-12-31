@@ -828,22 +828,27 @@ const toSemanticScopeParams = (boardId: string | undefined): { board_id?: string
   return isDateBoardId(boardId) ? { created_date: getDateFromBoardId(boardId) } : { board_id: boardId };
 };
 
+type SemanticSearchScope = Partial<
+  Pick<
+    GalleryItemNamesRequest,
+    'boardId' | 'createdFrom' | 'createdTo' | 'mediaKind' | 'searchTerm' | 'signal' | 'starred'
+  >
+>;
+
 /** A set `mediaKind` overrides include_videos server-side. */
 export const searchGallerySemantic = async (
   query: Exclude<GallerySemanticQuery, { kind: 'cluster' }>,
   {
     boardId,
+    createdFrom,
+    createdTo,
     includeVideos = true,
     limit = SEMANTIC_SEARCH_MAX_RESULTS,
     mediaKind,
+    searchTerm,
     signal,
-  }: {
-    boardId?: string;
-    includeVideos?: boolean;
-    limit?: number;
-    mediaKind?: GalleryItemKind;
-    signal?: AbortSignal;
-  } = {}
+    starred,
+  }: SemanticSearchScope & { includeVideos?: boolean; limit?: number } = {}
 ): Promise<GallerySemanticResult[]> => {
   const scope = { ...toSemanticScopeParams(boardId), include_videos: includeVideos, limit, media_kind: mediaKind };
 
@@ -879,7 +884,16 @@ export const searchGallerySemantic = async (
   }
 
   const params = toSearchParams(
-    query.kind === 'text' ? { ...scope, q: query.query } : { image_name: query.imageName, ...scope }
+    query.kind === 'text'
+      ? {
+          ...scope,
+          q: query.query,
+          created_from: createdFrom,
+          created_to: createdTo,
+          search_term: searchTerm || undefined,
+          starred,
+        }
+      : { image_name: query.imageName, ...scope }
   );
 
   return toSemanticResults(await apiFetchJson<SemanticSearchBody>(`/api/v1/image_map/search?${params}`, { signal }));
@@ -914,26 +928,19 @@ export const fetchImageIndexAvailability = async (signal: AbortSignal): Promise<
 
 /** Kind-qualified refs keep relevance order for hydration, range selection and deletion neighbors. */
 export const listSemanticGalleryItemNames = async ({
-  boardId,
-  mediaKind,
   query,
-  signal,
-}: {
-  boardId?: string;
-  mediaKind?: GalleryItemKind;
-  query: GallerySemanticQuery;
-  signal?: AbortSignal;
-}): Promise<GalleryItemNames> => {
+  ...scope
+}: SemanticSearchScope & { query: GallerySemanticQuery }): Promise<GalleryItemNames> => {
   // A cluster query is a client-held member list; there is nothing to ask the server.
   if (query.kind === 'cluster') {
     const items = (getImageCluster(query.clusterId)?.itemKeys ?? [])
       .map(parseGalleryItemKey)
-      .filter((ref) => mediaKind === undefined || ref.kind === mediaKind);
+      .filter((ref) => scope.mediaKind === undefined || ref.kind === scope.mediaKind);
 
     return { items, total: items.length };
   }
 
-  const results = await searchGallerySemantic(query, { boardId, mediaKind, signal });
+  const results = await searchGallerySemantic(query, scope);
 
   return {
     items: results.map((result) => result.ref),

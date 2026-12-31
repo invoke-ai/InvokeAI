@@ -18,6 +18,7 @@ it.each([
     createPath2D: (d) => new Path2D(d),
     getDocumentSize: () => ({ height: 100, width: 100 }),
     onChange: () => undefined,
+    reserveRaster: () => ({ release: () => undefined }),
   });
   const ctx = {
     commitSelection: selection.commit,

@@ -130,6 +130,12 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         default=None, description=FieldDescriptions.negative_cond, input=Input.Connection
     )
     cfg_scale: float | list[float] = InputField(default=4.0, description=FieldDescriptions.cfg_scale, title="CFG Scale")
+    cfg_normalize: bool = InputField(
+        default=False,
+        title="Normalize CFG",
+        description="Rescale the guided prediction, token by token, to the norm of the conditional prediction, as "
+        "diffusers' Qwen-Image pipelines do. Takes effect only on steps whose CFG scale is above 1.",
+    )
     width: int = InputField(default=1024, multiple_of=16, description="Width of the generated image.")
     height: int = InputField(default=1024, multiple_of=16, description="Height of the generated image.")
     steps: int = InputField(default=40, gt=0, description=FieldDescriptions.steps)
@@ -164,6 +170,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
             "height": self.height,
             "steps": self.steps,
             "cfg_scale": self.cfg_scale,
+            "qwen_image_cfg_normalize": self.cfg_normalize,
             "denoising_start": self.denoising_start,
             "denoising_end": self.denoising_end,
             "seed": self.seed,
@@ -739,6 +746,15 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
                     noise_pred_uncond = noise_pred_uncond[:, :noisy_seq_len]
 
                     noise_pred = noise_pred_uncond + cfg_scale[step_idx] * (noise_pred_cond - noise_pred_uncond)
+                    if self.cfg_normalize and cfg_scale[step_idx] > 1.0:
+                        # The diffusers pipelines' rescale: each token keeps the guided direction and takes the norm
+                        # of the conditional prediction, which stops a high CFG scale from inflating it. A step at
+                        # or below scale 1 in a mixed schedule skips it, so it matches the unnormalized result exactly.
+                        cond_norm = torch.norm(noise_pred_cond, dim=-1, keepdim=True)
+                        guided_norm = torch.norm(noise_pred, dim=-1, keepdim=True)
+                        # A token the guidance cancels exactly has no direction to keep: leave it at zero, not NaN.
+                        guided_norm = torch.where(guided_norm == 0, torch.ones_like(guided_norm), guided_norm)
+                        noise_pred = noise_pred * (cond_norm / guided_norm)
                 else:
                     noise_pred = noise_pred_cond
 

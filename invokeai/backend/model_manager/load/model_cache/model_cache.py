@@ -1,3 +1,4 @@
+import gc
 import logging
 import queue
 import threading
@@ -22,6 +23,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.counted_dtypes import LossyCastError
 from invokeai.backend.model_manager.load.model_cache.memory_manager import (
     GB,  # noqa: F401 - public import compatibility
     MB,
@@ -32,6 +34,7 @@ from invokeai.backend.model_manager.load.model_cache.memory_manager import (
     CompanionResidencyTarget,
     MemoryManager,
     OffloadLedger,
+    UntiledPassLimit,
 )
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import (
@@ -47,6 +50,11 @@ from invokeai.backend.model_manager.taxonomy import AnyModel
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.prefix_logger_adapter import PrefixedLoggerAdapter
 from invokeai.backend.working_memory import probe
+
+# A model that none of this many sessions on its device used, the running one included, counts as unused and leaves VRAM
+# first. A session is one queue item, usually one image, that runs on the device or borrows it. A shorter window would
+# make models that take turns (A, B, A, B, or two images each) evict each other.
+_RECENT_SESSIONS = 4
 
 _DEFERRED_RECONCILE = object()
 _DEFERRED_STOP = object()
@@ -393,6 +401,25 @@ class _ModelLoadReadWriteLock:
                 self._writer_thread_id = None
                 self._cond.notify_all()
 
+    @contextmanager
+    def try_write_lock(self) -> Generator[bool, None, None]:
+        """Take the write lock only when it is free and no writer is already queued."""
+        with self._cond:
+            acquired = not self._writer_active and self._writers_waiting == 0 and self._readers == 0
+            if acquired:
+                self._writer_active = True
+                self._writer_thread_id = threading.get_ident()
+        if not acquired:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            with self._cond:
+                self._writer_active = False
+                self._writer_thread_id = None
+                self._cond.notify_all()
+
     def write_lock_held_by_current_thread(self) -> bool:
         """True only when the calling thread is the one currently holding the write lock.
 
@@ -568,13 +595,11 @@ class ModelCache:
     resolves to off on integrated CUDA, on elsewhere). A subset of the models also have a copy on the
     execution_device.
 
-    Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced
-    on both the storage_device and the execution_device. The execution_device cache uses a smallest-first offload
-    policy. The storage_device cache uses a least-recently-used (LRU) offload policy.
-
-    Note: Neither of these offload policies has really been compared against alternatives. It's likely that different
-    policies would be better, although the optimal policies are likely heavily dependent on usage patterns and HW
-    configuration.
+    Models are moved between the storage_device and the execution_device as necessary. Cache size limits are enforced on
+    both the storage_device and the execution_device. When the execution_device needs room, unused models (those none of
+    the last four sessions on this device used, see `begin_session`) are offloaded before recently used ones; within
+    both, text encoders come before other models, and smaller models before larger ones. The storage_device cache uses a
+    least-recently-used (LRU) offload policy.
 
     A locked entry is pinned into the execution_device: `lock()` returns False only when a paced move needs
     `continue_lock()` to finish the transfer, and `unlock()` releases it.
@@ -655,8 +680,12 @@ class ModelCache:
 
         self._cached_models: Dict[str, CacheRecord] = {}
         self._cache_stack: List[str] = []
+        # The cache keys each of the last `_RECENT_SESSIONS` sessions used, the running one last. None stands for what
+        # happens before the first session.
+        self._recent_sessions: dict[str | None, set[str]] = {None: set()}
         # Locks on this cache's records, detached ones included (see `locks_held`); changed only with `_lock` held.
         self._locks_held = 0
+        self._lossy_drops_logged: set[str] = set()
 
         self.memory_manager = MemoryManager(
             self,
@@ -767,6 +796,19 @@ class ModelCache:
     def calibration_capacity(self) -> int:
         """Capacity for the measured lock of a working-memory calibration."""
         return self.memory_manager.calibration_capacity()
+
+    @synchronized
+    def begin_session(self, session_id: str) -> None:
+        """Note that a session runs on or borrows this device from here on, so that VRAM offloading can tell the models
+        recent sessions used from unused ones. A session that comes back is the running one again, not a further one."""
+        used = self._recent_sessions.pop(session_id, set())
+        self._recent_sessions[session_id] = used
+        if len(self._recent_sessions) > _RECENT_SESSIONS:
+            del self._recent_sessions[next(iter(self._recent_sessions))]
+
+    def _note_use(self, key: str) -> None:
+        """Count `key` as used by the running session. Caller holds the lock."""
+        self._recent_sessions[next(reversed(self._recent_sessions))].add(key)
 
     @property
     @synchronized
@@ -1204,6 +1246,7 @@ class ModelCache:
             cache_record.is_stale = True
         self._cached_models[key] = cache_record
         self._cache_stack.append(key)
+        self._note_use(key)
         # Account this model's RAM in the global budget. Shared weights are tracked once by the
         # SharedCpuWeightsStore; only non-deduplicated models are added to the budget's non-shared
         # total (a non-shared model resident on N devices correctly counts N times).
@@ -1944,28 +1987,34 @@ class ModelCache:
                 self.memory_manager.device_reserve_bytes(working_mem_bytes), ram_only=ram_only
             )
         cache_entry.lock(ram_only=ram_only)
+        self._note_use(cache_entry.key)
         self._locks_held += 1
 
     def _unpin(self, cache_entry: CacheRecord, *, ram_only: bool = False) -> None:
         """Release a lock `_pin` took. Caller holds the lock. The record refuses an unlock it has no lock for before
         either count changes, so a double unlock leaves `locks_held` right.
 
-        The last release, an unlock or a failed `lock`/`continue_lock` alike, marks the weights the model streamed as
-        idle: they stay page-locked, but another model may reclaim them (`PinnedStorageRegistry`). It also returns
-        weights a holder cast in place to their counted dtypes (see `_restore_counted_dtypes`), except on a record that
-        is detached or stale: it leaves the cache, and a restore would only allocate on the device outside any
-        reservation.
+        The last release, an unlock or a failed `lock`/`continue_lock` alike, returns weights a holder cast in place to
+        their counted dtypes (see `_restore_counted_dtypes`), except on a record that is detached or stale: it leaves
+        the cache, and a restore would only allocate on the device outside any reservation. It then marks the weights
+        the model streamed as idle: they stay page-locked, but another model may reclaim them (`PinnedStorageRegistry`).
+        The restore comes first: it may copy from the RAM copy's page-locked storages, and the registry allows copies
+        from them only while the model holds its streaming lock, which `end_streaming_lock` ends and the idle mark lets
+        go of.
         """
         cache_entry.unlock(ram_only=ram_only)
         self._locks_held -= 1
-        if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-            cache_entry.cached_model.end_streaming_lock()
-        if cache_entry.is_locked:
-            return
-        if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
-            cache_entry.cached_model.mark_streamed_weights_idle()
-        if not cache_entry.is_stale and self._cached_models.get(cache_entry.key) is cache_entry:
-            self._restore_counted_dtypes(cache_entry)
+        partial = isinstance(cache_entry.cached_model, CachedModelWithPartialLoad)
+        last = not cache_entry.is_locked
+        try:
+            if last and not cache_entry.is_stale and self._cached_models.get(cache_entry.key) is cache_entry:
+                self._restore_counted_dtypes(cache_entry)
+        finally:
+            # Whatever ends the restore, even a KeyboardInterrupt, the streaming lock must end.
+            if partial:
+                cache_entry.cached_model.end_streaming_lock()
+                if last:
+                    cache_entry.cached_model.mark_streamed_weights_idle()
 
     @synchronized
     @record_activity
@@ -2182,16 +2231,30 @@ class ModelCache:
     def _restore_counted_dtypes(self, cache_entry: CacheRecord) -> None:
         """Return the weights the entry's holders cast in place to the dtypes the cache counts them in.
 
-        The SD VAE nodes cast the cached VAE to the dtype they run, fp16 to fp32 for an upcast. The cache counts every
-        weight in the dtype it was cached with, and the next decode's estimate prices its upcast from the dtype the VAE
-        holds before its lock, so a VAE left in fp32 holds more than the cache charges and gets nothing reserved for the
-        next cast. Only the last release of a pin restores (see `_unpin`): until then another holder may be running the
-        model in its cast dtype.
-        The passes do not restore on purpose; only an offload with a RAM copy puts the RAM copy back for the weights it
-        moves, and with it their counted dtype, even while the model is held, as it always has.
-        """
+        A holder may cast the model it holds: the SD VAE nodes cast the cached VAE to the dtype they run (fp32, bf16 or
+        fp16). The cache counts every weight in the dtype it was cached with, and the next operation's estimate prices
+        its cast from the dtype the model holds before its lock, so a VAE left in fp32 holds more than the cache charges
+        and gets nothing reserved for the next cast. A weight cast to a narrower dtype is restored from the RAM copy
+        (`counted_dtypes.cast_back_to_counted_dtype`), not cast back; a model without a RAM copy cannot be restored and
+        is dropped, to reload on its next use. Only the last release of a pin restores (see `_unpin`): until then
+        another holder may be running the model in its cast dtype. The passes do not restore on purpose; only an offload
+        with a RAM copy puts the RAM copy back for the weights it moves, and with it their counted dtype, even while the
+        model is held, as it always has."""
         try:
             cache_entry.cached_model.restore_counted_dtypes()
+        except LossyCastError:
+            # A holder ran the model in a narrower dtype and there is no RAM copy to undo its rounding: the cached
+            # weights are no longer what was loaded, so a later run would depend on this one. The next use reloads it.
+            # Once per model: without a RAM copy every narrowing run does this, which must not fill the log.
+            level = logging.INFO if cache_entry.key not in self._lossy_drops_logged else logging.DEBUG
+            self._lossy_drops_logged.add(cache_entry.key)
+            self._logger.log(
+                level,
+                f"Dropped '{cache_entry.key}' from the cache: it ran in a narrower dtype and has no RAM copy to "
+                "restore its weights from, so it reloads on its next use. `keep_ram_copy_of_weights: true` keeps "
+                "such a copy (ignored on an integrated Intel GPU, where VAE precision FP32 avoids the reloads).",
+            )
+            self._drop_after_failed_restore(cache_entry)
         except Exception as e:
             # As after a failed move: partly restored, the model no longer matches its counts, and dropping it contains
             # that. Not raised: an unlock runs in the `finally` of a finished run, whose result is not saved yet, and a
@@ -2200,7 +2263,15 @@ class ModelCache:
                 f"Could not return the weights of '{cache_entry.key}' to the dtypes the cache counts them in ({e}); "
                 "dropped it from the cache."
             )
-            self._delete_cache_entry(cache_entry)
+            self._drop_after_failed_restore(cache_entry)
+
+    def _drop_after_failed_restore(self, cache_entry: CacheRecord) -> None:
+        """Evict a record whose weights `_restore_counted_dtypes` could not restore, and tell the observers like any
+        eviction: the cache's statistics and the Queue's gauge would otherwise keep counting it until another cache
+        operation refreshed them."""
+        bytes_freed = self._delete_cache_entry(cache_entry)
+        self._notify_models_cleared(models_cleared=1, bytes_requested=0, bytes_freed=bytes_freed, cumulative_stats=True)
+        self.memory_manager.reclaim_unused_memory()
 
     @cuda_device_synchronized
     def unload_model_from_vram(
@@ -2244,6 +2315,21 @@ class ModelCache:
             leave_free_bytes=leave_free_bytes,
             minimum_bytes=minimum_bytes,
         )
+
+    @synchronized
+    def untiled_pass_limit_bytes(
+        self, cache_entry: CacheRecord, pass_bytes: int, vram_fraction: float
+    ) -> UntiledPassLimit:
+        """The largest single pass of this record's model its compute device takes without paging, sampled under the
+        cache lock because other threads move and lock the records it sums, with the trim baseline for the request's
+        lock. Can trim the allocator (see `MemoryManager.untiled_pass_limit_bytes`)."""
+        return self.memory_manager.untiled_pass_limit_bytes(cache_entry, pass_bytes, vram_fraction)
+
+    @synchronized
+    def pass_limit_after_lock_bytes(self, cache_entry: CacheRecord, vram_fraction: float) -> int | None:
+        """The limit of `untiled_pass_limit_bytes` for a record the lock has placed, sampled under the cache lock. Never
+        trims or offloads (see `MemoryManager.pass_limit_after_lock_bytes`)."""
+        return self.memory_manager.pass_limit_after_lock_bytes(cache_entry, vram_fraction)
 
     @synchronized
     def working_mem_for_residency(self, cache_entry: CacheRecord, max_resident_bytes: int) -> int:
@@ -2365,6 +2451,26 @@ class ModelCache:
             bytes_needed, check_host_memory=not force, host_bytes_needed=host_bytes_needed
         )
 
+    @synchronized
+    def evict_unlocked_until(self, is_satisfied: Callable[[], bool], reason: str) -> int:
+        """Drop idle entries in LRU order until `is_satisfied()` holds, and report the eviction like any other.
+
+        Entries that are locked, held, being admitted or still in their unclaimed put() grace stay.
+        """
+        models_cleared, bytes_freed = self.memory_manager.evict_unlocked(is_satisfied, reason)
+        if models_cleared:
+            self._notify_models_cleared(
+                models_cleared=models_cleared, bytes_requested=0, bytes_freed=bytes_freed, cumulative_stats=True
+            )
+            gc.collect()
+        self._sync_current_stats()
+        return models_cleared
+
+    @synchronized
+    def releasable_commit_bound(self) -> int | None:
+        """See `MemoryManager.releasable_entry_bytes`."""
+        return self.memory_manager.releasable_entry_bytes()
+
     def evict_unlocked_for_peer(
         self,
         is_satisfied: Callable[[], bool],
@@ -2411,6 +2517,20 @@ class ModelCache:
             # the peer calling this method holds its own cache lock, and blocking on this
             # cache's lock while holding another cache's lock is the one shape that could
             # deadlock; on contention the new holder's release hook processes the flag.
+            if not self._lock._is_owned():
+                self._reconcile_budget_if_pending(blocking=False)
+
+    def _releasable_commit_bound_for_peer(self) -> int | None:
+        """This cache's share of a peer's commit bound: None while its lock is busy or it holds a model in use.
+
+        Non-blocking and with the release hook of `_evict_unlocked_for_peer`, for the same reasons.
+        """
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self.memory_manager.releasable_entry_bytes()
+        finally:
+            self._lock.release()
             if not self._lock._is_owned():
                 self._reconcile_budget_if_pending(blocking=False)
 

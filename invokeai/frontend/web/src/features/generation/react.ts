@@ -13,8 +13,10 @@ export { createGenerateFormValuesSelector } from './ui/generateFormViewModel';
 export {
   clearGenerateModelSwitchConfirmation,
   describeModelSwitchChanges,
+  loadModelSwitchDefaults,
   notifyGenerateModelSwitched,
   requestGenerateModelSwitchConfirmation,
+  startModelSwitchPick,
 } from './ui/modelSelectionNotice';
 export { adjustFocusedPromptAttention } from './ui/promptFields/promptAttentionHotkeys';
 export { focusPositivePrompt, revealPositivePrompt } from './ui/promptFields/promptFocus';

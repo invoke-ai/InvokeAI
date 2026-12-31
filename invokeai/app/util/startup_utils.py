@@ -234,7 +234,7 @@ def apply_monkeypatches(attention_backend: ATTENTION_BACKEND = "auto") -> None:
     from invokeai.backend.util.devices import install_cuda_stream_capture_shim, install_peer_aware_empty_cache
 
     install_peer_aware_empty_cache()
-    # NVIDIA's Windows ARM64 torch crashes in torch.cuda.is_current_stream_capturing() without a device.
+    # Windows CUDA builds can crash in torch.cuda.is_current_stream_capturing() without a device.
     install_cuda_stream_capture_shim()
 
     # ROCm's fused SDPA kernels return wrong output for heads wider than 256 (the VAE mid-block

@@ -15,6 +15,7 @@ from sqlalchemy import (
     delete,
     false,
     func,
+    insert,
     literal,
     or_,
     select,
@@ -68,6 +69,7 @@ _RECORD = (
 )
 _RECORD_NAMES = tuple(column.name for column in _RECORD)
 
+_INSERT = insert(videos)
 _GET = select(*_RECORD).where(_V.video_name == bindparam("video_name"))
 _GET_USER_ID = select(_V.user_id).where(_V.video_name == bindparam("video_name"))
 _GET_METADATA = select(_V.metadata).where(_V.video_name == bindparam("video_name"))
@@ -400,11 +402,12 @@ class VideoQueries(QueryModule):
         video_subfolder: str,
         project_id: Optional[str],
         created_at: Optional[str] = None,
+        strict: bool = False,
     ) -> None:
-        """Adds the video, unless a video of that name exists. It was created now, unless `created_at` (a timestamp
-        text, see `types.timestamp_text`) says when."""
+        """Adds the video, refusing a taken name in strict mode and keeping its row otherwise.
+        It was created now, unless `created_at` (a timestamp text, see `types.timestamp_text`) says when."""
         conn.execute(
-            _insert(conn.dialect.name),
+            _INSERT if strict else _insert(conn.dialect.name),
             {
                 "video_name": video_name,
                 "video_origin": video_origin.value,

@@ -1,23 +1,28 @@
 /**
- * Tool options a person tunes once and expects to find again: brush, eraser, shape and text settings. They belong to
- * the account (its preferences), not to one engine, so a canvas whose engine was disposed after its project went out of
- * view, or another project's canvas, starts with them. Brush color is not here: it follows the project's color pair.
- * Stored values are normalized against the engine defaults on every read, so an older or hand-edited record never
- * reaches a store.
+ * Tool options a person tunes once and expects to find again: brush, eraser, color picker, shape and text settings.
+ * They belong to the account (its preferences), not to one engine, so a canvas whose engine was disposed after its
+ * project went out of view, or another project's canvas, starts with them. Brush color is not here: it follows the
+ * project's color pair. Stored values are normalized against the engine defaults on every read, so an older or
+ * hand-edited record never reaches a store.
  */
 
 import type {
   BrushOptions,
   CanvasTextFontRef,
+  ColorPickerOptions,
+  ColorSampleSize,
   CanvasTextFontStyle,
   EraserOptions,
   ShapeToolKind,
   ShapeToolOptions,
   TextToolOptions,
 } from '@workbench/canvas-engine/api';
+import type { CanvasToolMemoryKey } from '@workbench/settings/store';
 
 import {
+  COLOR_SAMPLE_SIZES,
   DEFAULT_BRUSH_OPTIONS,
+  DEFAULT_COLOR_PICKER_OPTIONS,
   DEFAULT_ERASER_OPTIONS,
   DEFAULT_SHAPE_OPTIONS,
   DEFAULT_TEXT_OPTIONS,
@@ -27,13 +32,16 @@ import {
   MIN_BRUSH_SIZE,
 } from '@workbench/canvas-engine/api';
 
-/** A type, not an interface, so it reads as the plain record the preferences store keeps. */
-export type CanvasToolMemory = {
+interface ToolMemoryOptions {
   brush: Omit<BrushOptions, 'color'>;
+  colorPicker: ColorPickerOptions;
   eraser: EraserOptions;
   shape: ShapeToolOptions;
   text: TextToolOptions;
-};
+}
+
+/** Keyed by the preferences' tool list, so a tool missing from it fails to type-check instead of being dropped. */
+export type CanvasToolMemory = { [Key in CanvasToolMemoryKey]: ToolMemoryOptions[Key] };
 
 /** Where the account keeps the memory; the composition root injects the preferences store. */
 export interface CanvasToolMemoryPort {
@@ -85,6 +93,7 @@ const fontVariations = (value: unknown): Record<string, number> =>
 export const normalizeCanvasToolMemory = (raw: unknown): CanvasToolMemory => {
   const stored = isRecord(raw) ? raw : {};
   const brush = isRecord(stored.brush) ? stored.brush : {};
+  const colorPicker = isRecord(stored.colorPicker) ? stored.colorPicker : {};
   const eraser = isRecord(stored.eraser) ? stored.eraser : {};
   const shape = isRecord(stored.shape) ? stored.shape : {};
   const text = isRecord(stored.text) ? stored.text : {};
@@ -96,12 +105,19 @@ export const normalizeCanvasToolMemory = (raw: unknown): CanvasToolMemory => {
       pressureAffectsOpacity: boolean(brush.pressureAffectsOpacity, DEFAULT_BRUSH_OPTIONS.pressureAffectsOpacity),
       pressureAffectsWidth: boolean(brush.pressureAffectsWidth, DEFAULT_BRUSH_OPTIONS.pressureAffectsWidth),
       size: number(brush.size, DEFAULT_BRUSH_OPTIONS.size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE),
+      smoothing: number(brush.smoothing, DEFAULT_BRUSH_OPTIONS.smoothing, 0, 1),
+    },
+    colorPicker: {
+      sampleSize: COLOR_SAMPLE_SIZES.includes(colorPicker.sampleSize as ColorSampleSize)
+        ? (colorPicker.sampleSize as ColorSampleSize)
+        : DEFAULT_COLOR_PICKER_OPTIONS.sampleSize,
     },
     eraser: {
       hardness: number(eraser.hardness, DEFAULT_ERASER_OPTIONS.hardness, 0, 1),
       opacity: number(eraser.opacity, DEFAULT_ERASER_OPTIONS.opacity, 0, 1),
       pressureAffectsWidth: boolean(eraser.pressureAffectsWidth, DEFAULT_ERASER_OPTIONS.pressureAffectsWidth),
       size: number(eraser.size, DEFAULT_ERASER_OPTIONS.size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE),
+      smoothing: number(eraser.smoothing, DEFAULT_ERASER_OPTIONS.smoothing, 0, 1),
     },
     shape: {
       fillEnabled: boolean(shape.fillEnabled, DEFAULT_SHAPE_OPTIONS.fillEnabled),
@@ -139,6 +155,7 @@ interface OptionStore<T> {
 /** The engine's option stores this memory reads and seeds. */
 export interface ToolMemoryStores {
   brushOptions: OptionStore<BrushOptions>;
+  colorPickerOptions: OptionStore<ColorPickerOptions>;
   eraserOptions: OptionStore<EraserOptions>;
   shapeOptions: OptionStore<ShapeToolOptions>;
   textOptions: OptionStore<TextToolOptions>;
@@ -146,14 +163,20 @@ export interface ToolMemoryStores {
 
 type ToolKey = keyof CanvasToolMemory;
 
-const TOOL_KEYS: readonly ToolKey[] = ['brush', 'eraser', 'shape', 'text'];
+const TOOL_KEYS = Object.keys({
+  brush: true,
+  colorPicker: true,
+  eraser: true,
+  shape: true,
+  text: true,
+} satisfies Record<ToolKey, true>) as ToolKey[];
 
 const capture = <Key extends ToolKey>(stores: ToolMemoryStores, key: Key): CanvasToolMemory[Key] => {
   if (key === 'brush') {
     const { color: _color, ...brush } = stores.brushOptions.get();
     return brush as CanvasToolMemory[Key];
   }
-  return stores[`${key}Options` as 'eraserOptions' | 'shapeOptions' | 'textOptions'].get() as CanvasToolMemory[Key];
+  return stores[`${key}Options` as Exclude<keyof ToolMemoryStores, 'brushOptions'>].get() as CanvasToolMemory[Key];
 };
 
 const sameValue = (a: unknown, b: unknown): boolean => {
@@ -244,6 +267,7 @@ export const bindCanvasToolMemory = (
   };
   const unsubscribes = [
     stores.brushOptions.subscribe(onChange('brush')),
+    stores.colorPickerOptions.subscribe(onChange('colorPicker')),
     stores.eraserOptions.subscribe(onChange('eraser')),
     stores.shapeOptions.subscribe(onChange('shape')),
     stores.textOptions.subscribe(onChange('text')),

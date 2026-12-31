@@ -144,7 +144,9 @@ def prepare(
     run = SeamRun(seam=seam, loader=None)
     served: list[dict[str, torch.Tensor]] = []
 
-    def load_file(_path, *, select=None, owned: bool = False):
+    def load_file(_path, *, select=None, owned: bool = False, metadata_out: dict[str, str] | None = None):
+        if metadata_out is not None and isinstance(metadata, Mapping):
+            metadata_out.update(metadata)
         served.append(served_checkpoint(dict(state_dict or {}))(_path, select=select, owned=owned))
         return served[-1]
 

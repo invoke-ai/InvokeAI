@@ -293,7 +293,7 @@ Configs identify a model on disk. Every non-abstract subclass of `Config_Base` r
 
    If GGUF files exist, add a `Main_GGUF_NewModel_Config` with `format: Literal[ModelFormat.GGUFQuantized]` that *requires* `_has_ggml_tensors`.
 
-   Use the pinned `diffusers` classes directly when it ships them: MiniMax-H3-Image imports its transformer, VAE and pipeline helpers from `diffusers` 0.43 and vendors nothing. Vendor only what the pinned release lacks. InvokeAI vendors MOSS-Image (remote code upstream) and the MiniMax H3 video classes, which predate the diffusers release that carries them. If the pinned `diffusers` does not export the pipeline class, or an older interpreter may still run against the folder, add its `_class_name` to `_PINNED_MODEL_CLASS_MARKERS` in `configs/factory.py`. Before any config runs, `_validate_path_looks_like_model` accepts a folder whose root config names a known class; any other folder with more than 50 files is refused as a general-purpose directory.
+   Use the pinned `diffusers` classes directly when it ships them: both MiniMax H3 families import their transformers and VAEs from `diffusers` 0.43. Vendor only what the pinned release lacks. InvokeAI vendors MOSS-Image, which is remote code upstream. If the pinned `diffusers` does not export the pipeline class, add its `_class_name` to `_PINNED_MODEL_CLASS_MARKERS` in `configs/factory.py`. Before any config runs, `_validate_path_looks_like_model` accepts a folder whose root config names a known class; any other folder with more than 50 files is refused as a general-purpose directory.
 
    The identification helpers are in `configs/identification_utils.py`:
    - `NotAMatchError`: "not this config"
@@ -446,11 +446,23 @@ Loaders turn a config into an in-memory model. Every module in this folder is im
      - refuse at install what the loader cannot decode with `_raise_for_undecodable_int8_weights` in `configs/main.py`, given the same formats (`accepted_convrot_formats(accept_int4=True)`) and `read_header=True`;
      - for GGUF, set the config's `DECODES_GGUF_CONVROT` to the same formats and load with `gguf_sd_loader(..., convrot="decode")`.
    - a loader that handles no quantization side channel (a VAE, an adapter, a non-strict `load_state_dict`) calls `reject_quantized_side_channel` so a quantized file is refused rather than loaded wrongly
+   - a family that offers Weight Storage choices (`dense`, `fp8_invokeai`, `int8`, `nvfp4`) declares them as
+     `WEIGHT_STORAGE_OPTIONS` on its config class, starting with `default`, and narrows them per record with
+     `narrow_weight_storage_options` when a record can lack what a choice needs. The loader key of that class
+     needs an exact loader registration; tests in `tests/backend/model_manager/load/test_fp8_capability.py` check it.
+     A family whose choices include a format Save quantized copy writes (`fp8_invokeai`, `int8`, `nvfp4`) also
+     overrides `ModelLoader.dense_weights_recipe` on its loader and returns one `DenseWeightsRecipe`: the model
+     builder, key selection, key conversion, target modules, extra skip patterns and the config class a copy must
+     be identified as. Loading and the copy both take their parameters from it, so a copy holds what the loader
+     builds. `tests/backend/model_manager/load/test_quantized_copy.py` fails a class that offers a copy format
+     without a recipe, or a recipe without a tiny-source round trip.
    - opting into FP8 storage with `_apply_fp8_layerwise_casting`
 
    **Declare FP8 Storage support at registration.** The Model Manager only shows the FP8 Storage toggle where `fp8_storage_verdict(base, type, format)` (`invokeai/backend/model_manager/load/fp8_capability.py`) says it works. A loader that does not apply the cast says so where it registers, with a reason: `fp8_storage=Unimplemented("...")` for work not done yet, `NotApplicable("...")` for a deliberate decision. `tests/backend/model_manager/load/test_fp8_capability.py` walks the registry and fails for a loader that neither casts nor declares.
 
    Community single-file checkpoints often use key names that differ from diffusers, for example fused projections. Verify the conversion numerically against the diffusers module on a small config.
+
+   **Declare `_safetensors_readers` for a submodel the loader reads through a mapping.** On Windows, a mapped read of a large `.safetensors` file briefly charges about twice the file's size to committed memory (RAM plus page file). Before such a read, the model manager checks that Windows can commit that much, and unloads idle cached models or stops with an error instead of crashing the process. The check only covers submodels whose loader declares how it reads: set `_safetensors_readers` to `"mmap"` for a loader that reads with `safetensors.torch.load_file`, or to `"auto"` for one that reads with `load_safetensors_checkpoint` without `owned=True` or `component=True` (it picks `pread` for float8 files by itself). Do not declare it for a loader whose read does not map the file (reads with `pread`, `owned=True`, or `component=True` for a partial selection): the check would demand about twice the file's size, where the read itself needs about the file's size once, and refuse loads that fit. A test over the loader registry in `tests/backend/model_manager/load/test_loader_makes_room_before_reading.py` covers every registered loader except the formats left outside the check by scope (folder formats such as diffusers, whose shards are read one at a time and mostly are not covered, GGUF, ONNX and embeddings), and fails when a loader neither declares `_safetensors_readers` nor appears in its allowlist with a reason. A declaration also needs its case in `_COVERED_LOADS` there, with the same submodel and mode. The check has limits: `VAELoader` reads through `load_file` and is not declared, although the Wan 2.2 VAE is about 2.6 GiB. A failed check also does not switch the read to `pread`; the load stops with the error. See [Windows page file](/configuration/optimization/low-vram-mode/#windows-page-file).
 
    **Read structural hyperparameters from the checkpoint.** A loader that hard-codes the depth or a width and loads with `strict=False` builds the wrong model without an error when a finetune changes them: it fills the first N blocks of a deeper checkpoint and drops the rest as unexpected keys, which `log_unexpected_keys` reports at DEBUG only. `reject_incomplete_load` does not catch this either -- nothing is *missing*. Anima's loader took Anima-2.9B's first 28 of 40 blocks this way and generated degraded images. Count blocks from the state dict (`count_anima_dit_blocks`), refuse gaps, and read further hyperparameters from the safetensors header where the checkpoint records them (`read_safetensors_metadata`).
 
@@ -469,6 +481,7 @@ Loaders turn a config into an in-memory model. Every module in this folder is im
 - [ ] Depth and other structural hyperparameters read from the checkpoint, not hard-coded
 - [ ] Quantized formats via the existing `invokeai/backend/quantization/` helpers
 - [ ] FP8 Storage: the loader casts, or declares `Unimplemented` / `NotApplicable` at registration
+- [ ] `_safetensors_readers` declared (`"mmap"` or `"auto"`) for every submodel the loader reads through a mapping, and for none whose read does not map the file (`pread`, `owned=True`, partial `component=True`)
 - [ ] VAE and encoder loaders (if new)
 - [ ] [Model Format Support](/users-guide/models/model-format-support/) updated for every format the loaders accept or refuse
 :::
