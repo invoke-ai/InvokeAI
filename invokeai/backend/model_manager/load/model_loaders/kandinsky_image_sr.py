@@ -37,7 +37,12 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader, _model
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
+from invokeai.backend.quantization.fp8_scaled import (
+    load_safetensors_checkpoint,
+    parse_quantization_metadata,
+    safetensors_backend,
+    strip_layer_path_prefix,
+)
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import UNQUANTIZED_GGML_TYPES, gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
@@ -45,6 +50,7 @@ from invokeai.backend.quantization.int8_convrot import (
     dequantize_convrot_weight,
     extract_int8_convrot_markers,
     install_int8_convrot_layers,
+    int8_precision_hints,
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import HostMemoryReserver
@@ -158,9 +164,16 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         model_path = Path(config.path)
         model_config = _raise_if_changed(model_path, model_path, raise_for_unloadable_transformer_file)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
-        sd = load_safetensors_checkpoint(model_path)
+        metadata: dict[str, str] = {}
+        sd = load_safetensors_checkpoint(model_path, metadata_out=metadata)
         model = build_empty_transformer(model_config, sd.keys())
-        markers = extract_int8_convrot_markers(sd)
+        # A layer is marked by its `comfy_quant` marker only; the header can add that it needs full precision. The
+        # header names layers in its producer's scheme, which may carry a checkpoint prefix the tensors do not.
+        markers = extract_int8_convrot_markers(
+            sd,
+            header_layers=strip_layer_path_prefix(int8_precision_hints(parse_quantization_metadata(metadata))),
+            allow_header_only=False,
+        )
         # `install_int8_convrot_layers` casts every dense tensor to bf16; these keep their float32. That includes a
         # marked layer of those modules (the published build leaves them dense, a repack may not): decoded to float32
         # here, since the install would widen it to bf16.
