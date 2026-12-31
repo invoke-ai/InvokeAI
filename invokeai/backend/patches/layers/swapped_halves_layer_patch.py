@@ -23,6 +23,9 @@ class SwappedHalvesLayerPatch(BaseLayerPatch):
         super().__init__()
         self.layer = layer
 
+    def fits_weight(self, weight_shape: torch.Size) -> bool:
+        return self.layer.fits_weight(weight_shape)
+
     def get_parameters(self, orig_parameters: dict[str, torch.Tensor], weight: float) -> dict[str, torch.Tensor]:
         # The inner layer sees the original parameters in its own layout, so layers that read their values (DoRA)
         # stay exact. Swapping meta tensors keeps their shapes valid for shape-only layers.

@@ -56,8 +56,8 @@ def _assert_is_wan_lora(lora_config: object, lora_key: str) -> None:
 def _assert_lora_variant_matches_main(lora_config: object, main_config: object, lora_key: str) -> None:
     """Reject an A14B LoRA wired against a 5B main (and vice versa).
 
-    A mismatch otherwise crashes deep in the layer patcher mid-denoise with an opaque
-    tensor-shape error, after minutes of model loading. Skips silently when either
+    Otherwise the layer patcher skips the layers that do not fit, and the LoRA has little or no
+    effect with only log warnings to say so. Skips silently when either
     variant is unrecorded (e.g. a LoRA whose targeted layers don't pin the inner dim).
     """
     lora_variant = getattr(lora_config, "variant", None)

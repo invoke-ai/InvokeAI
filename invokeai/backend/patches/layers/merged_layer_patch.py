@@ -40,6 +40,19 @@ class MergedLayerPatch(BaseLayerPatch):
         self.ranges = ranges
         assert len(self.ranges) == len(self.lora_layers)
 
+    def fits_weight(self, weight_shape: torch.Size) -> bool:
+        """Whether every sub-layer fits the rows it covers. One that does not makes the whole patch unfit: the parts of
+        a fused projection belong together."""
+        rows = range(weight_shape[0])
+        return all(
+            lora_layer.fits_weight(
+                weight_shape
+                if layer_range is None
+                else torch.Size((len(rows[layer_range.start : layer_range.end]), *weight_shape[1:]))
+            )
+            for lora_layer, layer_range in zip(self.lora_layers, self.ranges, strict=True)
+        )
+
     def get_parameters(self, orig_parameters: dict[str, torch.Tensor], weight: float) -> dict[str, torch.Tensor]:
         out_parameters: dict[str, torch.Tensor] = {}
 

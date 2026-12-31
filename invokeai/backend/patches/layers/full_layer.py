@@ -23,6 +23,9 @@ class FullLayer(LoRALayerBase):
     def _rank(self) -> int | None:
         return None
 
+    def _weight_elements(self) -> int:
+        return self.weight.numel()
+
     def get_weight(self, orig_weight: torch.Tensor) -> torch.Tensor:
         return self.weight
 

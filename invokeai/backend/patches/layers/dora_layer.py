@@ -219,6 +219,9 @@ class DoRALayer(WeightDecomposedLayer):
     def _rank(self) -> int:
         return self.down.shape[0]
 
+    def _weight_elements(self) -> int:
+        return self.up.shape[0] * self.down.shape[1:].numel()
+
     def get_weight(self, orig_weight: torch.Tensor) -> torch.Tensor:
         orig_weight = cast_to_device(orig_weight, self.up.device)
 
@@ -309,6 +312,9 @@ class FactorizedDoRALayer(WeightDecomposedLayer):
             return layer
         magnitude = values["dora_magnitude"] if "dora_magnitude" in values else values["dora_scale"]
         return cls(layer, dora_scale=magnitude, magnitude_is_out_dim=is_out_dim)
+
+    def fits_weight(self, weight_shape: torch.Size) -> bool:
+        return self.layer.fits_weight(weight_shape)
 
     def get_parameters(self, orig_parameters: dict[str, torch.Tensor], weight: float) -> dict[str, torch.Tensor]:
         if any(p.device.type == "meta" for p in orig_parameters.values()):

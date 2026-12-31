@@ -1,4 +1,5 @@
 import gc
+import logging
 import threading
 import weakref
 from contextlib import contextmanager
@@ -17,13 +18,17 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
-from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
+from invokeai.backend.patches.layers.dora_layer import DoRALayer, FactorizedDoRALayer
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
+from invokeai.backend.patches.layers.full_layer import FullLayer
+from invokeai.backend.patches.layers.loha_layer import LoHALayer
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+
+requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA device")
 
 
 class DummyModuleWithOneLayer(torch.nn.Module):
@@ -1289,17 +1294,17 @@ def test_direct_patching_that_fails_still_returns_the_cached_patch(
     make_layer: Callable[[int, int], BaseLayerPatch], device: str
 ) -> None:
     """Direct-patched patches are not in the sidecar restore list, so the direct path has to put the
-    patch back itself on every way out. A LoRA built for another shape raises from `get_parameters`
+    patch back itself on every way out. A LoRA whose factors do not multiply raises from `get_parameters`
     after the patch has already been moved and promoted to float32."""
     model = DummyModuleWithOneLayer(in_features=8, out_features=16, device=device, dtype=torch.bfloat16)
     apply_custom_layers_to_model(model)
-    # 12 output rows cannot be reshaped onto the module's 16.
-    patch = ModelPatchRaw(layers={"linear_layer_1": make_layer(8, 12)})
-    before = _placements(patch)
+    patch = ModelPatchRaw(layers={"linear_layer_1": make_layer(8, 16)})
     [(leaf, _)] = LayerPatcher.tensor_placements(patch.layers["linear_layer_1"])
+    leaf.down = leaf.down[:3]  # rank 3 against the up factor's 4
+    before = _placements(patch)
     up, down = leaf.up, leaf.down
 
-    with pytest.raises(RuntimeError, match="is invalid for input of size"):
+    with pytest.raises(RuntimeError, match="shapes cannot be multiplied"):
         with LayerPatcher.apply_smart_model_patches(
             model=model, patches=[(patch, 1.0)], prefix="", dtype=torch.bfloat16, force_direct_patching=True
         ):
@@ -1307,6 +1312,159 @@ def test_direct_patching_that_fails_still_returns_the_cached_patch(
 
     assert _placements(patch) == before
     assert leaf.up is up and leaf.down is down
+
+
+def _dora_layer(in_features: int, out_features: int) -> DoRALayer:
+    return DoRALayer(
+        up=torch.ones(out_features, 4),
+        down=torch.ones(4, in_features),
+        dora_scale=torch.ones(out_features, 1),
+        alpha=None,
+        bias=None,
+        magnitude_is_out_dim=True,
+    )
+
+
+def _full_layer(in_features: int, out_features: int) -> FullLayer:
+    return FullLayer(torch.ones(out_features, in_features), bias=None)
+
+
+@pytest.mark.parametrize(
+    "make_layer",
+    [_lora_layer, _merged_layer, _swapped_halves_layer, _factorized_dora_layer, _dora_layer, _full_layer],
+    ids=["lora", "merged", "swapped_halves", "factorized_dora", "dora", "full"],
+)
+@pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=requires_cuda)])
+@torch.no_grad()
+def test_a_layer_made_for_another_weight_shape_is_skipped_with_a_warning(
+    make_layer: Callable[[int, int], BaseLayerPatch],
+    force_sidecar: bool,
+    device: str,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FLUX.1 Fill has a wider `img_in` than FLUX.1 dev, and dev LoRAs that carry `img_in` are used on it. That layer
+    cannot apply; the others must, exactly as if the LoRA never had it."""
+    logger = logging.getLogger("test_layer_patcher")
+    monkeypatch.setattr("invokeai.backend.patches.layer_patcher.InvokeAILogger.get_logger", lambda _: logger)
+    # As in Fill: the first layer takes 6x the inputs the patch was made for, the second is the same.
+    model = DummyModuleWithTwoLayers(in_features=48, out_features=16, device=device, dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    unfit, fitting = make_layer(8, 16), make_layer(16, 16)
+    x = torch.randn(2, 48, device=device)
+    unpatched = model(x)
+
+    def run(layers: dict[str, BaseLayerPatch]) -> torch.Tensor:
+        with LayerPatcher.apply_smart_model_patches(
+            model=model,
+            patches=[(ModelPatchRaw(layers), 0.5)],
+            prefix="",
+            dtype=torch.float32,
+            force_direct_patching=not force_sidecar,
+            force_sidecar_patching=force_sidecar,
+        ):
+            return model(x)
+
+    expected = run({"linear_layer_2": fitting})
+    assert not torch.allclose(expected, unpatched)
+    assert not caplog.records
+
+    with caplog.at_level(logging.WARNING):
+        patched = run({"linear_layer_1": unfit, "linear_layer_2": fitting})
+
+    assert torch.equal(patched, expected)
+    assert torch.equal(model(x), unpatched)
+    [warning] = [record.getMessage() for record in caplog.records]
+    assert "'linear_layer_1'" in warning and "(16, 48)" in warning
+
+
+@torch.no_grad()
+def test_an_nf4_weight_is_judged_by_its_unpacked_shape() -> None:
+    """bitsandbytes stores an NF4 weight as a column of packed bytes. Judged by that, every LoRA would be skipped."""
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    model = torch.nn.Module()
+    model.proj = InvokeLinearNF4(64, 64, bias=False, compute_dtype=torch.float32)
+    model.proj.load_state_dict({"weight": torch.randn(64, 64)})
+    model.to("cpu")  # quantizes
+    apply_custom_layers_to_model(model)
+    assert model.proj.weight.shape != (64, 64)
+
+    for in_features, applied in ((64, 1), (128, 0)):
+        with LayerPatcher.apply_smart_model_patches(
+            model=model,
+            patches=[(ModelPatchRaw({"proj": _lora_layer(in_features, 64)}), 1.0)],
+            prefix="",
+            dtype=torch.float32,
+            force_sidecar_patching=True,
+        ):
+            assert model.proj.get_num_patches() == applied
+
+
+def _with_mismatched_ranks(layer: LoRALayer) -> LoRALayer:
+    return LoRALayer(up=layer.up, mid=None, down=layer.down[:3], alpha=None, bias=None)
+
+
+def _loha_with_mismatched_halves() -> LoHALayer:
+    # The first half is short of rows, the second has the weight's size.
+    return LoHALayer(
+        w1_a=torch.ones(12, 4),
+        w1_b=torch.ones(4, 8),
+        w2_a=torch.ones(16, 4),
+        w2_b=torch.ones(4, 8),
+        t1=None,
+        t2=None,
+        alpha=None,
+        bias=None,
+    )
+
+
+def _with_short_magnitude(layer: DoRALayer) -> DoRALayer:
+    layer.dora_scale = layer.dora_scale[:-1]
+    return layer
+
+
+def _with_short_bias(layer: LoRALayer) -> LoRALayer:
+    layer.bias = torch.ones(layer.up.shape[0] - 1)
+    return layer
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda: _with_mismatched_ranks(_lora_layer(8, 16, dtype=torch.float32)),
+        lambda: _with_short_magnitude(_dora_layer(8, 16)),
+        lambda: _with_short_bias(_lora_layer(8, 16, dtype=torch.float32)),
+        _loha_with_mismatched_halves,
+    ],
+    ids=["ranks", "dora_magnitude", "bias", "loha_halves"],
+)
+@pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
+@torch.no_grad()
+def test_a_broken_layer_of_the_right_size_still_raises(
+    broken: Callable[[], BaseLayerPatch], force_sidecar: bool
+) -> None:
+    """Only a layer made for another weight size is skipped. One whose parts contradict each other is a defect in the
+    file or its conversion, and skipping it would hide that."""
+    model = DummyModuleWithOneLayer(in_features=8, out_features=16, device="cpu", dtype=torch.float32)
+    apply_custom_layers_to_model(model)
+    original = {name: tensor.clone() for name, tensor in model.state_dict().items()}
+
+    with pytest.raises(RuntimeError):
+        with LayerPatcher.apply_smart_model_patches(
+            model=model,
+            patches=[(ModelPatchRaw({"linear_layer_1": broken()}), 1.0)],
+            prefix="",
+            dtype=torch.float32,
+            force_direct_patching=not force_sidecar,
+            force_sidecar_patching=force_sidecar,
+        ):
+            model(torch.ones(1, 8))
+
+    assert model.linear_layer_1.get_num_patches() == 0
+    assert all(torch.equal(tensor, original[name]) for name, tensor in model.state_dict().items())
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires a GPU")
@@ -1349,9 +1507,6 @@ def _integer_lora(names: Iterable[str], features: int, rank: int = 4) -> ModelPa
         layer.down = torch.randint(-2, 3, (rank, features), generator=generator).float()
         layers[name] = layer
     return ModelPatchRaw(layers=layers)
-
-
-requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA device")
 
 
 @requires_cuda

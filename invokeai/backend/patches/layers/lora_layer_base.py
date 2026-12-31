@@ -52,6 +52,15 @@ class LoRALayerBase(BaseLayerPatch):
             return 1.0
         return self._alpha / rank
 
+    def _weight_elements(self) -> int | None:
+        """The number of elements `get_weight` returns, read from the factors' shapes. `None` if they do not say: the
+        update follows the original weight, or the factors contradict each other."""
+        return None
+
+    def fits_weight(self, weight_shape: torch.Size) -> bool:
+        elements = self._weight_elements()
+        return elements is None or elements == weight_shape.numel()
+
     def get_weight(self, orig_weight: torch.Tensor) -> torch.Tensor:
         raise NotImplementedError()
 

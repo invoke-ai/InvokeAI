@@ -4,8 +4,8 @@ Base alone does not determine it, which is why this facet carries a mapping rath
 enum:
 
 - Wan mains carry `WanVariantType`, Wan LoRAs carry `WanLoRAVariantType`. Same base, different
-  enum, and they are not interchangeable -- applying an A14B LoRA to a TI2V-5B main crashes in the
-  layer patcher.
+  enum, and they are not interchangeable -- the layer patcher skips the layers of an A14B LoRA that
+  do not fit a TI2V-5B main.
 - The PiD decoder's resolution presets are one enum shared across five bases.
 
 The text-encoder variant enums (`ClipVariantType`, `Qwen3VariantType`, `Qwen3VLVariantType`,

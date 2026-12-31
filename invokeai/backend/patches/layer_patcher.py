@@ -11,8 +11,10 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import patch_tr
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
+from invokeai.backend.patches.layers.param_shape_utils import get_param_shape
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
+from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.util import InvokeAILogger
 from invokeai.backend.util.fp8 import FP8_STORAGE_DTYPES
 from invokeai.backend.util.original_weights_storage import OriginalWeightsStorage
@@ -220,6 +222,18 @@ class LayerPatcher:
                     logger.warning("Failed to find module for LoRA layer key: %s", layer_key)
                 continue
 
+            # Checked before either route: a sidecar would only fail in the model's forward, once denoising runs.
+            weight_shape = LayerPatcher._logical_weight_shape(module)
+            if weight_shape is not None and not layer.fits_weight(weight_shape):
+                logger = InvokeAILogger.get_logger(LayerPatcher.__name__)
+                logger.warning(
+                    "Skipping LoRA layer '%s' due to shape mismatch: it was not made for the model's weight of shape "
+                    "%s. This LoRA may be incompatible with this model architecture.",
+                    module_key,
+                    tuple(weight_shape),
+                )
+                continue
+
             # Decide whether to use direct patching or a sidecar patch.
             # Direct patching is preferred, because it results in better runtime speed.
             # Reasons to use sidecar patching:
@@ -252,6 +266,15 @@ class LayerPatcher:
                     original_weights=original_weights,
                     shared_storage=shared_storage,
                 )
+
+    @staticmethod
+    def _logical_weight_shape(module: torch.nn.Module) -> torch.Size | None:
+        """The shape of the module's weight as a patch sees it, which is not the stored one for a packed weight. `None`
+        for a module without a weight."""
+        if isinstance(module, DequantizingLinear):
+            return torch.Size((module.out_features, module.in_features))
+        weight = getattr(module, "weight", None)
+        return get_param_shape(weight) if isinstance(weight, torch.Tensor) else None
 
     @staticmethod
     def _uses_sidecar(module: torch.nn.Module, force_direct: bool, force_sidecar: bool) -> bool:
@@ -365,7 +388,8 @@ class LayerPatcher:
 
                 # Handle layers that change the shape of the original layer.
                 # FLUX control LoRAs intentionally expand certain layers - we pad the original weight with zeros.
-                # For other LoRAs (e.g., Z-Image with architecture mismatch), skip incompatible layers with a warning.
+                # A patch made for another weight shape never gets here (see `fits_weight`). Any other mismatch is a
+                # weight stored packed, such as a bitsandbytes one, which cannot be patched directly: skip it.
                 if module_param.nelement() != param_weight.nelement():
                     if isinstance(patch, FluxControlLoRALayer):
                         # FLUX Control LoRAs intentionally expand layers - pad with zeros
@@ -380,7 +404,6 @@ class LayerPatcher:
                         # reassigning its `.data` would not propagate to the newly-set Parameter.
                         module_param = module_to_patch.get_parameter(param_name)
                     else:
-                        # For other LoRAs, shape mismatch indicates architecture incompatibility - skip the layer
                         logger = InvokeAILogger.get_logger(LayerPatcher.__name__)
                         logger.warning(
                             f"Skipping LoRA layer '{module_to_patch_key}.{param_name}' due to shape mismatch: "
