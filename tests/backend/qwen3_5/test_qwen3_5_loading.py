@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors import safe_open
 from safetensors.torch import save_file
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
 
@@ -158,6 +159,25 @@ def test_a_multimodal_export_loads_its_language_model_and_never_reads_the_vision
     mapped_storage_ids = reservations[0]["source_tensors_mapped"]
     assert isinstance(mapped_storage_ids, set)
     assert mapped_storage_ids
+
+
+def test_an_fp8_file_is_never_mapped(tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its tensors are read with pread, so no Windows commit check runs for it: listing them must not map it either."""
+    weights = _reference(final_norm=True).state_dict()
+    name = next(k for k in weights if k.endswith("q_proj.weight"))
+    path = tmp_path / "fp8.safetensors"
+    save_file({f"language_model.{k}": v.to(torch.float8_e4m3fn) if k == name else v for k, v in weights.items()}, path)
+    backends: list[str] = []
+
+    def record_open(*args, **kwargs):
+        backends.append(kwargs.get("backend", "mmap"))
+        return safe_open(*args, **kwargs)
+
+    monkeypatch.setattr(loader_module, "safe_open", record_open)
+
+    load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    assert backends == ["pread"]
 
 
 def test_shards_load_as_one_checkpoint(tmp_path: Path, loader, tensors_read: list[str]) -> None:
