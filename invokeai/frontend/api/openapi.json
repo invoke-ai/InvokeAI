@@ -94300,6 +94300,7 @@
               "moss_image_layout_prompt",
               "moss_image_uncond_skip_layers",
               "qwen_image_2_1_prefix_kv_cache",
+              "qwen_image_cfg_normalize",
               "qwen_image_component_source",
               "qwen_image_quantization",
               "qwen_image_qwen_vl_encoder",
@@ -94365,7 +94366,7 @@
         "tags": ["metadata"],
         "title": "Metadata Item Linked",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -94479,6 +94480,7 @@
               "krea2_seed_variance_enabled",
               "ltx2_two_stage",
               "qwen_image_2_1_prefix_kv_cache",
+              "qwen_image_cfg_normalize",
               "z_image_seed_variance_enabled"
             ],
             "field_kind": "input",
@@ -94536,7 +94538,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Bool Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/BooleanCollectionOutput"
         }
@@ -94607,6 +94609,7 @@
               "krea2_seed_variance_enabled",
               "ltx2_two_stage",
               "qwen_image_2_1_prefix_kv_cache",
+              "qwen_image_cfg_normalize",
               "z_image_seed_variance_enabled"
             ],
             "field_kind": "input",
@@ -94661,7 +94664,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Bool",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/BooleanOutput"
         }
@@ -113612,6 +113615,16 @@
             "orig_required": false,
             "title": "CFG Scale"
           },
+          "cfg_normalize": {
+            "default": false,
+            "description": "Rescale the guided prediction, token by token, to the norm of the conditional prediction, as diffusers' Qwen-Image pipelines do. Takes effect only on steps whose CFG scale is above 1.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Normalize CFG",
+            "type": "boolean"
+          },
           "width": {
             "default": 1024,
             "description": "Width of the generated image.",
@@ -113716,7 +113729,7 @@
         "tags": ["image", "qwen_image"],
         "title": "Denoise - Qwen Image",
         "type": "object",
-        "version": "1.2.1",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
