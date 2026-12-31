@@ -50426,6 +50426,9 @@
                   "$ref": "#/components/schemas/Krea2ModelLoaderInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/Krea2RegionalLoRALoaderInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/Krea2SeedVarianceInvocation"
                 },
                 {
@@ -61442,6 +61445,9 @@
                 "$ref": "#/components/schemas/Krea2ModelLoaderInvocation"
               },
               {
+                "$ref": "#/components/schemas/Krea2RegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/Krea2SeedVarianceInvocation"
               },
               {
@@ -63252,6 +63258,9 @@
                 "$ref": "#/components/schemas/Krea2ModelLoaderInvocation"
               },
               {
+                "$ref": "#/components/schemas/Krea2RegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/Krea2SeedVarianceInvocation"
               },
               {
@@ -64520,6 +64529,9 @@
           "krea2_model_loader": {
             "$ref": "#/components/schemas/Krea2ModelLoaderOutput"
           },
+          "krea2_regional_lora_loader": {
+            "$ref": "#/components/schemas/Krea2LoRALoaderOutput"
+          },
           "krea2_seed_variance": {
             "$ref": "#/components/schemas/Krea2ConditioningOutput"
           },
@@ -65325,6 +65337,7 @@
           "krea2_lora_collection_loader",
           "krea2_lora_loader",
           "krea2_model_loader",
+          "krea2_regional_lora_loader",
           "krea2_seed_variance",
           "krea2_style_reference",
           "krea2_text_encoder",
@@ -66155,6 +66168,9 @@
               },
               {
                 "$ref": "#/components/schemas/Krea2ModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/Krea2RegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/Krea2SeedVarianceInvocation"
@@ -67526,6 +67542,9 @@
               },
               {
                 "$ref": "#/components/schemas/Krea2ModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/Krea2RegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/Krea2SeedVarianceInvocation"
@@ -71632,7 +71651,7 @@
         "tags": ["image", "krea2", "krea-2"],
         "title": "Denoise - Krea-2",
         "type": "object",
-        "version": "1.6.0",
+        "version": "1.6.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -72048,6 +72067,131 @@
         "required": ["output_meta", "transformer", "qwen3_vl_encoder", "vae", "type", "type"],
         "title": "Krea2ModelLoaderOutput",
         "type": "object"
+      },
+      "Krea2RegionalLoRALoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Applies a LoRA to the region of the image that the mask selects.\n\nThe transformer applies the LoRA inside the mask and to the text of prompts that lie in it. The text encoder has no\nimage position, so the LoRA applies to all of what it encodes: wire the encoder output into the prompt node of this\nregion, not into other prompts. Give the region a prompt with the same mask: without one the LoRA hardly acts.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRA model to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "LoRA",
+            "ui_model_base": ["krea-2"],
+            "ui_model_type": ["lora"]
+          },
+          "weight": {
+            "default": 0.75,
+            "description": "The weight at which the LoRA is applied to each model",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 0.75,
+            "orig_required": false,
+            "title": "Weight",
+            "type": "number"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TensorField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region the LoRA applies to.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Krea-2 Transformer"
+          },
+          "qwen3_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Qwen3VLEncoderField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen3-VL tokenizer and text encoder",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Qwen3-VL Encoder"
+          },
+          "type": {
+            "const": "krea2_regional_lora_loader",
+            "default": "krea2_regional_lora_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["lora", "model", "regional", "krea2", "krea-2"],
+        "title": "Apply Regional LoRA - Krea-2",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/Krea2LoRALoaderOutput"
+        }
       },
       "Krea2SeedVarianceInvocation": {
         "category": "conditioning",
