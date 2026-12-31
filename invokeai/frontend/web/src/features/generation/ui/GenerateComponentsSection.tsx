@@ -81,16 +81,19 @@ const ComponentPicker = ({
   // A slot that names an incompatible selection keeps it visible, so the error has a value to point at and clear.
   const selectedValue = value && (!isIncompatible || slot.incompatibleMessage) ? value.key : null;
   const supplier = getEmptyComponentSupplier(ctx.model, ctx.selectedComponents, slot.key);
+  const label = slot.labelKey ? t(slot.labelKey) : slot.label;
+  const helpText = slot.helpTextKey ? t(slot.helpTextKey) : slot.helpText;
+  const placeholder = slot.placeholderKey ? t(slot.placeholderKey) : slot.placeholder;
   const emptyPlaceholder =
-    slot.placeholder ??
+    placeholder ??
     (supplier ? t('widgets.generate.componentFrom', { name: supplier.name }) : t('widgets.generate.modelDefault'));
 
   return (
     // A fix button carries the issue id itself; without one this wrapper does, so a reveal lands on the slot.
     <Box data-issue-id={shownIssue && !shownIssue.fix ? shownIssue.id : undefined}>
-      <Field label={slot.label} labelPlacement="inside" helpText={slot.helpText} error={error}>
+      <Field label={label} labelPlacement="inside" helpText={helpText} error={error}>
         <ModelSelect
-          emptyLabel={!isRequired && (slot.placeholder || supplier) ? emptyPlaceholder : undefined}
+          emptyLabel={!isRequired && (placeholder || supplier) ? emptyPlaceholder : undefined}
           filter={slot.filter ? filter : undefined}
           invalid={Boolean(error)}
           isClearable

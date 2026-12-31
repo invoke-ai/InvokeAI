@@ -327,9 +327,15 @@ const getComponentLabel = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
   t: TFunction
-): string =>
-  getComponentSectionPolicy(model, settings).slots.find((slot) => slot.key === setting)?.label ??
-  t('widgets.generate.components');
+): string => {
+  const slot = getComponentSectionPolicy(model, settings).slots.find((candidate) => candidate.key === setting);
+
+  if (!slot) {
+    return t('widgets.generate.components');
+  }
+
+  return slot.labelKey ? t(slot.labelKey) : slot.label;
+};
 
 /** The setting's name as its field shows it: CFG or Guidance per family. */
 const getSettingLabel = (

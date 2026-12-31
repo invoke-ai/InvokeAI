@@ -801,6 +801,10 @@ export interface ComponentSlotPolicy {
   helpText?: string;
   /** Shown while the slot is empty and not required; a required slot always asks for a component. */
   placeholder?: string;
+  /** Translation keys the views show in place of `label`, `helpText` and `placeholder`, where a slot has them. */
+  labelKey?: string;
+  helpTextKey?: string;
+  placeholderKey?: string;
   defaultOpen?: boolean;
   filter?: (candidate: ModelConfig, ctx: ComponentPolicyContext) => boolean;
   required?: (ctx: ComponentPolicyContext) => boolean;
@@ -958,12 +962,15 @@ const mossImageEngramSlot = (model: GenerateModelConfig): ComponentSlotPolicy =>
   slot({
     key: 'mossImageEngramModel',
     label: 'Artist Engrams',
+    labelKey: 'widgets.generate.mossImageEngramModel',
     modelTypes: TYPE_EMBEDDING,
     valueKind: 'component',
     helpText:
       'A MOSS-TARD artist engram table. It teaches the model the artists a prompt names (by wlop, @wlop). A pick ' +
       'replaces the table embedded in a MOSS-TARD checkpoint.',
+    helpTextKey: 'widgets.generate.mossImageEngramModelHelp',
     placeholder: model.has_artist_engrams === true ? 'Embedded in model' : 'None',
+    placeholderKey: model.has_artist_engrams === true ? 'widgets.generate.mossImageEngramEmbedded' : 'common.none',
     filter: wrapFilter(isMossImageEngramTable),
   });
 
@@ -2053,8 +2060,10 @@ export const getModelDefaultComponents = (
 /** A component slot Generate offers `model`, as the Model Manager lists it among the model's default components. */
 export interface DefaultComponentSlotPolicy {
   helpText?: string;
+  helpTextKey?: string;
   filter: (candidate: ModelConfig) => boolean;
   label: string;
+  labelKey?: string;
   modelTypes: readonly ModelTaxonomyType[];
   persistenceKey: string;
 }
@@ -2085,7 +2094,9 @@ export const getDefaultComponentSlotPolicies = (
               (slot.modelTypes as readonly string[]).some((type) => servesAsType(candidate, type)) &&
               (!slot.filter || slot.filter(candidate, context)),
             helpText: slot.helpText,
+            helpTextKey: slot.helpTextKey,
             label: slot.label,
+            labelKey: slot.labelKey,
             modelTypes: slot.modelTypes,
             persistenceKey,
           },

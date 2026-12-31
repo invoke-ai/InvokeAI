@@ -60,6 +60,10 @@ import {
 } from './baseGenerationPolicies';
 import { getGenerationIssueFixPatch } from './generationIssues';
 import { SUPPORTED_GENERATE_BASES } from './supportedBases';
+
+const catalog = Object.values(
+  import.meta.glob('../../../../public/locales/en.json', { eager: true, import: 'default' })
+)[0];
 const createModel = (base: string, overrides: Partial<MainModelConfig> = {}): MainModelConfig => ({
   base,
   key: `${base}-model`,
@@ -1557,6 +1561,19 @@ describe('the artist engram slot of MOSS-Image', () => {
   it('is offered to MOSS-Image alone', () => {
     expect(slotOf(createModel('moss-image', { format: 'checkpoint' }))).toBeDefined();
     expect(slotOf(createModel('flux2', { format: 'checkpoint' }))).toBeUndefined();
+  });
+
+  it('names its texts by translation keys that say in English what its plain strings say', () => {
+    const english = (key: string | undefined) =>
+      key?.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], catalog);
+
+    for (const has_artist_engrams of [true, false]) {
+      const slot = slotOf(createModel('moss-image', { format: 'checkpoint', has_artist_engrams }))!;
+
+      expect(english(slot.labelKey)).toBe(slot.label);
+      expect(english(slot.helpTextKey)).toBe(slot.helpText);
+      expect(english(slot.placeholderKey)).toBe(slot.placeholder);
+    }
   });
 
   it('says whether an empty pick means the embedded table or none', () => {

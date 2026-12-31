@@ -37,6 +37,9 @@ export interface DefaultComponentSlotPolicy {
   label: string;
   /** Generate's help for the slot. */
   helpText?: string;
+  /** Translation keys shown in place of `label` and `helpText`, where the slot has them. */
+  labelKey?: string;
+  helpTextKey?: string;
   modelTypes: readonly ModelTaxonomyType[];
   /** Whether `candidate` may fill the slot, beside the other default components stored. */
   filter: (candidate: ModelConfig) => boolean;

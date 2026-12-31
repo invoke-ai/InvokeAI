@@ -574,7 +574,10 @@ export const DefaultSettingsSection = ({
           <Grid gap="2.5" templateColumns="repeat(auto-fill, minmax(13rem, 1fr))">
             {visibleComponentSlots.map((slot) => (
               <Panel key={slot.persistenceKey} gap="2" p="2.5" tone="surface">
-                <Field helpText={slot.helpText} label={slot.label}>
+                <Field
+                  helpText={slot.helpTextKey ? t(slot.helpTextKey) : slot.helpText}
+                  label={slot.labelKey ? t(slot.labelKey) : slot.label}
+                >
                   <ModelSelect
                     filter={slot.filter}
                     id={`default-component-${slot.persistenceKey}`}
