@@ -62,6 +62,32 @@ describe('selectProjectGenerateModel', () => {
     expect(selection.status === 'switched' && selection.revertPatch).not.toHaveProperty('positivePrompt');
   });
 
+  it('writes the model defaults in the same switch, so its Undo restores the tuned values', () => {
+    const currentModel = createModel('sdxl');
+    const model = createModel('sdxl', 'sdxl-turbo');
+    const setSettings = vi.fn();
+
+    const selection = selectProjectGenerateModel({
+      applyDefaults: (settings) => ({ message: 'Steps 30 → 8', settings: { ...settings, steps: 8 } }),
+      isCanvasFrame: false,
+      currentValues: { ...createSettings(currentModel, { steps: 30 }), model: currentModel },
+      generation: { setSettings },
+      model,
+      models: [currentModel, model],
+      projectId: 'project-1',
+    });
+
+    expect(setSettings).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ modelKey: model.key, steps: 8 }),
+      'project-1'
+    );
+    expect(selection).toMatchObject({
+      defaultsMessage: 'Steps 30 → 8',
+      revertPatch: { modelKey: currentModel.key, steps: 30 },
+      status: 'switched',
+    });
+  });
+
   it('leaves a switch that removes something to the model card to confirm', () => {
     const currentModel = createModel('sdxl');
     const setSettings = vi.fn();

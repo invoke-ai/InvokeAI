@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.taxonomy import ModelRepoVariant
 
 
 def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
@@ -50,3 +51,19 @@ def test_tokenizer_sizing_distinguishes_allocation_failure_from_missing_file(
         assert caught.value.__cause__ is error
     else:
         assert calc_tokenizer_size_by_fs(tmp_path) == 0
+
+
+@pytest.mark.parametrize("variant", [ModelRepoVariant.OpenVINO, ModelRepoVariant.Flax])
+def test_model_size_for_variant_without_own_files_counts_untagged_weights(
+    tmp_path: Path, variant: ModelRepoVariant
+) -> None:
+    unet = tmp_path / "unet"
+    unet.mkdir()
+    (unet / "config.json").write_text("{}", encoding="utf-8")
+    (unet / "diffusion_pytorch_model.safetensors").write_bytes(b"\0" * 100)
+    (unet / "openvino_model.bin").write_bytes(b"\0" * 64)
+    (tmp_path / "scheduler").mkdir()
+    (tmp_path / "scheduler" / "scheduler_config.json").write_text("{}", encoding="utf-8")
+
+    assert calc_model_size_by_fs(tmp_path, subfolder="unet", variant=variant) == 100
+    assert calc_model_size_by_fs(tmp_path, subfolder="scheduler", variant=variant) == 0

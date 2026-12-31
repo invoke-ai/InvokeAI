@@ -7,16 +7,13 @@ Vendored under:   invokeai/backend/pid/
 CODE (Apache License 2.0)
 ================================================================================
 
-The PiD source code, including the `pid/_src/` subtree and the `pid/_ext/imaginaire/`
-framework subset, is licensed under the Apache License, Version 2.0.
+The PiD source code, including the `pid/_src/` subtree, is licensed under the Apache
+License, Version 2.0.
 
 Copyright 2026 NVIDIA CORPORATION & AFFILIATES.
 
-Portions of the framework (pid/_ext/imaginaire/) were originally adapted from
-the cosmos-predict2.5 project (https://github.com/nvidia-cosmos/cosmos-predict2.5/).
-
-Files vendored into invokeai/backend/pid/ retain their original SPDX-License-Identifier
-headers. The Apache 2.0 license text is available at:
+The upstream network files carry no SPDX headers. Each vendored file that InvokeAI changed
+says so at its top. The Apache 2.0 license text is available at:
 
     http://www.apache.org/licenses/LICENSE-2.0
 
@@ -44,25 +41,14 @@ LOCAL MODIFICATIONS
 The following changes were applied to the upstream PiD subset when vendoring:
 
 * All `pid.*` imports were rewritten to `invokeai.backend.pid.*`.
-* `pid/_src/configs/`, `pid/_src/tokenizers/`, `pid/_src/checkpointer/`,
-  `pid/_src/inference/_demo_*.py`, `from_*.py`, `create_dataset.py`,
-  `rae_generation.py`, and `scale_rae_generation.py` were dropped (not needed
-  for the decoder-only inference subset).
-* `pid/_ext/imaginaire/checkpointer/`, `trainer.py`, `visualize/`, `flags.py`,
-  `config.py`, `types/`, `utils/easy_io/`, `utils/callback.py`,
-  `utils/config_helper.py`, `utils/validator{,_params}.py` and the
-  `lazy_config/omegaconf_patch.py` were dropped.
-* The upstream `utils/log.py` (loguru-based) and `utils/misc.py` were replaced
-  with stdlib-based stubs covering only the API surface used by the decoder.
-* `lazy_config/file_io.py` (iopath PathManager) and `lazy_config/registry.py`
-  (fvcore Registry) were replaced with stdlib-only implementations.
-* `lazy_config/lazy.py` was reduced to a minimal `LazyCall`/`LazyConfig` stub;
-  the upstream yaml/cloudpickle/dill/detectron2 config save/load paths are
-  intentionally not supported.
-* `lazy_config/instantiate.py` was reduced to a stdlib-only implementation;
-  the upstream omegaconf `DictConfig`/`ListConfig` branches were dropped, so
-  no `omegaconf` dependency is required.
-* `_src/utils/model_loader.py` (which depended on Imaginaire's distributed
-  checkpointer + easy_io) and `_src/inference/inference_utils.py` (S3 / video
-  helpers) were removed; their decode-path equivalents are reimplemented in
-  `invokeai/backend/pid/decode.py`.
+* Only the decoder networks in `pid/_src/networks/` (`pid_net.py`,
+  `pixeldit_official.py`, `lq_projection_2d.py`) are vendored. Every other
+  subtree of `pid/_src/` (configs, tokenizers, checkpointer, inference, models,
+  modules, utils) and the whole `pid/_ext/imaginaire/` framework were dropped:
+  they are not needed for decoder-only inference.
+* The context-parallel (multi-GPU) branches, the encoder-decoder ("ED")
+  architecture, the training weight-initialization and freezing helpers and the
+  discriminator feature outputs were removed from the networks.
+* The decode path of `_src/models/pid_distill_model.py`,
+  `_src/utils/model_loader.py` and `_src/inference/inference_utils.py` is
+  reimplemented in `invokeai/backend/pid/decode.py`.

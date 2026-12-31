@@ -363,15 +363,18 @@ def test_folder_with_local_tokenizer_does_not_size_encoder_shard_headers(
     for i in range(3):
         save_file({"weight": torch.ones(2)}, str(weights_dir / f"model-{i}.safetensors"))
 
-    open_header = MagicMock(wraps=safetensors.safe_open)
-    monkeypatch.setattr(safetensors, "safe_open", open_header)
+    open_shard = MagicMock(wraps=safetensors.safe_open)
+    monkeypatch.setattr(safetensors, "safe_open", open_shard)
+    read_header = MagicMock(wraps=mistral_encoder.read_safetensors_header)
+    monkeypatch.setattr(mistral_encoder, "read_safetensors_header", read_header)
     _no_hf_fallback(monkeypatch)
 
     assert mistral_encoder._mistral_tokenizer_estimates(root, include_host=False)[0] == expected_bytes
-    open_header.assert_not_called()
+    read_header.assert_not_called()
     tokenizer = mistral_encoder._load_tokenizer_for_model(root, MagicMock(), FLUX2_VARIANT)
     assert tokenizer is not None
-    open_header.assert_not_called()
+    read_header.assert_not_called()
+    open_shard.assert_not_called()
 
 
 @pytest.mark.parametrize("integrated", [True, False], ids=["integrated", "dedicated"])
@@ -487,8 +490,8 @@ def test_tokenizer_load_sizes_embedded_headers_once(
         loader_cls, config_cls = MistralEncoderCheckpointLoader, MistralEncoder_Checkpoint_Config
         model_path = embedded_tekken_file
         disk_bytes = payload_bytes
-        # One header probe for sizing and one read of the embedded payload.
-        expected_opens = 2
+        # A header read for sizing, one before the payload read, and one open for the embedded payload.
+        expected_header_reads, expected_opens = 2, 1
         host_bytes = 108 * MIB
     else:
         loader_cls, config_cls = MistralEncoderDiffusersLoader, MistralEncoder_Diffusers_Config
@@ -503,16 +506,18 @@ def test_tokenizer_load_sizes_embedded_headers_once(
             # A usable root vocabulary must not trigger any disk-sizing shard scans.
             Qwen2Tokenizer(vocab={"<|endoftext|>": 0, "a": 1}).save_pretrained(tokenizer_dir)
             # The root HF rung follows the embedded shard probes.
-            expected_opens = 3 + (3 if integrated else 0)
+            expected_header_reads, expected_opens = 3 + (3 if integrated else 0), 0
         else:
             _write_valid_tekken(tokenizer_dir / "tekken.json")
             # A valid sibling Tekken vocab wins; only integrated host admission needs fallback estimates.
-            expected_opens = 3 if integrated else 0
+            expected_header_reads, expected_opens = 3 if integrated else 0, 0
         disk_bytes = sum(file.stat().st_size for file in tokenizer_dir.iterdir() if file.is_file())
         host_bytes = disk_bytes + 130 * MIB
 
-    open_header = MagicMock(wraps=safetensors.safe_open)
-    monkeypatch.setattr(safetensors, "safe_open", open_header)
+    open_file = MagicMock(wraps=safetensors.safe_open)
+    monkeypatch.setattr(safetensors, "safe_open", open_file)
+    read_header = MagicMock(wraps=mistral_encoder.read_safetensors_header)
+    monkeypatch.setattr(mistral_encoder, "read_safetensors_header", read_header)
     config = config_cls.model_construct(path=str(model_path), name="Mistral", key="mistral", variant=FLUX2_VARIANT)
     cache = AdmissionCache(integrated=integrated, headroom=160 * MIB)
     loader = make_loader(loader_cls, cache)
@@ -523,11 +528,11 @@ def test_tokenizer_load_sizes_embedded_headers_once(
     else:
         assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
     assert cache.requests == [(disk_bytes, host_bytes if integrated else disk_bytes)]
-    assert open_header.call_count == expected_opens
+    assert (read_header.call_count, open_file.call_count) == (expected_header_reads, expected_opens)
     cache.headroom = 0
     assert loader._load_and_cache(config, SubModelType.Tokenizer)[0] is tokenizer
     assert len(cache.requests) == 1
-    assert open_header.call_count == expected_opens
+    assert (read_header.call_count, open_file.call_count) == (expected_header_reads, expected_opens)
 
 
 @pytest.mark.parametrize("payload_mib", [20, 21])
@@ -702,6 +707,20 @@ def test_mistral_scandir_enomem_aborts_before_decode_or_fallback(
     assert cache.model is None
 
 
+def test_an_encoder_file_is_not_mapped_to_learn_that_it_embeds_no_tekken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "encoder.safetensors"
+    save_file({"model.layers.0.weight": torch.zeros(4)}, str(path))
+    reads = record_reads(monkeypatch)
+
+    assert mistral_encoder._embedded_tekken_size(path) == 0
+    assert mistral_encoder._extract_tekken_bytes(path) is None
+
+    # Opening a safetensors file maps all of it, which the Windows commit check does not cover here.
+    assert reads.backends == []
+
+
 def test_i8_embedded_safetensors_loads_original_tekken_bytes_offline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -712,7 +731,10 @@ def test_i8_embedded_safetensors_loads_original_tekken_bytes_offline(
     save_file({"tekken_model": torch.frombuffer(bytearray(expected_bytes), dtype=torch.int8)}, str(path))
     _no_hf_fallback(monkeypatch)
 
+    reads = record_reads(monkeypatch)
     assert mistral_encoder._embedded_tekken_size(path) == len(expected_bytes)
+    # The size is in the header: no mapping of the encoder file.
+    assert reads.backends == []
     assert mistral_encoder._extract_tekken_bytes(path) == expected_bytes
 
     config = MistralEncoder_Checkpoint_Config.model_construct(
@@ -728,6 +750,8 @@ def test_i8_embedded_safetensors_loads_original_tekken_bytes_offline(
     unsigned_tokenizer = mistral_encoder._load_tokenizer_for_model(unsigned_path, MagicMock(), FLUX2_VARIANT)
     assert isinstance(unsigned_tokenizer, mistral_encoder._TekkenRawTextAdapter)
     assert tokenizer._encode("a") == unsigned_tokenizer._encode("a")
+    # Loading a tokenizer never maps the encoder file, which no commit check would cover.
+    assert reads.backends and set(reads.backends) == {"pread"}
     assert cache.requests == [
         (len(expected_bytes), max(len(expected_bytes) * 8, mistral_encoder._TEKKEN_RUNTIME_MEMORY_BYTES))
     ]
@@ -758,18 +782,8 @@ def test_tokenizer_allocation_failure_aborts_fallback_ladder(
         model_path = embedded_tekken_file
         config_cls, loader_cls = MistralEncoder_Checkpoint_Config, MistralEncoderCheckpointLoader
         if rung == "embedded-read":
-            # Sizing succeeds; the second open (at decode) fails.
-            original_open = safetensors.safe_open
-            calls = 0
-
-            def open_then_fail(*args, **kwargs):
-                nonlocal calls
-                calls += 1
-                if calls == 2:
-                    return fail(*args, **kwargs)
-                return original_open(*args, **kwargs)
-
-            monkeypatch.setattr(safetensors, "safe_open", open_then_fail)
+            # Sizing reads the header alone and succeeds; the open at decode fails.
+            monkeypatch.setattr(safetensors, "safe_open", fail)
         elif rung == "embedded-parser":
             monkeypatch.setattr(MistralTokenizer, "from_file", fail)
         else:

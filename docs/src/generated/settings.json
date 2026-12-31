@@ -1082,7 +1082,7 @@
     {
       "category": "MODEL INSTALL",
       "default": true,
-      "description": "Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.",
+      "description": "Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.",
       "env_var": "INVOKEAI_ALLOW_UNKNOWN_MODELS",
       "literal_values": [],
       "name": "allow_unknown_models",
@@ -1110,6 +1110,17 @@
       "name": "strict_password_checking",
       "required": false,
       "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "MULTIUSER",
+      "default": 30,
+      "description": "Session lifetime in days for logins with \"Remember me\" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.",
+      "env_var": "INVOKEAI_REMEMBER_ME_TOKEN_DAYS",
+      "literal_values": [],
+      "name": "remember_me_token_days",
+      "required": false,
+      "type": "<class 'int'>",
       "validation": {}
     },
     {

@@ -3649,13 +3649,18 @@ class TestCustomNodesAuthorization:
         r = client.get("/api/v2/custom_nodes/", headers=_auth(admin_token))
         assert r.status_code == status.HTTP_200_OK
 
-    def test_reload_allows_admin(self, client: TestClient, admin_token: str, monkeypatch: Any) -> None:
-        # Stub load_custom_nodes so it doesn't actually scan the filesystem
+    def test_reload_allows_admin(self, client: TestClient, admin_token: str, monkeypatch: Any, tmp_path: Any) -> None:
+        # The route imports load_custom_nodes when it runs, so it is stubbed in its own module. Loading the packs of
+        # the configured root would register their nodes for every later test in this process.
+        loaded: list[Any] = []
+        monkeypatch.setattr("invokeai.app.api.routers.custom_nodes._get_custom_nodes_path", lambda: tmp_path)
         monkeypatch.setattr(
-            "invokeai.app.api.routers.custom_nodes.load_custom_nodes", lambda *a, **kw: None, raising=False
+            "invokeai.app.invocations.load_custom_nodes.load_custom_nodes", lambda path, logger: loaded.append(path)
         )
         r = client.post("/api/v2/custom_nodes/reload", headers=_auth(admin_token))
         assert r.status_code == status.HTTP_200_OK
+        assert r.json() == {"status": "Custom nodes reloaded successfully."}
+        assert loaded == [tmp_path]
 
     def test_install_allows_admin(self, client: TestClient, admin_token: str, monkeypatch: Any, tmp_path: Any) -> None:
         """Admin caller can successfully install a node pack (filesystem/subprocess mocked)."""

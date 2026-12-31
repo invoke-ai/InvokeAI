@@ -19,8 +19,10 @@ export {
   getRecordedComponents,
   getRecordedVaePrecision,
   hasDistinctWanLowNoiseWeight,
+  RECORDED_COMPONENT_KEYS,
   toGraphContract,
   toMetadataLora,
+  toMetadataReferenceImage,
   toModelIdentifier,
 } from './core/graphBuilder';
 export { detectCanvasMode } from './core/canvas/canvasMode';

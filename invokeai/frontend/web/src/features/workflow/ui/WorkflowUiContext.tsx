@@ -98,8 +98,8 @@ export interface WorkflowUiAdapter {
   commands: WorkflowCommands;
   widgets: WorkflowWidgetCommands;
   getProjectGraph(): ProjectGraphState;
-  /** Saves the library's account-bound display choices. */
-  setLibraryPreferences(
+  /** Saves the library's and the editor's account-bound display choices. */
+  setPreferences(
     patch: Partial<
       Pick<
         WorkflowPreferences,
@@ -108,6 +108,7 @@ export interface WorkflowUiAdapter {
         | 'workflowLibrarySort'
         | 'workflowLibrarySortDirection'
         | 'workflowLibraryThumbnailFit'
+        | 'workflowShowMinimap'
       >
     >
   ): void;

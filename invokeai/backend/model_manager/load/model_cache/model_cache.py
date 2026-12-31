@@ -1,3 +1,4 @@
+import gc
 import logging
 import queue
 import threading
@@ -2365,6 +2366,26 @@ class ModelCache:
             bytes_needed, check_host_memory=not force, host_bytes_needed=host_bytes_needed
         )
 
+    @synchronized
+    def evict_unlocked_until(self, is_satisfied: Callable[[], bool], reason: str) -> int:
+        """Drop idle entries in LRU order until `is_satisfied()` holds, and report the eviction like any other.
+
+        Entries that are locked, held, being admitted or still in their unclaimed put() grace stay.
+        """
+        models_cleared, bytes_freed = self.memory_manager.evict_unlocked(is_satisfied, reason)
+        if models_cleared:
+            self._notify_models_cleared(
+                models_cleared=models_cleared, bytes_requested=0, bytes_freed=bytes_freed, cumulative_stats=True
+            )
+            gc.collect()
+        self._sync_current_stats()
+        return models_cleared
+
+    @synchronized
+    def releasable_commit_bound(self) -> int | None:
+        """See `MemoryManager.releasable_entry_bytes`."""
+        return self.memory_manager.releasable_entry_bytes()
+
     def evict_unlocked_for_peer(
         self,
         is_satisfied: Callable[[], bool],
@@ -2411,6 +2432,20 @@ class ModelCache:
             # the peer calling this method holds its own cache lock, and blocking on this
             # cache's lock while holding another cache's lock is the one shape that could
             # deadlock; on contention the new holder's release hook processes the flag.
+            if not self._lock._is_owned():
+                self._reconcile_budget_if_pending(blocking=False)
+
+    def _releasable_commit_bound_for_peer(self) -> int | None:
+        """This cache's share of a peer's commit bound: None while its lock is busy or it holds a model in use.
+
+        Non-blocking and with the release hook of `_evict_unlocked_for_peer`, for the same reasons.
+        """
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self.memory_manager.releasable_entry_bytes()
+        finally:
+            self._lock.release()
             if not self._lock._is_owned():
                 self._reconcile_budget_if_pending(blocking=False)
 

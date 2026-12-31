@@ -1,16 +1,17 @@
 /**
  * Snapshots selection-changing calls into individual engine-history steps. Unchanged selections record nothing; replay
- * restores snapshots directly without recording again. A change is refused while a replay runs, and one whose step
- * history could never keep is rolled back to the exact prior snapshot.
+ * restores snapshots directly without recording again. A change is refused while a replay runs. One whose step history
+ * could never keep is refused before it allocates when it is known to move the mask's extent, else rolled back to the
+ * exact prior snapshot.
  */
 
 import type { History } from '@workbench/canvas-engine/history/history';
 import type { Rect, SelectionOp } from '@workbench/canvas-engine/types';
 
 import { NO_HELD_ASSET_REFS } from '@workbench/canvas-engine/history/history';
-import { isEmpty } from '@workbench/canvas-engine/math/rect';
+import { isEmpty, roundOut } from '@workbench/canvas-engine/math/rect';
 
-import type { SelectionCommit, SelectionSnapshot, SelectionState } from './selectionState';
+import type { ApplyMaskOutcome, SelectionCommit, SelectionSnapshot, SelectionState } from './selectionState';
 
 const COMMIT_LABELS: Record<SelectionOp, string> = {
   add: 'Add to selection',
@@ -61,39 +62,72 @@ export const withSelectionHistory = (
 ): SelectionState => {
   // Consecutive steps share their boundary capture; charge a plane once.
   let lastAfter: SelectionSnapshot | null = null;
-  const record = (label: string, mutate: () => void): void => {
+  /**
+   * The refusal when the change did not stand, or null when it was recorded or changed nothing. `extent` is the mask
+   * extent `mutate` will produce, when known.
+   */
+  const record = (label: string, mutate: () => void, extent: Rect | null = null): 'busy' | 'over-budget' | null => {
     if (history.isReplaying()) {
-      return;
+      return 'busy';
     }
     const before = selection.snapshot();
-    mutate();
-    const after = selection.snapshot();
-    if (sameSnapshot(before, after)) {
-      return;
-    }
     const beforeBytes = before === lastAfter ? 0 : (before.alpha?.byteLength ?? 0);
-    // The result's size is known only once computed; restoring the snapshot is exact.
-    const admission = history.admit(beforeBytes + (after.alpha?.byteLength ?? 0));
-    if (!admission) {
-      selection.restore(before);
-      return;
+    // Over an unmoved extent the change may cost nothing (no difference, or all erased) and needs no surface larger than
+    // the current mask, so it is admitted afterwards.
+    const reserves = extent !== null && !sameRect(extent, before.rect);
+    const reserved = reserves ? history.admit(beforeBytes + extent.width * extent.height) : null;
+    if (reserves && !reserved) {
+      return 'over-budget';
     }
-    lastAfter = after;
-    admission.publish({
-      bytes: admission.bytes,
-      heldAssetRefs: NO_HELD_ASSET_REFS,
-      label,
-      redo: () => selection.restore(after),
-      undo: () => selection.restore(before),
-    });
+    try {
+      mutate();
+      const after = selection.snapshot();
+      if (sameSnapshot(before, after)) {
+        return null;
+      }
+      const bytes = beforeBytes + (after.alpha?.byteLength ?? 0);
+      const admission = reserved ?? history.admit(bytes);
+      if (!admission) {
+        selection.restore(before);
+        return 'over-budget';
+      }
+      lastAfter = after;
+      admission.publish({
+        bytes,
+        heldAssetRefs: NO_HELD_ASSET_REFS,
+        label,
+        redo: () => selection.restore(after),
+        undo: () => selection.restore(before),
+      });
+      return null;
+    } finally {
+      reserved?.release();
+    }
   };
 
   return {
     ...selection,
+    applyMask: (mask, op) => {
+      let outcome: ApplyMaskOutcome = 'empty';
+      const refusal = record(
+        COMMIT_LABELS[op],
+        () => {
+          outcome = selection.applyMask(mask, op);
+        },
+        selection.applyMaskExtent(mask, op)
+      );
+      return refusal ?? outcome;
+    },
     clear: () => record('Deselect', () => selection.clear()),
     commit: (commit) => record(commitLabel(commit), () => selection.commit(commit)),
-    invert: (domain) => record('Invert selection', () => selection.invert(domain)),
+    invert: (domain) => {
+      const extent = roundOut(domain);
+      record('Invert selection', () => selection.invert(extent), extent);
+    },
     replaceMask: (mask) => record('Select object', () => selection.replaceMask(mask)),
-    selectAll: (domain) => record('Select all', () => selection.selectAll(domain)),
+    selectAll: (domain) => {
+      const extent = roundOut(domain);
+      record('Select all', () => selection.selectAll(extent), extent);
+    },
   };
 };

@@ -234,6 +234,7 @@ class TextLLMQwen3VLLoader(_TextLLMLoader):
     otherwise the file's, widened to the compute dtype on load.
     """
 
+    _safetensors_readers = {None: "auto"}
     _decoder_for: Optional[tuple[AnyModelConfig, Qwen3VLEncoder_Checkpoint_Config, _Qwen3VLTextLLMDecoder]] = None
 
     def load_model(self, model_config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> LoadedModel:

@@ -15,7 +15,7 @@ import { applyToPoint, fromTRS, invert } from '@workbench/canvas-engine/math/mat
 
 import type { StrokeEdit, Tool, ToolContext } from './tool';
 
-import { MASK_PAINT_COLOR } from './paintConstants';
+import { clampBrushSize, MASK_PAINT_COLOR } from './paintConstants';
 import { createStrokeSession, type StrokeSession } from './strokeSession';
 
 const PRIMARY_BUTTON = 1;
@@ -28,11 +28,17 @@ export interface PaintToolSpec {
   /** `null` for the eraser. */
   color(ctx: ToolContext): string;
   thinning(ctx: ToolContext): number;
+  streamline(ctx: ToolContext): number;
   /** Absent means 1 (crisp). */
   hardness?(ctx: ToolContext): number;
   /** Absent means never (eraser). */
   pressureOpacity?(ctx: ToolContext): boolean;
+  setSizeAndHardness(ctx: ToolContext, values: { size: number; hardness: number }): void;
 }
+
+/** Alt+right-drag in screen pixels, whatever the zoom: rightward doubles the size per 100 px, downward hardens. */
+const ADJUST_SIZE_DOUBLING_PX = 100;
+const ADJUST_HARDNESS_RANGE_PX = 200;
 
 interface PaintTarget {
   layerId: string;
@@ -230,6 +236,7 @@ const resolveTarget = (ctx: ToolContext, tool: PaintToolSpec['id']): PaintTarget
 export const createPaintTool = (spec: PaintToolSpec): Tool => {
   let session: StrokeSession | null = null;
   let target: PaintTarget | null = null;
+  let adjusting = false;
 
   const cursorRadiusDoc = (ctx: ToolContext): number => spec.size(ctx) / 2;
 
@@ -258,7 +265,39 @@ export const createPaintTool = (spec: PaintToolSpec): Tool => {
   };
 
   return {
+    beginAdjustDrag: (ctx, start) => {
+      const before = { hardness: spec.hardness?.(ctx) ?? 1, size: spec.size(ctx) };
+      const showRing = (size: number): void => {
+        ctx.setOverlayCursor({ point: start.documentPoint, radiusDoc: size / 2 });
+        ctx.invalidate({ overlay: true });
+      };
+      const apply = (values: { size: number; hardness: number }): void => {
+        spec.setSizeAndHardness(ctx, values);
+        showRing(values.size);
+      };
+      adjusting = true;
+      showRing(before.size);
+      return {
+        end: (keep) => {
+          adjusting = false;
+          if (!keep) {
+            apply(before);
+          }
+        },
+        move: (input) => {
+          const dx = input.screenPoint.x - start.screenPoint.x;
+          const hardness = before.hardness + (input.screenPoint.y - start.screenPoint.y) / ADJUST_HARDNESS_RANGE_PX;
+          apply({
+            hardness: Math.round(Math.min(1, Math.max(0, hardness)) * 100) / 100,
+            size: clampBrushSize(before.size * 2 ** (dx / ADJUST_SIZE_DOUBLING_PX)),
+          });
+        },
+      };
+    },
     cursor: (ctx) => {
+      if (adjusting) {
+        return 'none';
+      }
       const doc = ctx.getDocument();
       const leaf = doc?.selectedLayerId ? lookupDocumentLeaf(doc, doc.selectedLayerId) : null;
       return !session && (leaf?.layer.type === 'vector' || predictsRefusal(leaf, spec.id))
@@ -268,7 +307,7 @@ export const createPaintTool = (spec: PaintToolSpec): Tool => {
     editsSelectedLayer: (ctx) => {
       const doc = ctx.getDocument();
       const leaf = doc?.selectedLayerId ? lookupDocumentLeaf(doc, doc.selectedLayerId) : null;
-      return !!leaf && editsPixelsInPlace(leaf.layer) && !predictsRefusal(leaf, spec.id);
+      return !adjusting && !!leaf && editsPixelsInPlace(leaf.layer) && !predictsRefusal(leaf, spec.id);
     },
     id: spec.id,
     pressRasterWrite: (ctx) => {
@@ -337,6 +376,7 @@ export const createPaintTool = (spec: PaintToolSpec): Tool => {
           // Pressure may not thin a mask stroke either.
           pressureOpacity: !target.forceOpaque && (spec.pressureOpacity?.(ctx) ?? false),
           size: spec.size(ctx),
+          streamline: spec.streamline(ctx),
           thinning: spec.thinning(ctx),
           tool: spec.id,
         });
