@@ -252,7 +252,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       persistence,
       preferences,
       project,
-      setLibraryPreferences: (patch) => {
+      setPreferences: (patch) => {
         void patchWorkbenchPreferences(patch);
       },
       widgets: {

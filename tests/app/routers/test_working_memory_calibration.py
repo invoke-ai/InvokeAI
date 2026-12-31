@@ -138,9 +138,12 @@ def test_non_admins_cannot_calibrate_reset_read_or_export(
         client.delete("/api/v2/models/working_memory", headers=_auth(user1_token)),
         client.get("/api/v2/models/i/model-key/working_memory/plan", headers=_auth(user1_token)),
         client.get("/api/v2/models/i/model-key/working_memory/summary", headers=_auth(user1_token)),
+        client.get(
+            "/api/v2/models/i/model-key/working_memory/sd_decode?width=512&height=512", headers=_auth(user1_token)
+        ),
     ]
 
-    assert [response.status_code for response in responses] == [403] * 8
+    assert [response.status_code for response in responses] == [403] * 9
     assert queue.get_queue_item_ids("default").item_ids == item_ids
 
 
@@ -339,6 +342,66 @@ def test_status_reset_and_export_for_admins(client: TestClient, admin_token: str
         "/api/v2/models/working_memory/export", params={"device_class_id": "0" * 16}, headers=_auth(admin_token)
     )
     assert missing_class.status_code == 404
+
+
+def test_the_sd_decode_query_for_admins(client: TestClient, admin_token: str, calibration) -> None:
+    def query(key: str = "model-key", **params: Any):
+        url = f"/api/v2/models/i/{key}/working_memory/sd_decode"
+        return client.get(url, params={"width": 512, "height": 512, **params}, headers=_auth(admin_token))
+
+    assert query().json() == {"dtype": "fp16", "float16_fallback": False, "fits_budget": True}
+    assert query(fp32=True).json()["dtype"] == "fp32"
+    # Untiled, 4096x4096 takes more than the 24 GB card has; in tiles it does not.
+    assert query(width=4096, height=4096).json()["fits_budget"] is False
+    assert query(width=4096, height=4096, tiled=True).json()["fits_budget"] is True
+    assert query(width=4096, height=4096, tiled=True, tile_size=4096).json()["fits_budget"] is False
+    # A valid node value the node runs at 32.
+    smallest = query(width=1024, height=1024, tiled=True, tile_size=8)
+    assert smallest.status_code == 200 and smallest.json()["fits_budget"] is True
+    assert query(key="missing").status_code == 404
+    _DEVICES[:] = [GPU, torch.device("cuda:1")]
+    assert query().status_code == 409
+
+
+@pytest.mark.parametrize("side", ["width", "height"])
+@pytest.mark.parametrize("pixels", [7, 16385])
+def test_the_sd_decode_query_refuses_a_size_out_of_range(
+    client: TestClient, admin_token: str, calibration, side: str, pixels: int
+) -> None:
+    url = "/api/v2/models/i/model-key/working_memory/sd_decode"
+
+    response = client.get(url, params={"width": 512, "height": 512, side: pixels}, headers=_auth(admin_token))
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "base, type, cpu_only, said",
+    [
+        (BaseModelType.StableDiffusionXL, ModelType.VAE, True, "cpu_only"),
+        (BaseModelType.Flux, ModelType.VAE, False, "no SD1/SDXL VAE"),
+        (BaseModelType.StableDiffusionXL, ModelType.LoRA, False, "no SD1/SDXL VAE"),
+    ],
+    ids=["a VAE on the CPU", "a FLUX VAE", "a LoRA"],
+)
+def test_the_sd_decode_query_refuses_a_model_whose_decode_a_calibration_cannot_measure(
+    client: TestClient,
+    admin_token: str,
+    calibration,
+    mock_invoker: Invoker,
+    base: BaseModelType,
+    type: ModelType,
+    cpu_only: bool,
+    said: str,
+) -> None:
+    mock_invoker.services.model_manager.store.get_model.side_effect = lambda key: SimpleNamespace(
+        key=key, base=base, type=type, cpu_only=cpu_only
+    )
+    url = "/api/v2/models/i/vae-key/working_memory/sd_decode"
+
+    response = client.get(url, params={"width": 512, "height": 512}, headers=_auth(admin_token))
+
+    assert response.status_code == 422 and said in response.json()["detail"]
 
 
 def test_plan_and_summary_for_admins(client: TestClient, admin_token: str, calibration) -> None:

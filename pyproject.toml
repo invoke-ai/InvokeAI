@@ -85,6 +85,9 @@ dependencies = [
 
   # Core application dependencies, pinned for reproducible builds.
   "fastapi-events",
+  # Pin the tested MCPServer and Streamable HTTP session manager APIs. The SDK pulls in pyjwt[crypto]
+  # on every platform, so the locked cryptography must provide a Windows ARM64 wheel.
+  "mcp==2.3.0",
   "filelock>=3.20.1",                     # cross-process lock for the shared model download cache
   # The old pin sat at 0.118.3 because 0.119.0 crashed generating our OpenAPI schema. That was a FastAPI bug, not
   # ours (`KeyError: '$ref'` in fastapi/_compat/v2.py, which assumed every field mapping carries a `$ref`), and it
@@ -605,6 +608,7 @@ version = { attr = "invokeai.version.__version__" }
   "invokeai.frontend*",
   "invokeai.configs*",
   "invokeai.app*",
+  "invokeai.mcp*",
   "invokeai.invocation_api*",
 ]
 
@@ -618,6 +622,8 @@ version = { attr = "invokeai.version.__version__" }
 # absent from a wheel install and that loader raises FileNotFoundError.
 "invokeai.backend.minimax_h3" = ["*.json"]
 "invokeai.backend.t5" = ["tokenizer/*.json"]
+# Configs handed to diffusers when a single-file SD/SDXL checkpoint or ControlNet loads.
+"invokeai.backend.stable_diffusion" = ["diffusers_configs/**/*.json", "diffusers_configs/README.md"]
 # Fitted working-memory coefficients, read by every estimator that declares an EstimatorSpec.
 "invokeai.backend.working_memory" = ["data/*.json"]
 "invokeai.backend.clip" = ["*.json", "tokenizer/*.json", "tokenizer/*.gz"]
@@ -701,31 +707,17 @@ ignore = [
 select = ["B", "C", "E", "F", "W", "I", "TID"]
 
 [tool.ruff.lint.per-file-ignores]
-# Vendored from the diffusers MiniMax-H3 branch (see invokeai/backend/minimax_h3/__init__.py);
-# kept as close to upstream as possible, so upstream's zip() style is tolerated.
-"invokeai/backend/minimax_h3/transformer_minimax_h3.py" = ["B905"]
-"invokeai/backend/minimax_h3/autoencoder_kl_minimax_h3.py" = ["B905"]
-"invokeai/backend/minimax_h3/autoencoder_kl_minimax_h3_audio.py" = ["B905"]
-"invokeai/backend/minimax_h3/scheduling_minimax_h3.py" = ["B905"]
 # Vendored from OpenMOSS-Team/MOSS-Image-Base (see invokeai/backend/moss_image/__init__.py). Upstream's
 # import order is kept so that a diff against upstream shows nothing but the code removed locally.
 "invokeai/backend/moss_image/pipeline_moss_image.py" = ["I001"]
 
 [tool.ruff.format]
-# The vendored MiniMax-H3 files are kept byte-identical to upstream diffusers (modulo the
-# absolute-import rewrite) so that re-syncing when a tagged diffusers ships them is a clean copy
-# rather than a manual re-application of formatting. Upstream wraps at a narrower line length, so
-# `ruff format` would rewrap lines for no semantic gain. `ruff check` still runs on them, so the
-# import sorting this project does enforce stays enforced.
-#
-# Listed file by file rather than as a directory glob: the package also holds first-party modules
-# (presets.py, sampling.py, denoise.py, int8_convrot.py, ...) which must stay formatted.
+# Vendored files keep upstream's layout, so that a diff against upstream shows only the local changes.
+# `ruff check` still runs on them. Listed file by file rather than as a directory glob: their packages
+# also hold first-party modules, which must stay formatted.
 exclude = [
+  # Vendored MiniMax-H3 geometry (see invokeai/backend/minimax_h3/__init__.py).
   "invokeai/backend/minimax_h3/packing.py",
-  "invokeai/backend/minimax_h3/transformer_minimax_h3.py",
-  "invokeai/backend/minimax_h3/autoencoder_kl_minimax_h3.py",
-  "invokeai/backend/minimax_h3/autoencoder_kl_minimax_h3_audio.py",
-  "invokeai/backend/minimax_h3/scheduling_minimax_h3.py",
   # Vendored MOSS-Image model code, kept identical to upstream (see invokeai/backend/moss_image/__init__.py).
   "invokeai/backend/moss_image/pipeline_moss_image.py",
 ]

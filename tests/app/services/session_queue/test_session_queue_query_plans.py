@@ -323,12 +323,14 @@ def test_bulk_cancel_and_clear_find_their_rows_through_the_status_indexes(
         _enqueue(session_queue)
         assert_rows_found_by_status(_statements(database, partial(bulk, "default", user_id="alice")))
 
-    # The in-progress lookup seeks by status; the delete itself visits every row in scope.
+    # Clear selects every affected row once and deletes by id, without separate status transitions.
     _enqueue(session_queue)
     cleared = _statements(database, lambda: session_queue.clear("default", user_id="alice"))
-    in_progress = [statement for statement in cleared if statement.binds("in_progress")]
-    assert in_progress, cleared
-    assert all(USER_STATUS_SEEK in statement.plan for statement in in_progress), cleared
+    reads = [statement for statement in cleared if not statement.is_write]
+    assert len(reads) == 1, cleared
+    assert reads[0].binds("alice"), cleared
+    assert not any(statement.binds("in_progress") for statement in cleared), cleared
+    assert not any(statement.sql.startswith("UPDATE") for statement in cleared), cleared
     assert all(LISTING_INDEX not in statement.plan for statement in cleared), cleared
     _assert_writes_go_by_id(cleared)
 

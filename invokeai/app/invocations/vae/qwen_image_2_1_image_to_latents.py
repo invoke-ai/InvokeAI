@@ -19,6 +19,7 @@ from invokeai.backend.qwen_image_2_1.vae import (
     SPATIAL_SCALE,
     choose_tile_size,
     estimate_working_memory,
+    tile_size_for_the_room_left,
     to_reference,
     to_vae_input,
 )
@@ -75,19 +76,32 @@ class QwenImage21ImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoar
         element_size = next(vae_info.model.parameters()).element_size()
         # Encodes are tiled up front like decodes: priced like the decoder on cuDNN, an untiled 2048x2048 canvas box would
         # ask for ~32 GiB.
+        tiled = self.tiled or config.force_tiled_decode
+        auto_tile = config.auto_tiled_decode
         tile_size = choose_tile_size(
             "encode",
             height,
             width,
             element_size,
-            device,
-            tiled=self.tiled or config.force_tiled_decode,
+            vae_info,
+            tiled=tiled,
             tile_size=self.tile_size,
-            auto_tile=config.auto_tiled_decode,
+            auto_tile=auto_tile,
         )
         working_memory = estimate_working_memory("encode", height, width, tile_size, element_size, device)
 
         with vae_info.model_on_device(working_memory=working_memory) as (_, vae):
+            tile_size = tile_size_for_the_room_left(
+                "encode",
+                height,
+                width,
+                element_size,
+                vae_info,
+                tile_size,
+                tiled=tiled,
+                tile_size=self.tile_size,
+                auto_tile=auto_tile,
+            )
             pixels = to_vae_input(image, keep_alpha=self.reference).to(device=device, dtype=vae.dtype).unsqueeze(2)
             with torch.inference_mode(), patch_qwen_image_vae_tiling(vae, tile_size, SPATIAL_SCALE):
                 z = vae.encode(pixels).latent_dist.mode()[:, :, 0]
