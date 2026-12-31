@@ -240,8 +240,8 @@ class TestTheLineBetweenTheUpsamplerAndAQwen3_5Encoder:
         assert config.roles == []
 
     def test_a_size_without_a_vendored_config_stays_a_qwen3_5_encoder(self, tmp_path: Path) -> None:
-        """The Text LLM loader builds the 9B only. A 4B with its tower and LM head -- the embedding width decides --
-        is still the encoder Anima-3.8B reads."""
+        """The Text LLM loader builds the 9B only, so a 4B with its tower and LM head -- the embedding width decides --
+        is an encoder."""
         keys = dict(_BF16)
         keys["model.language_model.embed_tokens.weight"] = ([248320, 2560], "BF16")
 
@@ -341,6 +341,32 @@ class TestQuantizedQwen3_5Encoders:
 
         assert _matches(result) == [Qwen35Encoder_Checkpoint_Config.__name__]
         assert result.config is not None and result.config.roles == []
+
+    def test_an_int8_build_with_a_scaled_fp8_layer_is_refused(self, tmp_path: Path) -> None:
+        """The load of an int8 build recovers no fp8 scale, so that layer would run without its own."""
+        keys = _with_layer(_INT8, weight=([12288, 4096], "F8_E4M3"), weight_scale=([], "F32"))
+        markers = {path: marker for path, marker in flux3_pup_int8_convrot_keys.markers.items() if path != _LAYER}
+        path = _compact_checkpoint(tmp_path / "encoder.safetensors", keys, markers)
+
+        result = _identify(path, self._starter_fields(), allow_unknown=True)
+
+        assert result.config is None
+        refusal = result.details[Qwen35Encoder_Checkpoint_Config.__name__]
+        assert isinstance(refusal, InvalidMatchError)
+        assert "scaled fp8" in str(refusal)
+
+    def test_a_quantized_vision_tower_does_not_get_a_file_refused(self, tmp_path: Path) -> None:
+        """The encoder never reads the tower, so an nvfp4 layer there that no marker names does not matter."""
+        tower = "model.visual.blocks.0.attn.qkv"
+        keys = _BF16 | {
+            f"{tower}.weight": ([4, 4], "U8"),
+            f"{tower}.weight_scale": ([4, 1], "F8_E4M3"),
+            f"{tower}.weight_scale_2": ([], "F32"),
+        }
+
+        result = _identify(_compact_checkpoint(tmp_path / "encoder.safetensors", keys))
+
+        assert _matches(result) == [Qwen35Encoder_Checkpoint_Config.__name__]
 
     @_FLOAT8_BUILDS
     def test_an_explicit_encoder_type_files_a_float8_build_without_the_text_llm_role(

@@ -91,7 +91,7 @@ def is_qwen3_5_vision_language_lm(state_dict: dict[str | int, Any]) -> bool:
     Language model, vision tower and LM head under transformers' names, at a size with a vendored config: the
     FLUX.3 prompt upsampler's single files. Comfy-Org's MOSS-Image encoders carry the same tensors (tower, `lm_head`,
     `mtp.*`), so such a file serves both roles. Anything else stays the encoder config's, LM head or not: a 4B with
-    its tower, which Anima-3.8B can read, or a text-only export.
+    its tower, or a text-only export.
     """
     return (
         qwen3_5_key_prefix(state_dict) == QWEN3_5_VL_LANGUAGE_MODEL_PREFIX
@@ -326,7 +326,6 @@ class Qwen35Encoder_GGUF_Config(Checkpoint_Config_Base, Config_Base):
 
         # Checked whatever the caller overrides: an override says which Qwen3.5 this is, not that its tensors are there.
         variant = _variant_from_gguf_state_dict(mod.load_state_dict())
-        # Not popped from `override_fields`, which every candidate config of this identification shares.
         return cls(**{"variant": variant, **override_fields})
 
 
@@ -340,7 +339,7 @@ def _variant_from_gguf_state_dict(state_dict: dict[str | int, Any]) -> Qwen35Var
     if len(shape) != 2 or not any(key in state_dict for key in _QWEN3_5_GGUF_LINEAR_ATTENTION_KEYS):
         raise InvalidMatchError(
             "this Qwen3.5 GGUF lacks the token embedding or the first layer, as one that holds only the "
-            "multi-token-prediction head does. Install the language model (e.g. 'Qwen3.5-4B-Q4_K_M.gguf')."
+            "multi-token-prediction head does. Install the language model (e.g. 'Qwen3.5-9B-Q4_K_M.gguf')."
         )
     variant = _QWEN3_5_HIDDEN_SIZES.get(int(shape[1]))
     if variant is None:

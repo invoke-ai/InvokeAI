@@ -230,6 +230,7 @@ def test_anima_3_8b_s_encoder_runs_its_last_layer_attention_only(tmp_path: Path,
 
     _assert_loaded(model, weights)
     assert model.norm is None
+    assert model.lacks_last_mlp
     input_ids = torch.randint(0, 64, (1, 9))
     (expected,) = reference(input_ids, (_LAST,), last_layer_attention_only=True)
     (output,) = model(input_ids, (_LAST,))
@@ -257,6 +258,7 @@ def test_the_variant_decides_whether_a_single_file_loads_the_final_norm(
 
     assert isinstance(model, Qwen35Encoder)
     assert ("norm.weight" in model.state_dict()) is loads_the_norm
+    assert not model.lacks_last_mlp
 
 
 def test_a_text_llm_record_viewed_as_the_encoder_loads_the_same_language_model_as_an_encoder_record(
@@ -521,6 +523,41 @@ def test_a_scaled_fp8_whole_model_file_encodes_like_its_decoded_weights(
         assert all(model.get_submodule(name)._fp8_full_precision_matmul is True for name in linears)
     assert all(key.startswith(_PREFIX) for key in tensors_read)
     _assert_encodes_like(model, reference)
+
+
+def test_a_raw_fp8_file_stays_in_float8_where_the_device_can_store_it(
+    tmp_path: Path, loader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """How Anima-3.8B's encoder ships. Storage alone decides here: the fp8 matmul is off."""
+    monkeypatch.setattr("invokeai.backend.qwen3_5.qwen3_5_encoder.qwen3_5_text_config", lambda _variant: _config())
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: False)
+    reference = _reference(final_norm=False)
+    linears = {f"{name}.weight" for name, m in reference.named_modules() if isinstance(m, torch.nn.Linear)}
+    path = tmp_path / "qwen35_4b.safetensors"
+    save_file({k: v.to(torch.float8_e4m3fn) if k in linears else v for k, v in reference.state_dict().items()}, path)
+    input_ids = torch.randint(0, 64, (1, 9))
+    outputs, sizes = {}, {}
+    for supported in (True, False):
+        monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda _d, _logger, answer=supported: answer)
+        loader._ram_cache = admission_cache()
+        # A new record per device, so the first one's storage decision is not reused.
+        config = Qwen35Encoder_Checkpoint_Config.model_construct(
+            path=str(path), name="encoder", variant=Qwen35VariantType.Qwen35_4B
+        )
+
+        model = loader._load_model(config, SubModelType.TextEncoder)
+
+        assert isinstance(model, Qwen35Encoder)
+        kept = {name for name, tensor in model.named_parameters() if tensor.dtype is torch.float8_e4m3fn}
+        assert kept == (linears if supported else set())
+        sizes[supported] = sum(t.nelement() * t.element_size() for t in model.state_dict().values())
+        assert loader._ram_cache.make_room.call_args.args == (sizes[supported],)
+        apply_custom_layers_to_model(model)
+        (outputs[supported],) = model(input_ids, (_LAST,))
+
+    assert sizes[False] - sizes[True] == 3 * sum(reference.get_parameter(name).numel() for name in linears)
+    assert outputs[False].abs().max() > 0.1
+    assert torch.equal(outputs[True], outputs[False])
 
 
 @pytest.mark.parametrize("evidence", ["marker", "header"])

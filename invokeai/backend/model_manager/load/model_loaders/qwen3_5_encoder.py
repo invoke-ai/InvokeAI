@@ -6,6 +6,7 @@ file or of a model's shards; the single-file loader below and a model folder's l
 """
 
 from collections.abc import Iterable, Sequence
+from logging import Logger
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -44,11 +45,18 @@ if TYPE_CHECKING:
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
 
-class _ZeroMLP(nn.Module):
-    """Stands in for an MLP sub-block the checkpoint does not ship, so the layer adds nothing there."""
+def _run_layers_without_mlp_attention_only(model: "Qwen35Encoder", sd: dict[str, torch.Tensor], logger: Logger) -> None:
+    """Let a file that ships a layer without its MLP sub-block load, for a caller that reads intermediate layers.
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return torch.zeros_like(x)
+    Anima-3.8B's encoder ships its last layer that way (without the MLP's norm too), because nothing it was used for
+    reads past that layer's attention. Such a layer gets an MLP that adds nothing, so it computes exactly what the file
+    encodes instead of loading half-empty. A caller of the final norm runs every layer whole, so there a missing MLP
+    stays a missing tensor.
+    """
+    for index in range(len(model.layers)):
+        if not any(key.startswith(f"layers.{index}.mlp.") for key in sd):
+            model.drop_mlp(index)
+            logger.info(f"Qwen3.5 encoder: layer {index} ships without an MLP; running it attention-only.")
 
 
 def _encoder_names(keys: Iterable[str], prefix: str, *, final_norm: bool) -> dict[str, str]:
@@ -132,15 +140,7 @@ def load_qwen3_5_text_encoder(
         model = Qwen35Encoder(text_config, final_norm=final_norm)
 
     if not final_norm:
-        # Anima-3.8B's encoder ships its last layer without the MLP sub-block (and its norm), because
-        # nothing it was used for reads past that layer's attention. Give such a layer an MLP that adds
-        # nothing, so the layer computes exactly what the file encodes instead of loading half-empty.
-        # A caller of the final norm runs every layer whole, so there a missing MLP stays a missing tensor.
-        for index, layer in enumerate(model.layers):
-            if not any(key.startswith(f"layers.{index}.mlp.") for key in sd):
-                layer.mlp = _ZeroMLP()
-                layer.post_attention_layernorm = nn.Identity()
-                loader._logger.info(f"Qwen3.5 encoder: layer {index} ships without an MLP; running it attention-only.")
+        _run_layers_without_mlp_attention_only(model, sd, loader._logger)
 
     if model_dtype is None:
         model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
@@ -291,6 +291,8 @@ class Qwen35EncoderGGUFLoader(_Qwen35SingleFileLoader):
         with accelerate.init_empty_weights():
             model = Qwen35Encoder(text_config, final_norm=final_norm)
         restore_output_head_order(model)
+        if not final_norm:
+            _run_layers_without_mlp_attention_only(model, sd, self._logger)
 
         unpack_ggml_at_load(
             sd, model, _model_declared_skip_patterns(model), self._ram_cache.memory_manager.admit_construction

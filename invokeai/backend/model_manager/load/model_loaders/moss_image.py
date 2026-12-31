@@ -331,7 +331,7 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
         # stale shard among them could replace tensors.
         shards = list(moss_image_component_shards(text_encoder_dir))
         # No FP8 Storage cast follows: text encoders never take it (`_FP8_EXCLUDED_SUBMODEL_TYPES`). `keep_fp8` only
-        # keeps a raw-fp8 checkpoint packed for the fp8 matmul.
+        # keeps an fp8 checkpoint's weights in fp8, dequantized per forward.
         keep_fp8, model_dtype = self._storage_format(config, SubModelType.TextEncoder)
         return load_qwen3_5_text_encoder(
             self,

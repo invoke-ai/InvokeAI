@@ -9,8 +9,9 @@ reads the last hidden state.
 Anima-3.8B reads layers 7, 15, 23 and 31 of the 4B model. Its encoder checkpoint
 (`qwen35_4b.safetensors`) is not a stock export: it ships layer 31 without its MLP and replaces the
 LM head with a 2560->1024 projection Anima never reads. The connector was trained on what that file
-computes, so `forward` can run the deepest requested layer attention-only -- matching the file
-exactly, and making a stock checkpoint's layer-31 MLP irrelevant rather than wrong.
+computes, so `forward` can run the deepest requested layer attention-only. That does not make a stock
+checkpoint a substitute: layers 30 and 31 of Anima's file are fine-tuned, so a stock 4B's layer-31
+output differs. `lacks_last_mlp` tells the two apart.
 
 MOSS-Image reads the 9B model's last hidden state, after the final norm, as transformers'
 `Qwen3_5Model` returns it.
@@ -92,6 +93,13 @@ def _text_config(raw: dict[str, Any]) -> Qwen3_5TextConfig:
     return config
 
 
+class _ZeroMLP(nn.Module):
+    """Stands in for an MLP sub-block the checkpoint does not ship, so the layer adds nothing there."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.zeros_like(x)
+
+
 class Qwen35Encoder(nn.Module):
     """Qwen3.5 decoder stack that returns the outputs of selected layers, or its last hidden state.
 
@@ -114,6 +122,16 @@ class Qwen35Encoder(nn.Module):
     @property
     def dtype(self) -> torch.dtype:
         return self.embed_tokens.weight.dtype
+
+    def drop_mlp(self, index: int) -> None:
+        """Give a layer whose MLP the checkpoint does not ship one that adds nothing, so it runs attention-only."""
+        self.layers[index].mlp = _ZeroMLP()
+        self.layers[index].post_attention_layernorm = nn.Identity()
+
+    @property
+    def lacks_last_mlp(self) -> bool:
+        """Whether the checkpoint shipped its last layer without an MLP: Anima-3.8B's encoder does, no stock one does."""
+        return isinstance(self.layers[-1].mlp, _ZeroMLP)
 
     @torch.no_grad()
     def forward(
