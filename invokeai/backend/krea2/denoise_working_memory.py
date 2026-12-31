@@ -129,14 +129,16 @@ The analytic terms:
   peak rose ~1.6 GiB over the unstyled one, 0.5 GiB of it the cache. Not measured against the line.
 - The LoRA patches, at their files' size: a 0.03 GiB and a 0.21 GiB bf16 file of plain LoRA layers (`LoRALayer`) on the
   sidecar-patched GGUF Q4_K_M build added 0.02 and 0.22 GiB on the RTX 4090, at 1152x1536 and at 2048 px alike.
-- For DoRA sidecars on the denoise blocks' linears, the reservation uses the unpacked weight dimensions and the
-  shared sidecar workspace estimate for the base, promoted weights and factors, live residuals and one sidecar
-  output. The activation estimate covers the ordinary linear output. The block DoRA bound is derived from the
-  code path and checked against small FP32 CPU forwards. The fallback for other dense sidecars
-  prices one float32 and one compute-dtype copy of the stored weight's shape, plus its dequantization or fp8 cast
-  transient. For packed NVFP4 and INT4 weights that shape has half the logical input width. The fallback still
-  applies to outer layers, whose row counts and lifetimes differ from the blocks'. #9966 remains open for outer DoRA
-  (including `time_mod_proj`). Only the largest layer's sidecar workspace counts.
+- For DoRA sidecars on denoise blocks and the outer `time_mod_proj` and `text_fusion` linears, the reservation uses the
+  unpacked logical weight dimensions and shared workspace estimate for the base, promoted weights and factors, live
+  residuals and one sidecar output. Activation rows are the joint target tokens for blocks, one timestep row for
+  `time_mod_proj`, and the longer target or style caption for `text_fusion`. Each caption token has one row per tapped
+  text layer in the layerwise blocks, one per text hidden channel in the projector, and one in the refiner blocks
+  after the projector collapses the layer axis. The block bound is derived from the code path and checked against
+  small FP32 CPU forwards. The timestep projection is checked with shape-only tensors. For other dense sidecars, the
+  fallback prices one float32 and one compute-dtype copy of the stored weight's shape, plus its dequantization or fp8
+  cast transient. For packed NVFP4 and INT4 weights that shape has half the logical input width.
+  Only the largest layer's sidecar workspace counts.
 
 Known and not priced: on a dense bf16 or fp16 build a LoRA on a resident layer is patched directly, once, before the
 loop, which takes about 8 bytes per element of the largest patched layer (~1.7 GiB for `time_mod_proj`). It never
@@ -181,7 +183,7 @@ _STYLE_ACTIVATION_SHARE: Final = 0.35
 _STYLE_ACTIVATION_BYTES_PER_TOKEN: Final = _MIB // 2
 _STYLE_ACTIVATION_BASE_BYTES: Final = 3 * _GIB // 2
 _DTYPE_NAMES: Final[Mapping[torch.dtype, str]] = {torch.bfloat16: "bf16", torch.float16: "fp16", torch.float32: "fp32"}
-"""The dtypes `TorchDevice.choose_bfloat16_safe_dtype` runs the transformer in."""
+"""The dtypes `TorchDevice.choose_krea2_transformer_dtype` runs the transformer in."""
 _COEFFICIENTS: Final = frozenset(f"{part}_denoise_{dtype}" for part in ("k", "b") for dtype in _DTYPE_NAMES.values())
 ATTENTION_BACKEND_FEATURE: Final = "attention_backend"
 """The feature a measured point names the attention backend with where it is not PyTorch SDPA: `sage`. Absent from the
@@ -347,6 +349,21 @@ def estimate_krea2_denoise_working_memory(
     has_attention_mask = regional_mask_bytes > 0
     blocks = cast(torch.nn.ModuleList, transformer.transformer_blocks)
     patches = [patch for patch, _ in loras]
+    caption_tokens = max(text_seq_len, style_text_seq_len)
+
+    def sidecar_rows(path: str) -> int | None:
+        if path.startswith("transformer_blocks."):
+            return tokens
+        if path == "time_mod_proj":
+            return 1
+        if path.startswith("text_fusion.layerwise_blocks."):
+            return caption_tokens * config.num_text_layers
+        if path == "text_fusion.projector":
+            return caption_tokens * config.text_hidden_dim
+        if path.startswith("text_fusion.refiner_blocks."):
+            return caption_tokens
+        return None
+
     features: dict[str, FeatureValue] = {
         "image_tokens": image_seq_len,
         "text_tokens": text_seq_len,
@@ -366,17 +383,19 @@ def estimate_krea2_denoise_working_memory(
             has_attn_mask=has_attention_mask,
         ),
         "streamed_layer_bytes": 0 if weights_resident else largest_module_bytes(blocks),
-        "dequant_transient_bytes": peak_dequant_transient_bytes(blocks, dtype),
+        "dequant_transient_bytes": peak_dequant_transient_bytes(blocks, dtype, include_streamed_weights=False),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(blocks, dtype),
         "peak_layer_bytes": _peak_layer_bytes(transformer, dtype, weights_resident),
-        "model_dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
+        "model_dequant_transient_bytes": peak_dequant_transient_bytes(
+            transformer, dtype, include_streamed_weights=False
+        ),
         "sidecar_residual_bytes": sidecar_residual_bytes(
             transformer,
             patches,
             KREA2_LORA_TRANSFORMER_PREFIX,
             dtype,
             weights_resident,
-            rows_for_path=lambda path: tokens if path.startswith("transformer_blocks.") else None,
+            rows_for_path=sidecar_rows,
         ),
         "regional_mask_bytes": regional_mask_bytes,
         "reference_kv_bytes": reference_kv_cache_bytes(

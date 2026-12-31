@@ -20,6 +20,13 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
         ("namespace:model:transformer:storage=fp8-float16", "namespace:model"),
         ("namespace:model:text_encoder:storage=full-float32-cpu", "namespace:model"),
         ("namespace:model:storage=full-float32", "namespace:model"),
+        ("namespace:model:transformer:storage=weights-default-fp8-bfloat16", "namespace:model"),
+        ("model:transformer:storage=weights-nvfp4-fp8-float32", "model"),
+        ("arbitrary:model:id:transformer:storage=nvfp4-bfloat16", "arbitrary:model:id"),
+        (
+            "arbitrary:model:transformer:storage=weights-mine-fp8-bfloat16",
+            "arbitrary:model:transformer:storage=weights-mine-fp8-bfloat16",
+        ),
         ("model:transformer:storage=fp8-bfloat16-layerwise", "model"),
         ("studio:as_text_llm", "studio:as_text_llm"),
         ("studio:as_text_llm:vae", "studio:as_text_llm"),

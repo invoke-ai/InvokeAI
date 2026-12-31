@@ -74,7 +74,7 @@ Model loaders handle instantiating models from disk into memory.
 
 **Model Cache** (`load/model_cache/`):
 
-Each generation device has a `ModelCache` that tracks entries, lookups, first-use protection and locks. Each cache owns a `MemoryManager` (`load/model_cache/memory_manager.py`) that calculates capacity, decides which models to admit or evict, and plans residency and transfers. For RAM eviction the manager selects eligible entries in least-recently-used order. Device offload starts with smaller models. The cache removes entries and the cached model implementations move the tensors.
+Each generation device has a `ModelCache` that tracks entries, lookups, first-use protection and locks. Each cache owns a `MemoryManager` (`load/model_cache/memory_manager.py`) that calculates capacity, decides which models to admit or evict, and plans residency and transfers. For RAM eviction the manager selects eligible entries in least-recently-used order. Device offload takes models not used by the last four sessions (queue items) that ran on or borrowed the device first and then the rest, within both text encoders before other models and smaller before larger. The cache removes entries and the cached model implementations move the tensors.
 
 The application's device caches share one `RamBudget` and one `SharedCpuWeightsStore`, so shared CPU weights count once.
 
@@ -204,8 +204,6 @@ This same pattern works for any combination of `type`, `base`, `format`, and `va
 
 The Canvas and Generate tabs use graphs internally, but they don't expose the full graph editor UI. Instead, they provide a simplified interface for common tasks.
 
-They use "graph builder" functions, which take the user's selected settings and build a graph behind the scenes. We have one graph builder for each model architecture.
+They use "graph builder" functions, which take the user's selected settings and build a graph behind the scenes. The shared builder in `invokeai/frontend/web/src/features/generation/core/graphBuilder.ts` handles common graph operations.
 
 Updating or adding a graph builder can be a bit complex, and you'd likely need to update other UI components and state management to support the new model type.
-
-The SDXL graph builder is a good example: `invokeai/frontend/webv1/src/features/nodes/util/graph/generation/buildSDXLGraph.ts`

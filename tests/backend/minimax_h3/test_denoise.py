@@ -2,11 +2,11 @@
 
 import pytest
 import torch
+from diffusers import MiniMaxH3Transformer3DModel
 
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.minimax_h3.denoise import denoise
 from invokeai.backend.minimax_h3.sampling import build_denoise_state
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Transformer3DModel
 
 TINY_CONFIG = {
     "num_attention_heads": 2,
@@ -168,50 +168,23 @@ def test_denoise_is_deterministic(tiny_transformer):
     assert torch.equal(a1, a2)
 
 
-def _layout(sequence_length: int, num_pad_rows: int):
-    from invokeai.backend.minimax_h3.packing import MiniMaxH3PackedSequence
-
-    token_tags = torch.ones(sequence_length, dtype=torch.long)
-    if num_pad_rows:
-        token_tags[-num_pad_rows:] = -1
-    empty = torch.empty(0, dtype=torch.long)
-    return MiniMaxH3PackedSequence(
-        sequence_length=sequence_length,
-        position_ids=torch.zeros(sequence_length, 3, dtype=torch.float64),
-        token_tags=token_tags,
-        video_indices=empty,
-        audio_indices=empty,
-        text_indices=empty,
-        num_condition_video_rows=0,
-        num_condition_audio_rows=0,
-    )
-
-
 def test_denoise_working_memory_estimate():
-    """Pin the reservation formula: per-row activations plus a fixed base, and the padding-mask
-    term (bool mask + SDPA's additive-copy and alignment-pad transients = 5 bytes/entry) added
-    only when padding rows exist. The band assertion sanity-checks the default linear-UI video
-    (124 frames at 768x1344 = ~38k rows): far above the small cache default, below the size of
-    the weights themselves. Change the constants deliberately - this test is meant to fail on
-    accidental drift."""
+    """Pin the reservation formula: per-row activations plus a fixed base. The band assertion
+    sanity-checks the default linear-UI video (124 frames at 768x1344 = ~38k rows): far above the
+    small cache default, below the size of the weights themselves. Change the constants
+    deliberately - this test is meant to fail on accidental drift."""
     from invokeai.backend.minimax_h3.denoise_working_memory import estimate_dit_working_memory
-
-    def estimate(layout):
-        return estimate_dit_working_memory(layout.sequence_length, bool((layout.token_tags < 0).any()))
 
     MB = 1024**2
     GB = 1024**3
     per_row_bytes = int(0.25 * MB)
     base_bytes = 2 * GB
 
-    assert estimate(_layout(2_000, 0)) == 2_000 * per_row_bytes + base_bytes
+    assert estimate_dit_working_memory(2_000) == 2_000 * per_row_bytes + base_bytes
 
-    large = estimate(_layout(38_000, 0))
+    large = estimate_dit_working_memory(38_000)
     assert large == 38_000 * per_row_bytes + base_bytes
     assert 8 * GB < large < 20 * GB
-
-    padded = estimate(_layout(38_000, 4))
-    assert padded == large + 5 * 38_000**2
 
 
 def test_profiling_env_var_preserves_results_and_writes_trace(tiny_transformer, tmp_path, monkeypatch):
