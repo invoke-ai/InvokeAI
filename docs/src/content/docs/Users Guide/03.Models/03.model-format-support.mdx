@@ -334,6 +334,9 @@ of the folder. Copied weights in `checkpoint-*/` subfolders are ignored.
 FLUX.1 and FLUX.2 also accept ComfyUI/OneTrainer PEFT LoRAs whose module names start with `diffusion_model.`.
 Per-layer `.alpha` values in these `diffusion_model.` files set the LoRA scale.
 
+FLUX.2 LoRAs trained with mflux load too. They use the Diffusers names, except that a double block's output projection
+is `attn.to_out` instead of `attn.to_out.0`.
+
 FLUX.1 and FLUX.2 kohya LoRAs (`lora_unet_…`) may also train the layers outside the transformer blocks: `img_in`,
 `txt_in`, the time, vector and guidance embedders (`time_in`, `vector_in`, `guidance_in`), the last layer
 (`final_layer_linear`, `final_layer_adaLN_modulation_1`) and FLUX.2's shared modulations. FLUX.1 OneTrainer LoRAs

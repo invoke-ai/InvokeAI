@@ -207,8 +207,8 @@ eine Warnung.
 FLUX.2-LoRAs sind mit der Variante gekennzeichnet, für die sie trainiert wurden, und der Generate-Tab bietet nur LoRAs an,
 die zur Variante des ausgewählten Modells passen. LoRAs patchen den Transformer und, wenn sie
 Text-Encoder-Schichten enthalten, den Qwen3- oder Mistral-Encoder. In Workflows verwenden Sie **Apply LoRA - Flux2 Klein** oder **Apply LoRA -
-FLUX.2 [dev]** (und deren *Collection*-Versionen). Unterstützte Layouts sind unter anderem LyCORIS, Diffusers/PEFT und
-ComfyUI/OneTrainer-PEFT-Dateien, deren Modulnamen mit `diffusion_model.` beginnen. `.alpha`-Werte pro Schicht in
+FLUX.2 [dev]** (und deren *Collection*-Versionen). Unterstützte Layouts sind unter anderem LyCORIS, Diffusers/PEFT (auch in der
+Schreibweise von mflux) und ComfyUI/OneTrainer-PEFT-Dateien, deren Modulnamen mit `diffusion_model.` beginnen. `.alpha`-Werte pro Schicht in
 diesen `diffusion_model.`-Dateien legen die LoRA-Skala fest.
 LyCORIS-LoKr- und LoHA-Dateien werden in den Layouts BFL, kohya und dem abgeflachten `lycoris_`-Layout von SimpleTuner unterstützt; jeder
 LoKr-Operand kann vollständig oder als faktorisiertes `_a`-/`_b`-Paar gespeichert sein. kohya-LoRAs, die auch Schichten außerhalb der

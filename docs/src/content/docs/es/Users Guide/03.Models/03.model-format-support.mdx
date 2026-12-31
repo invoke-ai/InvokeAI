@@ -312,6 +312,9 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 FLUX.1 y FLUX.2 también aceptan LoRAs PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`.
 Los valores `.alpha` por capa de estos archivos `diffusion_model.` definen la escala del LoRA.
 
+Los LoRAs de FLUX.2 entrenados con mflux también se cargan. Usan los nombres de Diffusers, salvo que la proyección de
+salida de un bloque doble se llama `attn.to_out` en lugar de `attn.to_out.0`.
+
 Los LoRAs de kohya de FLUX.1 y FLUX.2 (`lora_unet_…`) también pueden entrenar las capas fuera de los bloques del transformer: `img_in`,
 `txt_in`, los embebedores de tiempo, vector y guidance (`time_in`, `vector_in`, `guidance_in`), la última capa
 (`final_layer_linear`, `final_layer_adaLN_modulation_1`) y las modulaciones compartidas de FLUX.2. Los LoRAs de OneTrainer de FLUX.1

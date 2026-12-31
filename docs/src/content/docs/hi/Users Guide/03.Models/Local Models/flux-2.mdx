@@ -207,8 +207,8 @@ Regional prompts **reference इमेज जुड़ी होने पर �
 FLUX.2 LoRAs पर उस variant का label होता है जिसके लिए उन्हें train किया गया था, और Generate टैब सिर्फ़ वही LoRAs पेश करता है
 जो चुने गए model के variant से मेल खाते हैं। LoRAs transformer को patch करते हैं और, जहाँ उनमें text-encoder
 layers हों, Qwen3 या Mistral encoder को भी। Workflows में **Apply LoRA - Flux2 Klein** या **Apply LoRA -
-FLUX.2 [dev]** (और उनके *Collection* versions) इस्तेमाल करें। सपोर्टेड layouts में LyCORIS, Diffusers/PEFT और
-ऐसी ComfyUI/OneTrainer PEFT फ़ाइलें शामिल हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं। इन
+FLUX.2 [dev]** (और उनके *Collection* versions) इस्तेमाल करें। सपोर्टेड layouts में LyCORIS, Diffusers/PEFT (mflux के लिखे रूप में भी)
+और ऐसी ComfyUI/OneTrainer PEFT फ़ाइलें शामिल हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं। इन
 `diffusion_model.` फ़ाइलों में per-layer `.alpha` values LoRA scale सेट करती हैं।
 LyCORIS LoKr और LoHA फ़ाइलें BFL, kohya और SimpleTuner के flattened `lycoris_` layouts में सपोर्टेड हैं; हर LoKr
 operand पूरा या factorized `_a` / `_b` जोड़ी के रूप में रखा जा सकता है। ऐसे kohya LoRAs जो

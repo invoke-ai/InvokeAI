@@ -1,17 +1,23 @@
+import accelerate
 import pytest
 import torch
+from diffusers import Flux2Transformer2DModel
 from diffusers.models.normalization import AdaLayerNormContinuous
 
 from invokeai.backend.flux.modules.layers import LastLayer
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.lora_conversions.flux_diffusers_lora_conversion_utils import (
     is_state_dict_likely_in_flux_diffusers_format,
+    lora_model_from_flux2_diffusers_state_dict,
     lora_model_from_flux_diffusers_state_dict,
 )
 from invokeai.backend.patches.lora_conversions.flux_lora_constants import (
     FLUX_LORA_CLIP_PREFIX,
     FLUX_LORA_T5_PREFIX,
     FLUX_LORA_TRANSFORMER_PREFIX,
+)
+from tests.backend.patches.lora_conversions.lora_state_dicts.flux2_lora_mflux_format import (
+    state_dict_keys as flux2_mflux_state_dict_keys,
 )
 from tests.backend.patches.lora_conversions.lora_state_dicts.flux_dora_onetrainer_format import (
     state_dict_keys as flux_onetrainer_state_dict_keys,
@@ -252,3 +258,30 @@ def test_lora_model_from_flux_diffusers_state_dict_with_text_encoder_layers():
     assert any(k.startswith(FLUX_LORA_TRANSFORMER_PREFIX) for k in model.layers)
     assert f"{FLUX_LORA_CLIP_PREFIX}text_model.encoder.layers.0.self_attn.q_proj" in model.layers
     assert f"{FLUX_LORA_T5_PREFIX}encoder.block.0.layer.0.SelfAttention.q" in model.layers
+
+
+def test_flux2_mflux_lora_resolves_on_the_flux2_model():
+    """mflux names a double block's output projection `attn.to_out`, which is a ModuleList in diffusers' FLUX.2 model.
+    Every layer of the file, that one and the single blocks' `attn.to_out` included, must reach a linear it fits.
+    """
+    state_dict = keys_to_mock_state_dict({k: shape for k, (shape, _) in flux2_mflux_state_dict_keys.items()})
+    with accelerate.init_empty_weights():
+        # Klein 4B's widths, one block of each kind (the fixture holds block 0 of each).
+        model = Flux2Transformer2DModel(
+            patch_size=1,
+            in_channels=128,
+            num_layers=1,
+            num_single_layers=1,
+            attention_head_dim=128,
+            num_attention_heads=24,
+            joint_attention_dim=7680,
+        )
+
+    patch = lora_model_from_flux2_diffusers_state_dict(state_dict, alpha=None)
+
+    assert len(patch.layers) == len(state_dict) // 2
+    for key, layer in patch.layers.items():
+        module = model.get_submodule(key.removeprefix(FLUX_LORA_TRANSFORMER_PREFIX))
+        assert isinstance(module, torch.nn.Linear), key
+        delta = layer.get_parameters({"weight": module.weight}, weight=1.0)["weight"]
+        assert delta.shape == module.weight.shape, key
