@@ -5,6 +5,7 @@ import {
   getModelSourceHref,
   getModelFormatLabel,
   getModelTypeLabel,
+  getModelTypePluralLabel,
   getModelVariantLabel,
   getVariantOptionsFor,
   getUnrecordedModelFact,
@@ -23,6 +24,7 @@ describe('label fallbacks', () => {
     expect(getModelTypeLabel('gemma2_encoder')).toBe('Gemma 2 Encoder');
     expect(getModelTypeLabel('pid_decoder')).toBe('PiD Decoder');
     expect(getModelTypeLabel('kandinsky_image_sr')).toBe('Kandinsky ImageSR');
+    expect(getModelTypePluralLabel('object_detector')).toBe('Object Detectors');
     expect(getModelFormatLabel('gguf_quantized')).toBe('GGUF');
     expect(getModelFormatLabel('sdnq_quantized')).toBe('SDNQ');
   });

@@ -126,6 +126,7 @@ class ModelType(str, Enum):
     LTX2DurationHead = "ltx2_duration_head"
     TinyAutoencoder = "tiny_autoencoder"
     KandinskyImageSR = "kandinsky_image_sr"
+    ObjectDetector = "object_detector"
     Unknown = "unknown"
 
 

@@ -13,7 +13,7 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { AddNodeDialog } from './AddNodeDialog';
 
@@ -248,6 +248,24 @@ describe('AddNodeDialog search', () => {
 
     expect(dialog.isConnected).toBe(true);
     expect(dialog.getAttribute('data-state')).toBe('closed');
+  });
+
+  it('says in a row’s accessible name that its node is deprecated or in beta', async () => {
+    templatesStore.snapshot = {
+      error: null,
+      status: 'loaded',
+      templates: {
+        new: { ...template('new', 'New Node', 'image'), classification: 'beta' },
+        old: { ...template('old', 'Old Node', 'image'), classification: 'deprecated' },
+      },
+    };
+
+    await renderOpen({ groupByCategory: false });
+
+    for (const key of ['betaNode', 'deprecatedNode']) {
+      const marker = i18n.t(`widgets.workflow.addNodeDialog.${key}`);
+      await expect.element(page.getByRole('treeitem', { name: new RegExp(marker) })).toBeInTheDocument();
+    }
   });
 
   it('adds the best match on Enter instead of toggling its category', async () => {

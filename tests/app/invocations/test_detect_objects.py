@@ -1,0 +1,165 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+import torch
+from PIL import Image
+from transformers import RfDetrImageProcessor
+
+from invokeai.app.invocations.detect_objects import DetectObjectsInvocation
+from invokeai.app.invocations.fields import ImageField
+from invokeai.app.invocations.model import ModelIdentifierField
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
+from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
+from invokeai.backend.image_util.object_detection.detr_object_detector import DetrObjectDetector
+from invokeai.backend.model_manager.configs.object_detector import ObjectDetector_Diffusers_Config
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from tests.backend.image_util.object_detection.fixtures import FixedOutputModel
+
+LABELS = {0: "N/A", 1: "person", 2: "bicycle"}
+# A large box that scores lower than the small one beside it, on a 200×100 image.
+QUERIES = [({1: 0.6}, (0.25, 0.5, 0.4, 0.8)), ({2: 0.9}, (0.75, 0.25, 0.2, 0.2))]
+LARGE_BOX, SMALL_BOX = (10, 10, 90, 90), (130, 15, 170, 35)
+
+
+def _config(detector: str) -> ObjectDetector_Diffusers_Config:
+    return ObjectDetector_Diffusers_Config(
+        key="key",
+        hash="hash",
+        path="detector",
+        name="Detector",
+        source="detector",
+        source_type="path",
+        file_size=1,
+        detector=detector,
+        labels=None if detector == "grounding_dino" else ["person", "bicycle"],
+    )
+
+
+def _detr(masks: torch.Tensor | None = None) -> DetrObjectDetector:
+    processor = RfDetrImageProcessor(size={"height": 64, "width": 64})
+    return DetrObjectDetector(FixedOutputModel(QUERIES, LABELS, masks), processor)
+
+
+def _run(detector=None, kind="rf_detr", is_canceled=lambda: False, image_modes=None, **inputs):
+    """Run the node; `detector=None` fails if the node loads the model."""
+    saved: list[torch.Tensor] = []
+
+    def load(_identifier):
+        assert detector is not None, "the model was loaded"
+        return nullcontext(detector)
+
+    def save(tensor):
+        saved.append(tensor)
+        return "mask"
+
+    def get_pil(_name, mode=None):
+        if image_modes is not None:
+            image_modes.append(mode)
+        return Image.new("RGB", (200, 100))
+
+    context = SimpleNamespace(
+        models=SimpleNamespace(get_config=lambda _identifier: _config(kind), load=load),
+        images=SimpleNamespace(get_pil=get_pil),
+        util=SimpleNamespace(is_canceled=is_canceled),
+        tensors=SimpleNamespace(save=save),
+    )
+    model = ModelIdentifierField(
+        key="key", hash="hash", name="Detector", base=BaseModelType.Any, type=ModelType.ObjectDetector
+    )
+    output = DetectObjectsInvocation(image=ImageField(image_name="input"), model=model, **inputs).invoke(context)
+    return output, saved[0]
+
+
+def _boxes(output) -> list[tuple[int, int, int, int]]:
+    return [(box.x_min, box.y_min, box.x_max, box.y_max) for box in output.bounding_boxes]
+
+
+def _rectangles(*boxes) -> torch.Tensor:
+    mask = torch.zeros(1, 100, 200, dtype=torch.bool)
+    for x_min, y_min, x_max, y_max in boxes:
+        mask[0, y_min:y_max, x_min:x_max] = True
+    return mask
+
+
+def test_returns_boxes_best_first_with_their_mask():
+    image_modes: list[str] = []
+    output, mask = _run(_detr(), image_modes=image_modes)
+
+    assert image_modes == ["RGB"]
+
+    assert _boxes(output) == [SMALL_BOX, LARGE_BOX]
+    assert [box.score for box in output.bounding_boxes] == pytest.approx([0.9, 0.6])
+    assert (output.width, output.height) == (200, 100)
+    assert torch.equal(mask, _rectangles(SMALL_BOX, LARGE_BOX))
+
+
+def test_mask_is_the_union_of_the_outlines_where_the_model_gives_them():
+    masks = torch.full((2, 10, 20), -1.0)
+    masks[0, :, :5] = 1.0
+    masks[1, :, -5:] = 1.0
+
+    _, mask = _run(_detr(masks))
+
+    assert torch.equal(mask, _rectangles((0, 0, 50, 100), (150, 0, 200, 100)))
+
+
+@pytest.mark.parametrize(("detection_filter", "box"), [("largest", LARGE_BOX), ("highest_score", SMALL_BOX)])
+def test_the_filter_applies_to_boxes_and_mask(detection_filter, box):
+    output, mask = _run(_detr(), detection_filter=detection_filter)
+
+    assert _boxes(output) == [box]
+    assert torch.equal(mask, _rectangles(box))
+
+
+def test_labels_choose_the_classes_without_regard_to_case_or_repetition():
+    output, _ = _run(_detr(), labels=" Person, ,PERSON ")
+
+    assert _boxes(output) == [LARGE_BOX]
+
+
+def test_an_unknown_class_is_refused_before_the_model_is_loaded():
+    with pytest.raises(ValueError, match="does not detect cat. Its classes are: person, bicycle."):
+        _run(labels="person, cat")
+
+
+@pytest.mark.parametrize("labels", ["", " , ", "."])
+def test_grounding_dino_needs_a_text(labels):
+    with pytest.raises(ValueError, match="enter it in 'labels'"):
+        _run(kind="grounding_dino", labels=labels)
+
+
+@pytest.mark.parametrize("detection_filter", ["all", "largest", "highest_score"])
+def test_no_hit_is_not_an_error(detection_filter):
+    output, mask = _run(_detr(), score_threshold=0.95, detection_filter=detection_filter)
+
+    assert output.bounding_boxes == []
+    assert torch.equal(mask, torch.zeros(1, 100, 200, dtype=torch.bool))
+
+
+def test_grounding_dino_is_asked_for_sentences_and_its_boxes_are_clipped():
+    asked: list[str] = []
+    thresholds: list[float] = []
+
+    def pipeline(image, candidate_labels, threshold):
+        asked.extend(candidate_labels)
+        thresholds.append(threshold)
+        return [
+            {"label": "a red hat.", "score": 0.5, "box": {"xmin": -5, "ymin": 10, "xmax": 50, "ymax": 120}},
+            {"label": "dog.", "score": 0.8, "box": {"xmin": 210, "ymin": 10, "xmax": 230, "ymax": 20}},
+        ]
+
+    detector = GroundingDinoPipeline(pipeline)
+    output, mask = _run(detector, kind="grounding_dino", labels="a red hat, Dog., dog", score_threshold=0.15)
+
+    assert asked == ["a red hat.", "Dog."]
+    assert thresholds == [0.15]
+    assert _boxes(output) == [(0, 10, 50, 100)]
+    assert torch.equal(mask, _rectangles((0, 10, 50, 100)))
+
+
+def test_a_canceled_run_stops_between_two_outlines():
+    answers = iter([False, True])
+
+    with pytest.raises(CanceledException):
+        _run(_detr(torch.ones(2, 10, 20)), is_canceled=lambda: next(answers))

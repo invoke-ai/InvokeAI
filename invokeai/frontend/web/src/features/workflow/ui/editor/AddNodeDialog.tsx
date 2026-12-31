@@ -17,7 +17,14 @@ import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { Button, IconButton, Tooltip } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
-import { ChevronDownIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, HammerIcon } from 'lucide-react';
+import {
+  ArchiveIcon,
+  ChevronDownIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  HammerIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   startTransition,
   useCallback,
@@ -158,7 +165,7 @@ const getConnectionFilterTypeLabel = (connectionFilter: AddNodeConnectionFilter)
 
 interface NodeRow {
   description: string;
-  isBeta: boolean;
+  classification?: string;
   isUtility: boolean;
   key: string;
   nodePack: string;
@@ -167,6 +174,11 @@ interface NodeRow {
   rank: number;
   title: string;
 }
+
+const ROW_MARKERS: Record<string, { icon: LucideIcon; labelKey: string }> = {
+  beta: { icon: HammerIcon, labelKey: 'widgets.workflow.addNodeDialog.betaNode' },
+  deprecated: { icon: ArchiveIcon, labelKey: 'widgets.workflow.addNodeDialog.deprecatedNode' },
+};
 
 const FOR_RETURN_KEY = 'template:for_return';
 
@@ -258,6 +270,7 @@ const NodeResultRow = ({
   row: NodeRow;
 }) => {
   const { t } = useTranslation();
+  const marker = row.classification ? ROW_MARKERS[row.classification] : undefined;
 
   return (
     <Box
@@ -281,9 +294,18 @@ const NodeResultRow = ({
       <HStack gap="2" justify="space-between" alignItems="start">
         <Stack gap="0" minW="0">
           <HStack gap="1.5" minW="0">
-            {row.isBeta ? (
-              <Tooltip content={t('widgets.workflow.addNodeDialog.betaNode')}>
-                <Icon as={HammerIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
+            {marker ? (
+              <Tooltip content={t(marker.labelKey)}>
+                {/* Chakra hides icons from assistive technology unless `aria-hidden` is unset. */}
+                <Icon
+                  aria-hidden={undefined}
+                  aria-label={t(marker.labelKey)}
+                  as={marker.icon}
+                  boxSize="3"
+                  color="fg.subtle"
+                  flexShrink={0}
+                  role="img"
+                />
               </Tooltip>
             ) : null}
             <MiddleTruncate fontSize="md" fontWeight="600" text={row.title} />
@@ -467,7 +489,6 @@ const AddNodeDialogContent = ({
       const utilityRows: NodeRow[] = [
         {
           description: t('widgets.workflow.addNodeDialog.connectorDescription'),
-          isBeta: false,
           key: 'utility:connector',
           nodePack: 'invokeai',
           onAdd: () => {
@@ -481,7 +502,6 @@ const AddNodeDialogContent = ({
           : [
               {
                 description: t('widgets.workflow.addNodeDialog.notesDescription'),
-                isBeta: false,
                 key: 'utility:notes',
                 nodePack: 'invokeai',
                 onAdd: () => {
@@ -492,7 +512,6 @@ const AddNodeDialogContent = ({
               },
               {
                 description: t('widgets.workflow.addNodeDialog.currentImageDescription'),
-                isBeta: false,
                 key: 'utility:current_image',
                 nodePack: 'invokeai',
                 onAdd: () => {
@@ -524,7 +543,7 @@ const AddNodeDialogContent = ({
         const label = toCategoryLabel(template.category || 'other');
         const row: NodeRow = {
           description: template.description,
-          isBeta: template.classification === 'beta',
+          classification: template.classification,
           isUtility: false,
           key: `template:${template.type}`,
           nodePack: template.nodePack,

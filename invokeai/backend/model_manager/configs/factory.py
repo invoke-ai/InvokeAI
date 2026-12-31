@@ -179,6 +179,7 @@ from invokeai.backend.model_manager.configs.mistral_encoder import (
     MistralEncoder_Diffusers_Config,
     MistralEncoder_GGUF_Config,
 )
+from invokeai.backend.model_manager.configs.object_detector import ObjectDetector_Diffusers_Config
 from invokeai.backend.model_manager.configs.pid_decoder import (
     PiDDecoder_Checkpoint_Flux2_Config,
     PiDDecoder_Checkpoint_FLUX_Config,
@@ -851,6 +852,7 @@ AnyModelConfig = Annotated[
         Annotated[FLUXRedux_Checkpoint_Config, FLUXRedux_Checkpoint_Config.get_tag()],
         Annotated[LTX2DurationHead_Checkpoint_Config, LTX2DurationHead_Checkpoint_Config.get_tag()],
         Annotated[LlavaOnevision_Diffusers_Config, LlavaOnevision_Diffusers_Config.get_tag()],
+        Annotated[ObjectDetector_Diffusers_Config, ObjectDetector_Diffusers_Config.get_tag()],
         Annotated[TextLLM_Diffusers_Config, TextLLM_Diffusers_Config.get_tag()],
         Annotated[TextLLM_Checkpoint_Config, TextLLM_Checkpoint_Config.get_tag()],
         Annotated[TextLLM_Qwen3VLEncoder_Config, TextLLM_Qwen3VLEncoder_Config.get_tag()],

@@ -25,7 +25,7 @@ import { createInstance } from 'i18next';
 import { act, createRef, startTransition, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import type { rasterizeWorkflowImage as RasterizeWorkflowImage } from './workflowImageRaster';
 
@@ -1138,6 +1138,15 @@ describe('InvocationFlowNode header, states and field rows', () => {
 
   const statusButton = (id: string) => node(id).querySelector<HTMLElement>('[data-node-status-indicator="true"]');
   const panelText = () => document.querySelector('[data-scope="tooltip"][data-part="content"]')?.textContent ?? '';
+
+  it('names a deprecated node’s header mark for assistive technology', async () => {
+    const deprecated = { ...template, classification: 'deprecated' };
+    await render(toFlowNodes(projectGraph, [], { preview: deprecated }));
+
+    await expect
+      .element(page.getByRole('img', { name: i18n.t('nodes.classificationDescriptions.deprecated') }))
+      .toBeInTheDocument();
+  });
 
   it('explains the node in its info panel on hover and on keyboard focus, and shows no status at rest', async () => {
     const labelled = {

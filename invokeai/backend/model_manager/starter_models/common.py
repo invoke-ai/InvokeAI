@@ -295,6 +295,46 @@ siglip2_base_512 = StarterModel(
     type=ModelType.SigLIP,
 )
 
+# region Object detection
+# RF-DETR's detection XL, 2XL, Atto, Femto and Pico are under PML 1.0, and D-FINE's `*obj365` and `*obj2coco` builds may
+# carry the Objects365 terms, so none of them is a starter.
+face_hand_person_detector = StarterModel(
+    source_urls=["https://huggingface.co/tinylens/face-hand-person-detector-base"],
+    name="D-FINE Face, Hand and Person Detector",
+    base=BaseModelType.Any,
+    source="tinylens/face-hand-person-detector-base",
+    description="Detects these classes: face, hand, person. Trained on photos. ~41MB",
+    type=ModelType.ObjectDetector,
+)
+
+rf_detr_seg_2xl = StarterModel(
+    source_urls=["https://huggingface.co/Roboflow/rf-detr-seg-xxlarge"],
+    name="RF-DETR Segmentation 2XL",
+    base=BaseModelType.Any,
+    source="Roboflow/rf-detr-seg-xxlarge",
+    description="Detects the 80 COCO classes with their outlines. ~155MB",
+    type=ModelType.ObjectDetector,
+)
+
+grounding_dino_tiny = StarterModel(
+    source_urls=["https://huggingface.co/IDEA-Research/grounding-dino-tiny"],
+    name="Grounding DINO Tiny",
+    base=BaseModelType.Any,
+    source="IDEA-Research/grounding-dino-tiny",
+    description="Detects whatever a text prompt names. ~690MB",
+    type=ModelType.ObjectDetector,
+)
+
+grounding_dino_base = StarterModel(
+    source_urls=["https://huggingface.co/IDEA-Research/grounding-dino-base"],
+    name="Grounding DINO Base",
+    base=BaseModelType.Any,
+    source="IDEA-Research/grounding-dino-base",
+    description="Detects whatever a text prompt names, larger than Tiny. ~930MB",
+    type=ModelType.ObjectDetector,
+)
+# endregion
+
 # region LlavaOnevisionModel (vision-language models for Image-to-Prompt)
 llava_onevision = StarterModel(
     source_urls=["https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf"],

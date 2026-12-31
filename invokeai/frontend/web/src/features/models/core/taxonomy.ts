@@ -36,6 +36,7 @@ export const MODEL_CATEGORIES: CategoryDefinition[] = [
   { label: 'CLIP Embed', pluralLabel: 'CLIP Embeds', type: 'clip_embed' },
   { label: 'CLIP Vision', pluralLabel: 'CLIP Visions', type: 'clip_vision' },
   { label: 'SigLIP', pluralLabel: 'SigLIPs', type: 'siglip' },
+  { label: 'Object Detector', pluralLabel: 'Object Detectors', type: 'object_detector' },
   { label: 'FLUX Redux', pluralLabel: 'FLUX Reduxes', type: 'flux_redux' },
   { label: 'Image-to-Image', pluralLabel: 'Image-to-Image Models', type: 'spandrel_image_to_image' },
   { label: 'Kandinsky ImageSR', pluralLabel: 'Kandinsky ImageSR Models', type: 'kandinsky_image_sr' },
