@@ -83,7 +83,7 @@ class ErnieImageTextEncoderInvocation(BaseInvocation):
             if not ids:
                 ids = [tokenizer.bos_token_id if tokenizer.bos_token_id is not None else 0]
 
-            input_ids = torch.tensor([ids], device=text_encoder.device)
+            input_ids = torch.tensor([ids], device=text_encoder_info.compute_device)
             outputs = text_encoder(input_ids=input_ids, output_hidden_states=True)
             if not getattr(outputs, "hidden_states", None) or len(outputs.hidden_states) < 2:
                 raise RuntimeError("Mistral3 encoder did not return enough hidden states")

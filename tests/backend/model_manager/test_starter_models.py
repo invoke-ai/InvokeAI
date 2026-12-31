@@ -117,6 +117,8 @@ def test_krea2_diffusers_variants() -> None:
     # Turbo (distilled) vs Raw (undistilled Base) must be tagged so defaults/scheduling differ.
     assert by_source["krea/Krea-2-Turbo"].variant is Krea2VariantType.Turbo
     assert by_source["krea/Krea-2-Raw"].variant is Krea2VariantType.Base
+    assert by_source["krea/Krea-2-Turbo"].format is ModelFormat.Diffusers
+    assert by_source["krea/Krea-2-Raw"].format is ModelFormat.Diffusers
 
 
 def test_krea2_transformer_only_entries_declare_vae_and_encoder_dependencies() -> None:
@@ -127,7 +129,7 @@ def test_krea2_transformer_only_entries_declare_vae_and_encoder_dependencies() -
         for m in _krea2_bundle_by_source().values()
         if m.type is ModelType.Main and m.base is BaseModelType.Krea2 and m.source.startswith("https://")
     ]
-    assert {m.format for m in transformer_only} == {ModelFormat.GGUFQuantized, None}
+    assert {m.format for m in transformer_only} == {ModelFormat.GGUFQuantized, ModelFormat.Checkpoint}
     assert len(transformer_only) == 3
 
     for model in transformer_only:
@@ -137,6 +139,20 @@ def test_krea2_transformer_only_entries_declare_vae_and_encoder_dependencies() -
         # It ships only the transformer -> it must pull a VAE and a Qwen3-VL encoder.
         assert ModelType.VAE in dep_types, f"{model.name} is missing a VAE dependency"
         assert ModelType.Qwen3VLEncoder in dep_types, f"{model.name} is missing a Qwen3-VL encoder dependency"
+
+
+def test_z_image_single_file_starters_declare_checkpoint_format() -> None:
+    single_files = [
+        model
+        for model in STARTER_MODELS
+        if model.base is BaseModelType.ZImage
+        and model.type in (ModelType.Main, ModelType.ControlNet)
+        and model.source.startswith("https://")
+        and model.format is not ModelFormat.GGUFQuantized
+    ]
+
+    assert single_files
+    assert all(model.format is ModelFormat.Checkpoint for model in single_files), [model.name for model in single_files]
 
 
 def test_moss_image_transformer_only_entries_declare_vae_and_encoder_dependencies() -> None:
@@ -279,3 +295,15 @@ def test_every_flux3_transformer_only_starter_pulls_the_vae_and_the_encoder() ->
         dependencies = model.dependencies or []
         assert {dep.type for dep in dependencies} == {ModelType.VAE, ModelType.Qwen3VLEncoder}, model.name
         assert all(dep.source in starter_sources for dep in dependencies), model.name
+
+
+def test_sensenova_starter_is_self_contained() -> None:
+    models = [m for m in STARTER_MODELS if m.base is BaseModelType.SenseNova]
+
+    assert len(models) == 1
+
+    model = models[0]
+    assert model.source == "sensenova/SenseNova-U1.6-8B-MoT"
+    assert model.type is ModelType.Main
+    assert model.format is ModelFormat.Diffusers
+    assert not model.dependencies

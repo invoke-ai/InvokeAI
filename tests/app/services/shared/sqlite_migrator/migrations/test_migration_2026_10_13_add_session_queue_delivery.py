@@ -13,6 +13,7 @@ from invokeai.app.services.shared.sqlite_migrator.migration_loader import Migrat
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator
 from tests.fixtures.database import migrate_to_newest
+from tests.fixtures.migration_state import migrations_before
 
 MIGRATION_ID = "2026_10_13_add_session_queue_delivery"
 DELIVERY_COLUMNS = {"delivery_claimant", "delivery_claimed_at", "delivered_at"}
@@ -36,7 +37,7 @@ def test_existing_items_gain_an_empty_delivery(tmp_path: Path) -> None:
     config._root = tmp_path
     migrations = build_migrations(MigrationBuildContext(app_config=config, logger=logger, image_files=MagicMock()))
     db = Database.open_sqlite(None, logger)
-    assert _run(db, [migration for migration in migrations if migration.id != MIGRATION_ID])
+    assert _run(db, migrations_before(migrations, MIGRATION_ID))
     assert not DELIVERY_COLUMNS & _columns(db)
     with db.begin(write=True) as conn:
         conn.exec_driver_sql(

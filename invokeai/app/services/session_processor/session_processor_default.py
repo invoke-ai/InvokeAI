@@ -511,7 +511,7 @@ class DefaultSessionRunner(SessionRunnerBase):
                 # attributed to its type, which the pinned-kernel report (`attention_backend`) names.
                 # Leaving `invocation_resources` releases what the context held for the run, however it ended.
                 with (
-                    self._maybe_offload_to_idle_gpu(invocation),
+                    self._maybe_offload_to_idle_gpu(invocation, queue_item.session_id),
                     attention_caller(invocation.get_type()),
                     data.invocation_resources,
                 ):
@@ -629,7 +629,7 @@ class DefaultSessionRunner(SessionRunnerBase):
         self.workflow_call_coordinator.begin_workflow_call_boundary(invocation, queue_item, workflow_record)
 
     @contextmanager
-    def _maybe_offload_to_idle_gpu(self, invocation: BaseInvocation) -> Iterator[None]:
+    def _maybe_offload_to_idle_gpu(self, invocation: BaseInvocation, session_id: str) -> Iterator[None]:
         """Temporarily re-pin this worker thread to an idle GPU for a text-encoder node.
 
         When ``offload_text_encoders_to_idle_gpus`` is enabled and an idle generation GPU can be
@@ -669,7 +669,10 @@ class DefaultSessionRunner(SessionRunnerBase):
             # already-summarized one — so without this swap the encoder's cache hits/misses would be
             # lost to (or corrupt) another session's numbers.
             borrowed_cache = load.ram_cache if load is not None else None
-            swap_stats = borrowed_cache is not None and native_cache is not None and borrowed_cache is not native_cache
+            lent = borrowed_cache is not None and borrowed_cache is not native_cache
+            if lent:
+                borrowed_cache.begin_session(session_id)
+            swap_stats = lent and native_cache is not None
             saved_borrowed_stats = borrowed_cache.stats if swap_stats else None
             try:
                 if swap_stats:
@@ -694,10 +697,21 @@ class DefaultSessionRunner(SessionRunnerBase):
         if self._profiler is not None:
             self._profiler.start(profile_id=queue_item.session_id)
 
+        self._begin_cache_session(queue_item)
         self._offload_other_architectures(queue_item)
 
         for callback in self._on_before_run_session_callbacks:
             callback(queue_item=queue_item)
+
+    def _begin_cache_session(self, queue_item: SessionQueueItem) -> None:
+        """Tell this worker's model cache which session runs, which its VRAM offload order goes by.
+
+        A cache the session borrows is told at each borrow (`_maybe_offload_to_idle_gpu`).
+        """
+        model_manager = getattr(self._services, "model_manager", None)
+        load = model_manager.load if model_manager is not None else None
+        if load is not None:
+            load.ram_cache.begin_session(queue_item.session_id)
 
     def _offload_other_architectures(self, queue_item: SessionQueueItem) -> None:
         """Clear this worker's VRAM of models the session does not name when it switches architecture.

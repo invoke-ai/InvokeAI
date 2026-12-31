@@ -36,6 +36,8 @@ export interface AuthSession {
   /** During setup only: work made without an account exists, which the account being created will not see. */
   hasSingleUserWork: boolean;
   strictPasswordChecking: boolean;
+  /** Lifetime of a "Remember me" sign-in in days; null until `/auth/status` resolves. */
+  rememberMeDays: number | null;
   user: UserDTO | null;
   sessionExpired: boolean;
   /** The expired account, until the next sign-in or sign-out; only its sign-in returns where it was. */
@@ -50,6 +52,7 @@ const store = createExternalStore<AuthSession>({
   expiredUserId: null,
   hasSingleUserWork: false,
   phase: 'unknown',
+  rememberMeDays: null,
   sessionExpired: false,
   setupRequired: false,
   switchingAccount: false,
@@ -620,6 +623,7 @@ const publishUnavailableSession = (): AuthSession => {
     hasSingleUserWork: false,
     multiuserEnabled: false,
     phase: 'unavailable',
+    rememberMeDays: null,
     setupRequired: false,
     strictPasswordChecking: false,
     switchingAccount: false,
@@ -739,6 +743,7 @@ const resolveSession = async (): Promise<AuthSession> => {
     expiredUserId: user === null ? expiredUserId : null,
     hasSingleUserWork: status.has_single_user_work,
     phase: 'ready',
+    rememberMeDays: status.remember_me_days,
     sessionExpired,
     setupRequired: status.setup_required,
     strictPasswordChecking: status.strict_password_checking,

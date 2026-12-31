@@ -1,7 +1,7 @@
 ---
 title: Model फ़ॉर्मैट सपोर्ट
 description: InvokeAI हर model family, text encoder, VAE और adapter के लिए कौन-से फ़ाइल फ़ॉर्मैट और quantization लोड करता है।
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -50,10 +50,13 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 | [Ideogram 4](/users-guide/models/local-models/ideogram4/) | ✓ | ✓ | ✓ | ✓ | R | R | ✓ | ✓ | ✗ | Diffusers फ़ोल्डर के अंदर |
 | [ERNIE-Image](/users-guide/models/local-models/ernie-image/) | ✓ | ✓ | L | L | L | L | ✗ | ✓ | ✗ | ✗ |
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | unsloth torchao build ✓, बाकी R | ✓ | R | R | R | ✓ | ✗ | ✗ |
+| [SenseNova](/users-guide/models/local-models/sensenova/) | ✓ (मूल BF16 फ़ोल्डर) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (सिर्फ़ 2.5) | official layout ✓, Diffusers layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | ✗ | ✗ | ✗ |
 | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | ✗ | ✗ | ✗ |
+
+SenseNova केवल मूल, कई फ़ाइलों में विभाजित BF16 चेकपॉइंट का समर्थन करता है। FP8, INT8-ConvRot और GGUF संस्करण समर्थित नहीं हैं।
 
 - **int8** का मतलब ComfyUI के `int8_convrot` (`int8_tensorwise`) builds हैं; NVIDIA GPUs पर [int8 Compute](/configuration/optimization/int8-compute/)
   उन्हें int8 tensor cores पर चलाता है। **int4** का मतलब उनके packed 4-bit समकक्ष हैं, `convrot_w4a4` और
@@ -74,6 +77,13 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   full builds में timestep embedder भी। जिस फ़ाइल का `comfy_quant` marker किसी layer को int8 बताता है लेकिन उसका
   weight किसी और type में रखा है, उसे मॉडल लोड होते समय अस्वीकार कर दिया जाता है, क्योंकि बचा हुआ int8 scale लगाने से
   weight खराब हो जाएगा। मॉडल का कोई दूसरा build इस्तेमाल करें।
+- **NVFP4** फ़ाइल इंस्टॉल होने के बाद भी लोड होने में विफल हो सकती है, भले ही native compute बंद हो। हर layer
+  के लिए एक धनात्मक, परिमित FP32 scalar `weight_scale_2` और परिमित, गैर-ऋणात्मक E4M3FN block scales (`weight_scale`)
+  ज़रूरी हैं। वैकल्पिक activation scale (`input_scale` या `scale_input`) एक धनात्मक, परिमित floating-point scalar होना चाहिए।
+  दोनों नाम हों तो उनके मान समान होने चाहिए। अगर त्रुटि किसी layer में अमान्य scales या परस्पर विरोधी formats बताए,
+  तो सही checkpoint इस्तेमाल करें।
+- **INT8 और NVFP4** में `full_precision_matrix_mult` का मान boolean होना चाहिए। अगर layer marker या checkpoint header
+  में से किसी में भी यह `true` है, तो InvokeAI native compute चालू होने पर भी उस layer को decode करता है.
 - **GGUF** में llama.cpp types (Q4_0 से Q8_0 तक, K-quants, BF16) आते हैं। ComfyUI-GGUF की `Q8_CR` (int8) और
   `Q4_CR` (int4) फ़ाइलें सिर्फ़ Krea-2 के लिए लोड होती हैं; GGUF सपोर्ट वाले हर दूसरे model के लिए इंस्टॉल विफल होता है, जैसे
   ComfyUI-GGUF के retired W4A16 kind की `Q4_CR` फ़ाइलों के लिए होता है।
@@ -81,6 +91,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   CLIP-G और VAE को अलग से चुनें, भले ही वे फ़ाइल में शामिल हों।
 - **SD 3 GGUF** में city96 के transformer-only builds और stable-diffusion.cpp के conversions आते हैं, जिनका bundled VAE
   इस्तेमाल नहीं होता।
+- **LTX-2.5** में NVFP4 column प्रकाशित checkpoints को दर्शाता है। [Weight Storage](/configuration/optimization/fp8-storage/) Dev और Distilled transformers की योग्य BF16 layers को load पर FP8 (scaled), INT8 या NVFP4 में convert करता है। Save quantized copy स्वतंत्र single-file transformer सेव करता है और variant बनाए रखता है। ये conversions component-only folders या GGUF files पर लागू नहीं होते, और मनमाने third-party FP8 checkpoints का समर्थन नहीं जोड़ते।
 - LTX-2.0/2.3 फ़ाइलें, GGUF builds सहित, संदेश के साथ इंस्टॉल होने में विफल होती हैं। Wan 2.1, Wan Animate, S2V, Fun-Control
   और VACE की single files और GGUFs Wan 2.2 के रूप में नहीं पहचाने जाते और unknown models के रूप में इंस्टॉल होते हैं; Wan 2.1 Diffusers
   फ़ोल्डर भी पहचाना नहीं जाता और सपोर्टेड नहीं है।
@@ -187,7 +198,8 @@ fine-tune है: MOSS-Image उसे सूचीबद्ध करता ह
 Anima के लिए 0.6B, Z-Image और FLUX.2 Klein 4B के लिए 4B, FLUX.2 Klein 9B के लिए 8B। Quantized फ़ोल्डर (`config.json` में
 `quantization_config`, या SDNQ) और दूसरे साइज़ को कोई encoder role नहीं मिलता। Roles इंस्टॉल या
 Re-identify के समय दर्ज होते हैं, इसलिए पहले इंस्टॉल किए गए फ़ोल्डर को re-identify करने पर role मिलता है। सिर्फ़ text encoder वाला फ़ोल्डर (उसके root पर
-कोई tokenizer नहीं) फिर भी Qwen3 encoder के रूप में इंस्टॉल होता है।
+कोई tokenizer नहीं) फिर भी Qwen3 encoder के रूप में इंस्टॉल होता है और तब InvokeAI के साथ आने वाला Qwen3 tokenizer
+इस्तेमाल करता है।
 
 Role सिर्फ़ architecture और साइज़ पर निर्भर करता है, इसलिए उस साइज़ का कोई भी Qwen3 fine-tune (chat, abliterated, distilled)
 भी पेश किया जाता है, और conditioning उसके weights के अनुसार होती है। Anima का अपना encoder Qwen3-0.6B Base (`qwen_3_06b_base`) है;
@@ -266,6 +278,7 @@ starter models करते हैं, उसे किसी नाम की �
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers, native safetensors और GGUF main models पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता; diffusers फ़ाइल के header का scale लागू होता है, और `rank_pattern`/`alpha_pattern`, non-LoRA `peft_type` या खराब JSON वाले header अस्वीकार किए जाते हैं) | ✗ | |
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
+| SenseNova | ✗ | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
 FLUX.1 और FLUX.2 ऐसे ComfyUI/OneTrainer PEFT LoRAs भी स्वीकार करते हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं।
@@ -278,6 +291,14 @@ FLUX.1 और FLUX.2 kohya LoRAs (`lora_unet_…`) transformer blocks के ब
 timestep, text और guidance embedders, `norm_out` और अंतिम `proj_out` train कर सकते हैं; इन फ़ाइलों में single-block layers भी होनी चाहिए।
 जिस kohya फ़ाइल में सिर्फ़ ऐसी layers हैं, बिना किसी transformer block या text-encoder layer के, वह FLUX के रूप में पहचानी नहीं जाती,
 क्योंकि Qwen-Image और SD 3 इनमें से कुछ के नाम एक जैसे रखते हैं। FLUX.2 पर guidance embedder सिर्फ़ FLUX.2 [dev] में मौजूद है।
+
+जो FLUX.1 Diffusers/PEFT LoRAs सिर्फ़ attention layers train करते हैं, जैसे diffusers की DreamBooth script के default targets
+(`to_q`, `to_k`, `to_v`, `to_out.0`), वे FLUX.1 के रूप में पहचाने जाते हैं। जो LoRA किसी block की query, key और value projections में
+से सिर्फ़ कुछ train करता है (जैसे `to_q` और `to_v`), वह लागू होता है; बिना train की गई projections अपरिवर्तित रहती हैं।
+पहचान के लिए हर तरह के पहले block में query projection ज़रूरी है: double block 0 में `to_q` या `add_q_proj`, और single block 0 में
+`to_q`। जिस LoRA में ये नहीं हैं, जैसे जो सिर्फ़ `to_k` और `to_v` train करता है, वह पहचाना नहीं जाता। जो फ़ाइल
+19वें के बाद का कोई double block या 38वें के बाद का कोई single block नाम से बताती है, जैसा HunyuanVideo LoRA कर सकता है (20 double और
+40 single blocks), वह FLUX.1 के रूप में पहचानी नहीं जाती।
 
 SimpleTuner की LyCORIS training अपनी layers को model के अपने module नामों के साथ, `lycoris_`
 prefix के पीछे flatten करके लिखती है (उदाहरण के लिए `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`)। इस layout की फ़ाइलें

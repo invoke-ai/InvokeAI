@@ -1,11 +1,11 @@
 ---
 title: Upgrading to v7
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-28
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 
-Upgrading an existing install to v7 is one-way. This page covers what the upgrade changes, where the backup of your database is, how to go back to an older version and return to v7, and how to try v7 without touching your current install.
+The database migration when moving to v7 is one-way. This page covers what the upgrade changes, where the backup of your database is, how to go back to an older version and return to v7, and how to try v7 without touching your current install.
 
 :::caution[Before replacing a Docker container]
 An older ROCm Compose service with a custom `INVOKEAI_ROOT` may have stored your database and files in the container's writable layer, outside its volume. Before running `docker compose up`, `docker compose down` or `./run.sh`, check the root in the old container's startup log against its mounts. Compose can remove or recreate the only container holding that data. If the root is outside the mounts, [recover it before replacing the container](/configuration/docker/#recover-data-before-replacing-a-container).
@@ -34,14 +34,28 @@ After you update the Compose files, other devices can no longer connect to Invok
 
 ## The upgrade is one-way
 
-The first time v7 starts on an existing install, it updates the database at `<root>/databases/invokeai.db` in place. After that, older versions cannot use it:
+When v7 first starts on an installation with an older database schema, it updates `<root>/databases/invokeai.db` in place. Releases that predate the applied migration cannot use that database safely:
 
-- v6.14 and later, and earlier v7 builds, stop at startup with an error that begins `Database contains unknown applied migration IDs`.
+- v6.14 and later v6 releases, and v7 builds that predate the migration, stop at startup with an error that begins `Database contains unknown applied migration IDs`.
 - v6.13 and earlier do not recognize the update. They start, log `Database update needed`, write a backup, and log `Database updated successfully`, though they changed nothing. They then run on a database they were not written for, where they can misbehave or damage it. They do this on every start, and each of these backups holds the v7 database, not a v6 one.
 
-Restore a backup before you run any older version on this install.
+Restore the compatible backup before going back across a database migration. The migration changes the database only. Your images in `outputs/` and your models are left as they are.
 
-The update changes the database only. Your images in `outputs/` and your models are left as they are.
+## Weight storage and compute compatibility within v7
+
+The **Weight Storage** selector adds model settings without a database migration. v7.0.1 can open a database from this release, but skips model records that contain `weight_storage`. A record can store this field even if you only turned the legacy **FP8 storage** toggle off.
+
+For a SQLite database, a source checkout includes `scripts/export_model_records_for_downgrade.py`. Stop Invoke before running it. The script copies the database and its sidecars and refuses a source that changes during the copy. It leaves the source untouched, adapts the model settings in a new directory, and removes `nvfp4_compute` from the copied YAML. Run with `--dry-run` first to see the proposed changes, then omit it to write the export and its report. Storage choices the target cannot express use its default behavior, which can change memory use or output.
+
+Use the export only with a release that supports the source database schema. To return across a schema migration, restore the compatible backup as described above.
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
+**Published scaled FP8 checkpoints for Krea-2 and Z-Image.** Existing model records without an explicit `weight_storage` choice use **Default** when `fp8_storage` is absent, `null` or `false`. On devices that pass the FP8 storage probe, **Default** now keeps the published weights and scales packed even with `fp8_compute` off. Earlier releases expanded them at load with both FP8 settings off. To keep that load behavior, select **Weight Storage** → **Dense** in Model Manager. An explicit `weight_storage` choice takes precedence. Without one, `fp8_storage: true` still requests the legacy unscaled cast for eligible dense weights. See [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
+
+**Rotated INT8 with FP16 inference.** [FP16 weight decoding](/configuration/optimization/int8-compute/#what-stays-on-the-default-path) uses FP32 row chunks for more accurate weights. Fixed-seed output can change even with `int8_compute: false`.
 
 ## Backups
 

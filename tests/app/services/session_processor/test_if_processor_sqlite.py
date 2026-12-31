@@ -373,7 +373,7 @@ def test_clear_stops_running_graph_through_registered_event_bus(
     monkeypatch.setattr(
         services,
         "model_manager",
-        SimpleNamespace(load=SimpleNamespace(ram_cache=SimpleNamespace())),
+        SimpleNamespace(load=SimpleNamespace(ram_cache=SimpleNamespace(begin_session=lambda _: None))),
     )
 
     stats = services.performance_statistics
