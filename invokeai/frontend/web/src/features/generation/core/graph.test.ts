@@ -6,6 +6,7 @@ import type {
   ExternalImageGeneratorModelConfig,
   GenerateModelConfig,
   GenerateReferenceImage,
+  GenerateReferenceImageAsset,
   GenerateSettings,
   LoraModelConfig,
   MainModelConfig,
@@ -811,18 +812,25 @@ describe('compileGenerateGraph', () => {
   });
 
   it('encodes a Qwen Image Edit reference at about one megapixel, whatever the size of the photo', () => {
-    const photo = { original: { image: { height: 3024, image_name: 'photo.jpg', width: 4032 } } };
-    const graph = compile(
-      { ...qwenImageModel, variant: 'edit' },
-      {
-        referenceImages: [
-          { config: { image: photo, type: 'qwen_image_reference_image' }, id: 'ref-qwen', isEnabled: true },
-        ],
-      }
-    );
+    const getEncodeNode = (image: GenerateReferenceImageAsset) => {
+      const graph = compile(
+        { ...qwenImageModel, variant: 'edit' },
+        {
+          referenceImages: [{ config: { image, type: 'qwen_image_reference_image' }, id: 'ref-qwen', isEnabled: true }],
+        }
+      );
 
-    const encode = getEdge(graph, 'denoise_latents', 'reference_latents')?.source.node_id ?? '';
-    expect(graph.nodes[encode]).toMatchObject({ height: 896, type: 'qwen_image_i2l', width: 1184 });
+      return graph.nodes[getEdge(graph, 'denoise_latents', 'reference_latents')?.source.node_id ?? ''];
+    };
+    const photo = { original: { image: { height: 3024, image_name: 'photo.jpg', width: 4032 } } };
+    const portraitCrop = {
+      box: { height: 2688, width: 2016, x: 1008, y: 168 },
+      image: { height: 2688, image_name: 'photo-crop.png', width: 2016 },
+      ratio: null,
+    };
+
+    expect(getEncodeNode(photo)).toMatchObject({ height: 896, type: 'qwen_image_i2l', width: 1184 });
+    expect(getEncodeNode({ ...photo, crop: portraitCrop })).toMatchObject({ height: 1184, width: 896 });
   });
 
   describe('Qwen-Image-2.1 reference images', () => {
