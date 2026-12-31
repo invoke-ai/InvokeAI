@@ -49,9 +49,11 @@ CUDA पर CPU का rotation क्रम भी पहचाना जान
 [CUDA conversion की जाँच](/development/guides/qualify-cuda-weight-conversion/) देखें।
 
 GPU उपयुक्त न हो या उसकी memory कम पड़े, तो InvokeAI model cache के सामान्य नियमों के तहत CPU इस्तेमाल
-करता है। INT8 में यह फ़ैसला पूरे conversion के लिए encoding शुरू होने से पहले लिया जाता है। Conversion के
-दौरान त्रुटि होने पर load रुक जाता है। Source file और सुरक्षित layers बनी रहती हैं। पहले से quantized weights
-पर loader के सामान्य नियम लागू होते हैं।
+करता है। INT8 में यह फ़ैसला पूरे conversion के लिए encoding शुरू होने से पहले लिया जाता है। अगर योग्य
+discrete CUDA GPU पर FP8 या INT8 conversion के दौरान InvokeAI किसी असमर्थित operation को पहचानता है, तो वह
+अधूरे परिणाम छोड़कर इन्हीं नियमों के तहत CPU पर सभी weights एक बार फिर पढ़ता है। Memory खत्म होने या
+अनपेक्षित error आने पर load रुक जाता है। Source file और सुरक्षित layers बनी रहती हैं। पहले से quantized
+weights पर loader के सामान्य नियम लागू होते हैं।
 
 Conversion डिस्क से load करते समय होता है। जब तक model memory में रहता है, अगली generations उन्हीं
 weights का इस्तेमाल कर सकती हैं। Conversion के लिए चुना गया device native compute settings से स्वतंत्र है।

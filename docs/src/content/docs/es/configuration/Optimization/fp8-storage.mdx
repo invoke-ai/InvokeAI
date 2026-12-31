@@ -49,9 +49,11 @@ también debe reconocerse el orden de rotación de la CPU. Consulta [Validar la 
 para ver los resultados de las pruebas y los comandos de medición.
 
 Si la GPU no es apta o le falta memoria, InvokeAI usa la CPU conforme a las reglas de admisión habituales
-de la caché. Para INT8, la decisión abarca toda la conversión y se toma antes de codificar. Si la conversión
-falla, la carga se detiene. Se conservan el archivo de origen y las capas protegidas. Los pesos ya
-cuantizados siguen las reglas de conservación del cargador.
+de la caché. Para INT8, la decisión abarca toda la conversión y se toma antes de codificar. Si InvokeAI
+detecta una operación no compatible durante la conversión a FP8 o INT8 en una GPU CUDA dedicada y validada,
+descarta los resultados parciales y vuelve a leer todos los pesos una sola vez en la CPU, con las mismas
+reglas de admisión. Los errores de falta de memoria y los errores inesperados detienen la carga. Se conservan
+el archivo de origen y las capas protegidas. Los pesos ya cuantizados siguen las reglas de conservación del cargador.
 
 La conversión se realiza al cargar desde el disco. Las generaciones posteriores pueden reutilizar los pesos
 mientras el modelo siga en memoria. El dispositivo usado para convertir es independiente de los ajustes de

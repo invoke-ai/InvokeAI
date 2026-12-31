@@ -27,8 +27,9 @@ uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cu
 ```
 
 Confirm that the smoke case completed with `parity` set to `exact` and that `peak_gpu_allocated_bytes`
-exceeds `gpu_allocated_before_bytes` in `samples.cuda`. A completed synthetic case has byte-identical
-packed weights and scales from the CPU and CUDA reads.
+exceeds `gpu_allocated_before_bytes` in `samples.cuda`. In synthetic cases, `parity` is set to `exact` when a
+separate untimed CPU/CUDA comparison after the timed reads finds byte-identical packed weights and scales.
+Each timed synthetic sample checks encoder dispatch and CUDA allocator activity.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_dense_weight_conversion --device cuda:0 --storage int8 --output int8-conversion.jsonl

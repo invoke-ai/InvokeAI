@@ -465,7 +465,8 @@ def int8_cpu_matmul_settings() -> tuple[int, bool, bool, bool, tuple[str, ...]] 
         getattr(backend, "fp32_precision", "none")
         for backend in (torch.backends, mkldnn, getattr(mkldnn, "matmul", None))
     )
-    if torch.get_float32_matmul_precision() != "highest" or set(precisions) - {"none", "ieee"}:
+    # The legacy getter can raise after reduced precision is enabled through a backend setting.
+    if set(precisions) - {"none", "ieee"} or torch.get_float32_matmul_precision() != "highest":
         return None
     return (
         torch.get_num_threads(),

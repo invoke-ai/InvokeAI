@@ -15,6 +15,7 @@ from invokeai.backend.util.devices import (
     TorchDevice,
     device_has_dedicated_vram,
     device_is_integrated_cuda,
+    windows_cuda_free_bytes,
 )
 
 _NVFP4_DISCRETE_DECODE_SLAB_ELEMENTS = 1 << 22
@@ -233,7 +234,7 @@ def discrete_cuda_supported(properties: object) -> bool:
 
 
 def discrete_cuda_conversion_free(device: torch.device) -> int | None:
-    """Sample live driver headroom after validating the selected GPU on a qualified build."""
+    """Sample live headroom on the selected qualified GPU before the conversion planner's safety margin."""
     if device.type != "cuda" or torch.version.hip is not None or not torch.cuda.is_available():
         return None
     index = device.index
@@ -245,4 +246,7 @@ def discrete_cuda_conversion_free(device: torch.device) -> int | None:
     ):
         return None
     free, total = torch.cuda.mem_get_info(device)
-    return free if type(free) is int and type(total) is int and total > 0 and 0 <= free <= total else None
+    if not (type(free) is int and type(total) is int and total > 0 and 0 <= free <= total):
+        return None
+    nvml_free = windows_cuda_free_bytes(device)
+    return min(free, nvml_free) if nvml_free is not None else free

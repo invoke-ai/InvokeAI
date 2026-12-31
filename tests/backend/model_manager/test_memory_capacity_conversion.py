@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from invokeai.backend.model_manager import memory_capacity
+from invokeai.backend.util import devices
 
 
 def _cuda_device(monkeypatch: pytest.MonkeyPatch, *, integrated: bool, free_bytes: int = 5 * 2**30) -> list[object]:
@@ -102,6 +103,8 @@ def discrete_cuda(monkeypatch: pytest.MonkeyPatch):
         samples.append(device)
         return tuple(memory)
 
+    monkeypatch.setattr(devices, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(devices.nvml, "free_memory", lambda _device: pytest.fail("unexpected NVML lookup on Linux"))
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)

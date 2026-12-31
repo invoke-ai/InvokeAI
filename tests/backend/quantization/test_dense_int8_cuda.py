@@ -385,7 +385,12 @@ def test_int8_reader_uses_cpu_for_all_layers_when_one_shape_has_a_tail(tmp_path,
     assert encoded == [("cpu", dense_weights._INT8_ROW_CHUNK, "cpu")] * 2
 
 
-def test_int8_cuda_failure_after_admission_propagates_without_cpu_retry(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "message", ["CUDA allocation failed", "CUDA error: operation not supported"], ids=["unknown", "unsupported"]
+)
+def test_int8_integrated_cuda_failure_after_admission_propagates_without_cpu_retry(
+    tmp_path, monkeypatch, message
+) -> None:
     weight = torch.ones((2048, 2048), dtype=torch.bfloat16)
     path = tmp_path / "int8-error.safetensors"
     save_file({"attention.proj.weight": weight}, path)
@@ -402,10 +407,10 @@ def test_int8_cuda_failure_after_admission_propagates_without_cpu_retry(tmp_path
 
     def fail(*_args, encode_device=None, **_kwargs):
         attempts.append(encode_device)
-        raise RuntimeError("CUDA allocation failed")
+        raise RuntimeError(message)
 
     monkeypatch.setattr(dense_weights, "_encode_int8_weight", fail)
-    with pytest.raises(RuntimeError, match="CUDA allocation failed"):
+    with pytest.raises(RuntimeError, match=message):
         dense_weights.read_dense_weights(
             path,
             model,

@@ -3,14 +3,17 @@ import platform
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
+from weakref import ref
 
 import pytest
 import torch
 from safetensors.torch import save_file
 
 from invokeai.app.services.config import InvokeAIAppConfig
-from invokeai.backend.quantization import dense_weights
+from invokeai.backend.quantization import dense_weights, int8_convrot
 from invokeai.backend.quantization.int8_convrot import Int8Rotation
+from invokeai.backend.util import devices
 from invokeai.backend.util import logging as invokeai_logging
 
 _MIB = 2**20
@@ -20,6 +23,7 @@ _TOTAL_BYTES = 12 * 2**30 - _MIB // 2
 
 @pytest.fixture
 def discrete_cuda(monkeypatch):
+    monkeypatch.setattr(devices, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(platform, "system", lambda: "Linux")
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(platform, "release", lambda: "6.18.58-generic")
@@ -79,6 +83,23 @@ def discrete_cuda(monkeypatch):
     monkeypatch.setattr(torch.cuda, "mem_get_info", mem_get_info)
     monkeypatch.setattr(dense_weights, "detect_int8_rotation", detect_int8_rotation)
     return card
+
+
+@pytest.fixture
+def windows_cuda(monkeypatch, discrete_cuda):
+    monkeypatch.setattr(devices, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+    discrete_cuda.free = 1500 * _MIB
+    discrete_cuda.nvml_free = 1500 * _MIB
+    discrete_cuda.nvml_calls = []
+
+    def free_memory(device):
+        discrete_cuda.nvml_calls.append(device)
+        return discrete_cuda.nvml_free
+
+    monkeypatch.setattr(devices.nvml, "free_memory", free_memory)
+    return discrete_cuda
 
 
 def _meta_model(shapes):
@@ -176,6 +197,52 @@ def test_fp8_dedicated_plan_uses_per_tensor_transfer_threshold_and_free_vram(
     assert plan._candidates[0].encode_device.type == "cpu"
     assert discrete_cuda.properties_calls == discrete_cuda.memory_calls == [_DEVICE, _DEVICE]
     assert discrete_cuda.detection_after_memory_queries == []
+
+
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8"])
+@pytest.mark.parametrize("during_parity", [False, True], ids=["preflight", "after-parity"])
+def test_windows_cuda_plan_checks_card_wide_free_vram_before_and_after_parity(
+    monkeypatch, windows_cuda, storage, during_parity
+):
+    if during_parity:
+        verify_parity = dense_weights._discrete_cuda_parity
+
+        def allocate_during_parity(*args):
+            passed = verify_parity(*args)
+            windows_cuda.nvml_free = 900 * _MIB
+            return passed
+
+        monkeypatch.setattr(dense_weights, "_discrete_cuda_parity", allocate_during_parity)
+    else:
+        windows_cuda.nvml_free = 900 * _MIB
+
+    plan = _plan(monkeypatch, {"proj": (8192, 16384)}, storage)
+
+    assert plan._candidates[0].encode_device.type == "cpu"
+    assert len(windows_cuda.probes) == int(during_parity)
+    assert windows_cuda.memory_calls == windows_cuda.nvml_calls == [_DEVICE] * (1 + during_parity)
+
+
+@pytest.mark.parametrize(("storage", "overhead"), [("fp8_invokeai", 4), ("int8", (8192 + 256**2) * 4)])
+def test_windows_cuda_plan_applies_one_margin_to_the_lower_available_reading(
+    monkeypatch, windows_cuda, storage, overhead
+):
+    shapes = {"proj": (8192, 16384)}
+    # BF16 source, packed weights, row scratch, and a single 512 MiB safety margin.
+    required_free = (256 + 128 + 256 + 512) * _MIB + overhead
+    windows_cuda.nvml_free = required_free - 1
+    assert _plan(monkeypatch, shapes, storage)._candidates[0].encode_device.type == "cpu"
+
+    for free in (required_free, required_free + 1):
+        windows_cuda.nvml_free = free
+        assert _plan(monkeypatch, shapes, storage)._candidates[0].encode_device == _DEVICE
+
+    windows_cuda.free = required_free - 1
+    assert _plan(monkeypatch, shapes, storage)._candidates[0].encode_device.type == "cpu"
+
+    windows_cuda.nvml_free = None
+    windows_cuda.free = required_free
+    assert _plan(monkeypatch, shapes, storage)._candidates[0].encode_device == _DEVICE
 
 
 @pytest.mark.parametrize("storage", ["fp8_invokeai", "int8"])
@@ -319,6 +386,30 @@ def test_int8_unrecognized_cpu_rotation_uses_normal_cpu_memory_plan_for_every_la
     assert plan._max_encoder_scratch == reference._max_encoder_scratch
     assert discrete_cuda.properties_calls == discrete_cuda.memory_calls == [_DEVICE]
     assert discrete_cuda.detection_after_memory_queries == [1]
+
+
+@pytest.mark.parametrize("precision", ["bf16", "tf32"])
+def test_int8_plan_declines_reduced_mkldnn_precision_and_recovers(monkeypatch, discrete_cuda, precision):
+    matmul = getattr(torch.backends.mkldnn, "matmul", None)
+    if not torch.backends.mkldnn.is_available() or not hasattr(matmul, "fp32_precision"):
+        pytest.skip("requires the MKLDNN matmul precision setting")
+
+    shapes = {"proj": (2560, 2560)}
+    monkeypatch.setattr(dense_weights, "detect_int8_rotation", int8_convrot.detect_int8_rotation)
+    monkeypatch.setattr(int8_convrot, "_probe_int8_rotation", lambda _: Int8Rotation.FULL)
+    legacy_precision = Mock(wraps=torch.get_float32_matmul_precision)
+    with monkeypatch.context() as patches:
+        patches.setattr(matmul, "fp32_precision", precision)
+        assert matmul.fp32_precision == precision
+        patches.setattr(torch, "get_float32_matmul_precision", legacy_precision)
+        plan = _plan(patches, shapes, "int8")
+        assert plan._candidates[0].encode_device.type == "cpu"
+        legacy_precision.assert_not_called()
+    assert not discrete_cuda.probes
+
+    plan = _plan(monkeypatch, shapes, "int8")
+    assert plan._candidates[0].encode_device == _DEVICE
+    assert plan._candidates[0].int8_rotation is Int8Rotation.FULL
 
 
 @pytest.mark.parametrize("shape", [(2561, 2560), (2049, 2048)])
@@ -614,3 +705,160 @@ def test_cuda_parity_only_caches_recognized_support_failures(
     recovered = _plan(monkeypatch, shape, "fp8_invokeai")
     expected = torch.device("cpu") if falls_back else _DEVICE
     assert recovered._candidates[0].encode_device == expected
+
+
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8"])
+@pytest.mark.parametrize(
+    "failure", ["unsupported", "host-refusal", "cancel", "fatal", "oom", "callback", "cancel-callback", "cpu"]
+)
+def test_discrete_cuda_read_replays_on_cpu_only_after_unsupported_encoding(
+    tmp_path, monkeypatch, discrete_cuda, storage, failure
+):
+    fp8 = storage == "fp8_invokeai"
+    cpu = torch.device("cpu")
+    device = cpu if failure == "cpu" else _DEVICE
+    shape = (513, 2048) if fp8 else (128, 256)
+    second_shape = (517, 2048) if fp8 else (256, 256)
+    cpu_chunk = 128 if fp8 else 256
+    gpu_chunk = 1024 if fp8 else 128
+    if not fp8:
+        monkeypatch.setitem(dense_weights._INT8_DISCRETE_ROW_CHUNKS, shape, gpu_chunk)
+        monkeypatch.setitem(dense_weights._INT8_DISCRETE_ROW_CHUNKS, second_shape, gpu_chunk)
+        discrete_cuda.rotation = Int8Rotation.HALVES
+
+    path = tmp_path / "runtime-fallback.safetensors"
+    values = {"attention.first": (shape, 1.0), "attention.second": (second_shape, -0.5)}
+    save_file(
+        {f"{key}.weight": torch.full(size, value, dtype=torch.bfloat16) for key, (size, value) in values.items()}, path
+    )
+    model = _meta_model({"first": shape, "second": second_shape})
+    encoder_name = "_encode_scaled_fp8_weight" if fp8 else "_encode_int8_weight"
+    initial_encoder = getattr(dense_weights, encoder_name)
+    original_to = torch.Tensor.to
+    attempts = []
+    admissions = []
+    progress = []
+    selected = []
+    converted = []
+    failed_workspace = None
+    discarded_weight = None
+    callback_failed = False
+
+    def transfer(source, *args, **kwargs):
+        return source if args == (_DEVICE,) else original_to(source, *args, **kwargs)
+
+    def encode(weight, name, dtype, chunk, *args, **kwargs):
+        nonlocal failed_workspace, discarded_weight, callback_failed
+        target = args[0] if fp8 else kwargs["encode_device"]
+        rotation = kwargs.get("rotation_strategy")
+        report = args[-1]
+        attempts.append((name, chunk, target, rotation))
+        if name == "attention.second" and target == device and failed_workspace is None:
+            workspace = torch.empty(())
+            failed_workspace = ref(workspace)
+            callback_failed = failure in {"callback", "cancel-callback"}
+            if failure == "cancel-callback":
+                args[-2]()
+            report(0.75)
+            if failure == "fatal":
+                raise RuntimeError(_CUDA_ILLEGAL_ACCESS)
+            if failure == "oom":
+                raise torch.OutOfMemoryError("CUDA out of memory")
+            raise RuntimeError(_CUDA_UNSUPPORTED)
+        result = initial_encoder(weight, name, dtype, chunk, *args, **kwargs)
+        if name == "attention.first" and target == _DEVICE:
+            discarded_weight = ref(result[0] if fp8 else result.weight)
+        return result
+
+    def reserve(cache_bytes, *, host_bytes_needed):
+        admissions.append((cache_bytes, host_bytes_needed))
+        if len(admissions) == 2:
+            assert device == _DEVICE
+            assert failed_workspace() is None and discarded_weight() is None
+            if failure == "host-refusal":
+                raise MemoryError("CPU plan does not fit")
+
+    def report_progress(value):
+        nonlocal callback_failed
+        progress.append(value)
+        if callback_failed:
+            callback_failed = False
+            raise RuntimeError(_CUDA_UNSUPPORTED)
+
+    def check_cancelled():
+        nonlocal callback_failed
+        if failure == "cancel" and failed_workspace is not None:
+            raise RuntimeError("read cancelled")
+        if failure == "cancel-callback" and callback_failed:
+            callback_failed = False
+            raise RuntimeError(_CUDA_UNSUPPORTED)
+
+    def select(keys):
+        selected.append(keys)
+        return keys
+
+    def convert(weights):
+        converted.append(len(weights))
+        return weights
+
+    def read(target, reserve, *, select=None, convert=None, **kwargs):
+        return dense_weights.read_dense_weights(
+            path,
+            model,
+            torch.bfloat16,
+            storage=storage,
+            device=target,
+            targets=frozenset({"attention"}),
+            skip_patterns=(),
+            reserve=reserve,
+            select=select,
+            convert=convert,
+            **kwargs,
+        )
+
+    if failure == "unsupported":
+        cpu_admissions = []
+        reference = read(cpu, lambda size, *, host_bytes_needed: cpu_admissions.append((size, host_bytes_needed)))
+        assert reference is not None
+
+    monkeypatch.setattr(torch.Tensor, "to", transfer)
+    monkeypatch.setattr(dense_weights, encoder_name, encode)
+    read_kwargs = {
+        "select": select,
+        "convert": convert,
+        "check_cancelled": check_cancelled,
+        "report_progress": report_progress,
+    }
+    errors = {
+        "host-refusal": (MemoryError, "CPU plan does not fit"),
+        "cancel": (RuntimeError, "read cancelled"),
+        "fatal": (RuntimeError, _CUDA_ILLEGAL_ACCESS),
+        "oom": (torch.OutOfMemoryError, "CUDA out of memory"),
+        "callback": (RuntimeError, _CUDA_UNSUPPORTED),
+        "cancel-callback": (RuntimeError, _CUDA_UNSUPPORTED),
+        "cpu": (RuntimeError, _CUDA_UNSUPPORTED),
+    }
+    if failure in errors:
+        error, message = errors[failure]
+        with pytest.raises(error, match=message):
+            read(device, reserve, **read_kwargs)
+    else:
+        result = read(device, reserve, **read_kwargs)
+        assert result is not None
+        assert result.generated_fp8 == reference.generated_fp8
+        assert result.state_dict.keys() == reference.state_dict.keys()
+        for key, expected in reference.state_dict.items():
+            actual = result.state_dict[key]
+            assert actual.device == cpu and actual.dtype == expected.dtype
+            assert torch.equal(actual.reshape(-1).view(torch.uint8), expected.reshape(-1).view(torch.uint8))
+        assert admissions[1:] == cpu_admissions
+        assert admissions[1][1] > admissions[0][1]
+        assert progress[-1] == 0.85
+
+    assert len(selected) == len(converted) == 1
+    assert len(discrete_cuda.probes) == int(device == _DEVICE)
+    rotation = discrete_cuda.rotation if not fp8 and device == _DEVICE else None
+    assert attempts[:2] == [(name, gpu_chunk if device == _DEVICE else cpu_chunk, device, rotation) for name in values]
+    assert attempts[2:] == ([(name, cpu_chunk, cpu, None) for name in values] if failure == "unsupported" else [])
+    assert len(admissions) == (2 if failure in {"unsupported", "host-refusal"} else 1)
+    assert progress == sorted(set(progress))

@@ -51,9 +51,11 @@ Testergebnisse und Benchmark-Befehle findest du unter [CUDA-Konvertierung qualif
 
 Wenn die GPU ungeeignet ist oder der GPU-Speicher nicht ausreicht, verwendet InvokeAI die CPU nach den
 üblichen Regeln des Modell-Caches. Bei INT8 gilt diese Entscheidung für die gesamte Konvertierung und
-fällt vor der Kodierung. Ein Fehler während der Konvertierung bricht das Laden ab. Die Quelldatei und
-geschützte Schichten bleiben erhalten. Für bereits quantisierte Gewichte gelten die Regeln des jeweiligen
-Loaders.
+fällt vor der Kodierung. Erkennt InvokeAI bei der FP8- oder INT8-Konvertierung auf einer qualifizierten
+dedizierten CUDA-GPU einen nicht unterstützten Vorgang, verwirft es die Teilergebnisse und liest die Gewichte
+einmal komplett auf der CPU neu. Dabei gelten dieselben Regeln des Modell-Caches. Fehler wegen Speichermangels
+und unerwartete Fehler brechen das Laden ab. Die Quelldatei und geschützte Schichten bleiben erhalten.
+Für bereits quantisierte Gewichte gelten die Regeln des jeweiligen Loaders.
 
 Die Konvertierung läuft beim Laden von der Festplatte. Weitere Generierungen können die geladenen Gewichte
 nutzen, solange das Modell im Speicher bleibt. Das Gerät für die Konvertierung ist unabhängig von den

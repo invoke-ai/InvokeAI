@@ -93,7 +93,9 @@ def discrete_card(monkeypatch):
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
-    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: card if device.index == 1 else None)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda device: card if device in (1, torch.device("cuda:1")) else None
+    )
     monkeypatch.setattr(torch.cuda, "get_arch_list", lambda: ["sm_86", "sm_120"])
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (2**30, card.total_memory))
     monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA in a CPU test"))
@@ -111,6 +113,42 @@ def cuda_matmul(monkeypatch):
     monkeypatch.setattr(torch.backends, "cuda", SimpleNamespace(matmul=matmul, preferred_blas_library=lambda: blas))
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
     return matmul
+
+
+def test_default_benchmark_covers_all_discrete_cuda_int8_geometries(monkeypatch, tmp_path, discrete_card, cuda_matmul):
+    required = {
+        (dense_weights._INT8_CUDA_ROW_CHUNK_ELEMENTS // width, width) for width in dense_weights._INT8_CUDA_WIDTHS
+    } | {(row_chunk, width) for (_, width), row_chunk in dense_weights._INT8_DISCRETE_ROW_CHUNKS.items()}
+    covered = set()
+
+    def record_geometry(_path, shape, storage, _family, _distribution, device, *_args):
+        if storage != "int8":
+            return
+        rows, width = shape
+        view = dense_weights._OutputView(
+            key="proj.weight",
+            raw_key="proj.weight",
+            shape=shape,
+            dtype=torch.bfloat16,
+            stride=(width, 1),
+            storage_offset=0,
+            start=0,
+            end=rows * width * torch.bfloat16.itemsize,
+            contiguous=True,
+        )
+        plan = dense_weights._plan_int8_cuda({"proj": view}, device, dedicated=True, check_cancelled=None)
+        assert plan, f"Default INT8 benchmark shape {shape} has no discrete CUDA plan"
+        row_chunk, _ = plan["proj"]
+        covered.add((row_chunk, width))
+
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (discrete_card.total_memory, discrete_card.total_memory))
+    monkeypatch.setattr(bench, "write_fixture", lambda *_args: None)
+    monkeypatch.setattr(bench, "run_case", record_geometry)
+    args = bench.parse_args(["--fixture-dir", str(tmp_path)])
+    bench.run_projection_cases(args, torch.device("cuda:1"), lambda _: None)
+
+    missing = required - covered
+    assert not missing, f"Default INT8 benchmark misses (row_chunk, width): {sorted(missing)}"
 
 
 @pytest.fixture

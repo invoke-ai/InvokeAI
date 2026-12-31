@@ -50,8 +50,10 @@ for test results and benchmark commands.
 
 When the GPU or its memory budget is unsuitable, InvokeAI uses the CPU subject to the model cache's usual
 admission policy. For INT8, the fallback applies to the whole conversion and is chosen before encoding
-starts. An error during conversion stops the load. The source file and protected layers are preserved.
-Already quantized weights follow the loader's retention policy.
+starts. If a qualified discrete CUDA GPU encounters a recognized unsupported operation during FP8 or INT8
+conversion, InvokeAI discards the partial results and retries the whole read once on the CPU under the same
+admission policy. Out-of-memory and unexpected errors stop the load. The source file and protected layers are
+preserved. Already quantized weights follow the loader's retention policy.
 
 The conversion runs on a cold load. Subsequent generations reuse the loaded weights until the model is
 evicted. The conversion device is independent of native compute settings. **Save quantized copy** runs on
