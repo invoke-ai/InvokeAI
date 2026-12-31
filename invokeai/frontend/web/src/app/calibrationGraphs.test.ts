@@ -28,6 +28,7 @@ const planCase = (overrides: Partial<WorkingMemoryCase> = {}): WorkingMemoryCase
   mode: 'txt2img',
   model_key: 'sdxl',
   negative_prompt: '',
+  planned_decode: { dtype: 'fp32', vae_key: 'sdxl' },
   positive_prompt: 'a mountain lake at dawn, detailed photograph',
   seed: 1,
   settings: { vaePrecision: 'fp32' },

@@ -91,7 +91,7 @@ def test_registered_checkpoint_siblings_partition_and_adopt(family, reverse, mon
     cls, config, subtype, weight = _sibling(family, monkeypatch, tmp_path)
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _d: torch.float32))
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda d: d.index == 0)
-    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: False)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda device, _logger: device.index == 0)
     capable, incapable, peer = _device_loaders(cls, tmp_path, ["cuda:0", "cuda:1", "cuda:0"])
     with ExitStack() as stack:
         for loader in (capable, incapable, peer):

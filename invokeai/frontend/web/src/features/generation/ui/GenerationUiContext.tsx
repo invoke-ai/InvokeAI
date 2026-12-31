@@ -136,6 +136,10 @@ export interface GenerationUiAdapter {
   generateValues: ReadableExternalStore<Record<string, unknown>>;
   project: {
     activeProjectId: string;
+    /** The Generate cog's "Apply model defaults when switching models", resolved for the active project. */
+    applyModelDefaultsOnSwitch: boolean;
+    /** The active project now, for work that resumes after the render that started it. */
+    readActiveProjectId(): string;
     invocationSourceId: string;
     showPromptSyntaxHighlighting: boolean;
   };

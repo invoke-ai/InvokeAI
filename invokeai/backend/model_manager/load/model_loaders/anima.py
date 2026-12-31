@@ -34,6 +34,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     full_precision_hints_respected,
     load_safetensors_checkpoint,
@@ -188,8 +189,15 @@ class AnimaCheckpointModel(ModelLoader):
 
         if installed.int8_marked:
             logger.info(
-                f"Anima: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-                "(int8_tensorwise checkpoint, dequantized per forward)"
+                packed_storage_line(
+                    "Anima",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=model_dtype,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
         fp8_layers = installed.fp8_layers
         if fp8_layers:

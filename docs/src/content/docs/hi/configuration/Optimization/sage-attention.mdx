@@ -73,12 +73,14 @@ Commands [uv](https://docs.astral.sh/uv/) इस्तेमाल करती 
    ```
 </Steps>
 
-`cuda` extra के बिना manual इंस्टॉल को Windows के लिए Triton भी चाहिए, जो InvokeAI के
-PyTorch के Triton version से मेल खाता हो (PyTorch 2.13 के लिए Triton 3.7):
+Windows x64 का `cuda` extra PyTorch 2.14 के साथ Triton 3.8.x इस्तेमाल करता है। PyTorch 2.13 वाला manual Windows x64
+इंस्टॉल, जिसमें `cuda` extra नहीं है, Triton 3.7.x माँगता है; matching package इस तरह इंस्टॉल करें:
 
 ```powershell
 uv pip install --python .venv\Scripts\python.exe "triton-windows>=3.7,<3.8"
 ```
+
+RTX Spark वाला Windows ARM64 `cuda` extra, PyTorch 2.14.0 और Triton 3.8.x इस्तेमाल करता है.
 
 ### Linux
 

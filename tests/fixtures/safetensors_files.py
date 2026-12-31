@@ -84,7 +84,9 @@ def served_checkpoint(state_dict: Mapping[str, torch.Tensor]) -> Callable[..., d
     the tensors it never selects are never handed over.
     """
 
-    def load(_path, *, select=None, owned: bool = False) -> dict[str, torch.Tensor]:
+    def load(
+        _path, *, select=None, owned: bool = False, metadata_out: dict[str, str] | None = None
+    ) -> dict[str, torch.Tensor]:
         if select is None:
             return state_dict  # type: ignore[return-value]  # the very dict, as a loader that clears it is tested on
         return {key: state_dict[key] for key in select({key: key for key in state_dict}).values()}
@@ -102,13 +104,12 @@ class ReadLog:
         self.events: list[tuple[str, str]] = []
 
 
-def record_reads(monkeypatch: pytest.MonkeyPatch) -> ReadLog:
+def record_reads(monkeypatch: pytest.MonkeyPatch, *modules: str) -> ReadLog:
     """Record every tensor read through ``safetensors.safe_open``, which is how the loaders read a checkpoint.
 
     The handle is the real one, so the loader gets what it would have got; only its ``get_tensor`` is watched.
     It patches the ``safetensors`` package attribute, so it sees only code that imports ``safe_open`` when it runs,
-    as `load_safetensors_checkpoint` does. A module that imports it at module level (`moss_image.py`,
-    `qwen3_5_encoder.py`) keeps the original and is not recorded.
+    as `load_safetensors_checkpoint` does. Pass module names to also record their module-level `safe_open` imports.
     """
     log = ReadLog()
 
@@ -127,9 +128,9 @@ def record_reads(monkeypatch: pytest.MonkeyPatch) -> ReadLog:
 
     class _Open:
         def __init__(self, *args, **kwargs) -> None:
-            self._cm = safe_open(*args, **kwargs)
             log.backends.append(kwargs.get("backend", "mmap"))
             log.events.append(("open", log.backends[-1]))
+            self._cm = safe_open(*args, **kwargs)
 
         def __enter__(self) -> _Handle:
             return _Handle(self._cm.__enter__())
@@ -138,4 +139,6 @@ def record_reads(monkeypatch: pytest.MonkeyPatch) -> ReadLog:
             return self._cm.__exit__(*exc)
 
     monkeypatch.setattr("safetensors.safe_open", _Open)
+    for module in modules:
+        monkeypatch.setattr(f"{module}.safe_open", _Open, raising=False)
     return log

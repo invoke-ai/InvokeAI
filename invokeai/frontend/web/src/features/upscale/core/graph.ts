@@ -16,7 +16,9 @@ import {
   getLoadedLoras,
   getRecordedComponents,
   getRecordedVaePrecision,
+  RECORDED_COMPONENT_KEYS,
   toGraphContract,
+  toMetadataReferenceImage,
   toModelIdentifier,
 } from '@features/generation/graph';
 import { getDenoisingStartClipping } from '@features/generation/settings';
@@ -27,12 +29,14 @@ import type { CompiledUpscaleGraph, SpandrelModelConfig, UpscaleWidgetValues } f
 import {
   activeUpscaleComponents,
   coerceUpscaleScheduler,
+  effectiveUpscaleCfgRescale,
   getSpandrelNativeScale,
   getUpscaleValidationReasons,
   upscaleArchitectureFor,
   upscaleDenoiseDimension,
   upscaleDenoiseGrid,
   upscaleNegativePromptUsage,
+  upscaleShowsCfgRescale,
   wiresUpscaleNegativePrompt,
 } from './settings';
 
@@ -122,6 +126,7 @@ const addUpscaleMetadata = (
       : { cfg_scale: settings.cfgScale };
   const metadata = addNode(graph, {
     ...guidanceField,
+    ...(upscaleShowsCfgRescale(settings.model) ? { cfg_rescale_multiplier: settings.cfgRescaleMultiplier } : {}),
     // The loaders hold the encoders and the VAE, under the keys Generate records them with.
     ...getRecordedComponents(graph),
     ...getRecordedVaePrecision(graph),
@@ -177,12 +182,12 @@ const fitFrameToDenoiseSize = (
   return fitted;
 };
 
-/** The widget's values in the pipeline's terms. Upscale has no component source, and leaves CFG rescale off. */
+/** The widget's values in the pipeline's terms. Upscale has no component source. */
 const toPipelineSettings = (settings: UpscaleWidgetValues, model: MainModelConfig): FamilyPipelineSettings => {
   const components = activeUpscaleComponents(settings);
 
   return {
-    cfgRescaleMultiplier: 0,
+    cfgRescaleMultiplier: effectiveUpscaleCfgRescale(settings),
     cfgScale: settings.cfgScale,
     clipEmbedModel: components.clipEmbedModel,
     clipSkip: settings.clipSkip,
@@ -280,6 +285,69 @@ export interface ModelOnlyUpscaleRequest {
   sourceMetadata: Record<string, unknown> | null;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isModelConfigWithPath = (value: unknown): value is Parameters<typeof toModelIdentifier>[0] =>
+  isRecord(value) && ['base', 'key', 'name', 'path', 'type'].every((field) => typeof value[field] === 'string');
+
+type RecordedReferenceImage = Parameters<typeof toMetadataReferenceImage>[0];
+
+const withReferenceModelIdentifier = (reference: unknown): unknown =>
+  isModelConfigWithPath((reference as { config?: { model?: unknown } | null } | null)?.config?.model)
+    ? toMetadataReferenceImage(reference as RecordedReferenceImage)
+    : reference;
+
+const withRegionModelIdentifiers = (node: unknown): unknown => {
+  if (!isRecord(node)) {
+    return node;
+  }
+  if (node.type === 'group' && Array.isArray(node.children)) {
+    return { ...node, children: node.children.map(withRegionModelIdentifiers) };
+  }
+
+  return node.type === 'regional_guidance' && Array.isArray(node.referenceImages)
+    ? { ...node, referenceImages: node.referenceImages.map(withReferenceModelIdentifier) }
+    : node;
+};
+
+/** Of the models a Canvas record names, only a regional reference's was ever recorded as a full config. */
+const withCanvasModelIdentifiers = (canvas: unknown): unknown => {
+  if (!isRecord(canvas) || !isRecord(canvas.document) || !isRecord(canvas.document.stacks)) {
+    return canvas;
+  }
+  const { stacks } = canvas.document;
+
+  return Array.isArray(stacks.regional_guidance)
+    ? {
+        ...canvas,
+        document: {
+          ...canvas.document,
+          stacks: { ...stacks, regional_guidance: stacks.regional_guidance.map(withRegionModelIdentifiers) },
+        },
+      }
+    : canvas;
+};
+
+// Older builds could record a model as its full config, local path included. A workflow can write its own data in the
+// same shape under any other key, so only the keys the app records component and reference models under are reduced.
+const withRecordedModelIdentifiers = (record: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(record).map(([field, value]) => {
+      if (field === 'ref_images' && Array.isArray(value)) {
+        return [field, value.map(withReferenceModelIdentifier)];
+      }
+      if (field === 'canvas_v3_metadata') {
+        return [field, withCanvasModelIdentifiers(value)];
+      }
+
+      return [
+        field,
+        RECORDED_COMPONENT_KEYS.has(field) && isModelConfigWithPath(value) ? toModelIdentifier(value) : value,
+      ];
+    })
+  );
+
 /**
  * The upscaler alone. Source metadata sits on the output node as a literal: a `core_metadata` node would
  * validate old keys against today's fields and overwrite the source's `metadata_version`.
@@ -310,7 +378,7 @@ export const compileModelOnlyUpscaleGraph = ({
     ...copiedMetadata
   } = sourceMetadata ?? {};
   const metadata = {
-    ...copiedMetadata,
+    ...withRecordedModelIdentifiers(copiedMetadata),
     upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
     upscale_model: toModelIdentifier(upscaleModel),
     ...(upscaleScale === null ? {} : { upscale_scale: upscaleScale }),

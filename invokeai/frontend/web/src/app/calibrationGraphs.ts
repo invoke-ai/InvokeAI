@@ -16,14 +16,15 @@ import type { GraphExportResponse } from './graphExport';
 const GRAPH_EXPORT_VERSION = 1;
 
 /**
- * A plan case in the export's snake_case case format. The plan adds what the case measures (`estimator`, `line`), which
- * the export reader rejects as unknown fields.
+ * A plan case in the export's snake_case case format. The plan adds what the case measures (`estimator`, `line`) and
+ * what its runs send back to the server (`planned_decode`), which the export reader rejects as unknown fields.
  */
 export const toGraphExportCase = ({
   estimator: _estimator,
   line: _line,
+  planned_decode: _plannedDecode,
   ...record
-}: WorkingMemoryCase): Omit<WorkingMemoryCase, 'estimator' | 'line'> => record;
+}: WorkingMemoryCase): Omit<WorkingMemoryCase, 'estimator' | 'line' | 'planned_decode'> => record;
 
 /** Each case's graph and batch data; rejects naming the first case that cannot compile, before anything is queued. */
 export const toCalibrationGraphs = (

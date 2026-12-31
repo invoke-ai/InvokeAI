@@ -1,6 +1,8 @@
 import json
+import math
 import os
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Optional, TypeAlias
 
@@ -8,7 +10,7 @@ import safetensors.torch
 import torch
 from gguf import GGUFValueType
 from picklescan.scanner import scan_file_path
-from safetensors import safe_open
+from safetensors import SafetensorError
 
 from invokeai.app.services.config.config_default import get_config
 from invokeai.app.util.path_safety import is_contained_filename
@@ -17,7 +19,7 @@ from invokeai.backend.model_hash.model_hash import HASHING_ALGORITHMS, ModelHash
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
 from invokeai.backend.quantization.gguf.loaders import WrappedGGUFReader, gguf_reader_state_dict
-from invokeai.backend.quantization.sdnq.loaders import sdnq_sd_loader
+from invokeai.backend.quantization.sdnq.loaders import has_sdnq_keys, sdnq_sd_loader
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.silence_warnings import SilenceWarnings
 
@@ -60,6 +62,46 @@ their header shapes count 4- and 6-bit elements, which no torch dtype stores one
 if hasattr(torch, "float8_e8m0fnu"):
     SAFETENSORS_DTYPES["F8_E8M0"] = torch.float8_e8m0fnu
 
+_SAFETENSORS_DTYPE_BITS = {
+    **{name: dtype.itemsize * 8 for name, dtype in SAFETENSORS_DTYPES.items()},
+    "F8_E8M0": 8,
+    "F4": 4,
+    "F6_E2M3": 6,
+    "F6_E3M2": 6,
+}
+_USIZE_MAX = sys.maxsize * 2 + 1
+
+
+def _read_safetensors_header_bytes(path: Path, *, max_header_bytes: int | None = None) -> tuple[bytes, int]:
+    """Read the bounded JSON header and get the payload length from the same open file."""
+    not_safetensors = f"{path} is not a safetensors file"
+
+    def read_exact(size: int) -> bytes:
+        # Raw reads avoid buffering payload bytes but may return short before EOF.
+        data = bytearray()
+        while len(data) < size:
+            chunk = f.read(size - len(data))
+            if not chunk:
+                raise ValueError(f"{not_safetensors}: its header is truncated")
+            if len(chunk) == size:
+                return chunk
+            data.extend(chunk)
+        return bytes(data)
+
+    with open(path, "rb", buffering=0) as f:
+        header_length = int.from_bytes(read_exact(8), "little")
+        if max_header_bytes is not None and header_length > max_header_bytes:
+            raise ValueError(f"{not_safetensors}: its header exceeds {max_header_bytes} bytes")
+        # Any 8 bytes decode to a length; for a file that is not safetensors that length is garbage, and reading it
+        # would try to allocate it.
+        if header_length > _SAFETENSORS_MAX_HEADER_LENGTH:
+            raise ValueError(f"{not_safetensors}: its header length exceeds the 100000000-byte limit")
+        payload_size = os.fstat(f.fileno()).st_size - 8 - header_length
+        if payload_size < 0:
+            raise ValueError(f"{not_safetensors}: its header length exceeds the file size")
+        raw_header = read_exact(header_length)
+    return raw_header, payload_size
+
 
 def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) -> dict[str, Any]:
     """Read a safetensors file's JSON header: dtype, shape and data offsets per tensor key, without `__metadata__`.
@@ -73,21 +115,11 @@ def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) 
             offsets are not checked against the file's size; see `safetensors_payload_bytes` before sizing from them.
     """
     not_safetensors = f"{path} is not a safetensors file"
-    with open(path, "rb") as f:
-        header_length = int.from_bytes(f.read(8), "little")
-        if max_header_bytes is not None and header_length > max_header_bytes:
-            raise ValueError(f"{not_safetensors}: its header exceeds {max_header_bytes} bytes")
-        # Any 8 bytes decode to a length; for a file that is not safetensors that length is garbage, and reading it
-        # would try to allocate it.
-        if header_length > _SAFETENSORS_MAX_HEADER_LENGTH:
-            raise ValueError(f"{not_safetensors}: its header length exceeds the 100000000-byte limit")
-        file_size = os.fstat(f.fileno()).st_size
-        if header_length > file_size - 8:
-            raise ValueError(f"{not_safetensors}: its header length exceeds the file size")
-        try:
-            header = json.loads(f.read(header_length))
-        except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
-            raise ValueError(f"{not_safetensors}: its header is not valid JSON ({e})") from e
+    raw_header, _ = _read_safetensors_header_bytes(path, max_header_bytes=max_header_bytes)
+    try:
+        header = json.loads(raw_header)
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError
+        raise ValueError(f"{not_safetensors}: its header is not valid JSON ({e})") from e
 
     if not isinstance(header, dict):
         raise ValueError(f"{not_safetensors}: its header is not a JSON object")
@@ -102,6 +134,131 @@ def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) 
         ):
             raise ValueError(f"{not_safetensors}: its header entry '{key}' is not a tensor's dtype, shape and offsets")
     return header
+
+
+def _safetensors_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any] | tuple[tuple[str, Any], ...]:
+    # Keep duplicates until we know whether this is the tensor map, a descriptor or string metadata.
+    obj = dict(pairs)
+    return obj if len(obj) == len(pairs) else tuple(pairs)
+
+
+def _validate_safetensors_strings(value: Any) -> None:
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, (dict, list, tuple)):
+        for item in value.items() if isinstance(value, dict) else value:
+            _validate_safetensors_strings(item)
+
+
+def _safetensors_json_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite JSON number")
+    return number
+
+
+def read_safetensors_index(path: Path) -> tuple[dict[str, Any], dict[str, str] | None]:
+    """Read tensor descriptors and optional string metadata without mapping the file or reading tensor data.
+
+    Tensor shapes, dtypes and offsets must describe the complete payload exactly. Use `read_safetensors_header`
+    for shape inspection when the file may contain only a header.
+
+    Raises:
+        SafetensorError: The header or payload layout is invalid.
+        OSError: The file could not be opened or read.
+    """
+    not_safetensors = f"{path} is not a safetensors file"
+    try:
+        raw_header, payload_size = _read_safetensors_header_bytes(path)
+    except ValueError as e:
+        raise SafetensorError(str(e)) from e
+    try:
+        header = json.loads(
+            raw_header.decode("utf-8"),
+            object_pairs_hook=_safetensors_json_object,
+            parse_int=lambda value: -0.0 if value == "-0" else int(value),
+            parse_float=_safetensors_json_float,
+            parse_constant=_safetensors_json_float,
+        )
+        if b"\\u" in raw_header:
+            # Python's JSON decoder keeps lone surrogate escapes that the safetensors parser rejects.
+            _validate_safetensors_strings(header)
+    except (ValueError, RecursionError) as e:
+        raise SafetensorError(f"{not_safetensors}: its header is not valid JSON ({e})") from e
+    entries: Iterable[tuple[str, Any]]
+    if isinstance(header, tuple):
+        entries = header
+        if sum(key == "__metadata__" for key, _ in entries) > 1:
+            raise SafetensorError(f"{not_safetensors}: duplicate __metadata__")
+        header = dict(entries)
+    elif isinstance(header, dict):
+        entries = header.items()
+    else:
+        raise SafetensorError(f"{not_safetensors}: its header is not a JSON object")
+    metadata = header.pop("__metadata__", None)
+    if isinstance(metadata, tuple) and all(isinstance(value, str) for _, value in metadata):
+        metadata = dict(metadata)
+    if metadata is not None and (
+        not isinstance(metadata, dict) or any(not isinstance(value, str) for value in metadata.values())
+    ):
+        raise SafetensorError(f"{not_safetensors}: its __metadata__ is not a map of strings")
+
+    offsets = []
+    for key, entry in entries:
+        if key == "__metadata__":
+            continue
+        invalid_entry = f"{not_safetensors}: its tensor entry '{key}' has invalid dtype, shape or offsets"
+        # safetensors deserializes every descriptor but validates the layout of only the last one per name.
+        replaced = entry is not header[key]
+        if isinstance(entry, tuple):
+            if sum(name in ("dtype", "shape", "data_offsets") for name, _ in entry) != 3:
+                raise SafetensorError(invalid_entry)
+            entry = dict(entry)
+            if not replaced:
+                header[key] = entry
+        if isinstance(entry, dict):
+            dtype, shape, bounds = entry.get("dtype"), entry.get("shape"), entry.get("data_offsets")
+        elif isinstance(entry, list) and len(entry) == 3:
+            dtype, shape, bounds = entry
+        else:
+            raise SafetensorError(invalid_entry)
+        bits = _SAFETENSORS_DTYPE_BITS.get(dtype) if isinstance(dtype, str) else None
+        if bits is None or not isinstance(shape, list) or not isinstance(bounds, list) or len(bounds) != 2:
+            raise SafetensorError(invalid_entry)
+        if replaced:
+            if any(type(n) is not int or not 0 <= n <= _USIZE_MAX for seq in (shape, bounds) for n in seq):
+                raise SafetensorError(invalid_entry)
+            continue
+        count = 1
+        for dimension in shape:
+            if type(dimension) is not int or not 0 <= dimension <= _USIZE_MAX:
+                raise SafetensorError(invalid_entry)
+            count *= dimension
+            if count > _USIZE_MAX:
+                raise SafetensorError(invalid_entry)
+        start, end = bounds
+        size, remainder = divmod(count * bits, 8)
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 0 <= start <= end
+            or count * bits > _USIZE_MAX
+            or remainder
+            or end - start != size
+        ):
+            raise SafetensorError(invalid_entry)
+        if end > payload_size:
+            raise SafetensorError(f"tensor data extends past the end of the file (tensor '{key}')")
+        offsets.append((start, end))
+
+    position = 0
+    for start, end in sorted(offsets):
+        if start != position:
+            raise SafetensorError(f"{not_safetensors}: its tensor data offsets do not cover the payload in order")
+        position = end
+    if position != payload_size:
+        raise SafetensorError(f"{not_safetensors}: its payload size does not match its header")
+    return header, metadata
 
 
 def read_shard_index_weight_map(index_path: Path) -> dict[str, str]:
@@ -165,7 +322,10 @@ def safetensors_meta_state_dict(path: Path) -> StateDict:
         ValueError: The header could not be parsed, or names a dtype with no entry in `SAFETENSORS_DTYPES`.
             Identification falls back to loading the file for real.
     """
-    header = read_safetensors_header(path)
+    return _meta_state_dict_from_header(path, read_safetensors_header(path))
+
+
+def _meta_state_dict_from_header(path: Path, header: dict[str, Any]) -> StateDict:
     state_dict: StateDict = {}
     for key, info in header.items():
         dtype = SAFETENSORS_DTYPES.get(info["dtype"])
@@ -196,16 +356,28 @@ def diffusers_lora_weight_file(folder: Path) -> Path | None:
 def _is_sdnq_safetensors(path: Path) -> bool:
     """Check if a safetensors file contains SDNQ-quantized weights by checking for weight+scale pairs."""
     try:
-        with safe_open(path, framework="pt", device="cpu") as f:
-            keys = set(f.keys())
-            for key in keys:
-                if key.endswith(".weight"):
-                    base = key[:-7]
-                    if f"{base}.scale" in keys:
-                        return True
+        header, _ = read_safetensors_index(path)
+        return has_sdnq_keys(header)
     except Exception:
-        pass
-    return False
+        return False
+
+
+def _safetensors_state_dict_for_identification(path: Path) -> StateDict:
+    try:
+        header = read_safetensors_header(path)
+    except Exception:
+        header = None
+
+    # Most files need just the shape read. Require the validated index before dispatching to SDNQ.
+    if (header is None or has_sdnq_keys(header)) and _is_sdnq_safetensors(path):
+        return sdnq_sd_loader(path, compute_dtype=torch.float32)
+    if header is not None:
+        try:
+            return _meta_state_dict_from_header(path, header)
+        except Exception:
+            pass
+    logger.debug(f"Could not read the safetensors header of {path}, loading the whole file")
+    return safetensors.torch.load_file(path)
 
 
 def _cache_key(path: Path) -> _CacheKey:
@@ -295,9 +467,9 @@ class ModelOnDisk:
             return self._metadata_cache[key]
 
         try:
-            with safe_open(path, framework="pt", device="cpu") as f:
-                metadata = f.metadata()
-                assert isinstance(metadata, dict)
+            _, metadata = read_safetensors_index(path)
+            if metadata is None:
+                raise AssertionError
         except Exception as e:
             metadata = {}
             self._metadata_errors[key] = f"{type(e).__name__}: {e}"
@@ -383,14 +555,7 @@ class ModelOnDisk:
                 checkpoint = torch.load(path, map_location="meta")
                 assert isinstance(checkpoint, dict)
             elif path.suffix.endswith(".safetensors"):
-                if _is_sdnq_safetensors(path):
-                    checkpoint = sdnq_sd_loader(path, compute_dtype=torch.float32)
-                else:
-                    try:
-                        checkpoint = safetensors_meta_state_dict(path)
-                    except Exception:
-                        logger.debug(f"Could not read the safetensors header of {path}, loading the whole file")
-                        checkpoint = safetensors.torch.load_file(path)
+                checkpoint = _safetensors_state_dict_for_identification(path)
             else:
                 raise ValueError(f"Unrecognized model extension: {path.suffix}")
 
