@@ -29,11 +29,12 @@ import logging
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import rmtree
@@ -52,7 +53,7 @@ from invokeai.app.services.model_install.model_install_common import (
 )
 from invokeai.app.services.model_records import ModelRecordChanges
 from invokeai.app.util.misc import get_iso_timestamp
-from invokeai.app.util.no_replace import publish_noreplace
+from invokeai.app.util.no_replace import file_signature, publish_noreplace
 
 TMPDIR_PREFIX = "tmpinstall_"
 INSTALL_MARKER_FILENAME = ".invokeai_install.json"
@@ -147,6 +148,27 @@ def _drop_claim(root: Path) -> None:
         _active_claim_path(root).unlink()
     except FileNotFoundError:
         pass
+
+
+def _remove_scratch_claim_temp_alias(claim_path: Path, claim_stat: os.stat_result) -> None:
+    """Remove the other link left by an interrupted claim publication, under the scratch and scan locks."""
+    if not claim_stat.st_ino:
+        return
+    # Match the mkstemp name from _publish_claim, within the claim's own directory.
+    temp_name = re.compile(rf"\.{re.escape(claim_path.name)}\.[a-z0-9_]{{8}}\.tmp")
+    signature = file_signature(claim_stat)
+    for alias in claim_path.parent.iterdir():
+        if not temp_name.fullmatch(alias.name):
+            continue
+        alias_stat = alias.lstat()
+        if (
+            stat.S_ISREG(alias_stat.st_mode)
+            and not getattr(alias_stat, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and alias_stat.st_nlink == 2
+            and file_signature(alias_stat) == signature
+        ):
+            alias.unlink()
+            return
 
 
 def _write_recovery_sentinel(root: Path) -> None:
@@ -321,8 +343,12 @@ def _claim_scan_lock(models_path: Path) -> Iterator[None]:
 class HeldClaim:
     """An active claim this process published on a root; leaving the ``with`` block releases it."""
 
-    def __init__(self, root: Path) -> None:
-        _publish_claim(root)
+    def __init__(self, root: Path, lock: AbstractContextManager[None] | None = None) -> None:
+        with ExitStack() as guards:
+            if lock is not None:
+                guards.enter_context(lock)
+            _publish_claim(root)
+            self._guards = guards.pop_all()
         self._root = root
         self._released = False
 
@@ -330,7 +356,8 @@ class HeldClaim:
         """Release the claim; later calls do nothing, so a claim published since by another owner survives."""
         if not self._released:
             self._released = True
-            _drop_claim(self._root)
+            with self._guards:
+                _drop_claim(self._root)
 
     def __enter__(self) -> "HeldClaim":
         return self
@@ -345,7 +372,7 @@ class HeldClaim:
 class _SourceClaim:
     root: Path
     recovery_preexisting: bool
-    claimed: bool = True
+    claim: HeldClaim | None
     owns_recovery_sentinel: bool = False
 
 
@@ -361,6 +388,7 @@ class RecoverableInstall:
     source: Any
     access_token: Any
     config_in: Any
+    weight_storage_if_supported: bool
     files: list[Any]
     revision: Optional[str]
     hf_endpoint: Optional[str]
@@ -442,12 +470,12 @@ class InstallStaging:
             has_recovery = has_recovery or _requires_recovery(current)
             current = current.parent
         try:
-            _publish_claim(source_root)
+            claim = self._ledger.claim(source_root)
         except FileExistsError as e:
             raise InstallCancellationConflictError(
                 f"Cannot use local model source {source_root}: another install or orphan cleanup is using it."
             ) from e
-        self._source = _SourceClaim(root=source_root, recovery_preexisting=has_recovery)
+        self._source = _SourceClaim(root=source_root, recovery_preexisting=has_recovery, claim=claim)
 
     def persist(
         self,
@@ -458,6 +486,7 @@ class InstallStaging:
         download_parts: Iterable[DownloadJob],
         resume_files: Optional[dict[str, dict[str, Any]]],
         recovery_required: bool,
+        weight_storage_if_supported: bool = False,
         revision: Optional[str] = None,
         hf_endpoint: Optional[str] = None,
     ) -> None:
@@ -467,11 +496,17 @@ class InstallStaging:
         files = [part_resume_metadata(part) for part in download_parts]
         if not files and resume_files:
             files.extend(dict(metadata) for metadata in resume_files.values())
+        serialized_config = config_in.model_dump()
+        if config_in.default_settings is not None and "weight_storage" in config_in.default_settings.model_fields_set:
+            serialized_config.setdefault("default_settings", {})["weight_storage"] = (
+                config_in.default_settings.weight_storage
+            )
         marker: dict[str, Any] = {
             "version": INSTALL_MARKER_VERSION,
             "source": str(source),
             "access_token": source.access_token if isinstance(source, (HFModelSource, URLModelSource)) else None,
-            "config_in": config_in.model_dump(),
+            "config_in": serialized_config,
+            "weight_storage_if_supported": weight_storage_if_supported,
             "status": status.value,
             "updated_at": get_iso_timestamp(),
             "files": files,
@@ -557,7 +592,7 @@ class InstallStaging:
             self._owns_recovery_sentinel = True
             self._transferring = True
         source = self._source
-        if source is not None and source.claimed and not _requires_recovery(source.root):
+        if source is not None and source.claim is not None and not _requires_recovery(source.root):
             _write_recovery_sentinel(source.root)
             source.owns_recovery_sentinel = True
 
@@ -588,9 +623,9 @@ class InstallStaging:
         """
         self.release_claim()
         source = self._source
-        if source is not None and source.claimed:
-            _drop_claim(source.root)
-            source.claimed = False
+        if source is not None and source.claim is not None:
+            source.claim.release()
+            source.claim = None
         if preserve_recovery:
             return
         if self._tmpdir is not None and self._owns_recovery_sentinel:
@@ -604,9 +639,16 @@ class InstallStaging:
 class InstallStagingLedger:
     """The models directory's install staging state; see the module docstring for the on-disk format."""
 
-    def __init__(self, models_path: Path, logger: logging.Logger) -> None:
+    def __init__(
+        self,
+        models_path: Path,
+        logger: logging.Logger,
+        *,
+        claim_lock: Callable[[Path], AbstractContextManager[None] | None] | None = None,
+    ) -> None:
         self._models_path = models_path
         self._logger = logger
+        self._claim_lock = claim_lock
 
     def create_staging(
         self,
@@ -640,7 +682,7 @@ class InstallStagingLedger:
 
     def claim(self, root: Path) -> HeldClaim:
         """Claim root for an operation; raises FileExistsError when another install or orphan deletion holds it."""
-        return HeldClaim(root)
+        return HeldClaim(root, self._claim_lock(root) if self._claim_lock is not None else None)
 
     def mark_recovery_required(self, root: Path) -> None:
         """Durably mark root as recovery data; raises if the mark cannot be made durable or already exists."""
@@ -675,7 +717,16 @@ class InstallStagingLedger:
         suffixes = (INSTALL_RECOVERY_SENTINEL, INSTALL_ACTIVE_SENTINEL)
         return any(entry.name.endswith(suffixes) for entry in path.rglob("*.invokeai_install_*"))
 
-    def sweep_stale_claims(self) -> None:
+    def claim_locked_conversion_scratch(self, root: Path) -> HeldClaim:
+        """Claim a private conversion root while holding its exclusive kernel lock."""
+        recovery = _recovery_sentinel_path(root)
+        with _claim_scan_lock(self._models_path):
+            if recovery.exists() or recovery.is_symlink():
+                raise FileExistsError(f"Conversion scratch is protected for recovery: {root}")
+            self._sweep_stale_claims_locked(locked_scratch=root)
+            return HeldClaim(root)
+
+    def sweep_stale_claims(self, *, excluded_root: Path | None = None) -> None:
         """Remove active claims whose owning process has exited.
 
         Sweeps are serialized across threads and processes, so no sweep can delete a claim published after another
@@ -684,9 +735,11 @@ class InstallStagingLedger:
         if not self._models_path.is_dir():
             return
         with _claim_scan_lock(self._models_path):
-            self._sweep_stale_claims_locked()
+            self._sweep_stale_claims_locked(excluded_root=excluded_root)
 
-    def _sweep_stale_claims_locked(self) -> None:
+    def _sweep_stale_claims_locked(
+        self, *, excluded_root: Path | None = None, locked_scratch: Path | None = None
+    ) -> None:
         diagnostics: list[tuple[Path, str]] = []
         omitted_diagnostics = 0
 
@@ -697,10 +750,35 @@ class InstallStagingLedger:
             else:
                 omitted_diagnostics += 1
 
-        for claim_path in self._models_path.glob(f"*{INSTALL_ACTIVE_SENTINEL}"):
+        candidates = (
+            (_active_claim_path(locked_scratch),)
+            if locked_scratch is not None
+            else self._models_path.glob(f"*{INSTALL_ACTIVE_SENTINEL}")
+        )
+        excluded_claim = (
+            self._models_path / _active_claim_path(excluded_root).name if excluded_root is not None else None
+        )
+        for claim_path in candidates:
+            if claim_path == excluded_claim:
+                continue
             try:
                 original_stat = claim_path.stat(follow_symlinks=False)
-                owner_data = claim_path.read_text(encoding="ascii").split()
+                if locked_scratch is None:
+                    owner_data = claim_path.read_text(encoding="ascii").split()
+                else:
+                    if (
+                        not stat.S_ISREG(original_stat.st_mode)
+                        or getattr(original_stat, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        or original_stat.st_nlink not in {1, 2}
+                        or original_stat.st_size > 128
+                    ):
+                        continue
+                    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                    fd = os.open(claim_path, flags | getattr(os, "O_BINARY", 0))
+                    with os.fdopen(fd, "rb") as claim_file:
+                        if file_signature(os.fstat(claim_file.fileno())) != file_signature(original_stat):
+                            continue
+                        owner_data = claim_file.read(129).decode("ascii").split()
                 if len(owner_data) not in {2, 3}:
                     raise ValueError("expected legacy PID/start-time or PID/start-time/identity payload")
                 pid_text, create_time_text = owner_data[:2]
@@ -728,9 +806,22 @@ class InstallStagingLedger:
                     stale = True
                 elif len(owner_data) == 2:
                     # A legacy wall-clock timestamp cannot distinguish PID reuse from a clock adjustment.
+                    # Only a private scratch root's exclusive kernel lock supplies the missing evidence.
                     stale = False
+                    if locked_scratch is not None:
+                        running_start_time = process.create_time()
+                        stale = (
+                            math.isfinite(running_start_time)
+                            and running_start_time > 0
+                            and (running_start_time != create_time)
+                        )
                 else:
                     stale = _linux_process_start_identity(pid) != owner_data[2]
+            except FileNotFoundError as e:
+                if locked_scratch is not None and not claim_path.exists():
+                    continue
+                record_diagnostic(claim_path, f"inspection failed ({e}); preserving it")
+                continue
             except (psutil.NoSuchProcess, psutil.ZombieProcess):
                 stale = True
             except psutil.AccessDenied as e:
@@ -756,6 +847,15 @@ class InstallStagingLedger:
                     current_stat = claim_path.stat(follow_symlinks=False)
                     if (original_stat.st_dev, original_stat.st_ino) != (current_stat.st_dev, current_stat.st_ino):
                         continue
+                    if locked_scratch is not None:
+                        signature = file_signature(original_stat)
+                        if file_signature(current_stat) != signature or current_stat.st_nlink != original_stat.st_nlink:
+                            continue
+                        if current_stat.st_nlink == 2:
+                            _remove_scratch_claim_temp_alias(claim_path, current_stat)
+                            current_stat = claim_path.lstat()
+                        if current_stat.st_nlink != 1 or file_signature(current_stat) != signature:
+                            continue
                     claim_path.unlink()
                 except FileNotFoundError:
                     continue
@@ -848,6 +948,7 @@ class InstallStagingLedger:
                 source=marker.get("source"),
                 access_token=marker.get("access_token"),
                 config_in=marker.get("config_in"),
+                weight_storage_if_supported=marker.get("weight_storage_if_supported") is True,
                 files=[_restored_file_entry(entry) for entry in marker.get("files") or []],
                 revision=_marker_revision(marker),
                 hf_endpoint=_marker_hf_endpoint(marker),

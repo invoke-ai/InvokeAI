@@ -22,6 +22,7 @@ from starlette.requests import ClientDisconnect
 from invokeai.app.api.auth_dependencies import CurrentMediaUserOrDefault, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.extract_metadata import extract_metadata_from_video
+from invokeai.app.api.request_capacity import RequestCapacity
 from invokeai.app.api.routers._access import (
     assert_board_read_access as _assert_board_read_access,
 )
@@ -40,12 +41,17 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_video_read_access as _assert_video_read_access,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_SEARCH_TEXT_LENGTH, MAX_VIDEO_BATCH_SIZE
+from invokeai.app.api.routers._limits import (
+    MAX_COPY_BATCH_SIZE,
+    MAX_SEARCH_TEXT_LENGTH,
+    MAX_VIDEO_BATCH_SIZE,
+)
+from invokeai.app.api.routers._uploads import check_direct_upload_dimensions, upload_http_errors
 from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin, is_gallery_category
-from invokeai.app.services.shared.created_at import InvalidCreatedAtError
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
 from invokeai.app.services.video_records.video_records_common import (
@@ -138,6 +144,7 @@ MAX_CONCURRENT_VIDEO_UPLOADS = 2
 # Per-user bound (multiuser mode only): keeps one tenant's slow uploads from holding
 # every global slot and starving the other users into 429s.
 MAX_CONCURRENT_VIDEO_UPLOADS_PER_USER = 1
+VIDEO_UPLOAD_CAPACITY = RequestCapacity(MAX_CONCURRENT_VIDEO_UPLOADS, MAX_CONCURRENT_VIDEO_UPLOADS_PER_USER)
 VideoName = Annotated[str, StringConstraints(max_length=255)]
 
 
@@ -360,15 +367,34 @@ async def _stream_video_upload(request: Request, destination: BinaryIO) -> _Vide
     return parser_state
 
 
-def _is_mp4_file(path: Path) -> bool:
+def _is_mp4_file(path: Path, *, direct: bool = False) -> bool:
     try:
         major_brand = read_ftyp_major_brand(path)
     except OSError:
         return False
+    if direct:
+        # Direct uploads declare MP4. Multipart also accepts other ISO media containers for normalization.
+        return major_brand in {
+            b"isom",
+            b"iso2",
+            b"iso3",
+            b"iso4",
+            b"iso5",
+            b"iso6",
+            b"iso7",
+            b"iso8",
+            b"iso9",
+            b"mp41",
+            b"mp42",
+            b"avc1",
+            b"M4V ",
+        }
     return major_brand is not None and major_brand != b"qt  "
 
 
-def _probe_decodable_video(path: Path) -> tuple[tuple[int, int, float, Optional[float]], Optional[PILImage.Image]]:
+def _probe_decodable_video(
+    path: Path, *, direct: bool = False
+) -> tuple[tuple[int, int, float, Optional[float]], Optional[PILImage.Image]]:
     """Probes metadata and proves the video has a decodable frame.
 
     Returns the metadata plus the decoded frame so the save path can reuse it as the
@@ -382,6 +408,8 @@ def _probe_decodable_video(path: Path) -> tuple[tuple[int, int, float, Optional[
     thumbnail extraction as the backstop.
     """
     width, height, duration, fps, codec = probe_video_with_codec(path)
+    if direct:
+        check_direct_upload_dimensions(width, height)
     if codec is None or codec.lower() not in {"h264", "avc", "avc1", "libx264"}:
         raise ValueError("Video must use a browser-compatible H.264/AVC codec")
     metadata = (width, height, duration, fps)
@@ -469,100 +497,20 @@ async def ingest_uploaded_video(
             except ValidationError as e:
                 raise HTTPException(status_code=422, detail="Metadata must be a JSON object") from e
 
-        # An MP4 that InvokeAI produced carries its metadata, workflow and graph as keyed metadata, the way a
-        # PNG carries text chunks. Read them from the file as uploaded: the ingest remux below does not
-        # preserve keyed metadata. As for images, client-supplied metadata wins over the embedded copy, while
-        # workflow and graph are never client-overridable.
-        extracted = await run_in_threadpool(
-            extract_metadata_from_video,
-            tmp_path,
-            upload.metadata,
-            None,
-            None,
-            ApiDependencies.invoker.services.logger,
-        )
-        metadata = extracted.invokeai_metadata
-        if metadata is not None and len(metadata.encode("utf-8")) > MAX_UPLOAD_METADATA_SIZE:
-            # The form field is capped while it streams; an embedded record gets the same bound
-            # before it reaches the database. Workflow and graph legitimately run larger.
-            ApiDependencies.invoker.services.logger.info("Ignoring oversized metadata embedded in uploaded video")
-            metadata = None
-
-        # Already-compliant H.264 MP4s skip conversion (their only rewrite is the metadata
-        # remux inside create(), and only when there is a record to embed);
-        # everything else — foreign containers, foreign codecs, audio-only files — is
-        # normalized by the ingest converter. The conversion runs inside this upload's
-        # concurrency slot: a long HEVC transcode holds one of MAX_CONCURRENT_VIDEO_UPLOADS
-        # slots for its duration, which is the intended backpressure.
-        needs_ingest = True
-        if upload_kind == "video" and await run_in_threadpool(_is_mp4_file, tmp_path):
-            try:
-                container_probe = await run_in_threadpool(probe_media_streams, tmp_path)
-            except VideoIngestError as e:
-                raise HTTPException(status_code=415, detail=str(e))
-            # Both codecs must already be browser-safe to skip ingest: an mp4-family
-            # container can legally carry h264 video with AMR/opus/mp3/ac3 audio (e.g.
-            # older Android .3gp camera files), which browsers render as silent video.
-            # The remux branch stream-copies the h264 and normalizes only the audio.
-            needs_ingest = container_probe.video_codec != "h264" or container_probe.audio_codec not in (None, "aac")
-
-        if needs_ingest:
-            converted = tempfile.NamedTemporaryFile(prefix="invokeai_ingest_", suffix=".mp4", delete=False)
-            converted_path = Path(converted.name)
-            converted.close()
-            try:
-                ingest_action = await run_in_threadpool(
-                    ingest_media_to_mp4, tmp_path, converted_path, max_output_bytes=MAX_UPLOAD_SIZE
-                )
-                await run_in_threadpool(os.replace, converted_path, tmp_path)
-            except VideoIngestError as e:
-                ApiDependencies.invoker.services.logger.info(f"Video upload ingest failed: {e}")
-                raise HTTPException(status_code=415, detail=str(e))
-            finally:
-                converted_path.unlink(missing_ok=True)
-            if ingest_action == "audio_wrap":
-                # Mark wrapped audio uploads so clients can treat them as audio clips
-                # (e.g. defaulting an audio-only reference conditioning mode).
-                metadata = _with_media_origin(metadata, "audio_upload")
-
-        try:
-            (width, height, duration, fps), first_frame = await run_in_threadpool(_probe_decodable_video, tmp_path)
-        except Exception:
-            ApiDependencies.invoker.services.logger.error(traceback.format_exc())
-            raise HTTPException(status_code=415, detail="Failed to read video")
-
-        try:
-            video_dto = await run_in_threadpool(
-                lambda: ApiDependencies.invoker.services.videos.create(
-                    source_path=tmp_path,
-                    width=width,
-                    height=height,
-                    duration=duration,
-                    fps=fps,
-                    first_frame=first_frame,
-                    video_origin=ResourceOrigin.EXTERNAL,
-                    video_category=video_category,
-                    session_id=session_id,
-                    board_id=board_id,
-                    metadata=metadata,
-                    workflow=extracted.invokeai_workflow,
-                    graph=extracted.invokeai_graph,
-                    is_intermediate=is_intermediate,
-                    user_id=current_user.user_id,
-                    project_id=project_id,
-                    created_at=created_at,
-                )
+        with upload_http_errors("video"):
+            return await run_in_threadpool(
+                ingest_video_file,
+                tmp_path,
+                current_user,
+                video_category=video_category,
+                is_intermediate=is_intermediate,
+                board_id=board_id,
+                session_id=session_id,
+                project_id=project_id,
+                created_at=created_at,
+                upload_kind=upload_kind,
+                metadata_override=upload.metadata,
             )
-        except InvalidCreatedAtError as error:
-            raise HTTPException(status_code=422, detail=str(error))
-        except Exception:
-            ApiDependencies.invoker.services.logger.error(traceback.format_exc())
-            raise HTTPException(status_code=500, detail="Failed to create video")
-
-        if not is_intermediate and is_gallery_category(video_category):
-            ApiDependencies.invoker.services.events.emit_video_uploaded(video_dto, user_id=current_user.user_id)
-
-        return video_dto
     finally:
         # If create() succeeded the file was moved; this unlink is a no-op then.
         try:
@@ -573,6 +521,120 @@ async def ingest_uploaded_video(
             tmp_path.unlink(missing_ok=True)
         except Exception:
             pass
+
+
+def ingest_video_file(
+    tmp_path: Path,
+    current_user: CurrentUserOrDefault,
+    *,
+    video_category: ImageCategory,
+    is_intermediate: bool,
+    board_id: str | None,
+    session_id: str | None = None,
+    project_id: str | None = None,
+    created_at: datetime | None = None,
+    upload_kind: str | None = "video",
+    metadata_override: str | None = None,
+    upload: UploadRequest | None = None,
+) -> VideoDTO:
+    """Normalize and save an authorized file in a worker holding a video upload slot."""
+    # An MP4 that InvokeAI produced carries its metadata, workflow and graph as keyed metadata, the way a
+    # PNG carries text chunks. Read them from the file as uploaded: the ingest remux below does not
+    # preserve keyed metadata. As for images, client-supplied metadata wins over the embedded copy, while
+    # workflow and graph are never client-overridable.
+    extracted = extract_metadata_from_video(
+        tmp_path,
+        metadata_override,
+        None,
+        None,
+        ApiDependencies.invoker.services.logger,
+    )
+    metadata = extracted.invokeai_metadata
+    if metadata is not None and len(metadata.encode("utf-8")) > MAX_UPLOAD_METADATA_SIZE:
+        # The form field is capped while it streams; an embedded record gets the same bound
+        # before it reaches the database. Workflow and graph legitimately run larger.
+        ApiDependencies.invoker.services.logger.info("Ignoring oversized metadata embedded in uploaded video")
+        metadata = None
+
+    # Already-compliant H.264 MP4s skip conversion (their only rewrite is the metadata
+    # remux inside create(), and only when there is a record to embed);
+    # everything else — foreign containers, foreign codecs, audio-only files — is
+    # normalized by the ingest converter. The conversion runs inside this upload's
+    # concurrency slot: a long HEVC transcode holds one of MAX_CONCURRENT_VIDEO_UPLOADS
+    # slots for its duration, which is the intended backpressure.
+    needs_ingest = True
+    if upload_kind == "video" and _is_mp4_file(tmp_path, direct=upload is not None):
+        try:
+            container_probe = probe_media_streams(tmp_path)
+        except VideoIngestError as e:
+            raise HTTPException(status_code=415, detail=str(e))
+        if upload is not None and not container_probe.has_video:
+            raise HTTPException(status_code=415, detail="Expected a video stream")
+        # Both codecs must already be browser-safe to skip ingest: an mp4-family
+        # container can legally carry h264 video with AMR/opus/mp3/ac3 audio (e.g.
+        # older Android .3gp camera files), which browsers render as silent video.
+        # The remux branch stream-copies the h264 and normalizes only the audio.
+        needs_ingest = container_probe.video_codec != "h264" or container_probe.audio_codec not in (None, "aac")
+
+    elif upload is not None:
+        raise HTTPException(status_code=415, detail="Expected an MP4 video")
+
+    if needs_ingest:
+        if upload is not None:
+            try:
+                width, height, *_ = probe_video_with_codec(tmp_path)
+            except FileNotFoundError as error:
+                raise HTTPException(status_code=415, detail="Failed to read video") from error
+            check_direct_upload_dimensions(width, height)
+        converted = tempfile.NamedTemporaryFile(prefix="invokeai_ingest_", suffix=".mp4", delete=False)
+        converted_path = Path(converted.name)
+        converted.close()
+        try:
+            ingest_action = ingest_media_to_mp4(tmp_path, converted_path, max_output_bytes=MAX_UPLOAD_SIZE)
+            os.replace(converted_path, tmp_path)
+        except VideoIngestError as e:
+            ApiDependencies.invoker.services.logger.info(f"Video upload ingest failed: {e}")
+            raise HTTPException(status_code=415, detail=str(e))
+        finally:
+            converted_path.unlink(missing_ok=True)
+        if ingest_action == "audio_wrap":
+            # Mark wrapped audio uploads so clients can treat them as audio clips
+            # (e.g. defaulting an audio-only reference conditioning mode).
+            metadata = _with_media_origin(metadata, "audio_upload")
+
+    try:
+        (width, height, duration, fps), first_frame = _probe_decodable_video(tmp_path, direct=upload is not None)
+    except HTTPException:
+        raise
+    except Exception:
+        ApiDependencies.invoker.services.logger.error(traceback.format_exc())
+        raise HTTPException(status_code=415, detail="Failed to read video")
+
+    video_dto = ApiDependencies.invoker.services.videos.create(
+        upload=upload,
+        source_path=tmp_path,
+        width=width,
+        height=height,
+        duration=duration,
+        fps=fps,
+        first_frame=first_frame,
+        video_origin=ResourceOrigin.EXTERNAL,
+        video_category=video_category,
+        session_id=session_id,
+        board_id=board_id,
+        metadata=metadata,
+        workflow=extracted.invokeai_workflow,
+        graph=extracted.invokeai_graph,
+        is_intermediate=is_intermediate,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        created_at=created_at,
+    )
+
+    if not is_intermediate and is_gallery_category(video_category):
+        ApiDependencies.invoker.services.events.emit_video_uploaded(video_dto, user_id=current_user.user_id)
+
+    return video_dto
 
 
 @videos_router.post(

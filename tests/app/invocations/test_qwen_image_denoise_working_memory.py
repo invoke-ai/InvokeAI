@@ -11,6 +11,8 @@ the estimate and `model_on_device()` is pinned in `tests/app/invocations/test_qw
 
 import dataclasses
 import itertools
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import patch
@@ -18,22 +20,34 @@ from unittest.mock import patch
 import pytest
 import torch
 from diffusers.models.controlnets.controlnet_qwenimage import QwenImageControlNetModel
+from diffusers.models.transformers.transformer_qwenimage import QwenImageTransformer2DModel
+from torch.profiler import ProfilerActivity, profile
 
 from invokeai.backend.fun_controlnet.qwen_image import QwenImageFunControlBranch
 from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
+from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layers.dora_layer import DoRALayer
 from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.qwen_image_lora_constants import (
     QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX,
 )
+from invokeai.backend.patches.lora_conversions.qwen_image_lora_conversion_utils import (
+    lora_model_from_qwen_image_state_dict,
+)
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
+from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.qwen_image.denoise_working_memory import (
     QWEN_IMAGE_DENOISE_SPEC,
     estimate_qwen_image_denoise_working_memory,
 )
 from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT, sdpa_score_matrix_bytes
+from invokeai.backend.util.calc_tensor_size import module_bytes
 from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.working_memory import spec as spec_module
 from invokeai.backend.working_memory.coefficients import ResolvedCoefficients
@@ -286,6 +300,116 @@ class TestEstimate:
                 device=torch.device("cpu"),
                 dtype=dtype,
             )
+
+
+def _nvfp4(in_features: int, out_features: int, device: str) -> NVFP4Linear:
+    return NVFP4Linear(
+        torch.zeros(out_features, in_features // 2, dtype=torch.uint8, device=device),
+        torch.ones(out_features, in_features // 16, device=device).to(torch.float8_e4m3fn),
+        torch.ones(1, device=device),
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "edit", "rows"),
+    [
+        pytest.param("transformer_blocks.0.img_mlp.net.0.proj", True, 12288, id="image-with-reference"),
+        pytest.param("transformer_blocks.0.attn.to_out.0", False, 12288, id="image-attention-output"),
+        pytest.param("transformer_blocks.0.attn.to_add_out", False, 768, id="text-attention-output"),
+        pytest.param("transformer_blocks.0.txt_mlp.net.0.proj", False, 768, id="text"),
+        pytest.param("transformer_blocks.0.img_mod.1", False, 1, id="image-timestep"),
+        pytest.param("transformer_blocks.0.img_mod.1", True, 2, id="image-timestep-with-reference"),
+        pytest.param("transformer_blocks.0.txt_mod.1", True, 1, id="text-timestep-with-reference"),
+        pytest.param("time_text_embed.timestep_embedder.linear_2", True, 2, id="timestep-embedder"),
+        pytest.param("norm_out.linear", True, 1, id="output-timestep"),
+        pytest.param("img_in", True, 12288, id="image-input"),
+        pytest.param("txt_in", False, 768, id="text-input"),
+    ],
+)
+def test_packed_dora_reserves_its_logical_weight_and_stream_output(path: str, edit: bool, rows: int) -> None:
+    rank = 32
+    with torch.device("meta"):
+        transformer = QwenImageTransformer2DModel(num_layers=1, zero_cond_t=edit)
+        dense = transformer.get_submodule(path)
+        out_features, in_features = dense.weight.shape
+        packed = _nvfp4(in_features, out_features, "meta")
+        dora = DoRALayer(
+            up=torch.empty(out_features, rank, dtype=torch.bfloat16),
+            down=torch.empty(rank, in_features, dtype=torch.bfloat16),
+            dora_scale=torch.empty(out_features, 1),
+            alpha=None,
+            bias=None,
+            magnitude_is_out_dim=True,
+        )
+    patch = ModelPatchRaw(layers={QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX + path: dora})
+    kwargs = {"image": 12288, "text": 768, "loras": [(patch, dora.calc_size())]}
+
+    # Without streaming, the original dense linear can be patched directly.
+    assert _terms(_estimate(transformer, **kwargs))["sidecar_patch_residual"] == 0
+
+    transformer.set_submodule(path, packed)
+    residual = _terms(_estimate(transformer, resident=False, **kwargs))["sidecar_patch_residual"]
+    # Logical BF16 base, five FP32 copies, promoted factors and one output in BF16.
+    assert residual == (
+        module_bytes(packed)
+        + out_features * in_features * 22
+        + rank * (out_features + in_features) * 4
+        + rows * out_features * 2
+    )
+
+
+@pytest.mark.parametrize("factorized", [False, True], ids=["low-rank", "lokr"])
+def test_packed_dora_reservation_covers_cpu_sidecar_peak(
+    factorized: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "transformer_blocks.0.img_mlp.net.0.proj"
+    image_tokens, text_tokens = 300, 32
+    model = QwenImageTransformer2DModel(
+        num_layers=1, num_attention_heads=1, attention_head_dim=64, axes_dims_rope=(16, 24, 24)
+    )
+    model.set_submodule(path, _nvfp4(64, 256, "cpu"))
+    apply_custom_layers_to_model(model)
+    linear = model.get_submodule(path)
+    factors = (
+        {"lokr_w1": torch.ones(4, 4), "lokr_w2": torch.ones(64, 16)}
+        if factorized
+        else {"lora_A.weight": torch.ones(4, 64), "lora_B.weight": torch.ones(256, 4)}
+    )
+    patch = lora_model_from_qwen_image_state_dict(
+        {f"{path}.{name}": value for name, value in {**factors, "dora_scale": torch.ones(256, 1)}.items()}
+    )
+    reserved = _terms(_estimate(model, image=image_tokens, text=text_tokens, loras=[(patch, patch.calc_size())]))[
+        "sidecar_patch_residual"
+    ]
+
+    # The test uses FP32 CPU GEMMs. Match their output width in the otherwise BF16 reserve.
+    reserved += image_tokens * linear.out_features * (torch.float32.itemsize - torch.bfloat16.itemsize)
+    with torch.inference_mode():
+        x = torch.ones(1, image_tokens, 64)
+        base = linear(x)
+        base_output = base.clone()
+        # Exclude the ordinary forward and its output, which have their own terms.
+        monkeypatch.setattr(linear, "_autocast_forward", lambda _input: base_output)
+        with LayerPatcher.apply_smart_model_patches(
+            model,
+            [(patch, 1.0)],
+            QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX,
+            torch.float32,
+            force_sidecar_patching=True,
+        ):
+            with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as profiler:
+                output = linear(x)
+
+    trace = tmp_path / "sidecar.json"
+    profiler.export_chrome_trace(str(trace))
+    events = json.loads(trace.read_text(encoding="utf-8"))["traceEvents"]
+    allocations = sorted(
+        (event for event in events if event.get("name") == "[memory]" and event["args"]["Device Type"] == 0),
+        key=lambda event: event["ts"],
+    )
+    peak = max(itertools.accumulate(event["args"]["Bytes"] for event in allocations), default=0)
+    assert torch.isfinite(output).all() and not torch.equal(output, base)
+    assert output.nbytes <= peak <= reserved, f"CPU sidecar peak {peak:,} bytes, adjusted reserve {reserved:,} bytes"
 
 
 def _legacy_estimate_working_memory(image_seq_len: int, text_seq_len: int, element_size: int) -> int:

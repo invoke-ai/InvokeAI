@@ -207,6 +207,7 @@ def test_host_dequant_reservation_counts_only_result_and_packed_weight(compute_d
     from invokeai.backend.quantization.gguf.ggml_tensor import peak_ggml_linear_dequant_transient_bytes
 
     monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:1"))
+    monkeypatch.setattr(devices, "device_is_integrated_cuda", lambda _: False)
     linear = _gguf_linear(256, 2, gguf.GGMLQuantizationType.IQ4_NL, compute_dtype)
     weight = linear.weight
     assert weight.device.type == "cpu"
@@ -278,6 +279,7 @@ def test_dedicated_dequant_reservation_uses_largest_bytes_in_either_order(monkey
     from invokeai.backend.quantization.gguf.ggml_tensor import peak_ggml_linear_dequant_transient_bytes
 
     monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:1"))
+    monkeypatch.setattr(devices, "device_is_integrated_cuda", lambda _: False)
     larger_iq = _gguf_linear(256, 16, gguf.GGMLQuantizationType.IQ4_NL)
     smaller_q8 = _gguf_linear(256, 12)
     # IQ: 4096 * 4 + 2304 = 18688. Q8: 3072 * (4 + 2) + 3264 = 21696.
@@ -298,6 +300,7 @@ def test_host_dequant_reservation_follows_execution_device_changes(monkeypatch):
 
     assert peak_ggml_linear_dequant_transient_bytes(model) == 5408  # 512 * (2 + 8) + 288.
     device = torch.device("cuda:1")
+    monkeypatch.setattr(devices, "device_is_integrated_cuda", lambda _: False)
     assert peak_ggml_linear_dequant_transient_bytes(model) == 1312  # 512 * 2 + 288.
 
 

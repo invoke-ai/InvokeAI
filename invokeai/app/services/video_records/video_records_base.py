@@ -4,6 +4,7 @@ from typing import Optional
 
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_common import (
@@ -106,6 +107,7 @@ class VideoRecordStorageBase(ABC):
         video_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> datetime:
         """Saves a video record, created now unless `created_at`, a UTC moment, says when."""
         pass

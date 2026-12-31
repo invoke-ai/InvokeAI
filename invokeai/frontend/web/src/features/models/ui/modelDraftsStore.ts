@@ -72,7 +72,8 @@ const FIELD_SURFACES = ['identity', 'defaults', 'external'] as const satisfies r
 
 // Unset and null are the same "no value" to the backend and to every form here. Shallow, so an edited map of default
 // components (model keys by slot) that is back to the saved one stops being an edit.
-const isSameValue = (left: unknown, right: unknown): boolean => shallowEqual(left ?? null, right ?? null);
+const isSameValue = (left: unknown, right: unknown, key?: string): boolean =>
+  key === 'weight_storage' ? left === right : shallowEqual(left ?? null, right ?? null);
 
 export const hasDraftFields = (draft: ModelFieldsDraft | undefined): boolean =>
   draft !== undefined && Object.keys(draft.fields).length > 0;
@@ -87,8 +88,8 @@ export const hasModelDraftConflict = (server: object, draft: ModelFieldsDraft | 
   draft !== undefined &&
   Object.keys(draft.fields).some(
     (key) =>
-      !isSameValue(draft.baseline[key], readField(server, key)) &&
-      !isSameValue(draft.fields[key], readField(server, key))
+      !isSameValue(draft.baseline[key], readField(server, key), key) &&
+      !isSameValue(draft.fields[key], readField(server, key), key)
   );
 
 export const hasUnsavedModelChanges = (draft: ModelDraft | undefined): boolean =>
@@ -96,7 +97,8 @@ export const hasUnsavedModelChanges = (draft: ModelDraft | undefined): boolean =
 
 /** A field typed back to the old server value mid-save must survive that save landing. */
 const isEdit = (value: unknown, key: string, server: object, submitted: DraftValues | undefined): boolean =>
-  !isSameValue(value, readField(server, key)) || (submitted !== undefined && !isSameValue(value, submitted[key]));
+  !isSameValue(value, readField(server, key), key) ||
+  (submitted !== undefined && !isSameValue(value, submitted[key], key));
 
 const store = createKeyedTransientStore<string, ModelDraft>();
 /** Draft keys from least to most recently edited; an entry joins at the end and moves only when edited. */
@@ -299,7 +301,8 @@ export const finishModelDraftSave = (modelKey: string, surface: ModelDraftSurfac
 
   // Equal to what was sent means saved; anything else was typed after the click.
   const kept = Object.keys(previous.fields).filter(
-    (key) => isEdit(previous.fields[key], key, saved, undefined) && !isSameValue(previous.fields[key], submitted[key])
+    (key) =>
+      isEdit(previous.fields[key], key, saved, undefined) && !isSameValue(previous.fields[key], submitted[key], key)
   );
   const next: ModelFieldsDraft = {
     baseline: Object.fromEntries(kept.map((key) => [key, readField(saved, key)])),

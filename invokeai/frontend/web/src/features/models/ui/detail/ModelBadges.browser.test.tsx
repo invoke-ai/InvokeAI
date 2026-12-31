@@ -26,6 +26,7 @@ const UPDATED_BASES = new Set([
   'ltx-2',
   'qwen-image-2-1',
   'moss-image',
+  'sensenova',
 ]);
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

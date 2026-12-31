@@ -27,6 +27,14 @@ GZIP_SUFFIX = ".gz"
 VOCABULARY_MEMBERS = frozenset({"tokenizer.json", "vocab.json", "spiece.model"})
 
 
+def expand_gzip_member(member: Path, dest_dir: Path) -> Path:
+    """Write the decompressed ``member`` (``name.ext.gz``) to ``dest_dir/name.ext`` and return that path."""
+    target = dest_dir / member.stem
+    with gzip.open(member, "rb") as src, open(target, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return target
+
+
 def load_gzipped_tokenizer_dir(tokenizer_dir: Path, **kwargs: object) -> PreTrainedTokenizerBase:
     """Load the vendored tokenizer in ``tokenizer_dir``, expanding any ``*.gz`` members first.
 
@@ -50,8 +58,7 @@ def load_gzipped_tokenizer_dir(tokenizer_dir: Path, **kwargs: object) -> PreTrai
         staged = Path(tmp)
         for member in members:
             if member.suffix == GZIP_SUFFIX:
-                with gzip.open(member, "rb") as src, open(staged / member.stem, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                expand_gzip_member(member, staged)
             else:
                 shutil.copyfile(member, staged / member.name)
         return AutoTokenizer.from_pretrained(staged, local_files_only=True, **kwargs)

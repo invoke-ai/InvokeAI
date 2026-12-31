@@ -3169,6 +3169,48 @@ def test_manual_release_in_evict_unlocked_for_peer_honors_pending_reconcile(mock
         cache_b.shutdown()
 
 
+def test_manual_release_after_a_peers_commit_bound_honors_pending_reconcile(mock_logger, monkeypatch):
+    """A peer's commit bound holds this cache's lock by hand too; a reconcile request that finds it held must be
+    processed when it is released."""
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(max_bytes=int(S * 1.4), shared_store=store)
+    cache_a = _make_cache(store, budget, mock_logger)
+    cache_b = _make_cache(store, budget, mock_logger)
+    try:
+        cache_a.put("shared", DummyModule())
+        cache_b.put("shared", DummyModule())
+        _use_and_release(cache_a, "shared")
+        _use_and_release(cache_b, "shared")
+
+        inside = threading.Event()
+        proceed = threading.Event()
+        has_unevictable_entry = cache_b.memory_manager.has_unevictable_entry
+
+        def has_unevictable_entry_after_pause() -> bool:
+            inside.set()
+            assert proceed.wait(timeout=10)
+            return has_unevictable_entry()
+
+        monkeypatch.setattr(cache_b.memory_manager, "has_unevictable_entry", has_unevictable_entry_after_pause)
+        holder = threading.Thread(target=cache_b._releasable_commit_bound_for_peer)
+        holder.start()
+        assert inside.wait(timeout=10)
+
+        cache_a.put("new", DummyModule())
+        assert budget.total_in_use() == 2 * S  # transiently exceeded
+        assert "shared" in cache_b._cached_models
+
+        proceed.set()
+        holder.join(timeout=10)
+        assert not holder.is_alive()
+
+        assert "shared" not in cache_b._cached_models
+        assert budget.total_in_use() == S
+    finally:
+        cache_a.shutdown()
+        cache_b.shutdown()
+
+
 def test_reconcile_clear_does_not_wipe_concurrent_request(mock_logger):
     """The satisfied-path clear() in _reconcile_budget_if_pending races a concurrent requester:
     a peer counts its admission (driving the budget negative) and sets the flag just before the
