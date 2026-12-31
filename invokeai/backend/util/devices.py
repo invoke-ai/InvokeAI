@@ -1,16 +1,18 @@
+import ctypes
 import sys
 import threading
 from collections import Counter, defaultdict
 from enum import Enum
 from functools import wraps
-from typing import Dict, Literal, Optional, Protocol, Union
+from pathlib import Path
+from typing import Callable, Dict, Literal, Optional, Protocol, Union
 
 import psutil
 import torch
 from deprecated import deprecated
 
 from invokeai.app.services.config.config_default import get_config
-from invokeai.backend.util.host_platform import is_windows_arm64
+from invokeai.backend.util import nvml
 from invokeai.backend.util.level_zero import xpu_device_is_integrated, xpu_memory_info
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.wddm import video_memory_budget
@@ -25,6 +27,146 @@ MPS_DEVICE = torch.device("mps")
 # Devices for which the blind free-VRAM estimate has already been reported, so the
 # warning is emitted once per device rather than on every cache query.
 _XPU_MEM_FALLBACK_WARNED: set[str] = set()
+
+
+class _WindowsPerformanceInformation(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("commit_total", ctypes.c_size_t),
+        ("commit_limit", ctypes.c_size_t),
+        ("commit_peak", ctypes.c_size_t),
+        ("physical_total", ctypes.c_size_t),
+        ("physical_available", ctypes.c_size_t),
+        ("system_cache", ctypes.c_size_t),
+        ("kernel_total", ctypes.c_size_t),
+        ("kernel_paged", ctypes.c_size_t),
+        ("kernel_nonpaged", ctypes.c_size_t),
+        ("page_size", ctypes.c_size_t),
+        ("handle_count", ctypes.c_uint32),
+        ("process_count", ctypes.c_uint32),
+        ("thread_count", ctypes.c_uint32),
+    ]
+
+
+_WINDOWS_PERFORMANCE_INFORMATION_PTR = ctypes.POINTER(_WindowsPerformanceInformation)
+
+
+def _windows_commit_available() -> int | None:
+    """Return system commit bytes still available, or None when Windows cannot report it."""
+    if sys.platform != "win32":
+        return None
+
+    try:
+        info = _WindowsPerformanceInformation()
+        info.cb = ctypes.sizeof(info)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        get_performance_info = psapi.GetPerformanceInfo
+        get_performance_info.argtypes = [_WINDOWS_PERFORMANCE_INFORMATION_PTR, ctypes.c_uint32]
+        get_performance_info.restype = ctypes.c_int
+        if not get_performance_info(ctypes.byref(info), info.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return max((info.commit_limit - info.commit_total) * info.page_size, 0)
+    except (AttributeError, OSError):
+        return None
+
+
+_MEM_COMMIT_AND_RESERVE = 0x3000
+_MEM_RELEASE = 0x8000
+_PAGE_READWRITE = 0x04
+
+
+def windows_can_commit(nbytes: int) -> bool | None:
+    """Whether this process can commit `nbytes` of virtual memory right now, or None when that cannot be asked.
+
+    Reserves and commits the range, then releases it without touching a page, so nothing becomes resident. The
+    range is committed like any allocation of that size, so the answer includes the job and per-process limits that
+    `_windows_commit_available` cannot see.
+    """
+    if sys.platform != "win32":
+        return None
+    if nbytes <= 0:
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        virtual_alloc = kernel32.VirtualAlloc
+        virtual_alloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+        virtual_alloc.restype = ctypes.c_void_p
+        virtual_free = kernel32.VirtualFree
+        virtual_free.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
+        virtual_free.restype = ctypes.c_int
+        address = virtual_alloc(None, nbytes, _MEM_COMMIT_AND_RESERVE, _PAGE_READWRITE)
+        if not address:
+            return False
+        if not virtual_free(address, 0, _MEM_RELEASE):
+            # The probe size stays committed until the process ends.
+            InvokeAILogger.get_logger("devices").warning(
+                f"Could not release a {nbytes} byte commit probe (Windows error {ctypes.get_last_error()})."
+            )
+        return True
+    except (AttributeError, OSError):
+        return None
+
+
+def _host_memory_available() -> int:
+    """Return conservative host headroom for CPU allocations, including cgroup and Windows commit limits."""
+    available = int(psutil.virtual_memory().available)
+    if sys.platform != "linux":
+        if sys.platform == "win32":
+            commit_available = _windows_commit_available()
+            if commit_available is not None:
+                available = min(available, commit_available)
+        return available
+    try:
+        cgroup = next(
+            (line.partition("::")[2] for line in Path("/proc/self/cgroup").read_text().splitlines() if "::" in line),
+            None,
+        )
+        if cgroup is None:
+            # shortcut: cgroup v1 is unsupported; use host MemAvailable until v2 support is available.
+            return available
+        parts = [part for part in cgroup.split("/") if part]
+        cgroup_headroom: int | None = None
+        for depth in range(len(parts), -1, -1):
+            cgroup_dir = Path("/sys/fs/cgroup") / "/".join(parts[:depth])
+            try:
+                limit = (cgroup_dir / "memory.max").read_text().strip()
+                if limit == "max":
+                    continue
+                limit = int(limit)
+                current = int((cgroup_dir / "memory.current").read_text())
+                if limit < 0 or current < 0:
+                    continue
+                reclaimable = 0
+                try:
+                    stats: dict[str, int] = {}
+                    for line in (cgroup_dir / "memory.stat").read_text().splitlines():
+                        key, value = line.split()
+                        stats[key] = int(value)
+                    inactive_file = stats.get("inactive_file")
+                    if inactive_file is not None and inactive_file >= 0:
+                        dirty_file = stats.get("file_dirty")
+                        writeback_file = stats.get("file_writeback")
+                        if (
+                            dirty_file is not None
+                            and writeback_file is not None
+                            and dirty_file >= 0
+                            and writeback_file >= 0
+                        ):
+                            # These cgroup-wide counters may overlap inactive_file, so subtract conservatively.
+                            reclaimable = min(max(0, inactive_file - dirty_file - writeback_file), current)
+                except (OSError, ValueError):
+                    pass
+
+                remaining = max(0, min(limit, int(limit) - current + reclaimable))
+
+                cgroup_headroom = remaining if cgroup_headroom is None else min(cgroup_headroom, remaining)
+            except (OSError, ValueError):
+                continue
+        if cgroup_headroom is not None:
+            available = min(available, cgroup_headroom)
+    except (OSError, ValueError):
+        pass
+    return available
 
 
 class EmptyCacheOutcome(Enum):
@@ -42,8 +184,9 @@ class EmptyCacheObserver(Protocol):
 
 
 EMPTY_CACHE_OBSERVERS: list[EmptyCacheObserver] = []
-"""Told about every `TorchDevice.empty_cache` that attempts a release, just before and just after it, in
-registration order; `released` is False when the backend refused (raised). The working-memory probe registers here
+"""Told about every `TorchDevice.empty_cache` that gets past its first busy-peer check, just before and just after
+it, in registration order; `released` is False when the backend refused (raised) or when a peer that turned busy since
+that check deferred the release right before it ran (no release was attempted). The working-memory probe registers here
 while a calibration scope is open, so that a release inside a measured window ends a segment there
 (`invokeai.backend.working_memory.probe`); otherwise the list is empty and a release pays one truth test for it.
 Observers must not raise."""
@@ -63,6 +206,11 @@ def _unusable_rocm_windows_igpu(device: torch.device) -> bool:
     if sys.platform != "win32" or torch.version.hip is None or device_is_integrated(device) is not True:
         return False
     return any(device_is_integrated(torch.device("cuda", i)) is False for i in range(torch.cuda.device_count()))
+
+
+def device_matches(actual: torch.device, target: torch.device) -> bool:
+    """An unindexed placement target accepts any device of its type."""
+    return actual == target if target.index is not None else actual.type == target.type
 
 
 def device_is_integrated(device: torch.device) -> Optional[bool]:
@@ -85,14 +233,40 @@ def device_is_integrated(device: torch.device) -> Optional[bool]:
     return None if flag is None else bool(flag)
 
 
+def device_is_integrated_cuda(device: torch.device) -> bool:
+    """Return whether a CUDA device is integrated NVIDIA hardware (not ROCm)."""
+    return device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True
+
+
+# The part of NVML's free figure that was not obtainable in the measurement: Windows started to page this far above 0
+# free. Measured on one card, an RTX 4090, by growing touched 64 and 256 MiB blocks until `wddm.process_paged_bytes`
+# rose: paging began at 420 to 571 MiB of NVML free, with no other program and next to 3, 5 and 7 GiB. The figures in
+# `wddm.py` give about the same distance on a 16 GiB ROCm card.
+_WINDOWS_UNOBTAINABLE_FREE_BYTES = 512 * 2**20
+
+
+def windows_cuda_free_bytes(device: torch.device) -> Optional[int]:
+    """The free bytes NVML reports on a dedicated NVIDIA card under Windows, other programs' memory included; ``None``
+    elsewhere or when NVML does not answer.
+
+    Off Windows torch's own figure is already card-wide (not checked under WSL2). On ROCm the WDDM budget stands in
+    for it (`TorchDevice.cuda_mem_get_info`), and integrated CUDA allocates from system memory."""
+    if sys.platform != "win32" or device.type != "cuda" or torch.version.hip is not None:
+        return None
+    if device_is_integrated_cuda(device):
+        return None
+    return nvml.free_memory(device)
+
+
 def device_has_dedicated_vram(device: torch.device) -> bool:
     """Whether to budget device memory as dedicated VRAM rather than shared system RAM.
 
-    CUDA/ROCm retains its dedicated-memory budget. Integrated XPU shares system RAM; an unknown
-    XPU type keeps the discrete-device policy rather than guessing.
+    CUDA/ROCm retains its dedicated-memory budget. Integrated NVIDIA CUDA shares system RAM;
+    an unknown CUDA type keeps the dedicated-device policy rather than guessing. Integrated XPU
+    shares system RAM; an unknown XPU type keeps the discrete-device policy.
     """
     if device.type == "cuda":
-        return True
+        return not device_is_integrated_cuda(device)
     if device.type == "xpu":
         return xpu_device_is_integrated(device) is not True
     return False
@@ -161,6 +335,13 @@ class TorchDevice:
     # end that finds no other generation device mid-session.
     _empty_cache_deferred = threading.Event()
 
+    # Counts the releases that actually returned the pool to the driver, from any thread and for any device
+    # (`torch.cuda.empty_cache` is process-global). A caller that is owed a deferred release compares it with the
+    # count it saw at the deferral: unchanged means the release is still pending, changed means a release since has
+    # settled it. Unlike `_empty_cache_deferred` it cannot be set again by another device's later deferral.
+    _release_epoch = 0
+    _release_epoch_lock = threading.Lock()
+
     @classmethod
     def set_session_device(cls, device: Union[str, torch.device]) -> None:
         """Pin the calling thread's execution device. Used by multi-GPU session workers."""
@@ -214,14 +395,19 @@ class TorchDevice:
             device = CPU_DEVICE
         return cls.normalize(device)
 
+    @staticmethod
+    def _has_limited_float16_support(device: torch.device) -> bool:
+        """True for the GTX 1650/1660 cards, which the shared policy keeps out of float16."""
+        device_name = torch.cuda.get_device_name(device)
+        return "GeForce GTX 1660" in device_name or "GeForce GTX 1650" in device_name
+
     @classmethod
     def choose_torch_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
         """Return the precision to use for accelerated inference."""
         device = device or cls.choose_torch_device()
         config = get_config()
         if device.type == "cuda" and torch.cuda.is_available():
-            device_name = torch.cuda.get_device_name(device)
-            if "GeForce GTX 1660" in device_name or "GeForce GTX 1650" in device_name:
+            if cls._has_limited_float16_support(device):
                 # These GPUs have limited support for float16
                 return cls._to_dtype("float32")
             elif config.precision == "auto":
@@ -457,9 +643,13 @@ class TorchDevice:
 
         `force` runs it regardless, for callers whose alternative is worse than stalling a busy peer for the rest of
         its current step: a model about to run without the driver-free working memory it needs, which on Windows
-        hangs instead of failing (see `ModelCache._release_allocator_blocks_for_reserve`), and the opt-in
+        hangs instead of failing (see `MemoryManager._release_allocator_blocks_for_reserve`), and the opt-in
         `clear_vram_after_session` release, whose next session would otherwise budget its first load against memory
-        the allocator still holds.
+        the allocator still holds, and (under cudaMallocAsync) the model cache's offload, once per lock or
+        `make_room_in_vram` call and only from a thread that runs a session on the cache's device
+        (`runs_session_on`), which would otherwise leave the freed weights in the pool for the load that follows to
+        find no room in. And, under cudaMallocAsync and expandable segments on Windows, the tiling check of a decode that
+        would fit with all the memory the allocator does not use (`MemoryManager.untiled_pass_limit_bytes`).
 
         ``torch.cuda.empty_cache()`` is process-global: it takes EVERY device's
         caching-allocator mutex and cudaFree/hipFrees their cached blocks, and a free on a
@@ -477,7 +667,9 @@ class TorchDevice:
         installs a worker never sees another busy device, so its own calls run as before; only
         a thread with no session device (the cache keep-alive timer, the cache's background
         worker) defers while the worker is mid-session, and that release runs at the next flush
-        that finds no other device mid-session instead of being dropped.
+        that finds no other device mid-session instead of being dropped. The check runs twice, at the start and right
+        before the CUDA release (a peer can turn busy in between); the outcome is DEFERRED either way, and only a
+        release that ran advances the release epoch.
 
         A skipped call is recorded as deferred rather than dropped: the memory it would have
         returned (a canceled session's working set, a timed-out cache's weights) stays cached in
@@ -492,17 +684,18 @@ class TorchDevice:
         that asked for it (an eviction, an offload, the Empty Cache request, the release after a session) must still
         complete. A context that stays broken fails the next real operation on its own. A `force` call raises the
         error instead, because its caller cannot proceed as if the release ran: a short working-memory reserve on
-        Windows hangs instead of failing (`ModelCache._release_allocator_blocks_for_reserve`), and the working-memory
-        probe would record a measurement window whose baseline still counts the blocks.
+        Windows hangs instead of failing (`MemoryManager._release_allocator_blocks_for_reserve`), and the working-memory
+        probe would record a measurement window whose baseline still counts the blocks. (The model cache's trim past a
+        busy peer after an offload catches it, since the load after it measures the device for itself; its reserve
+        release on Windows does not.) A failed forced call leaves a release that was pending before it pending, so
+        the next flush still runs it; an ordinary call that fails was that run, and retrying a refusing context at
+        every step boundary would only repeat its warning.
         """
-        if not force and cls._another_generation_device_busy():
-            cls._empty_cache_deferred.set()
-            InvokeAILogger.get_logger(cls.__name__).debug(
-                "Deferring empty_cache: another generation device is mid-session."
-            )
+        if not force and cls._defer_for_busy_peer("empty_cache"):
             return EmptyCacheOutcome.DEFERRED
         # Clear before running: a skip that races in after this point re-sets the flag, so a
         # request is never lost, only (harmlessly) repeated.
+        was_pending = cls._empty_cache_deferred.is_set()
         cls._empty_cache_deferred.clear()
         observers = tuple(EMPTY_CACHE_OBSERVERS) if EMPTY_CACHE_OBSERVERS else ()
         for observer in observers:
@@ -512,14 +705,23 @@ class TorchDevice:
             if torch.backends.mps.is_available():
                 torch.mps.empty_cache()
             if torch.cuda.is_available():
-                # A forced call must get past `install_peer_aware_empty_cache`'s wrapper, which would defer it again.
+                # The release below is the unwrapped one, so `install_peer_aware_empty_cache`'s wrapper never decides
+                # for this call: a forced call must get past it, and an ordinary call asks the same question itself
+                # right before releasing, where a peer that became busy since the early check still defers it and
+                # the outcome says so (a deferral reported as RAN would settle the offload ledger's credits and
+                # advance the release epoch for memory that stayed in the pool).
+                if not force and cls._defer_for_busy_peer("empty_cache"):
+                    return EmptyCacheOutcome.DEFERRED
                 cuda_empty_cache = torch.cuda.empty_cache
-                (getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache) if force else cuda_empty_cache)()
+                getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache)()
             if _xpu_is_available():
                 torch.xpu.empty_cache()
             released = True
+            cls._note_release()
         except RuntimeError as e:
             if force:
+                if was_pending:
+                    cls._empty_cache_deferred.set()
                 raise
             reason = str(e)
             InvokeAILogger.get_logger(cls.__name__).warning(
@@ -532,6 +734,19 @@ class TorchDevice:
             for observer in observers:
                 observer.after_empty_cache(released)
         return EmptyCacheOutcome.RAN
+
+    @classmethod
+    def _defer_for_busy_peer(cls, what: str) -> bool:
+        """True, with the release recorded as deferred, while another generation device is mid-session.
+
+        The one place that decides a release waits for a peer: `empty_cache`'s early check, its check right before
+        the CUDA release, and `install_peer_aware_empty_cache`'s wrapper all ask it, so they cannot drift.
+        """
+        if not cls._another_generation_device_busy():
+            return False
+        cls._empty_cache_deferred.set()
+        InvokeAILogger.get_logger(cls.__name__).debug(f"Deferring {what}: another generation device is mid-session.")
+        return True
 
     @classmethod
     def flush_deferred_empty_cache(cls) -> None:
@@ -549,6 +764,41 @@ class TorchDevice:
         if not cls._empty_cache_deferred.is_set():
             return
         cls.empty_cache()
+
+    @classmethod
+    def _note_release(cls) -> None:
+        with cls._release_epoch_lock:
+            cls._release_epoch += 1
+
+    @classmethod
+    def release_epoch(cls) -> int:
+        """How many releases have returned the pool to the driver so far, in any thread, for any device.
+
+        Read it before a call that may be deferred: a release skipped by that call is still pending while the count
+        reads the same, and settled once it differs. A release the backend refused returned nothing, so it does not
+        count, whatever it does to the flush request (see `empty_cache`).
+        """
+        return cls._release_epoch
+
+    @classmethod
+    def runs_session_on(cls, device: torch.device) -> bool:
+        """Whether the calling thread runs a generation session on `device`: its queue session, or a session's borrow
+        of an idle GPU for an encoder.
+
+        Such a thread may force a release past a busy peer (`empty_cache(force=True)`): the deferral
+        (`_another_generation_device_busy`) leaves out its session device, so the devices it waited for are peers of
+        `device`, whose sessions the stall costs a step. Any other thread may not. One with no session device (an API
+        request, or on a single-GPU install the image embedding and Expand Prompt, which cannot borrow there) defers
+        for every busy device, `device` included, which may be the one GPU with the session running on it. Work
+        outside the session queue that borrowed `device` (`idle_device_borrowed` without `exclude`) is background
+        work, which must not stall a session on another GPU.
+        """
+        from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
+
+        session_device = cls.get_session_device()
+        if session_device is None or session_device != cls.normalize(device):
+            return False
+        return not GENERATION_DEVICE_POOL.is_lent_off_queue(session_device)
 
     @classmethod
     def _another_generation_device_busy(cls) -> bool:
@@ -618,31 +868,80 @@ class TorchDevice:
     def cuda_mem_get_info(cls, device: torch.device) -> tuple[int, int]:
         """Return ``(free, total)`` VRAM in bytes for a CUDA or ROCm device.
 
-        ``torch.cuda.mem_get_info``, except that on a ROCm build under Windows the free figure is capped by what the
-        Windows video-memory budget still allows this process (`wddm.video_memory_budget`). There, torch's figure is
-        the device total minus this process's own live allocations: it ignores other processes, and Windows pages
-        allocations into shared system memory well before it is exhausted instead of failing them.
+        ``torch.cuda.mem_get_info``, except that under Windows its free figure is capped by what other programs leave.
+        There torch's figure ignores them until the card as a whole is about 75% full (measured on an RTX 4090 next to
+        a program holding 7 GiB: 22.4 GiB free, while 14.85 GiB were), and Windows pages an allocation that does not
+        fit into shared system memory instead of failing it.
+
+        On NVIDIA the cap is NVML's free figure (`windows_cuda_free_bytes`) less `_WINDOWS_UNOBTAINABLE_FREE_BYTES`, so
+        the cache leaves that margin free instead of filling the card to the last megabyte, where Windows pages. The
+        figure is not clamped at zero: with less than the margin free it is negative, the part of the margin that
+        unused allocator blocks have to fill once they are returned, and callers that add those blocks to it must see
+        that. A caller that shows the figure, or reuses the blocks without returning them, clamps it. On a ROCm build
+        the cap is the Windows video-memory budget still left to this process (`wddm.video_memory_budget`); torch's
+        figure there is the device total minus this process's own live allocations. Native CUDA uses the CUDA
+        allocation budget directly; its WDDM resident budget is a separate constraint, and it flips at the same point
+        as torch's figure, so it adds nothing. `total` stays the card's size.
         """
         free, total = torch.cuda.mem_get_info(device)
-        budget = video_memory_budget(device)
-        if budget is not None:
-            free = min(free, max(budget - (total - free), 0))
+        if torch.version.hip is not None:
+            budget = video_memory_budget(device)
+            if budget is not None:
+                free = min(free, max(budget - (total - free), 0))
+        else:
+            nvml_free = windows_cuda_free_bytes(device)
+            if nvml_free is not None:
+                free = min(free, nvml_free - _WINDOWS_UNOBTAINABLE_FREE_BYTES)
         return free, total
 
     @classmethod
+    def integrated_cuda_memory_limits(
+        cls, device: torch.device, *, after_pending_pins: Callable[[Callable[[], int]], int] | None = None
+    ) -> tuple[int, int]:
+        """Independent host and device limits on a new integrated-CUDA allocation, in bytes.
+
+        Pending page registrations consume the Linux host pool or Windows commit. Windows also
+        limits allocation to the CUDA-reported pool, which includes the dedicated carveout. An
+        unreported limit is unconstrained.
+        """
+        if sys.platform != "win32":
+            host = (
+                _host_memory_available() if after_pending_pins is None else after_pending_pins(_host_memory_available)
+            )
+            return host, sys.maxsize
+
+        free, _ = cls.cuda_mem_get_info(device)
+
+        def commit_headroom() -> int:
+            commit = _windows_commit_available()
+            return sys.maxsize if commit is None else commit
+
+        commit = commit_headroom() if after_pending_pins is None else after_pending_pins(commit_headroom)
+        return commit, free
+
+    @classmethod
+    def integrated_cuda_memory_free(
+        cls, device: torch.device, *, after_pending_pins: Callable[[Callable[[], int]], int] | None = None
+    ) -> int:
+        """Room for a new integrated-CUDA allocation, excluding the memory already allocated by torch."""
+        return min(cls.integrated_cuda_memory_limits(device, after_pending_pins=after_pending_pins))
+
+    @classmethod
     def memory_available_to_process(cls, device: torch.device) -> int:
-        """What this process can hold on a GPU `device`, what it holds there included.
+        """What this process can hold on a GPU `device`, what it holds there included. Can be negative under Windows
+        with an NVIDIA card (see `cuda_mem_get_info`).
 
         On a device with its own memory (`device_has_dedicated_vram`): what the driver has free plus what torch has
-        allocated. On one whose "VRAM" is system RAM (MPS, an integrated XPU): the system's available RAM plus what the
-        backend holds for this process (`torch.mps.driver_allocated_memory`, `torch.xpu.memory_reserved`), since the
-        device totals say nothing about what the host still has free. The model cache budgets from it
-        (`ModelCache._get_vram_available`, which adds the caching allocator's reclaimable blocks on a dedicated
-        device), and a working-memory calibration plan sizes its cases from it. Raises ValueError for a device that is
-        not a GPU.
+        allocated. Integrated CUDA uses `integrated_cuda_memory_free` plus torch's allocations. MPS and integrated
+        XPU use available RAM plus what the backend holds for this process. `MemoryManager._get_vram_available` and
+        `MemoryManager.calibration_capacity` query integrated CUDA separately to account for pending page locks.
+        Raises ValueError for a device that is not a GPU.
         """
         if device.type == "cuda":
-            free, _ = cls.cuda_mem_get_info(device)
+            if device_is_integrated_cuda(device):
+                free = cls.integrated_cuda_memory_free(device)
+            else:
+                free, _ = cls.cuda_mem_get_info(device)
             return free + torch.cuda.memory_allocated(device)
         if device.type == "xpu" and device_has_dedicated_vram(device):
             free, _ = cls.xpu_mem_get_info(device)
@@ -722,19 +1021,51 @@ class TorchDevice:
         return NAME_TO_PRECISION[config.precision]
 
     @classmethod
+    def choose_float16_on_pre_ampere_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
+        """`choose_bfloat16_safe_dtype`, except float16 on NVIDIA GPUs older than Ampere,
+        except the GTX 1650/1660 that `choose_torch_dtype` keeps out of float16 (they stay on the default).
+
+        Those GPUs accept bfloat16 tensors but emulate bfloat16 math through float32, which is much slower
+        than their float16 path. Many families overflow or fail in float16, so this is opt-in per family: only a family
+        whose float16 output has been checked may ask it, and its loader, nodes and working-memory estimate
+        must all ask it, so they agree on one dtype. ROCm also uses the CUDA API, but its capability numbers
+        are not NVIDIA compute capabilities, so it keeps the default.
+        """
+        device = device or cls.choose_torch_device()
+        if (
+            device.type == "cuda"
+            and torch.version.hip is None
+            and torch.cuda.is_available()
+            and torch.cuda.get_device_capability(device)[0] < 8
+            and not cls._has_limited_float16_support(device)
+        ):
+            return torch.float16
+        return cls.choose_bfloat16_safe_dtype(device)
+
+    @classmethod
     def choose_krea2_transformer_dtype(cls, is_gguf: bool, device: Optional[torch.device] = None) -> torch.dtype:
         """Choose the dtype a Krea-2 transformer runs in. Its loader and the denoise step must agree.
 
         GGUF on MPS runs in float32: with bfloat16 it produces noise there. The GGUF compute dtype is
         not only the dequantization target -- on MPS every GGUF Linear casts its input to it, so the
         whole transformer, and therefore the latents, conditioning and LoRA sidecar weights fed to it,
-        must use the same dtype. Everything else keeps the bfloat16-safe default. ``config.precision``
-        is deliberately not consulted, since the Krea-2 text encoder and other loaders ignore it too.
+        must use the same dtype. Everything else runs in float16 on pre-Ampere NVIDIA GPUs (checked for
+        Krea-2) and otherwise keeps the bfloat16-safe default. ``config.precision`` is deliberately not
+        consulted, since the Krea-2 text encoder and other loaders ignore it too.
         """
         device = device or cls.choose_torch_device()
         if is_gguf and device.type == "mps":
             return torch.float32
-        return cls.choose_bfloat16_safe_dtype(device)
+        return cls.choose_float16_on_pre_ampere_dtype(device)
+
+    @classmethod
+    def choose_krea2_text_encoder_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
+        """The Krea-2 encoder and vision tower's dtype, including standalone Qwen3-VL models.
+
+        Standalone loaders select this policy for the Krea-2 consumer and partition cached weights by
+        effective dtype, keeping other families on the shared bfloat16-safe policy.
+        """
+        return cls.choose_float16_on_pre_ampere_dtype(device)
 
 
 _PEER_AWARE_SENTINEL = "_invokeai_peer_aware"
@@ -744,16 +1075,13 @@ _STREAM_CAPTURE_SHIM_SENTINEL = "_invokeai_no_device_shim"
 
 
 def install_cuda_stream_capture_shim() -> None:
-    """On Windows ARM64 with no usable CUDA device, make ``torch.cuda.is_current_stream_capturing()`` answer False.
+    """On Windows with no usable CUDA device, make ``torch.cuda.is_current_stream_capturing()`` answer False.
 
-    NVIDIA's out-of-tree CUDA 13.4 build, the only torch for Windows ARM64, dies there with an access violation
-    instead of raising as other CUDA builds do without a device. transformers calls it on every forward pass
-    (``masking_utils`` via ``is_tracing``) inside a try/except that expects the raise, so on a Windows ARM64
-    machine without an NVIDIA GPU any text encoder or LLM forward would take the process down. Without a device
-    there is no stream to capture, so False is the true answer. Limited to that platform so every other build
-    keeps torch's own behaviour. Idempotent; a no-op where CUDA works or the build has no CUDA.
+    Windows CUDA builds on x64 and ARM64 can hit a native access violation on this call. Transformers calls it
+    via ``is_tracing`` even during CPU forwards. Without a CUDA device there is no stream to capture.
+    Installation is idempotent.
     """
-    if not is_windows_arm64() or torch.version.cuda is None or torch.cuda.is_available():
+    if sys.platform != "win32" or torch.version.cuda is None or torch.cuda.is_available():
         return
     if getattr(torch.cuda.is_current_stream_capturing, _STREAM_CAPTURE_SHIM_SENTINEL, False):
         return
@@ -786,15 +1114,12 @@ def install_peer_aware_empty_cache() -> None:
 
     @wraps(original_empty_cache)
     def peer_aware_empty_cache() -> None:
-        if TorchDevice._another_generation_device_busy():
-            # Deferred, not dropped — see TorchDevice.empty_cache / flush_deferred_empty_cache.
-            TorchDevice._empty_cache_deferred.set()
-            InvokeAILogger.get_logger("TorchDevice").debug(
-                "Deferring torch.cuda.empty_cache: another generation device is mid-session."
-            )
+        # Deferred, not dropped — see TorchDevice.empty_cache / flush_deferred_empty_cache.
+        if TorchDevice._defer_for_busy_peer("torch.cuda.empty_cache"):
             return
         TorchDevice._empty_cache_deferred.clear()
         original_empty_cache()
+        TorchDevice._note_release()
 
     setattr(peer_aware_empty_cache, _PEER_AWARE_SENTINEL, True)
     torch.cuda.empty_cache = peer_aware_empty_cache

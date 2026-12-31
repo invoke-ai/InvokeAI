@@ -3,8 +3,8 @@
 One rule, read by the data test (`tests/backend/working_memory/test_shipped_coefficients.py`), which holds the shipped
 data to it, and by `scripts/working_memory/build_shipped.py`, which refuses to write data that breaks it:
 
-- Lower bound. The model cache consumes an estimate as ``free >= estimate``, so the estimate must be at least the point.
-  Where only analytic terms decide it (a materialized score matrix), the cache's `device_working_mem_gb` floor counts.
+- Lower bound. The memory manager reserves the estimate, so the estimate must be at least the point.
+  Where only analytic terms decide it (a materialized score matrix), the `device_working_mem_gb` floor counts.
 - Upper bound, for points that hold one (`MeasuredPoint.holds_upper_bound`) of features that cap their line
   (`fit.Line.caps`; a VAE operation on a tile or an image below `fit.SMALLEST_APP_SIDE` does not): where a fitted term
   decides an in-fit point, the estimate is at most `MAX_OVER_RESERVATION` times the point, its listed
@@ -35,8 +35,8 @@ MAX_OVER_RESERVATION: Final = 1.3
 listed in `UPPER_BOUND_EXCEPTIONS` or carries a tighter `max_ratio`."""
 
 WORKING_MEMORY_FLOOR: Final = int(InvokeAIAppConfig.model_fields["device_working_mem_gb"].default * 2**30)
-"""What `ModelCache._working_mem_reserve` floors every reservation at. The field default, not a config instance an
-environment variable could move."""
+"""Default floor used by `MemoryManager._working_mem_reserve`. Use the field default so environment variables
+cannot change the bound."""
 
 UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
     {
@@ -156,6 +156,17 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "vae.sd-miopen,expandable,windows-decode-fp16-12288x12288-tile512-scores-RX9060XT-demand_peak": 1.33,
         "vae.sd-miopen,expandable,windows-decode-fp16-6144x6144-tile512-scores-RX9060XT-demand_peak": 1.32,
         "vae.sd-miopen,expandable,windows-decode-fp16-8192x8192-tile512-scores-RX9060XT-demand_peak": 1.33,
+        # A diffusers VAE over row strips on MIOpen: its attention and the driver's first run beside them.
+        "vae.strips-miopen,expandable,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.55,
+        "vae.strips-miopen,native,windows-decode-fp32-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.49,
+        "vae.strips-miopen,native,windows-encode-bf16-512x512-scores-AMDRadeonRX9060XT-demand_peak": 1.84,
+        "vae.strips-miopen,native,windows-encode-bf16-1024x1024-scores-AMDRadeonRX9060XT-demand_peak": 1.39,
+        "vae.strips-miopen,native,windows-encode-bf16-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.48,
+        "vae.strips-miopen,native,windows-encode-bf16-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.47,
+        "vae.strips-miopen,native,windows-encode-bf16-4096x4096-scores-AMDRadeonRX9060XT-demand_peak": 1.39,
+        "vae.strips-miopen,native,windows-encode-fp32-1536x1536-scores-AMDRadeonRX9060XT-demand_peak": 1.90,
+        "vae.strips-miopen,native,windows-encode-fp32-2048x2048-scores-AMDRadeonRX9060XT-demand_peak": 1.99,
+        "vae.strips-miopen,native,windows-encode-fp32-3072x3072-scores-AMDRadeonRX9060XT-demand_peak": 1.98,
         # The FLUX.2 denoise's short caption.
         "denoise.flux2-cudnn,native-denoise-bf16-h3072-8100+77tok-RTX4090-demand_peak": 1.42,
         "denoise.flux2-miopen,native,windows-denoise-bf16-h3072-8100+77tok-RX9060XT-demand_peak": 1.40,
@@ -170,6 +181,17 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "denoise.krea2-cudnn,native-denoise-fp16-4096+77tok-NVIDIAGeForceRTX4090-demand_peak": 1.35,
         "denoise.krea2-cudnn,cudaMallocAsync-denoise-bf16-9216+77tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
         "denoise.krea2-cudnn,cudaMallocAsync-denoise-fp16-9216+77tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        # The Qwen-Image denoise's long sequences under cudaMallocAsync: that allocator's cost per token falls with
+        # size, so a line covering the small points with the fit's margin overshoots the large ones (over-reservation,
+        # not under).
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-6889+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.34,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-9216+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-10816+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.34,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-13778+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.36,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-16384+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.34,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-18432+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-20480+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
+        "denoise.qwen_image-cudnn,cudaMallocAsync-denoise-bf16-21632+256tok-NVIDIAGeForceRTX4090-demand_peak": 1.33,
         # Qwen-Image-2.1's untiled line at the tile, and one tiled line per dtype for every tile.
         "vae.qwen_image_2_1-miopen,native-decode-bf16-1536x1536-tile1024-AMDRadeonProW7900DualSlot-reserved_peak": 1.43,
         "vae.qwen_image_2_1-miopen,native-decode-bf16-2048x2048-tile512-AMDRadeonProW7900DualSlot-reserved_peak": 1.40,
@@ -180,11 +202,13 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-2048x2048-tile512-AMDRadeonRX9060XT-reserved_peak": 1.55,
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-4096x4096-tile512-AMDRadeonRX9060XT-reserved_peak": 1.40,
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-512x1536-tile1024-AMDRadeonRX9060XT-reserved_peak": 1.50,
+        # MiniMax-H3-Image's float32 encode, whose cuDNN workspace steps up between 5120 and 6272 px.
+        "vae.minimax_h3_image-cudnn,native-encode-fp32-5120x5120-NVIDIAGeForceRTX4090-reserved_peak": 1.36,
     }
 )
 """In-fit points, by `point_id`, whose envelope sits more than 1.3x above them, with the ratio they are held to: their
 own, rounded up to two decimals, so a refit that moves one shows in the data test. Grouped by cause; with the default
-`device_working_mem_gb` the cache reserves 3 GiB anyway for the 46 of them that estimate less.
+`device_working_mem_gb` the cache reserves 3 GiB anyway for the 56 of them that estimate less.
 
 - Untiled demand, concave under MIOpen's native allocator on Windows: first-run driver spikes at small sizes and a
   second run reserving up to 1.6x the first at large ones, so a line that covers every point cannot stay within 1.3x
@@ -238,6 +262,15 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   decides FLUX.1's decodes at a 512 px tile from 12288 to 24576 px at 1.32-1.34x and SD fp16's at 6144-12288 px at
   1.32-1.33x, where the counted floor alone lies 1.25-1.27x above them. Under `cudaMallocAsync` FLUX.1's encodes at
   16384 and 20480 px, its six latent-wide tensors on top, at 1.32x.
+- The strips' points are the FLUX.2 VAE over row strips (`invokeai/backend/util/vae_strips.py`) on the RX 9060 XT. The
+  strips' tensors grow evenly with the image, and MIOpen's workspaces add up to 0.3 GiB that do not grow with it. Two
+  things that were small beside a whole pass are not beside strips. At 768 and 1024 px a bf16 encode peaks in the mid
+  block's attention, whose score matrix is computed in chunks there: it allocated 742 and 823 MiB against 373 and
+  602 MiB under cuDNN, whose attention is fused. And with the native allocator the driver held 0.1 to 1.2 GiB above the
+  allocator's reserve in a process's first run at most sizes up to 2048 px: the bf16 encode took 1.55 GiB at 768 px but
+  1.38 at 1024 px, 2.59 at 1536 px and 2.60 at 2048 px, the fp32 encode 2.09 GiB at 1024 px and 2.49 at 1536 px. A
+  second run from 768 to 1536 px measured the same bytes. The line has to cover the sizes that take the most, which
+  holds the others at 1.39-1.98x; with expandable segments, Windows' default, only the bf16 encode at 512 px, at 1.55x.
 - The FLUX.2 denoise points are the Klein 4B width at 1440px with a 77-token caption, 8177 tokens, on both cards: the
   native allocator served them from 1676 MiB (RTX 4090) and 1879 MiB (RX 9060 XT), while the 512-token caption at
   8612 tokens took 2382 and 2577 MiB. The line has to cover the latter. Under `cudaMallocAsync` and expandable
@@ -272,7 +305,10 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   allocator has not yet jumped: held at 1.55x and 1.40x, the untiled line's 1.24x headroom at 512 px on top; and a
   512x1536 frame in 1024 px tiles, 5.91 GiB, at 1.50x, whose 512x1024 tiles nobody measured untiled. With expandable
   segments the fp32 512 px tile grows with the frame, from 4.46 GiB at 2048 px to 5.33 GiB at 6144 px, which sets the
-  flat line: the 2048 px frame is held at 1.34x."""
+  flat line: the 2048 px frame is held at 1.34x.
+- MiniMax-H3-Image's encode is float32 whatever the VAE loads in, and with cuDNN's native allocator on the RTX 4090 it
+  does not grow evenly: 0.748 GiB at 4096 px, 0.717 at 5120 px, 1.076 at 6272 px. The line that covers the largest
+  encode holds the 5120 px one at 1.36x."""
 
 
 def point_id(point: MeasuredPoint, spec: "EstimatorSpec") -> str:

@@ -6,6 +6,13 @@ class ImageFileNotFoundException(Exception):
         super().__init__(message)
 
 
+class ImageStorageUnavailableException(Exception):
+    """Raised when the image storage folder itself is missing (for example an unplugged drive)."""
+
+    def __init__(self, message="Image storage is unavailable"):
+        super().__init__(message)
+
+
 class ImageFileSaveException(Exception):
     """Raised when an image cannot be saved."""
 

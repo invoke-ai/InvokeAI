@@ -108,7 +108,8 @@ def _wan_builder(resolved: dict[str, dict[str, torch.Tensor]]) -> ModelPatchRaw:
 
 def _sdxl_builder(resolved: dict[str, dict[str, torch.Tensor]]) -> ModelPatchRaw:
     # SD/SDXL patches keep flattened keys behind `lora_unet_` (see `LayerPatcher.apply_smart_model_patch`); the
-    # kohya spelling of these very names is what `convert_sdxl_keys_to_diffusers_format` leaves behind.
+    # kohya spelling of these very names is what `lora_model_from_sdxl_state_dict()` (`_convert_sdxl_key()`) leaves
+    # behind.
     state_dict: dict[str, torch.Tensor] = {
         f"lora_unet_{module.replace('.', '_')}.{param}": value
         for module, values in resolved.items()

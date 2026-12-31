@@ -15,14 +15,17 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux,
-    should_pretile_vae_decode,
+    plan_vae_decode_tiling,
+    vae_compute_dtype,
 )
+from invokeai.backend.working_memory import probe
+from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
 @invocation(
@@ -63,36 +66,33 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             )
 
         config = context.config.get()
-        use_tiling = self.tiled or config.force_tiled_decode
 
         # Estimate working memory needed for VAE decode
-        estimated_working_memory = estimate_vae_working_memory_flux(
-            operation="decode",
-            image_tensor=latents,
-            vae=vae_info.model,
-            tile_size=self.tile_size if use_tiling else None,
-            device=vae_info.compute_device,
-        )
-        if (
-            not use_tiling
-            and config.auto_tiled_decode
-            and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
-        ):
-            use_tiling = True
-            estimated_working_memory = estimate_vae_working_memory_flux(
+        def estimate(tile_size: int | None) -> WorkingMemoryEstimate:
+            return estimate_vae_working_memory_flux(
                 operation="decode",
                 image_tensor=latents,
                 vae=vae_info.model,
-                tile_size=self.tile_size,
+                tile_size=tile_size,
                 device=vae_info.compute_device,
             )
+
+        tiling = plan_vae_decode_tiling(
+            vae_info,
+            estimate,
+            tile_size=self.tile_size,
+            tiling_requested=self.tiled or config.force_tiled_decode,
+            auto_tiled_decode=config.auto_tiled_decode,
+        )
 
         # Seamless applies to every VAE this node accepts. It used to be skipped for the FLUX
         # autoencoder, which had no circular-padding path -- that class is gone, and a standalone
         # FLUX VAE now honours the axes the UI has always offered for it.
         seamless_context = SeamlessExt.static_patch_model(vae_info.model, self.vae.seamless_axes)
 
-        with seamless_context, vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
+        with seamless_context, vae_info.model_on_device(working_memory=tiling.estimate) as (_, vae):
+            # The lock may have left less room than the plan counted on.
+            tiling = tiling.for_the_room_left(vae_info, estimate, self.tile_size)
             context.util.signal_progress("Running VAE")
             if not isinstance(vae, AutoencoderKL):
                 raise TypeError(
@@ -100,14 +100,14 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                     "VAE model type changed unexpectedly after loading."
                 )
 
-            vae_dtype = next(iter(vae.parameters())).dtype
+            vae_dtype = vae_compute_dtype(vae)
             # Use the VAE's intended compute device (CUDA/MPS, or CPU if configured cpu_only). Do NOT infer it from
             # current param residency: partial loading may have temporarily offloaded all weights to RAM, which would
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             latents = latents.to(device=vae_info.compute_device, dtype=vae_dtype)
 
             # Clear memory as VAE decode can request a lot
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             # `AutoencoderKL` leaves the scaling to the caller: latents / scaling_factor + shift_factor.
             scaling_factor = vae.config.scaling_factor
@@ -125,18 +125,18 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # decode, not of the model, so the state is scoped and restored rather than left behind.
             with torch.inference_mode():
                 try:
-                    with scoped_vae_tiling(vae, self.tile_size if use_tiling else None):
+                    with scoped_vae_tiling(vae, tiling.tile_size):
                         img = decode()
                 except RuntimeError as e:
-                    if use_tiling or not is_oom_error(e):
+                    if not tiling.retry_in_default_tiles or not is_oom_error(e):
                         raise
                     # The working-memory estimate was insufficient on this system. Retry once with
                     # tiling, which caps the peak allocation regardless of resolution.
                     context.util.signal_progress("VAE decode ran out of memory, retrying tiled")
                     context.logger.warning(
-                        "VAE decode ran out of memory; retrying with tiling. The tiled result is not identical to an "
-                        "untiled decode -- the decoder's normalisation and attention are global, so the difference is "
-                        "spread over the image rather than confined to the seams."
+                        "VAE decode ran out of memory; retrying in tiles of the default size. A tiled result is not "
+                        "identical to an untiled decode -- the decoder's normalisation and attention are global, so the "
+                        "difference is spread over the image rather than confined to the seams."
                     )
                     # Drop the failed attempt's traceback before retrying. It pins that
                     # decode's frames, and their locals hold the full-resolution
@@ -146,10 +146,11 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                     # and a retry that fails with it and succeeds without. Same reasoning as
                     # `ModelConfigFactory._detach_traceback`.
                     e.__traceback__ = None
-                    TorchDevice.empty_cache()
-                    # 0, not `self.tile_size`: the retry exists because the untiled pass did not
-                    # fit, and the field may hold a size left over from a run where `tiled` was off.
-                    # The FLUX sibling retries at 0 for the same reason.
+                    # The window the lock opened measures the pass that failed; the retry's tiles are a different one.
+                    probe.plan_changed()
+                    MemoryManager.reclaim_unused_memory(collect_cycles=False)
+                    # 0, not `self.tile_size`: the field may hold a size left over from a run where
+                    # `tiled` was off. It may cover the frame, or be the size that just failed.
                     with scoped_vae_tiling(vae, 0):
                         img = decode()
 
@@ -157,7 +158,7 @@ class ZImageLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = context.images.save(image=img_pil)
 

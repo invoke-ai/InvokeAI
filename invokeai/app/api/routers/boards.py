@@ -210,25 +210,20 @@ def delete_board(
         board_deleted = True
 
         if include_images is True:
-            # The services report both outcomes: records whose file delete failed are
-            # preserved (they are already uncategorized, the board having gone) and returned
-            # as failures. This is the ground truth — reconstructing failures by diffing a
-            # router-side board listing against the deleted names would double the DB work and
-            # misreport items moved or deleted concurrently between the two queries.
-            deleted_images, failed_images = ApiDependencies.invoker.services.images.delete_images_by_names(
-                board_image_names
-            )
-            deleted_videos, failed_videos = ApiDependencies.invoker.services.videos.delete_videos_by_names(
-                board_video_names
-            )
+            # Media that could not be deleted keeps its record, already uncategorized now the board is gone, and is
+            # reported as failed by the service rather than reconstructed from a second listing that races.
+            images = ApiDependencies.invoker.services.images.delete_many(board_image_names)
+            deleted_images = images.done
+            videos = ApiDependencies.invoker.services.videos.delete_many(board_video_names)
+            deleted_videos = videos.done
             return DeleteBoardResult(
                 board_id=board_id,
                 deleted_board_images=[],
                 deleted_images=deleted_images,
                 deleted_board_videos=[],
                 deleted_videos=deleted_videos,
-                failed_images=failed_images,
-                failed_videos=failed_videos,
+                failed_images=images.failed,
+                failed_videos=videos.failed,
             )
 
         return DeleteBoardResult(

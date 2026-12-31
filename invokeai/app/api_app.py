@@ -2,13 +2,16 @@ import asyncio
 import inspect
 import logging
 import re
+import sys
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -22,9 +25,9 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-import invokeai.frontend.webv2 as webv2_dir
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.frontend import mount_frontend
+from invokeai.app.api.request_capacity import RequestCapacity
 from invokeai.app.api.routers import (
     app_info,
     auth,
@@ -56,10 +59,14 @@ from invokeai.app.api.routers import (
     working_memory,
 )
 from invokeai.app.api.sockets import SocketIO
-from invokeai.app.services.config.config_default import get_config
+from invokeai.app.services.config.config_default import INIT_FILE, InvokeAIAppConfig, get_config
 from invokeai.app.services.shared.database.errors import TransientDatabaseError
+from invokeai.app.services.shared.database.startup import database_environment_variable
+from invokeai.app.services.users.users_base import UserServiceBase
+from invokeai.app.services.users.users_common import UserDTO
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.frontend import web
 from invokeai.frontend.cli.arg_parser import InvokeAIArgs
 
 app_config = get_config()
@@ -68,16 +75,42 @@ logger = InvokeAILogger.get_logger(config=app_config)
 loop = asyncio.new_event_loop()
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Add startup event to load dependencies
-    ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
+def _mount_mcp_server(app: FastAPI, enabled: bool) -> Any | None:
+    if not enabled:
+        return None
 
-    # Log the server address when it starts - in case the network log level is not high enough to see the startup log
-    proto = "https" if app_config.ssl_certfile else "http"
-    msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
+    from invokeai.mcp.server import create_mcp_server
+    from invokeai.mcp.transport import build_mcp_transport
 
-    # Logging this way ignores the logger's log level and _always_ logs the message
+    server = create_mcp_server()
+    transport = build_mcp_transport(server, app_config)
+    session_manager = server.session_manager
+    app.add_route("/api/mcp", transport, methods=["GET", "POST", "DELETE"], name="mcp")
+
+    async def unsupported_mcp_discovery(_request: Request) -> JSONResponse:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    # Clients insert the public MCP path after the discovery name, even when a proxy strips the base path.
+    mcp_paths = ("/api/mcp", "/{base_path:path}/api/mcp")
+    for resource in ("oauth-protected-resource", "oauth-authorization-server", "openid-configuration"):
+        suffixes = ["", *mcp_paths]
+        if resource == "oauth-protected-resource":
+            # Only protected resource discovery preserves the endpoint's trailing slash.
+            suffixes.extend(f"{path}/" for path in mcp_paths)
+        for suffix in suffixes:
+            app.add_route(
+                f"/.well-known/{resource}{suffix}",
+                unsupported_mcp_discovery,
+                methods=["GET"],
+                name=f"mcp-discovery-{resource}{suffix}",
+            )
+
+    app.state.mcp_session_manager_run = session_manager.run
+    return session_manager
+
+
+def _log_always(msg: str) -> None:
+    """Log at INFO regardless of the logger's level, so startup information is never filtered out."""
     record = logger.makeRecord(
         name=logger.name,
         level=logging.INFO,
@@ -89,20 +122,110 @@ async def lifespan(app: FastAPI):
     )
     logger.handle(record)
 
-    # Re-derive open sockets' authorization from the database on a timer. This is what
-    # catches user changes made by another process — the `invoke-usermod` / `invoke-userdel`
-    # CLIs — which cannot raise an in-process event. `socket_io` is created further down
-    # this module and is bound by the time the app is served.
-    socket_io.start()
 
+_PASS_INSTALLATION = (
+    "passing the Root below as --root (and the Config file, if shown, as --config), and answer its prompts."
+)
+
+
+def _database_line(config: InvokeAIAppConfig) -> str:
+    """Which database the server opens, for an operator who must open the same one. Never the URL: it can hold a
+    password."""
+    place = "external database" if config.db_url else str(config.db_path)
+    if variable := database_environment_variable(config):
+        place += f" (set by {variable}; set it the same way for the command)"
+    elif config.db_url:
+        place += " (db_url in the config file)"
+    return f"  Database: {place}"
+
+
+def _launcher_obstacle(config: InvokeAIAppConfig) -> str | None:
+    """What keeps the Invoke launcher's Reset password from reaching this server's database, if anything. The
+    launcher always works on its own installation folder, which holds the venv it runs, and on that folder's own
+    `invokeai.yaml`; it cannot select another root, config file or database. The launcher knows the folder the
+    `.venv` sits in, wherever a linked `.venv` points, so that folder is resolved rather than the venv itself."""
+    if config.root_path.resolve() != Path(sys.prefix).parent.resolve():
+        return "root"
+    if config.config_file_path != config.root_path / INIT_FILE:
+        return "config file"
+    return "database" if database_environment_variable(config) else None
+
+
+def _sign_in_name(user: UserDTO) -> str:
+    """The name an account signs in with: its username, its email, or the username with the email beside it."""
+    if user.username and user.email:
+        return f"{user.username} ({user.email})"
+    return user.username or user.email or user.user_id
+
+
+def _admin_account_message(config: InvokeAIAppConfig, users: UserServiceBase) -> list[str]:
+    """Tell whoever reads the console which account administers a multiuser instance, and which installation a
+    command that resets it must use. Values are listed, never built into a command: a shell would expand a `$` in
+    an email or path, and a password on a command line stays in the shell history."""
+    if not config.multiuser:
+        return []
+    obstacle = _launcher_obstacle(config)
+    admin = users.get_first_admin()
+    if admin is None:
+        lines = [
+            "No administrator account yet: open Invoke in a browser to create one, or run invoke-useradd --admin "
+            f"in Invoke's environment, {_PASS_INSTALLATION}"
+        ]
+    elif obstacle is None:
+        lines = [
+            f"Administrator account: {_sign_in_name(admin)}",
+            "To reset its password: use Reset password in the Invoke launcher while Invoke is stopped, or run "
+            f"invoke-usermod in Invoke's environment, {_PASS_INSTALLATION}",
+        ]
+    else:
+        lines = [
+            f"Administrator account: {_sign_in_name(admin)}",
+            "To reset its password: run invoke-usermod in Invoke's environment, "
+            f"{_PASS_INSTALLATION} The Invoke launcher cannot select this {obstacle}.",
+        ]
+    lines.append(f"  Root: {config.root_path}")
+    if config.config_file_path != config.root_path / INIT_FILE:
+        lines.append(f"  Config file: {config.config_file_path}")
+    lines.append(_database_line(config))
+    return lines
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    initialized = False
+    socket_started = False
     try:
-        yield
+        ApiDependencies.initialize(config=app_config, event_handler_id=event_handler_id, loop=loop, logger=logger)
+        initialized = True
+
+        # Log the address even when the network log level is higher than info.
+        proto = "https" if app_config.ssl_certfile else "http"
+        msg = f"Invoke running on {proto}://{app_config.host}:{app_config.port} (Press CTRL+C to quit)"
+        _log_always(msg)
+
+        # Only a hint: a failed lookup must not abort startup and skip resource cleanup.
+        try:
+            admin_lines = _admin_account_message(app_config, ApiDependencies.invoker.services.users)
+        except Exception as e:
+            logger.warning(f"Could not look up the administrator account: {e}")
+        else:
+            for line in admin_lines:
+                _log_always(line)
+
+        mcp_session_manager_run = getattr(app.state, "mcp_session_manager_run", None)
+        mcp_lifespan = mcp_session_manager_run() if mcp_session_manager_run is not None else nullcontext()
+        async with mcp_lifespan:
+            socket_started = True
+            # Re-derive open sockets' authorization after changes made by another process.
+            socket_io.start()
+            yield
     finally:
-        # In a `finally` so an exception propagating into the generator cannot leave the
-        # sweep running against a half-torn-down process, or skip the thread shutdown.
-        socket_io.stop()
-        # Shut down threads
-        ApiDependencies.shutdown()
+        try:
+            if socket_started:
+                socket_io.stop()
+        finally:
+            if initialized:
+                ApiDependencies.shutdown()
 
 
 # Create the app
@@ -129,6 +252,23 @@ async def http_error(request: Request, error: StarletteHTTPException) -> Respons
     if transient is not None:
         return _database_busy(request, transient)
     return await http_exception_handler(request, error)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    # FastAPI's answer, but for the lone surrogates a body can carry: each error echoes its input, and a response that
+    # cannot be encoded as UTF-8 would turn the 422 into a 500.
+    return JSONResponse(status_code=422, content={"detail": _without_lone_surrogates(jsonable_encoder(error.errors()))})
+
+
+def _without_lone_surrogates(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="replace").decode("utf-8")
+    if isinstance(value, list):
+        return [_without_lone_surrogates(item) for item in value]
+    if isinstance(value, dict):
+        return {_without_lone_surrogates(key): _without_lone_surrogates(item) for key, item in value.items()}
+    return value
 
 
 def _database_busy(request: Request, error: TransientDatabaseError) -> JSONResponse:
@@ -181,12 +321,7 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
             if auth_header.startswith("Bearer "):
                 token = auth_header[7:]
                 try:
-                    from datetime import timedelta
-
-                    from invokeai.app.api.routers.auth import (
-                        TOKEN_EXPIRATION_NORMAL,
-                        TOKEN_EXPIRATION_REMEMBER_ME,
-                    )
+                    from invokeai.app.api.routers.auth import token_lifetime
                     from invokeai.app.services.auth.token_service import TokenData, create_access_token, verify_token
 
                     token_data = verify_token(token)
@@ -218,12 +353,9 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
                         # claim (and the media cookie carrying it) would be renewed
                         # indefinitely by their own mutations.
                         # Use the remember_me claim from the token to determine the
-                        # correct refresh duration. This avoids the bug where a 7-day
-                        # token with <24h remaining would be silently downgraded to 1 day.
-                        if token_data.remember_me:
-                            expires_delta = timedelta(days=TOKEN_EXPIRATION_REMEMBER_ME)
-                        else:
-                            expires_delta = timedelta(days=TOKEN_EXPIRATION_NORMAL)
+                        # refresh duration, so a remember-me token with <24h remaining
+                        # is not silently downgraded to the normal lifetime.
+                        expires_delta = token_lifetime(token_data.remember_me)
 
                         refreshed_data = TokenData(
                             user_id=user.user_id,
@@ -430,26 +562,28 @@ class RequestBodyLimitASGIMiddleware:
         too_large_detail: Callable[[int, int], str | dict[str, object]],
         capacity_refusal_detail: Callable[[bool], str | dict[str, object]],
         max_body_bytes: int,
-        max_concurrent: int,
+        max_concurrent: int | None = None,
         max_concurrent_per_user: int | None = None,
         identify_user: Callable[[Scope], tuple[bool, str | None] | Awaitable[tuple[bool, str | None]]] | None = None,
         idle_timeout_seconds: float = 120.0,
         max_upload_duration_seconds: float = 30 * 60,
         retry_after_seconds: int = 5,
+        capacity: RequestCapacity | None = None,
     ) -> None:
         self.app = app
         self.matches_request = matches_request
         self.too_large_detail = too_large_detail
         self.capacity_refusal_detail = capacity_refusal_detail
         self.max_body_bytes = max_body_bytes
-        self.max_concurrent = max_concurrent
-        self.max_concurrent_per_user = max_concurrent_per_user
+        if capacity is None:
+            if max_concurrent is None:
+                raise ValueError("Request capacity or a concurrency limit is required")
+            capacity = RequestCapacity(max_concurrent, max_concurrent_per_user)
+        self.capacity = capacity
         self.identify_user = identify_user
         self.idle_timeout_seconds = idle_timeout_seconds
         self.max_upload_duration_seconds = max_upload_duration_seconds
         self.retry_after_seconds = retry_after_seconds
-        self._active = 0
-        self._active_by_user: dict[str, int] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -495,30 +629,15 @@ class RequestBodyLimitASGIMiddleware:
             )
             return await response(scope, receive, send)
 
-        def has_capacity() -> bool:
-            return self._active < self.max_concurrent and (
-                per_user_key is None
-                or self.max_concurrent_per_user is None
-                or self._active_by_user.get(per_user_key, 0) < self.max_concurrent_per_user
-            )
-
-        if self._active >= self.max_concurrent:
+        refused = self.capacity.claim(per_user_key)
+        if refused is not None:
             response = JSONResponse(
-                {"detail": self.capacity_refusal_detail(False)},
+                {"detail": self.capacity_refusal_detail(refused == "user")},
                 status_code=429,
                 headers={"Retry-After": str(self.retry_after_seconds), **close_header},
             )
             return await response(scope, receive, send)
 
-        if not has_capacity():
-            response = JSONResponse(
-                {"detail": self.capacity_refusal_detail(True)},
-                status_code=429,
-                headers={"Retry-After": str(self.retry_after_seconds), **close_header},
-            )
-            return await response(scope, receive, send)
-
-        self._claim_capacity(per_user_key)
         received = 0
         # Only reading the body to its end proves the client has finished sending. This must
         # NOT be seeded from Content-Length: h11 accepts `Content-Length: 0` alongside
@@ -570,22 +689,7 @@ class RequestBodyLimitASGIMiddleware:
         try:
             await self.app(scope, limited_receive, close_if_answered_early)
         finally:
-            self._release_capacity(per_user_key)
-
-    def _claim_capacity(self, per_user_key: str | None) -> None:
-        self._active += 1
-        if per_user_key is not None:
-            self._active_by_user[per_user_key] = self._active_by_user.get(per_user_key, 0) + 1
-
-    def _release_capacity(self, per_user_key: str | None) -> None:
-        self._active -= 1
-        if per_user_key is None:
-            return
-        remaining = self._active_by_user.get(per_user_key, 0) - 1
-        if remaining > 0:
-            self._active_by_user[per_user_key] = remaining
-        else:
-            self._active_by_user.pop(per_user_key, None)
+            self.capacity.release(per_user_key)
 
 
 # The video-recall routes that take an upload ingest it exactly as /videos/upload does, so they
@@ -609,14 +713,16 @@ class VideoUploadLimitASGIMiddleware(RequestBodyLimitASGIMiddleware):
         self,
         app: ASGIApp,
         max_body_bytes: int,
-        max_concurrent: int,
+        max_concurrent: int | None = None,
         max_concurrent_per_user: int | None = None,
         identify_user: Callable[[Scope], tuple[bool, str | None] | Awaitable[tuple[bool, str | None]]] | None = None,
         idle_timeout_seconds: float = 120.0,
         max_upload_duration_seconds: float = 30 * 60,
+        capacity: RequestCapacity | None = None,
     ) -> None:
         super().__init__(
             app=app,
+            capacity=capacity,
             matches_request=_is_video_upload,
             too_large_detail=lambda _actual, limit: f"Video upload exceeds maximum request size ({limit} bytes)",
             capacity_refusal_detail=lambda per_user: (
@@ -732,8 +838,7 @@ app.add_middleware(SlidingWindowTokenMiddleware)
 app.add_middleware(
     VideoUploadLimitASGIMiddleware,
     max_body_bytes=videos.MAX_UPLOAD_REQUEST_SIZE,
-    max_concurrent=videos.MAX_CONCURRENT_VIDEO_UPLOADS,
-    max_concurrent_per_user=videos.MAX_CONCURRENT_VIDEO_UPLOADS_PER_USER,
+    capacity=videos.VIDEO_UPLOAD_CAPACITY,
     identify_user=_identify_video_upload_user_async,
 )
 app.add_middleware(
@@ -833,6 +938,8 @@ app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
 
+_mount_mcp_server(app, getattr(InvokeAIArgs.args, "enable_mcp_server", False))
+
 app.openapi = get_openapi_func(app)
 
 
@@ -858,8 +965,6 @@ def overridden_redoc(request: Request) -> HTMLResponse:
     )
 
 
-web_root_path = Path(list(webv2_dir.__path__)[0])
-
 if app_config.unsafe_disable_picklescan:
     logger.warning(
         "The unsafe_disable_picklescan option is enabled. This disables malware scanning while installing and"
@@ -867,6 +972,6 @@ if app_config.unsafe_disable_picklescan:
     )
 
 try:
-    mount_frontend(app, web_root_path, legacy=getattr(InvokeAIArgs.args, "web_legacy", False))
+    mount_frontend(app, Path(web.__file__).parent)
 except RuntimeError as error:
     logger.warning(f"No UI found, skipping UI mount: {error}")

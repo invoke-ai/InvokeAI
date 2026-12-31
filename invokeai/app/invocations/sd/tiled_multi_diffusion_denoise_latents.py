@@ -30,6 +30,7 @@ from invokeai.app.invocations.model import UNetField
 from invokeai.app.invocations.sd.controlnet import ControlField
 from invokeai.app.invocations.sd.denoise_latents import DenoiseLatentsInvocation, get_scheduler
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -45,6 +46,7 @@ from invokeai.backend.tiles.tiles import (
 from invokeai.backend.tiles.utils import TBLR
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import get_model_compute_dtype
+from invokeai.backend.util.fp16_accumulation import fp16_accumulation_scope
 from invokeai.backend.util.sage_attention import sage_attention_scope
 
 
@@ -67,7 +69,7 @@ def crop_controlnet_data(control_data: ControlNetData, latent_region: TBLR) -> C
     title="Tiled Multi-Diffusion Denoise - SD1.5, SDXL",
     tags=["upscale", "denoise"],
     category="latents",
-    version="1.1.0",
+    version="1.1.1",
 )
 class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
     """Tiled Multi-Diffusion denoising.
@@ -336,7 +338,12 @@ class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
 
             # Run Multi-Diffusion denoising.
             # SageAttention is validated on SDXL only; SD1.5's head sizes never qualify, SD2 is unmeasured.
-            with sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext():
+            with (
+                sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext(),
+                fp16_accumulation_scope(
+                    context.config.get().fp16_accumulation, self.unet.unet.base, unet_dtype, device
+                ),
+            ):
                 result_latents = pipeline.multi_diffusion_denoise(
                     multi_diffusion_conditioning=multi_diffusion_conditioning,
                     target_overlap=latent_tile_overlap,
@@ -350,7 +357,7 @@ class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
 
         result_latents = result_latents.to("cpu")
         # TODO(ryand): I copied this from DenoiseLatentsInvocation. I'm not sure if it's actually important.
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         name = context.tensors.save(tensor=result_latents)
         width = result_latents.shape[-1] * LATENT_SCALE_FACTOR

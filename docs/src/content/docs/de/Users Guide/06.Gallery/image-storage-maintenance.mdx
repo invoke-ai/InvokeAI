@@ -1,0 +1,60 @@
+---
+title: Wartung des Bildspeichers
+description: Verschieben Sie vorhandene Bilder in die aktuelle Ordnerstruktur und bereinigen Sie Galerie-Einträge und Bilddateien, die nicht mehr übereinstimmen.
+lastUpdated: 2026-10-26
+---
+
+InvokeAI kann vorhandene Bilder in die Ordnerstruktur verschieben, die mit [`image_subfolder_strategy`](/configuration/invokeai-yaml/#image-subfolder-strategy) ausgewählt ist. Das ist nützlich, nachdem Sie die Strategie für Bild-Unterordner von `flat` auf `date`, `type` oder `hash` geändert haben, oder wenn Sie eine ältere Bildbibliothek neu ordnen.
+
+Dieser Vorgang ändert, wo Bilddateien und Miniaturansichten auf der Festplatte gespeichert sind. Er ändert keine Bildnamen, Boards, Generierungsmetadaten oder Galerie-Einträge.
+
+## Zugriff
+
+Öffnen Sie **Settings → Server → Image storage**. Die Auswahl **Folder layout for new images** ändert `image_subfolder_strategy` sofort für alle ab dann gespeicherten Bilder. Darunter zeigt **Move existing images**, wie viele Bilder außerhalb der aktuellen Struktur gespeichert sind, den Status des letzten Verschiebe-Jobs sowie die Schaltflächen **Start Move** und **Recover**; jede fragt vor dem Start nach einer Bestätigung.
+
+- **Start Move** ist verfügbar, wenn Bilder außerhalb der aktuellen Struktur gespeichert sind und kein unterbrochener Job auf eine Wiederherstellung wartet. Der Server verweigert den Vorgang trotzdem, solange ein Warteschlangeneintrag aussteht oder in Bearbeitung ist.
+- **Recover** ist nur verfügbar, wenn ein Verschiebevorgang unterbrochen wurde und noch abgeschlossen werden muss.
+- Beide Schaltflächen sind nicht verfügbar, solange ein Job läuft oder eine Strukturänderung gespeichert wird. Die Statuszeile oder ein Hinweis unter den Schaltflächen nennt den Grund, warum eine Schaltfläche nicht verfügbar ist.
+
+Während ein Job läuft und die Einstellung Image storage geöffnet ist, wird der Status alle paar Sekunden aktualisiert, und die Ordnerstruktur kann nicht geändert werden. Das Schließen der Settings beendet die Aktualisierung; öffnen Sie sie erneut, um den aktuellen Stand zu sehen.
+
+Administratoren können Bildverschiebungen starten, eine Wiederherstellung erzwingen und den aktuellen Verschiebestatus einsehen. Wenn der Mehrbenutzermodus deaktiviert ist, hat der einzelne lokale Benutzer denselben Zugriff. Benutzer ohne Administratorrechte sehen im Mehrbenutzermodus den Abschnitt Server nicht und können Bildverschiebungen weder ausführen noch deren Status einsehen.
+
+## Wartungsmodus
+
+Bildverschiebungen laufen als Wartungsvorgang. Bevor eine Verschiebung beginnt, prüft InvokeAI, dass keine Arbeit in der Warteschlange aktiv ist. Während die Verschiebung läuft oder eine unterbrochene Verschiebung auf eine Wiederherstellung wartet, verhindert InvokeAI, dass Lesezugriffe auf Bilder, Uploads, Löschvorgänge, Generierungs-Jobs und Änderungen an der Galerie mit der Verschiebung im Dateisystem kollidieren.
+
+Die Oberfläche zeigt den Verschiebe- oder Wiederherstellungsstatus an, bis der Job abgeschlossen ist oder manuelles Eingreifen erfordert. Galerie-Bilder und Miniaturansichten sind möglicherweise nicht verfügbar, solange die Wartung aktiv ist; eine geöffnete Galerie prüft regelmäßig, solange ihr Tab sichtbar ist, und lädt sie kurz nach dem Ende der Wartung selbstständig neu, sodass Sie die Seite nicht aktualisieren müssen.
+
+## Wiederherstellung nach Abstürzen
+
+Der Verschiebevorgang lässt sich nach einem Absturz wiederherstellen. InvokeAI erfasst jeden Verschiebe-Job in seiner Datenbank, bevor Dateien verschoben werden, verschiebt Bilder in voller Größe und Miniaturansichten auf der Festplatte und aktualisiert `images.image_subfolder` erst, nachdem die Verschiebung im Dateisystem erfolgreich war.
+
+Wenn InvokeAI während einer Verschiebung stoppt, setzt die Wiederherstellung unvollständige Jobs fort. Wenn die Wiederherstellung einen mehrdeutigen Zustand im Dateisystem findet, etwa wenn sowohl die alte als auch die neue Bilddatei in voller Größe existieren oder keine von beiden, hält sie diesen Eintrag zur manuellen Reparatur an, statt die Datenbank blind zu aktualisieren. Andere Einträge im selben Job werden trotzdem abgeschlossen, und die Wartungssperre wird freigegeben, wenn der Job als fehlgeschlagen erfasst ist.
+
+Die Wiederherstellung schließt Jobs ab, die bereits vor dem Stopp erfasst waren. Bilder, die noch nicht in einen Verschiebe-Job eingeplant waren, werden von der Wiederherstellung selbst nicht verschoben. Die Einstellung Image storage meldet, wie viele Bilder noch verschoben werden müssen; führen Sie **Start Move** erneut aus, um fortzufahren. Solange ein Job unterbrochen ist, bleibt **Start Move** nicht verfügbar, und der Status fordert Sie auf, zuerst **Recover** auszuführen.
+
+Fehlende Zwischenbilddateien (Intermediates) gelten als bereits bereinigt und halten die Verschiebung nicht an. Fehlende reguläre Bilddateien, nicht lesbare Bilder und abgeschnittene Bilder werden als fehlgeschlagene Einträge erfasst. Wenn sich die Datei in voller Größe noch an ihrem ursprünglichen Pfad befindet, lässt die Wiederherstellung sie dort, damit sie sicher repariert oder entfernt werden kann. Wenn eine vorherige Verschiebung im Dateisystem die Datei in voller Größe bereits an ihr Ziel gebracht hat, behält die Wiederherstellung dieses Ziel bei und gleicht die Datenbank ab, bevor sie den Eintrag als fehlgeschlagen erfasst. Nachdem die Wiederherstellung die Sperre freigegeben hat, sichern Sie die fehlgeschlagene Datei und ersetzen Sie sie entweder durch ein gültiges Bild oder löschen Sie ihren Bildeintrag aus der Galerie; führen Sie dann **Start Move** erneut aus, wenn noch Bilder verschoben werden müssen. Löschen Sie keine aktive Journalzeile und bearbeiten Sie `images.image_subfolder` nicht, solange die Wartung aktiv ist.
+
+Bei der Strategie `date` werden vorhandene Bilder anhand des ursprünglichen, in der Datenbank gespeicherten Erstellungszeitpunkts des Bildes verschoben, nicht anhand des Zeitpunkts, zu dem der Wartungs-Job ausgeführt wird.
+
+Leere Quellverzeichnisse, die nach erfolgreichen Verschiebungen zurückbleiben, werden entfernt, wenn das gefahrlos möglich ist.
+
+## Galerie-Wartung
+
+Die Galerie-Wartung behebt Abweichungen zwischen den Einträgen der Galerie und den Bilddateien auf der Festplatte, zum Beispiel nachdem Dateien von Hand gelöscht wurden oder Bilder von einem [gelöschten Benutzer](/configuration/multi-user-mode/admin-guide/#deleting-a-user) zurückgeblieben sind. Administratoren öffnen sie unter **Settings → Data & workspace → Gallery maintenance**.
+
+| Aktion | Wirkung |
+| --- | --- |
+| **Remove records for missing images** | Löscht Galerie-Einträge, deren Bilddatei fehlt, zusammen mit ihren Einträgen in der Bildsuche (semantischer Index). Zurückgebliebene Miniaturansichten kommen ins Archiv. |
+| **Archive untracked files** | Verschiebt Bilddateien ohne Galerie-Eintrag sowie Miniaturansichten ohne Bild ins Archiv. |
+| **Regenerate missing thumbnails** | Erstellt fehlende Miniaturansichten. Die Originalbilder bleiben unverändert. |
+
+Jede Aktion scannt zuerst und zeigt an, was sie ändern würde; nichts ändert sich, bis Sie bestätigen, und der Dialog wartet, bis die Aktion abgeschlossen ist. Wenn sich die Galerie seit dem Scan geändert hat, fordert InvokeAI Sie auf, erneut zu scannen. Die Aktionen umfassen die Bilder aller Konten, einschließlich Bildern auf archivierten Boards und Intermediates. Videos umfassen sie nicht.
+
+Bevor eine Aktion etwas ändert, sichert sie die Datenbank, und die beiden Archivierungsaktionen erstellen einen Archivordner. Das Ergebnis zeigt beide Pfade:
+
+- **Datenbanksicherung:** `databases/backup/backup-<timestamp>-gallery-maintenance-<id>.db`. Bei einer [MySQL- oder MariaDB-Datenbank](/configuration/external-database/) wird keine Sicherung erstellt; sichern Sie sie vorher mit den Werkzeugen des Servers.
+- **Archiv** (nur **Remove records for missing images** und **Archive untracked files**): pro Durchlauf ein neuer Ordner, `outputs/images-archive/gallery-maintenance/<action>-<id>/`.
+
+Bewahren Sie beides auf, bis Sie sicher sind, dass Sie die entfernten Einträge oder archivierten Dateien nicht mehr benötigen. Die Wartung importiert archivierte Dateien nicht zurück in die Galerie.

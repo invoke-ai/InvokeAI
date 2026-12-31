@@ -14,7 +14,7 @@ from fastapi.routing import APIRouter
 from fontTools.ttLib import TTFont
 from PIL import ImageFont
 from pydantic import BaseModel, Field
-from transformers import AutoProcessor, LlavaOnevisionForConditionalGeneration, LlavaOnevisionProcessor
+from transformers import LlavaOnevisionProcessor
 
 from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
@@ -34,7 +34,9 @@ from invokeai.app.util.dynamicprompts import expand_dynamic_prompt
 from invokeai.app.util.misc import SEED_MAX, get_random_seed
 from invokeai.backend.llava_onevision_pipeline import LlavaOnevisionPipeline
 from invokeai.backend.model_manager.configs.roles import serves_as, view_as
+from invokeai.backend.model_manager.load.model_loaders.llava_onevision import load_llava_processor
 from invokeai.backend.model_manager.taxonomy import ModelType
+from invokeai.backend.streaming_generation import release_generation_on_error
 from invokeai.backend.text_llm_pipeline import (
     DEFAULT_SYSTEM_PROMPT,
     ProgressCallback,
@@ -42,7 +44,6 @@ from invokeai.backend.text_llm_pipeline import (
     load_text_llm_tokenizer_and_processor,
 )
 from invokeai.backend.util.device_pool import idle_device_borrowed
-from invokeai.backend.util.devices import TorchDevice
 
 logger = logging.getLogger(__name__)
 
@@ -433,6 +434,7 @@ def _make_progress_callback(events: EventServiceBase, task_id: str | None, user_
     return progress_callback
 
 
+@release_generation_on_error
 def _run_expand_prompt(
     prompt: str,
     model_key: str,
@@ -475,14 +477,14 @@ def _run_expand_prompt(
     # Outside the session queue: take an idle GPU (and its lock) for the load and the run. The borrow is
     # taken once the load lock is ours, so a request queued behind another's load holds no GPU meanwhile;
     # borrowing never blocks, so this ordering cannot deadlock.
-    with ExitStack() as gpu:
+    with ExitStack() as worker_resources, ExitStack() as gpu:
         with _model_load_lock:
-            gpu.enter_context(idle_device_borrowed(purpose="Expand Prompt"))
+            gpu.enter_context(idle_device_borrowed(purpose="Expand Prompt", release_with=worker_resources))
             loaded_model = model_manager.load.load_model(model_config, user_id=user_id)
 
-        with torch.no_grad(), loaded_model.model_on_device() as (_, model):
-            pipeline = TextLLMPipeline(model, tokenizer, processor)
-            model_device = next(model.parameters()).device
+        with torch.no_grad():
+            pipeline = TextLLMPipeline(loaded_model, tokenizer, processor)
+            model_device = loaded_model.compute_device
 
             progress_callback = _make_progress_callback(events, task_id, user_id)
 
@@ -493,8 +495,8 @@ def _run_expand_prompt(
                 max_new_tokens=max_tokens,
                 seed=effective_seed,
                 device=model_device,
-                dtype=TorchDevice.choose_torch_dtype(),
                 progress_callback=progress_callback,
+                worker_resources=worker_resources,
                 image=image,
             )
 
@@ -568,6 +570,7 @@ class ImageToPromptResponse(BaseModel):
     error: str | None = None
 
 
+@release_generation_on_error
 def _run_image_to_prompt(
     image_name: str,
     model_key: str,
@@ -588,33 +591,33 @@ def _run_image_to_prompt(
 
     # Read before the borrow below, so neither disk read holds a GPU.
     image = ApiDependencies.invoker.services.images.get_pil_image(image_name).convert("RGB")
-    processor = AutoProcessor.from_pretrained(_resolve_model_path(model_config.path), local_files_only=True)
+    processor = load_llava_processor(
+        _resolve_model_path(model_config.path),
+        model_name=model_config.name,
+        temporary_host_allocation=model_manager.load.ram_cache.memory_manager.temporary_host_allocation,
+    )
     if not isinstance(processor, LlavaOnevisionProcessor):
         raise TypeError(f"Expected LlavaOnevisionProcessor, got {type(processor).__name__}")
 
     # Outside the session queue: take an idle GPU (and its lock) for the load and the run. The borrow is
     # taken once the load lock is ours, so a request queued behind another's load holds no GPU meanwhile;
     # borrowing never blocks, so this ordering cannot deadlock.
-    with ExitStack() as gpu:
+    with ExitStack() as worker_resources, ExitStack() as gpu:
         with _model_load_lock:
-            gpu.enter_context(idle_device_borrowed(purpose="Image to Prompt"))
+            gpu.enter_context(idle_device_borrowed(purpose="Image to Prompt", release_with=worker_resources))
             loaded_model = model_manager.load.load_model(model_config, user_id=user_id)
 
-        with torch.no_grad(), loaded_model.model_on_device() as (_, model):
-            if not isinstance(model, LlavaOnevisionForConditionalGeneration):
-                raise TypeError(f"Expected LlavaOnevisionForConditionalGeneration, got {type(model).__name__}")
-
-            pipeline = LlavaOnevisionPipeline(model, processor)
-            model_device = next(model.parameters()).device
+        with torch.no_grad():
+            pipeline = LlavaOnevisionPipeline(loaded_model, processor)
 
             progress_callback = _make_progress_callback(events, task_id, user_id)
 
             output = pipeline.run(
                 prompt=instruction,
                 images=[image],
-                device=model_device,
-                dtype=TorchDevice.choose_torch_dtype(),
+                device=loaded_model.compute_device,
                 progress_callback=progress_callback,
+                worker_resources=worker_resources,
             )
 
     return output

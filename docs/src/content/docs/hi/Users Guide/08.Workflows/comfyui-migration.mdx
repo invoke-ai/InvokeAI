@@ -1,0 +1,119 @@
+---
+title: ComfyUI से माइग्रेशन
+lastUpdated: 2026-05-23
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+अगर आप ComfyUI से InvokeAI पर आ रहे हैं, तो आपका स्वागत है! आप पाएँगे कि चीज़ें मिलती-जुलती हैं लेकिन अलग भी हैं - अच्छी खबर यह है कि आप पहले से जानते हैं कि चीज़ें कैसे काम करनी चाहिए, बस उन्हें आपस में जोड़ने की बात है!
+
+<Card title="Node की बारीकी" icon="information">
+  InvokeAI के nodes, Comfy के डिफ़ॉल्ट nodes की तुलना में ज़्यादा बारीक होते हैं। इसका मतलब है कि Invoke में हर node एक खास काम करता है, और वही नतीजा पाने के लिए आपको कई nodes का उपयोग करना पड़ सकता है। यह अतिरिक्त बारीकी आपके workflows पर आपका नियंत्रण बढ़ाती है।
+</Card>
+<Card title="Backend के अंतर" icon="puzzle">
+  InvokeAI का backend और ComfyUI का backend बहुत अलग हैं, जिसका मतलब है कि Comfy workflows को सीधे InvokeAI में import नहीं किया जा सकता। फिर भी, हमने आपके लिए [लोकप्रिय workflows की एक सूची](../community-nodes) बनाई है, ताकि आप InvokeAI में Nodes के साथ शुरुआत कर सकें!
+</Card>
+
+## Node के समकक्ष
+
+सही node ढूँढना बदलाव का सबसे कठिन हिस्सा है। जिन ComfyUI nodes के आप आदी हैं, उनके InvokeAI समकक्ष ढूँढने के लिए नीचे दी गई श्रेणियों का उपयोग करें।
+
+### Sampling
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| KSampler | Denoise Latents |
+| Ksampler Advanced | Denoise Latents |
+
+### Loaders
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| Load Checkpoint | Main Model Loader _या_ SDXL Main Model Loader |
+| Load VAE | VAE Loader |
+| Load Lora | LoRA Loader _या_ SDXL Lora Loader |
+| Load ControlNet Model | ControlNet |
+| Load ControlNet Model (diff) | ControlNet |
+| Load Style Model | Reference Only ControlNet, InvokeAI के किसी आगामी वर्ज़न में आएगा |
+| unCLIPCheckpointLoader | लागू नहीं |
+| GLIGENLoader | लागू नहीं |
+| Hypernetwork Loader | लागू नहीं |
+| Load Upscale Model | "Upscale (RealESRGAN)" के अंदर होता है |
+
+### Conditioning
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| CLIP Text Encode (Prompt) | Compel (Prompt) या SDXL Compel (Prompt) |
+| CLIP Set Last Layer | CLIP Skip |
+| Conditioning (Average) | Prompts के .blend() फ़ीचर का उपयोग करें |
+| Conditioning (Combine) | लागू नहीं |
+| Conditioning (Concat) | Prompt Tools Community Node देखें |
+| Conditioning (Set Area) | लागू नहीं |
+| Conditioning (Set Mask) | Mask Edge |
+| CLIP Vision Encode | लागू नहीं |
+| unCLIPConditioning | लागू नहीं |
+| Apply ControlNet | ControlNet |
+| Apply ControlNet (Advanced) | ControlNet |
+
+### Latent
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| VAE Decode | Latents to Image |
+| VAE Encode | Image to Latents |
+| Empty Latent Image | Noise |
+| Upscale Latent | Resize Latents |
+| Upscale Latent By | Scale Latents |
+| Latent Composite | Blend Latents |
+| LatentCompositeMasked | लागू नहीं |
+
+### Image
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| Save Image | Image |
+| Preview Image | Current |
+| Load Image | Image |
+| Empty Image | Blank Image |
+| Invert Image | Invert Lerp Image |
+| Batch Images | "Image" nodes को एक "Image Collection" node से जोड़ें |
+| Pad Image for Outpainting | Outpainting, Unified Canvas में आसानी से किया जा सकता है |
+| ImageCompositeMasked | Paste Image |
+| Upscale Image | Resize Image |
+| Upscale Image By | Upscale Image |
+| Upscale Image (using Model) | Upscale Image |
+| ImageBlur | Blur Image |
+| ImageQuantize | लागू नहीं |
+| ImageSharpen | लागू नहीं |
+| Canny | Canny Processor |
+
+### Mask
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| Load Image (as Mask) | Image |
+| Convert Mask to Image | Image |
+| Convert Image to Mask | Image |
+| SolidMask | लागू नहीं |
+| InvertMask | Invert Lerp Image |
+| CropMask | Crop Image |
+| MaskComposite | Combine Mask |
+| FeatherMask | Blur Image |
+
+### Advanced
+
+| ComfyUI Node | Invoke समकक्ष |
+| :--- | :--- |
+| Load CLIP | Main Model Loader _या_ SDXL Main Model Loader |
+| UNETLoader | Main Model Loader _या_ SDXL Main Model Loader |
+| DualCLIPLoader | Main Model Loader _या_ SDXL Main Model Loader |
+| Load Checkpoint | Main Model Loader _या_ SDXL Main Model Loader |
+| ConditioningZeroOut | लागू नहीं |
+| ConditioningSetTimestepRange | लागू नहीं |
+| CLIPTextEncodeSDXLRefiner | Compel (Prompt) या SDXL Compel (Prompt) |
+| CLIPTextEncodeSDXL | Compel (Prompt) या SDXL Compel (Prompt) |
+| ModelMergeSimple | Model Merging, Model Manager में उपलब्ध है |
+| ModelMergeBlocks | Model Merging, Model Manager में उपलब्ध है |
+| CheckpointSave | Model सेव करना Model Manager में उपलब्ध है |
+| CLIPMergeSimple | लागू नहीं |

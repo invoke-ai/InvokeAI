@@ -1,0 +1,333 @@
+---
+title: Prompting गाइड
+description: काम करने वाले prompts लिखें, फिर prompt templates, dynamic prompts और wildcards के साथ और आगे बढ़ें।
+lastUpdated: 2026-10-28
+sidebar:
+  order: 2
+---
+import { Image } from 'astro:assets';
+import templatesPopover from '../assets/prompt-templates-popover.webp';
+import templateMerged from '../assets/prompt-template-merged.webp';
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+Prompt, model को यह बताने का आपका मुख्य तरीका है कि क्या बनाना है। यह गाइड अच्छे prompts लिखने से शुरू होती है, जो अधिकांश इमेज के लिए काफ़ी है। फिर यह उन tools को बताती है जो typing बचाते हैं और विविधता जोड़ते हैं: prompt templates, dynamic prompts और wildcards। बारीक नियंत्रण के syntax के लिए [Advanced Prompt Syntax](/users-guide/image-generation/advanced-prompt-syntax/) देखें।
+
+आपके लिए prompt लिखने या फिर से लिखने वाले tools, **Expand prompt** और **Image to prompt**, और trigger phrases डालने के लिए, [Prompt Tools](/users-guide/image-generation/prompt-tools/) देखें।
+
+## Prompt लिखना
+
+Prompting सबसे अच्छा तब काम करता है जब आप इमेज का स्पष्ट वर्णन करते हैं, फिर केवल उन हिस्सों को निखारते हैं जो मायने रखते हैं। अधिकांश अच्छे prompts इनमें से कुछ को कवर करते हैं:
+
+<CardGrid>
+  <Card title="Subject" icon="seti:image">
+    उस मुख्य चीज़ से शुरू करें जो आप देखना चाहते हैं: कोई character, object, दृश्य, या क्रिया।
+  </Card>
+  <Card title="Style या Medium" icon="pencil">
+    Visual भाषा जोड़ें: photograph, watercolor, oil painting, 3D render, anime illustration, आदि।
+  </Card>
+  <Card title="Lighting और Composition" icon="setting">
+    Camera angle, framing, lighting, environment, color palette, या mood का वर्णन करें जो इमेज को आकार देगा।
+  </Card>
+  <Card title="Detail और Finish" icon="star">
+    कुछ उच्च-मूल्य details जोड़ें जैसे fabric texture, shallow depth of field, natural skin texture, या painterly brushwork।
+  </Card>
+</CardGrid>
+
+एक सरल pattern जो अच्छा काम करता है:
+
+`subject, style or medium, lighting or composition, a few important details`
+
+हर prompt को हर श्रेणी की ज़रूरत नहीं होती। सरल शुरुआत करें, फिर detail तभी जोड़ें जब model को अधिक दिशा चाहिए।
+
+### Positive और negative prompts
+
+**Positive prompt** बताता है कि आप model से क्या बनवाना चाहते हैं। सबसे महत्वपूर्ण विचार पहले रखें और शब्दों को ठोस रखें।
+
+**Negative prompt** उन चीज़ों की सूची है जो आप नहीं चाहते। बार-बार आने वाली समस्याओं या अनचाही विशेषताओं को हटाने के लिए इसका उपयोग करें, और हर जनरेशन में एक विशाल सूची पेस्ट करने के बजाय इसे छोटा और लक्षित रखें। अच्छे negative prompts विशिष्ट failure modes का नाम लेते हैं: `blurry`, `distorted hands`, `low detail`, `extra limbs`।
+
+हर model negative prompt का उपयोग नहीं करता। कौन-से models करते हैं, यह जानने के लिए Generate पैनल गाइड में [Negative prompt](/users-guide/image-generation/generate-panel/#negative-prompt) देखें।
+
+:::tip[Negative prompts शक्तिशाली होते हैं]
+  एक negative शब्द आस-पास के concepts को भी दबा सकता है। अगर आप `green` या `moss` जैसी किसी व्यापक चीज़ को negate करते हैं, तो आप घास, पत्तियों, या अन्य संबंधित विचारों को भी कमज़ोर कर सकते हैं।
+:::
+
+### एक व्यावहारिक workflow
+
+<Steps>
+  1. **मुख्य इमेज से शुरू करें।** Stylistic extras जोड़ने से पहले जो इमेज आप चाहते हैं उसका सबसे स्पष्ट version लिखें।
+
+  2. **Style और composition जोड़ें।** Subject सही हो जाने के बाद, medium, lens, lighting, mood, background, या framing details जोड़ें।
+
+  3. **Fixed seed के साथ परखें।** जब आप सीख रहे हों कि prompt में बदलाव क्या करता है, तो seed mode को **Fixed** पर सेट करें ताकि आप परिणामों की सीधी तुलना कर सकें।
+
+  4. **एक बार में एक चीज़ बदलें।** अगर आप एक साथ पाँच नए शब्द जोड़ते हैं, तो आपको पता नहीं चलेगा कि किसने मदद की।
+
+  5. **ज़रूरत होने पर ही आगे बढ़ें।** अगर परिणाम करीब है लेकिन एक element बहुत कमज़ोर या बहुत मज़बूत है, तो [attention weighting](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) का उपयोग करें। अगर आप बहुत सारे variations चाहते हैं, तो [dynamic prompts](#dynamic-prompts) का उपयोग करें।
+</Steps>
+
+यहाँ वही विचार चरणों में निखारा गया है:
+
+```text
+portrait of a woman
+
+portrait of a woman, studio photograph, soft key light
+
+portrait of a woman, studio photograph, soft key light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+### जिस model का उपयोग कर रहे हैं, उसके लिए लिखें
+
+एक ही prompt अलग-अलग models पर बहुत अलग व्यवहार कर सकता है।
+
+- बड़े language-model text encoders वाले नए models, जैसे FLUX, Qwen Image, Z-Image और Krea-2, पूरे वाक्य और लंबे, विस्तृत विवरण समझते हैं। दृश्य का वर्णन वैसे करें जैसे किसी व्यक्ति से करते, जिसमें यह भी शामिल हो कि चीज़ें एक-दूसरे से कैसे जुड़ी हैं और इमेज में कौन-सा text दिखना चाहिए।
+- SD 1.5 और SDXL जैसे पुराने models छोटे captions पर train किए गए CLIP text encoders का उपयोग करते हैं, और छोटे, comma से अलग किए गए वाक्यांशों पर सबसे अच्छा प्रतिक्रिया देते हैं।
+- Photo-oriented models camera, lens, lighting और texture की भाषा पर अच्छी प्रतिक्रिया देते हैं। Illustration models अक्सर medium, art direction और shape की भाषा पर बेहतर प्रतिक्रिया देते हैं।
+- Specialty models और concepts अपने model card से विशिष्ट [trigger phrases](/users-guide/image-generation/prompt-tools/#prompt-triggers) की अपेक्षा कर सकते हैं।
+- अगर कोई prompt एक model पर शानदार और दूसरे पर खराब काम करता है, तो इसका मतलब हमेशा यह नहीं कि prompt खराब है। Model शायद बस एक अलग visual भाषा बोलता है।
+
+### आम गलतियाँ
+
+- एक prompt में बहुत सारे असंबंधित विचार भरना।
+- यह जानने से पहले कि base prompt काम करता है, लंबी सामान्य quality-word सूचियों का उपयोग करना।
+- Negative prompt को हर खराब परिणाम के लिए कूड़ेदान की तरह इस्तेमाल करना।
+- Models, schedulers, और workflows में एक जैसे व्यवहार की अपेक्षा करना।
+- Troubleshooting करते समय prompt, model, seed, और सेटिंग्स सब एक साथ बदलना।
+
+### उदाहरण prompts
+
+**Photographic portrait**
+
+```text
+editorial portrait of a woman in a charcoal coat, studio photograph, soft key light, subtle rim light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+Negative: `blurry, low detail, waxy skin, extra fingers`
+
+**Environment concept art**
+
+```text
+ancient stone temple built into a cliffside, fantasy concept art, misty sunrise, towering scale, moss-covered stairs, cinematic atmosphere
+```
+
+Negative: `flat lighting, low contrast, muddy details`
+
+**Product-style render**
+
+```text
+sleek ceramic teapot on a matte stone surface, product photography, clean studio lighting, soft shadow, high detail, minimal background
+```
+
+Negative: `cluttered background, distortion, duplicate objects`
+
+**Stylized illustration**
+
+```text
+fox courier crossing a rainy city street, storybook illustration, bold shapes, glowing shop signs, reflective pavement, warm and cool color contrast
+```
+
+Negative: `photorealistic, dull colors, low detail`
+
+## Prompt टेम्पलेट
+
+Prompt template, prompt text का एक दोबारा उपयोग होने वाला हिस्सा है, जैसे कोई photographic या artistic style, जो आपके लिखे हुए को अपने अंदर लपेट लेता है। **Photography (General)** एक बार लागू करें, और आपका लिखा हर prompt style के शब्द दोबारा लिखे बिना photograph के रूप में भेजा जाता है। Templates **Generate** पैनल में और [**Upscale**](/users-guide/image-generation/upscale/) पैनल के **Detail guidance** में उपलब्ध हैं, जो project का prompt और उसका template साझा करते हैं: एक में लागू किया गया template दूसरे में भी लागू होता है।
+
+### Template लागू करना
+
+Positive prompt के toolbar में **Templates** पर क्लिक करें। Popover आपके लिए उपलब्ध templates को तीन समूहों में दिखाता है:
+
+* **Your templates** — आपके द्वारा बनाए गए templates। केवल इन्हें ही एडिट या डिलीट किया जा सकता है।
+* **Shared templates** — दूसरे users द्वारा साझा किए गए templates (केवल multi-user इंस्टॉलेशनों में)।
+* **Built-in templates** — वे templates जो InvokeAI के साथ आते हैं।
+
+<Image src={templatesPopover} alt="Prompt templates popover, जिसमें built-in Photography templates की सूची है, हर एक के साथ preview इमेज और उसका prompt text।" width={420} />
+
+हर row template की preview इमेज, उसका नाम और उसका prompt text दिखाती है। नाम या prompt text से filter करने के लिए **Search templates** में type करें, और template लागू करने के लिए उस पर क्लिक करें।
+
+जब कोई template लागू हो, तो **Templates** बटन उसका नाम दिखाता है; पूरा नाम देखने के लिए उस पर hover करें। तब popover के ऊपर लागू template का नाम और उसके actions होते हैं: **Preview**, **Merge into prompt** और **Stop using**।
+
+Template लागू करने से आपके prompt box का text कभी नहीं बदलता। Template आपके prompt के साथ तब जुड़ता है जब आप **Invoke** दबाते हैं, इसलिए आप अपना लिखा खोए बिना templates बदल सकते हैं, या किसी को हटा सकते हैं।
+
+### Template और आपका prompt कैसे जुड़ते हैं
+
+Template के text में आमतौर पर placeholder `{prompt}` होता है, जो बताता है कि आपका अपना prompt कहाँ जाएगा। इस template के साथ
+
+```text
+{prompt}. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+prompt `a red fox in the snow` इस रूप में भेजा जाता है
+
+```text
+a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+* केवल पहला `{prompt}` बदला जाता है। बाकी कोई भी copies text में जैसी लिखी हैं वैसी ही रहती हैं।
+* `{prompt}` के बिना template आपके prompt के अंत में, एक space के बाद, जोड़ा जाता है।
+* Templates में negative text भी हो सकता है। जो models negative prompt का उपयोग करते हैं, उनके लिए यह उन्हीं नियमों से आपके negative prompt के साथ जुड़ता है।
+* JSON वाला positive prompt, जैसे [MOSS-Image layout](/users-guide/models/local-models/moss-image/#json-layouts), जैसा लिखा है वैसा ही भेजा जाता है: template का positive text उसके आसपास नहीं जोड़ा जाता। उसका negative text फिर भी आपके negative prompt के साथ जुड़ता है।
+
+जब कोई template लागू हो, तो **Templates** popover में **Preview** prompt को ठीक वैसे दिखाता है जैसे वह भेजा जाएगा, जिसमें template के शब्द आपके शब्दों से अलग दिखते हैं। इस view में prompt boxes read-only होते हैं, और **Templates** बटन एक आँख दिखाता है। Text को select और copy करने के लिए उस पर drag करें। Editing पर लौटने के लिए text पर, या popover में **Back to editing** पर क्लिक करें।
+
+<Image src={templateMerged} alt="Merged prompt view: prompt &quot;a red fox in the snow&quot; के बाद Photography (General) template के शब्द, और नीचे template का negative prompt।" width={480} />
+
+### Template को अपने prompt में merge करना
+
+किसी एक prompt के लिए template के शब्द बदलने के लिए, या एक साथ कई templates इस्तेमाल करने के लिए, **Templates** खोलें और **Merge into prompt** पर क्लिक करें। यह merged text आपके prompt में लिख देता है, और अगर template में negative text है तो आपके negative prompt में भी, फिर template का उपयोग बंद कर देता है। अब शब्द आपके हैं, आप उन्हें edit कर सकते हैं, और उनके ऊपर कोई दूसरा template लागू कर सकते हैं। Notification में **Undo** आपका prompt और template वापस ले आता है।
+
+### साथ आने वाले टेम्पलेट
+
+InvokeAI सामान्य styles को कवर करने वाले 18 templates के साथ आता है:
+
+* **Photography** — General, Studio Lighting, Landscape, Portrait, और Black and White
+* **Concept Art** — Fantasy, Sci-Fi, Character और Painterly
+* **Architectural Visualization**, **Environment Art**, **Interior Design (Visualization)**, **Product Rendering** और **Vehicles**
+* **Sketch**, **Line Art**, **Anime** और **Illustration**
+
+Built-in templates लागू किए जा सकते हैं लेकिन एडिट नहीं किए जा सकते। किसी को अपने अनुसार ढालने के लिए, उसके text से अपना template बनाएँ।
+
+### Templates बनाना और एडिट करना
+
+Popover के ऊपर **New template** पर क्लिक करें। Editor में चार fields हैं:
+
+* **Name** — 128 अक्षरों तक। आपके बनाए templates आपके account में सेव होते हैं।
+* **Prompt** — template का positive text। Field के बगल वाला **`{prompt}`** बटन placeholder डालता है।
+* **Negative** — वैकल्पिक negative text, जिसमें `{prompt}` भी हो सकता है।
+* **Preview image** — सूची के लिए एक वैकल्पिक thumbnail। Gallery से इमेज चुनें, फ़ाइल अपलोड करें या उसे drag करके लाएँ।
+
+Template स्टोर करने के लिए **Save** पर क्लिक करें। बाद में अपने किसी template को बदलने या हटाने के लिए, उसकी row पर pencil और trash बटनों का उपयोग करें। Template को डिलीट करना undo नहीं किया जा सकता। अगर आप, या कोई और, ऐसा template डिलीट करता है जिसका आप अभी उपयोग कर रहे हैं, तो वह तब तक आपके prompt को आकार देता रहता है जब तक आप उसका उपयोग बंद नहीं करते। **Templates** बटन उसका नाम धुंधला कर देता है, और popover बताता है कि उसे डिलीट किया गया था।
+
+पसंद की गई किसी इमेज का prompt दोबारा उपयोग करने के लिए, Gallery या Preview में उस पर राइट-क्लिक करें और **Use as Prompt Template** चुनें। New template editor इमेज के positive और negative prompts भरे हुए खुलता है। Subject का वर्णन करने वाले हिस्से को `{prompt}` से बदलें, template को नाम दें और सेव करें।
+
+### Templates import और export करना
+
+Popover के **Import** और **Export** बटन templates को फ़ाइलों के रूप में अंदर और बाहर ले जाते हैं। Multi-user इंस्टॉलेशन में ये केवल administrators के लिए उपलब्ध हैं।
+
+* **Import** एक `.csv` या `.json` फ़ाइल पढ़ता है। CSV फ़ाइल में `name`, `prompt` और `negative_prompt` columns होने चाहिए; JSON फ़ाइल उन्हीं keys वाले objects की सूची है। हर template का नाम होना चाहिए। Import किए गए templates आपके अपने templates बन जाते हैं।
+* **Export** user द्वारा बनाए गए हर template को `prompt_templates.csv` के रूप में, उन्हीं तीन columns के साथ, डाउनलोड करता है। Built-in templates शामिल नहीं होते।
+
+Preview इमेज किसी भी फ़ाइल का हिस्सा नहीं हैं।
+
+Multi-user इंस्टॉलेशन पर, आपके बनाए templates आपके account तक निजी रहते हैं। दूसरे users द्वारा साझा किए गए templates **Shared templates** के अंतर्गत दिखते हैं, जहाँ आप उन्हें लागू कर सकते हैं लेकिन बदल नहीं सकते।
+
+### Templates और इमेज metadata
+
+इमेज का metadata वास्तव में उपयोग किया गया prompt दर्ज करता है, जिसमें template पहले से जुड़ा होता है। यह दर्ज नहीं करता कि कौन-सा template लागू था। जब आप किसी इमेज से prompts recall करते हैं, तो आपको वही जुड़ा हुआ text मिलता है, और आपका मौजूदा लागू template हटा दिया जाता है ताकि style दो बार लागू न हो।
+
+## डायनैमिक prompt
+
+Dynamic prompts एक prompt को कई variations में फैलाते हैं। जिन हिस्सों को आप बदलना चाहते हैं उन्हें विकल्पों की सूची के रूप में लिखें, और **Invoke** को एक बार दबाने पर हर variation के लिए एक इमेज जनरेट होती है। ये brainstorming, styles और subjects को explore करने, और एक ही prompt को हाथ से दोबारा लिखे बिना model को परखने के लिए उपयोगी हैं।
+
+Dynamic prompts **Generate** पैनल में, Canvas पर, [**Upscale**](/users-guide/image-generation/upscale/) पैनल के Refine mode में, जो Generate का prompt और dynamic prompts सेटिंग्स साझा करता है, और [**Video** panel](/users-guide/video-generation/introduction/#prompt) में काम करते हैं। केवल positive prompt फैलाया जाता है; negative prompt हर variation के लिए जैसा लिखा है वैसा ही उपयोग होता है।
+
+**Video** पैनल में हर variation एक पूरा वीडियो queue करता है, इसलिए वहाँ **Max prompts** 100 के बजाय 10 से शुरू होता है। Video में dynamic prompts के support से पहले सेव किए गए projects इन्हें बंद रखकर खुलते हैं, ताकि उनके prompts जैसे type किए गए वैसे ही चलते रहें; उन्हें फैलाने के लिए **Use dynamic prompts** चालू करें।
+
+### बुनियादी syntax
+
+विकल्पों को braces के अंदर रखें और उन्हें `|` से अलग करें:
+
+```text
+a {red|green|blue} balloon
+```
+
+यह तीन prompts में फैलता है: `a red balloon`, `a green balloon` और `a blue balloon`। एक prompt में कई groups आपस में गुणा होते हैं:
+
+```text
+a {red|green} {balloon|kite}
+```
+
+से `a red balloon`, `a red kite`, `a green balloon` और `a green kite` मिलते हैं। Groups को nest भी किया जा सकता है: `a {cat|{small|large} dog}` से `a cat`, `a small dog` और `a large dog` मिलते हैं। अधिक syntax [Advanced dynamic prompt syntax](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) के अंतर्गत बताया गया है।
+
+### Preview करना और जनरेट करना
+
+Dynamic prompts popover खोलने के लिए prompt toolbar में **Dynamic** पर क्लिक करें। जब prompt में dynamic syntax हो, तो बटन दिखाता है कि वह कितने prompts में फैलता है। Popover के ऊपर **Use dynamic prompts** project के लिए फैलाव बंद करता है, ताकि prompt ठीक वैसा ही उपयोग हो जैसा type किया गया; तब **Dynamic** पर **Off** लिखा आता है।
+
+**Preview** टैब फैलाए गए prompts को क्रमांकित और highlighted सूची में दिखाता है, और कुल संख्या *prompts × iterations → generations* के रूप में दिखाता है। Invoke बटन का tooltip भी यही संख्या दिखाता है। केवल पहले 200 prompts सूचीबद्ध होते हैं; बाकी को *and N more* के रूप में संक्षेप में बताया जाता है।
+
+अपने prompt को उस एक variation से बदलने के लिए सूची में किसी prompt पर क्लिक करें, उदाहरण के लिए उसे अलग से निखारने के लिए। अगर कोई template लागू है, तो वह चुने गए prompt में मिला दिया जाता है और template खुद हटा दिया जाता है, क्योंकि उसके शब्द अब आपके prompt का हिस्सा हैं।
+
+अगर prompt को फैलाया नहीं जा सकता, उदाहरण के लिए क्योंकि कोई brace बंद नहीं है या किसी wildcard में कोई values नहीं हैं, तो Preview टैब और prompt के नीचे एक note error दिखाते हैं, और Invoke तब तक blocked रहता है जब तक आप उसे ठीक नहीं करते या dynamic prompts बंद नहीं करते। जब server तक पहुँचा नहीं जा सका, तो note **Retry** का विकल्प देता है।
+
+<Steps>
+
+1. **Prompt लिखें**, जिन हिस्सों को बदलना है उन्हें braces में रखते हुए।
+
+2. **Dynamic खोलें** और Preview सूची देखें। बड़ा batch जनरेट करने से पहले सुनिश्चित करें कि combinations समझ में आते हैं।
+
+3. **Mode और prompts की संख्या सेट करें** (नीचे देखें)।
+
+4. **Invoke दबाएँ।** हर फैलाया गया prompt प्रति iteration एक बार जनरेट होता है, इसलिए **Iterations** को 2 पर सेट करने पर 6 prompts से 12 इमेज मिलती हैं।
+
+</Steps>
+
+### सभी combinations या random sample
+
+Preview टैब में **Mode** मेनू तय करता है कि prompts कैसे चुने जाते हैं:
+
+<CardGrid>
+  <Card title="All combinations" icon="list-format">
+    हर combination को क्रम में, **Max prompts** तक, सूचीबद्ध करता है। यह default है, और तब सबसे अच्छा विकल्प है जब आप हर option की तुलना करना चाहते हैं।
+  </Card>
+  <Card title="Random sample" icon="random">
+    किसी भी weights का सम्मान करते हुए, random रूप से **Number of prompts** variations चुनता है। एक ही prompt एक से अधिक बार चुना जा सकता है। नया sample चुनने के लिए **Shuffle the sample** पर क्लिक करें।
+  </Card>
+</CardGrid>
+
+Prompts की संख्या 1 से 10,000 तक सेट की जा सकती है और default रूप से 100 है। Combinations तेज़ी से बढ़ते हैं, इसलिए यह सीमा मासूम दिखने वाले prompt को हज़ारों इमेज queue करने से रोकती है: `a {red|green|blue} balloon in {morning mist|golden hour|rain}` में पहले से ही नौ combinations हैं।
+
+:::tip[छोटे से शुरू करें]
+  पहले कुछ variations का preview देखें। जब वे उपयोगी लगें, तो बड़े batch के लिए सीमा या iterations की संख्या बढ़ाएँ।
+:::
+
+### Seed का इस्तेमाल
+
+Default रूप से, एक iteration के भीतर हर variation एक ही seed साझा करता है। क्योंकि इमेज के बीच केवल prompt बदलता है, इससे यह देखना आसान होता है कि हर option क्या करता है।
+
+सबसे अधिक विविधता के लिए, हर इमेज को उसका अपना seed देने हेतु **New seed for every generation** चालू करें। जब पैनल का **Seed mode** **Fixed** हो, तो हर इमेज एक ही seed का उपयोग करती है और यह switch उपलब्ध नहीं होता।
+
+### Dynamic prompts और अन्य features
+
+* **Prompt templates।** फैलाव [template](#prompt-templates) लागू होने के बाद आपके prompt पर चलता है, इसलिए template में भी dynamic syntax हो सकता है।
+* **JSON prompts।** JSON object या array वाला prompt, ```` ```json ```` जैसे Markdown code fence के अंदर भी, हर model के लिए जैसा लिखा है वैसा ही भेजा जाता है। उसमें मौजूद dynamic syntax और [wildcards](#wildcards) नहीं फैलाए जाते, और **Dynamic** badge बंद रहता है।
+* **Image metadata।** हर इमेज उस फैलाए गए prompt को दर्ज करती है जिससे वह बनी और अपना seed भी। मूल dynamic prompt और dynamic prompt सेटिंग्स दर्ज नहीं होतीं।
+* **Workflows।** Workflow editor में एक **Dynamic Prompt** node है, और random तथा combinatorial फैलाव के लिए batch generators हैं।
+
+## वाइल्डकार्ड
+
+Wildcard values की एक नामित सूची है जिसका उपयोग आप किसी भी prompt में कर सकते हैं। नाम को double underscores के बीच लिखें, और यह अपनी सभी values वाले [dynamic prompt](#dynamic-prompts) group की तरह व्यवहार करता है:
+
+```text
+a __colors__ balloon
+```
+
+`red`, `green` और `blue` वाले `colors` wildcard के साथ, यह `a {red|green|blue} balloon` जैसा ही है। Wildcards लंबी सूचियाँ दोबारा type करने से बचाते हैं और उन्हें prompts के बीच एक जैसा रखते हैं।
+
+Values में dynamic syntax हो सकता है, अन्य wildcards सहित। नामों को `/` से nest किया जा सकता है, जैसे `animals/dogs`, और `__animals/*__`, `animals` के अंतर्गत हर wildcard को जोड़ता है।
+
+### Wildcards का प्रबंधन
+
+Wildcards का प्रबंधन **Dynamic** popover के **Wildcards** टैब पर होता है।
+
+* **New wildcard** editor खोलता है। Wildcard को एक **Name** (अक्षर, संख्याएँ, underscores और hyphens, 128 अक्षरों तक) और उसके **Values**, हर line पर एक, दें। खाली lines अनदेखी की जाती हैं, और `#` एक comment शुरू करता है।
+* Cursor पर wildcard डालने के लिए उस पर क्लिक करें (**Insert into the prompt**)। आप prompt में `__` भी type कर सकते हैं, या **+** [prompt trigger](/users-guide/image-generation/prompt-tools/#prompt-triggers) मेनू का उपयोग कर सकते हैं।
+* Wildcard को एडिट या डिलीट करने के लिए उस पर pencil और trash बटनों का उपयोग करें।
+* **Search wildcards** नाम या value से wildcards ढूँढता है।
+* एक साथ कई wildcards डिलीट करने के लिए, हर एक के बगल में checkbox पर tick करें, या search में दिखने वाले हर wildcard को चुनने के लिए सूची के ऊपर **Select all** का उपयोग करें (पिछली searches के selections बने रहते हैं)। फिर **Delete** चुनें और एक बार पुष्टि करें। **×** बटन selection साफ़ करता है।
+
+Wildcards आपके account के होते हैं। Multi-user इंस्टॉलेशन पर, हर user का अपना सेट होता है।
+
+### Wildcards import और export करना
+
+**Import** उन फ़ाइलों से wildcards पढ़ता है जो आपके पास पहले से हैं, जैसे दूसरे tools के लिए डाउनलोड किए गए collections:
+
+* **From files…** एक या अधिक फ़ाइलें import करता है। एक `.txt` फ़ाइल (या बिना extension वाली फ़ाइल) फ़ाइल के नाम वाला एक wildcard बन जाती है, जिसमें हर line पर एक value होती है।
+* **From a folder…** किसी फ़ोल्डर की हर wildcard फ़ाइल import करता है। Subfolders नाम का हिस्सा बन जाते हैं, इसलिए `animals/dogs.txt`, `animals/dogs` बन जाता है।
+* एक `.yaml`, `.yml` या `.json` फ़ाइल में कई wildcards हो सकते हैं। Nested keys `/` से जुड़कर नाम बन जाती हैं, और हर सूची एक wildcard की values बन जाती है।
+
+अगर कुछ wildcards आपकी library में पहले से मौजूद हैं, या import नहीं किए जा सकते, तो **Import wildcards** dialog उन्हें सूचीबद्ध करता है। हर मौजूदा नाम के लिए आप उसे **Skip** कर सकते हैं, **Replace** कर सकते हैं, या **Keep both** चुन सकते हैं, जो नए को एक क्रमांकित नाम के साथ import करता है।
+
+**Export** आपके सभी wildcards को `wildcards.yaml` (**As YAML**) या `wildcards.json` (**As JSON**) के रूप में, उसी nested format में, डाउनलोड करता है।
+
+## उन्नत सिंटैक्स
+
+बारीक नियंत्रण के लिए, [Advanced Prompt Syntax](/users-guide/image-generation/advanced-prompt-syntax/) में [attention weighting](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) — SD 1.5, SD 2.x और SDXL पर prompt के हिस्सों को अधिक या कम महत्व देना, और prompts को blend करना — और कई options चुनने, options को weight देने, variables और comments के लिए [advanced dynamic prompt syntax](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) शामिल हैं।

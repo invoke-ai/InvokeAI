@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import torch
 
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 # A tensor's identity as memory: two entries with the same key are the same bytes, read the same way.
 StorageKey = tuple[int, int, torch.dtype, tuple[int, ...], tuple[int, ...]] | int
@@ -69,14 +70,14 @@ def analyze_state_dict(state_dict: dict[str, torch.Tensor]) -> StateDictAliases:
 
 
 def move_shared(tensor: torch.Tensor, device: torch.device, moved: dict[StorageKey, torch.Tensor]) -> torch.Tensor:
-    """Move `tensor` to `device`, reusing the result for every other entry that is the same memory.
+    """Place `tensor` on `device`, reusing its result for aliases during model placement.
 
-    `moved` accumulates across one conversion pass, so the tensors stay tied on the target device instead of becoming
-    independent copies.
+    `moved` accumulates across one placement pass, so the tensors stay tied on the target device instead of becoming
+    independent copies. This is for placement only, never for per-forward transfers.
     """
     key = storage_key(tensor)
     already_moved = moved.get(key)
     if already_moved is None:
-        already_moved = tensor.to(device)
+        already_moved = copy_weight_to_device(tensor, device, placement=True)
         moved[key] = already_moved
     return already_moved

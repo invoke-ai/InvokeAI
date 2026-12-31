@@ -33,14 +33,16 @@ from invokeai.app.invocations.primitives import VideoOutput
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.video_encoding import make_mp4_writer
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import (
     patch_qwen_image_vae_tiling,
     resolve_qwen_image_vae_tile_size,
 )
 from invokeai.backend.util.vae_working_memory import (
+    VAE_PRETILE_VRAM_FRACTION,
     estimate_vae_working_memory_wan,
+    note_smaller_pass_after_lock,
     should_pretile_vae_decode,
 )
 from invokeai.backend.wan.vae_decode import iter_wan_vae_decode_chunks
@@ -139,25 +141,32 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
         # estimate would claim most of what the VAE's device keeps resident, fall back to spatial
         # tiling and budget for the tiled working set instead. (A cpu_only VAE runs in system RAM,
         # where the working set is not the constraint; the helper never tiles off-GPU.)
-        use_tiling = context.config.get().auto_tiled_decode and should_pretile_vae_decode(
-            vae_info.compute_device, estimated_working_memory
+        limit = (
+            vae_info.untiled_pass_limit_bytes(estimated_working_memory, VAE_PRETILE_VRAM_FRACTION)
+            if context.config.get().auto_tiled_decode
+            else None
         )
+        use_tiling = should_pretile_vae_decode(limit, estimated_working_memory)
         tile_size: int | None = None
-        if use_tiling:
-            # Resolved against the module constant, not read off `vae_info.model`: that is the
-            # cache's shared instance, so its current geometry is whatever the last invocation
-            # left rather than what this decode is about to ask for. The sentinel resolves to
-            # 256/192, which is also this VAE class's own default.
-            tile_size = resolve_qwen_image_vae_tile_size(0)
-            tiled_working_memory = estimate_vae_working_memory_wan(
+        # Resolved against the module constant, not read off `vae_info.model`: that is the cache's shared instance, so
+        # its current geometry is whatever the last invocation left rather than what this decode is about to ask for.
+        # The sentinel resolves to 256/192, which is also this VAE class's own default.
+        default_tile_size = resolve_qwen_image_vae_tile_size(0)
+
+        def tiled_estimate() -> int:
+            return estimate_vae_working_memory_wan(
                 operation="decode",
                 vae=vae_info.model,
                 pixel_height=h_pixel,
                 pixel_width=w_pixel,
                 pixel_frames=t_pixel,
-                tile_size=tile_size,
+                tile_size=default_tile_size,
                 streaming=False,
             )
+
+        if use_tiling:
+            tile_size = default_tile_size
+            tiled_working_memory = tiled_estimate()
             # Tiling holds six copies of the clip, so a long enough clip (480p from ~440 frames, against
             # streaming) needs more tiled than untiled. Neither fits then, and the lighter decode is the better bet.
             if tiled_working_memory < estimated_working_memory:
@@ -166,7 +175,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                 context.logger.info(
                     f"Not tiling the Wan VAE decode: tiled it would need ~{tiled_working_memory / 2**30:.1f} GiB, "
                     f"more than the ~{estimated_working_memory / 2**30:.1f} GiB untiled, which is already more than "
-                    "the GPU keeps resident."
+                    "the GPU can give it."
                 )
                 use_tiling = False
                 tile_size = None
@@ -184,6 +193,17 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
             # lock would require a separate bounded decode/encode queue and would add buffering.
             with vae_info.model_on_device(working_mem_bytes=estimated_working_memory) as (_, vae):
                 assert isinstance(vae, AutoencoderKLWan)
+                if limit is not None and not use_tiling:
+                    # Where the room kept the decode whole, the lock may have left less of it than the plan counted on
+                    # (see `LoadedModelWithoutConfig.pass_limit_after_lock_bytes`): then tiles, if they need less.
+                    limit_after_lock = vae_info.pass_limit_after_lock_bytes(VAE_PRETILE_VRAM_FRACTION)
+                    if (
+                        limit_after_lock is not None
+                        and estimated_working_memory > limit_after_lock
+                        and tiled_estimate() < estimated_working_memory
+                    ):
+                        note_smaller_pass_after_lock(estimated_working_memory, limit_after_lock, "in tiles")
+                        use_tiling, tile_size, stream_decode = True, default_tile_size, False
                 context.logger.info(
                     f"Running Wan VAE decode: {t_lat} latent frames -> {t_pixel} pixel frames at {w_pixel}x{h_pixel}"
                     + (" (tiled)" if use_tiling else " (streaming to MP4)" if stream_decode else "")
@@ -192,7 +212,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
 
                 vae_dtype = next(iter(vae.parameters())).dtype
                 latents = latents.to(device=get_effective_device(vae), dtype=vae_dtype)
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
                 # `AutoencoderKLWan` is the cache's instance, shared with Anima and with the
                 # image decode. A bare `enable_tiling()` inherits whatever min/stride pair the
@@ -227,7 +247,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                             num_frames = decoded.shape[1]
                         del latents, latents_mean, latents_std
 
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             if context.util.is_canceled():
                 raise CanceledException
@@ -250,7 +270,7 @@ class WanLatentsToVideoInvocation(BaseInvocation, WithMetadata, WithBoard):
                 finally:
                     writer.close()
                 del decoded
-                TorchDevice.empty_cache()
+                MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             encoded_bytes = tmp_path.stat().st_size
             context.logger.info(f"MP4 encode complete: {encoded_bytes / 1024:.1f} KB")

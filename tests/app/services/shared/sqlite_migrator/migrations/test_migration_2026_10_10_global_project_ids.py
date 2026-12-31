@@ -114,8 +114,8 @@ def before(empty_database: Database, migrations: list[MigrationBase]) -> Databas
         conn.execute(
             insert(users),
             [
-                {"user_id": "alice", "email": "alice@example.com", "display_name": "Alice", "password_hash": "x"},
-                {"user_id": "bob", "email": "bob@example.com", "display_name": "Bob", "password_hash": "x"},
+                {"user_id": "alice", "email": "alice@example.com", "username": "Alice", "password_hash": "x"},
+                {"user_id": "bob", "email": "bob@example.com", "username": "Bob", "password_hash": "x"},
             ],
         )
         conn.execute(

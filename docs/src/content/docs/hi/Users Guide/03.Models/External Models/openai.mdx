@@ -1,0 +1,76 @@
+---
+title: OpenAI
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke, OpenAI API के ज़रिए OpenAI के इमेज जनरेशन models — GPT Image family और DALL·E 3 — को सपोर्ट करता है।
+
+:::note[DALL·E 2 हटा दिया गया]
+OpenAI ने DALL·E 2 को deprecate कर दिया है और इसे 2026-05-12 को बंद किया जाना तय है। अब यह Invoke में starter model के रूप में उपलब्ध नहीं है।
+:::
+
+## API Key पाना
+
+<Steps>
+1. [OpenAI API Platform](https://platform.openai.com/api-keys) खोलें और sign in करें।
+2. एक नई secret API key बनाएँ।
+3. पक्का करें कि आपके अकाउंट में billing सेट है — इमेज endpoints का भुगतान हर request के हिसाब से होता है।
+</Steps>
+
+## कॉन्फ़िगरेशन
+
+अपनी key को अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में जोड़ें:
+
+```yaml
+external_openai_api_key: "sk-..."
+
+# Optional — use this to point at a compatible proxy or Azure OpenAI deployment
+external_openai_base_url: "https://api.openai.com"
+```
+
+बदलाव लागू करने के लिए Invoke को रीस्टार्ट करें।
+
+## उपलब्ध Models
+
+| Model | मोड | Aspect ratios | Batch | नोट्स |
+| --- | --- | --- | --- | --- |
+| **GPT Image 1.5** | txt2img, img2img | 1:1, 3:2, 2:3 | 10 तक | सबसे तेज़ और सबसे सस्ता GPT Image model। |
+| **GPT Image 1** | txt2img, img2img | 1:1, 3:2, 2:3 | 10 तक | GPT Image family में सबसे ऊँची quality। |
+| **GPT Image 1 Mini** | txt2img, img2img | 1:1, 3:2, 2:3 | 10 तक | GPT Image 1 से ~80% सस्ता। |
+| **DALL·E 3** | सिर्फ़ txt2img | 1:1, 7:4, 4:7 | 1 | Reference-image / edit सपोर्ट नहीं। |
+
+अभी Invoke में किसी भी OpenAI model के लिए inpainting (mask-आधारित एडिटिंग) सपोर्ट नहीं है। GPT Image family पर img2img, बिना mask के `/v1/images/edits` endpoint से होकर जाता है।
+
+## Provider-विशिष्ट विकल्प
+
+GPT Image model चुनने पर Generate पैनल में एक **Provider options** सेक्शन जुड़ जाता है:
+
+- **Quality** — `low`, `medium`, `high`, या `auto`। ऊँची quality की लागत ज़्यादा होती है और इसमें समय भी ज़्यादा लगता है।
+- **Background** — `auto`, `transparent`, या `opaque`। Alpha channel वाले PNG आउटपुट के लिए `transparent` का उपयोग करें।
+- **Input fidelity** — `low` या `high`, सिर्फ़ उन models के लिए उपलब्ध जो इमेज inputs लेते हैं (img2img या reference इमेज)। OpenAI को चुनने देने के लिए इसे provider default पर छोड़ दें।
+
+DALL·E 2 और DALL·E 3 ये विकल्प नहीं देते।
+
+ये इमेज metadata में रिकॉर्ड होते हैं, इसलिए जब इमेज का model चुना जाता है तो **Recall All** और **Remix** इन्हें वापस ले आते हैं।
+
+**Size** सेक्शन हर aspect ratio के लिए provider के तय sizes (**Provider size**) दिखाता है। कोई भी दूसरा size, provider द्वारा स्वीकार किए जाने वाले सबसे नज़दीकी size पर मैप कर दिया जाता है।
+
+## Canvas
+
+जो GPT Image models `img2img` का दावा करते हैं, वे Canvas से जनरेट कर सकते हैं: खाली bounding box text-to-image चलाता है, और भरा हुआ bounding box, composited bounding box को init इमेज के रूप में भेजता है। Invoke वह provider size माँगता है जिसका aspect ratio, bounding box के aspect ratio के सबसे नज़दीक हो, जैसे 640×512 box के लिए 1536×1024। Text-to-image का नतीजा bounding box को ढकने के लिए scale किया जाता है और बीच से उसके हिसाब से crop किया जाता है, इसलिए वह कभी खिंचता नहीं; जब आकार अलग हों, तो दो आमने-सामने के किनारों पर एक पट्टी कट जाती है। Image-to-image के लिए, init इमेज को provider size में resize किया जाता है और नतीजे को वापस ठीक bounding box के size में resize किया जाता है। Render size, denoising strength, control layers और regional guidance लागू नहीं होते और उपलब्ध नहीं कराए जाते। OpenAI models के लिए inpainting और outpainting उपलब्ध नहीं हैं।
+
+DALL·E 3 सिर्फ़ text से जनरेट करता है: Canvas पर इससे जनरेट करने के लिए raster layers को छिपाएँ या उनकी सामग्री को bounding box से बाहर ले जाएँ।
+
+## Requests कैसे भेजे जाते हैं
+
+- सिर्फ़ text-to-image वाले requests `/v1/images/generations` पर जाते हैं।
+- Init इमेज या reference इमेज वाला कोई भी request इसके बजाय `/v1/images/edits` पर भेजा जाता है। यह अपने-आप होता है — आपको कोई endpoint चुनने की ज़रूरत नहीं है।
+
+## सुझाव
+
+<Steps>
+1. GPT Image पर batching, एक request में अधिकतम 10 तक होती है। बड़े batches कई API calls में बाँट दिए जाते हैं।
+2. High-quality GPT Image जनरेशनों के साथ लागत तेज़ी से बढ़ सकती है। Prompts पर काम करते समय GPT Image 1 Mini से शुरुआत करें।
+3. OpenAI की rate limits, failed invocations के रूप में दिखती हैं — थोड़ी देर बाद फिर कोशिश करें।
+</Steps>

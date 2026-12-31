@@ -1,0 +1,82 @@
+---
+title: Gestor de nodos personalizados
+description: Instala, explora y desinstala paquetes de nodos de la comunidad desde el gestor de nodos, o añádelos tú mismo a la carpeta de nodos.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+El gestor de nodos instala paquetes de nodos desde una URL de Git, enumera los paquetes que tienes y los nodos que añade cada uno, y
+los desinstala. Abre **Nodes** en el Launchpad, o **Manage › Nodes** en el menú de la aplicación. Cuando el modo multiusuario está activado,
+solo los administradores lo ven. [Nodos de la comunidad](/users-guide/workflows/community-nodes/) enumera paquetes para instalar.
+
+:::caution[Instala solo paquetes de confianza]
+Un paquete de nodos ejecuta código Python en tu equipo con los permisos de InvokeAI.
+:::
+
+## Instalar desde una URL de Git
+
+<Steps>
+
+1. Haz clic en **Add Nodes**.
+
+2. Pega la URL del repositorio del paquete en **Git URL**, como `https://github.com/JPPhoto/curves-node.git`, y haz clic en
+   **Install** o pulsa Enter. El campo rechaza un paquete que ya tienes.
+
+3. InvokeAI clona el repositorio en tu directorio de nodos, en una carpeta con el nombre de la última parte de la URL, y carga
+   sus nodos sin reiniciar. Cada archivo `.json` de workflow del repositorio se añade a la biblioteca de workflows, compartido con
+   todos los usuarios y etiquetado como `node-pack:<pack name>`.
+
+</Steps>
+
+La instalación falla cuando el repositorio no tiene un `__init__.py` en su nivel superior, porque InvokeAI solo carga las carpetas que tienen
+uno.
+
+La **Install Queue** bajo los paneles muestra cada instalación mientras se ejecuta y luego su resultado. Contraída, muestra la
+instalación en curso y el recuento de paquetes fallidos e instalados; despliégala para ver todas las instalaciones y desinstalaciones de esta
+sesión, o maximízala para que ocupe toda la página. Cada fila muestra su resultado y cualquier mensaje. Una instalación fallida ofrece
+**Retry install**, un paquete instalado **Open node pack**, y **Clear finished** quita las filas terminadas.
+
+InvokeAI no instala las dependencias de Python de un paquete, ya que eso podría romper su propio entorno. Cuando el paquete tiene un
+`requirements.txt` o `pyproject.toml`, un aviso **Dependencies required** permanece en pantalla: instala los paquetes en el
+entorno de InvokeAI como describe el README del paquete y luego reinicia InvokeAI.
+
+## Instalar manualmente
+
+La sección **Install manually** de **Add Nodes** muestra el **Nodes Directory** con un botón que copia su ruta. Es
+la carpeta `nodes` de tu raíz de InvokeAI, salvo que el ajuste `custom_nodes_dir` la cambie.
+
+<Steps>
+
+1. Clona allí un paquete con `git clone <url>`, o extrae su ZIP en su propia carpeta allí.
+
+2. Haz clic en **Reload** encima de la lista de paquetes, o reinicia InvokeAI.
+
+</Steps>
+
+Para actualizar un paquete que clonaste, ejecuta `git pull` en su carpeta y reinicia InvokeAI.
+
+## Gestionar los paquetes instalados
+
+| Dónde | Qué hace |
+| --- | --- |
+| Lista **Node Packs** | El nombre de cada paquete y su número de nodos. Busca por nombre o ruta; filtra por **Packs with no nodes**; ordena por nombre, número de nodos o ruta. |
+| La página de un paquete | Su número de nodos, su ruta, **Uninstall** y una vista previa de cada nodo que añade, con los campos de cada nodo. |
+| Clic derecho en un paquete | **Copy path** y **Uninstall**. |
+| **Reload** | Vuelve a analizar el directorio de nodos y carga los paquetes añadidos desde el inicio. |
+
+Un paquete sin nodos normalmente no se pudo importar: recarga o reinicia, comprueba sus dependencias y lee el error en la consola
+del servidor.
+
+## Desinstalar un paquete
+
+**Uninstall** elimina la carpeta del paquete, quita sus nodos del editor y elimina los workflows que importó.
+Los workflows que hiciste tú se conservan, pero muestran errores en los nodos del paquete hasta que lo reinstales o quites esos nodos.
+Reinicia InvokeAI para que la eliminación surta efecto por completo: hasta entonces, el código Python del paquete sigue cargado.
+
+## Publicar tu propio paquete
+
+[Crear nodos](/development/guides/creating-nodes/) explica cómo crear un paquete y cómo incluirlo en
+[Nodos de la comunidad](/users-guide/workflows/community-nodes/).

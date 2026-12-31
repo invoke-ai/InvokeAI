@@ -29,7 +29,7 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.qwen_image_vae import (
     QwenImageCompatibleVAE,
@@ -38,14 +38,15 @@ from invokeai.backend.util.qwen_image_vae import (
 )
 from invokeai.backend.util.vae_decode_diagnostics import (
     allocator_state_summary,
-    force_real_empty_cache,
     nonfinite_fraction,
     scan_module_for_nonfinite_weights,
 )
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_anima,
+    note_smaller_pass_after_lock,
     should_pretile_vae_decode,
 )
+from invokeai.backend.working_memory import probe
 
 # Tile geometry for tiled Wan VAE decode. 512px tiles with a 384px stride (128px blended
 # overlap) cap peak decode working memory at ~1.7GB regardless of image size, while images
@@ -109,17 +110,38 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         # Not gated on `auto_tiled_decode`: this rule predates that setting and is a speed optimization, not a way
         # around an out-of-memory error. Turning the setting off here would hand an 8GB card the 7s decode above
         # instead of restoring anything.
-        use_tiling = should_pretile_vae_decode(
-            vae_info.compute_device, full_decode_working_memory, ANIMA_PRETILE_VRAM_FRACTION
-        )
-        estimated_working_memory = estimate_vae_working_memory_anima(
+        limit = vae_info.untiled_pass_limit_bytes(full_decode_working_memory, ANIMA_PRETILE_VRAM_FRACTION)
+        tiled_working_memory = estimate_vae_working_memory_anima(
             operation="decode",
             image_tensor=latents,
             vae=vae_info.model,
-            tile_size=ANIMA_VAE_TILE_SIZE if use_tiling else None,
+            tile_size=ANIMA_VAE_TILE_SIZE,
         )
+        # Tiles only where they need less: a small frame is not tiled by the VAE at all, and below ~327,680 px the
+        # tiled estimate is the larger one, so tiling would reserve more of a room that is already short.
+        use_tiling = should_pretile_vae_decode(limit, full_decode_working_memory)
+        if use_tiling and tiled_working_memory >= full_decode_working_memory:
+            context.logger.info(
+                f"Not tiling the Anima VAE decode: tiled it would need ~{tiled_working_memory / 2**30:.1f} GiB, "
+                f"no less than the ~{full_decode_working_memory / 2**30:.1f} GiB untiled."
+            )
+            use_tiling = False
+        estimated_working_memory = tiled_working_memory if use_tiling else full_decode_working_memory
 
         with vae_info.model_on_device(working_mem_bytes=estimated_working_memory) as (_, vae):
+            if limit is not None and not use_tiling:
+                # The lock may have left less room than the single pass was planned on (see
+                # `LoadedModelWithoutConfig.pass_limit_after_lock_bytes`); it only ever moves to tiles, and only where
+                # they need less: a small frame is not tiled by the VAE at all, and below ~327,680 px the tiled
+                # estimate is the larger one.
+                limit_after_lock = vae_info.pass_limit_after_lock_bytes(ANIMA_PRETILE_VRAM_FRACTION)
+                if (
+                    limit_after_lock is not None
+                    and full_decode_working_memory > limit_after_lock
+                    and tiled_working_memory < full_decode_working_memory
+                ):
+                    note_smaller_pass_after_lock(full_decode_working_memory, limit_after_lock, "in tiles")
+                    use_tiling = True
             context.util.signal_progress("Running Anima VAE decode")
             vae = as_qwen_image_vae(vae)
 
@@ -129,7 +151,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             latents = latents.to(device=vae_info.compute_device, dtype=vae_dtype)
 
-            TorchDevice.empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
             with torch.inference_mode():
                 # Expects 5D latents [B, C, T, H, W]
@@ -178,7 +200,9 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                     # and a retry that fails with it and succeeds without. Same reasoning as
                     # `ModelConfigFactory._detach_traceback`.
                     e.__traceback__ = None
-                    TorchDevice.empty_cache()
+                    # A window open around this lock measures the failed pass; the retry's tiles are a different one.
+                    probe.plan_changed()
+                    MemoryManager.reclaim_unused_memory(collect_cycles=False)
                     with patch_qwen_image_vae_tiling(vae, ANIMA_VAE_TILE_SIZE):
                         decoded = decode_once()
 
@@ -191,7 +215,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             img = rearrange(img[0], "c h w -> h w c")
             img_pil = Image.fromarray((127.5 * (img + 1.0)).byte().cpu().numpy())
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
         image_dto = context.images.save(image=img_pil)
         return ImageOutput.build(image_dto)
@@ -276,7 +300,7 @@ class AnimaLatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 "VAE decode still non-finite after a plain retry; forcing a global empty_cache "
                 "(a peer GPU's in-flight step may stall once) and retrying."
             )
-            force_real_empty_cache()
+            MemoryManager.reclaim_unused_memory(collect_cycles=False, force=True)
             retry = vae.decode(latents, return_dict=False)[0]
             if bool(torch.isfinite(retry).all()):
                 context.logger.warning(

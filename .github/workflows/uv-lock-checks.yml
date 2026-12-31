@@ -69,6 +69,7 @@ jobs:
         with:
           files_yaml: |
             uvlock-pyprojecttoml:
+              - '.github/workflows/uv-lock-checks.yml'
               - 'pyproject.toml'
               - 'uv.lock'
               - 'pins.json'

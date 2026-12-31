@@ -20,9 +20,10 @@ from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 
-# One packed 128x64 Linear at bf16: the weight (2 bytes), its int32 byte index (4 bytes per packed byte, so 2 per
-# element) and the 16-element block scale grid (2 bytes per block).
-PACKED_TRANSIENT_BYTES = 128 * 64 * (2 + 2) + (128 * 64 // 16) * 2
+# The smallest eligible BF16 layer fits the native scratch floor. Denoising prices its
+# streamed layer separately. The encoder has only the shared per-forward reservation.
+PACKED_TRANSIENT_BYTES = 16 * 2**20
+STREAMED_LAYER_BYTES = 128 * 64 // 2 + 128 * 64 // 16 + 4
 
 
 class _Stop(Exception):
@@ -47,6 +48,7 @@ class _TinyQwenImageTransformer(torch.nn.Module):
         super().__init__()
         self.config = SimpleNamespace(patch_size=2, out_channels=16, zero_cond_t=False)
         self.inner = _module(packed)
+        self.transformer_blocks = torch.nn.ModuleList()
 
 
 def _denoise_node() -> QwenImageDenoiseInvocation:
@@ -110,8 +112,11 @@ def test_the_denoise_node_reserves_the_transient_and_patches_quantized_weights_a
         _denoise_node()._run_diffusion(context)
 
     # 64x64 is 16 image tokens; the stubbed conditioning is 4 text tokens, in bf16.
-    activations = QwenImageDenoiseInvocation._estimate_working_memory(image_seq_len=16, text_seq_len=4, element_size=2)
-    assert loaded.model_on_device.call_args.kwargs["working_mem_bytes"] == activations + transient
+    estimate = loaded.model_on_device.call_args.kwargs["working_memory"]
+    assert (estimate.features["image_tokens"], estimate.features["text_tokens"]) == (16, 4)
+    assert estimate.features["dequant_transient_bytes"] == transient
+    if packed:
+        assert estimate.features["streamed_layer_bytes"] == STREAMED_LAYER_BYTES
     assert patching["force_sidecar_patching"] is sidecar
 
 
@@ -142,4 +147,4 @@ def test_the_text_encoder_reserves_the_dequant_transient_of_a_packed_encoder(mon
     _, _, cleanup = node._load_cached_encoder(context)
     cleanup()
 
-    assert reserved["working_mem_bytes"] == PACKED_TRANSIENT_BYTES
+    assert reserved["working_mem_bytes"] == PACKED_TRANSIENT_BYTES + STREAMED_LAYER_BYTES

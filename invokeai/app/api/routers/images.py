@@ -2,7 +2,7 @@ import asyncio
 import io
 import json
 import traceback
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, ClassVar, Optional
 
 from fastapi import BackgroundTasks, Body, HTTPException, Path, Query, Request, Response, UploadFile
@@ -29,13 +29,22 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_project_owned,
     item_action_for_changes,
+    partition_image_action,
     redact_project_ids,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
+from invokeai.app.api.routers._limits import (
+    MAX_COPY_BATCH_SIZE,
+    MAX_IMAGE_BATCH_SIZE,
+    MAX_SEARCH_TEXT_LENGTH,
+)
+from invokeai.app.api.routers._uploads import check_direct_upload_dimensions, upload_http_errors
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
-from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
+from invokeai.app.services.image_files.image_files_common import (
+    ImageFileNotFoundException,
+    ImageStorageUnavailableException,
+)
 from invokeai.app.services.image_records.image_records_common import (
     ImageCategory,
     ImageNamesResult,
@@ -52,11 +61,15 @@ from invokeai.app.services.images.images_common import (
     UnstarredImagesResult,
 )
 from invokeai.app.services.intermediates.intermediates_base import IntermediatesCaller
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 
 images_router = APIRouter(prefix="/v1/images", tags=["images"])
+
+# Missing-file answers describe the current state of the disk and must never be reused by a cache.
+_NO_STORE = {"Cache-Control": "no-store"}
 
 
 # images are immutable; set a high max-age
@@ -112,6 +125,14 @@ async def upload_image(
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
     crop_visible: Optional[bool] = Query(default=False, description="Whether to crop the image"),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
     resize_to: Optional[str] = Body(
         default=None,
         description=(
@@ -131,27 +152,86 @@ async def upload_image(
     await asyncio.to_thread(assert_project_owned, project_id, current_user)
 
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
-
     if not file.content_type or not file.content_type.startswith("image"):
         raise HTTPException(status_code=415, detail="Not an image")
 
-    contents = await file.read()
+    with upload_http_errors("image"):
+        image_dto = await asyncio.to_thread(
+            ingest_image_bytes,
+            await file.read(),
+            current_user,
+            image_category=image_category,
+            is_intermediate=is_intermediate,
+            board_id=board_id,
+            session_id=session_id,
+            project_id=project_id,
+            created_at=created_at,
+            crop_visible=crop_visible,
+            resize_to=resize_to,
+            metadata=metadata,
+        )
+    response.status_code = 201
+    response.headers["Location"] = image_dto.image_url
+
+    return image_dto
+
+
+def _check_webp_canvas(contents: bytes) -> None:
+    # Pillow allocates the WebP canvas during open. Read dimensions within the first declared RIFF chunk.
+    from PIL import WebPImagePlugin
+
+    riff_end = 8 + int.from_bytes(contents[4:8], "little")
+    chunk_end = 20 + int.from_bytes(contents[16:20], "little")
+    header = contents[: min(chunk_end, 30)]
+    size = WebPImagePlugin._get_size(header)
+    if (
+        riff_end != len(contents)
+        or chunk_end > riff_end
+        or WebPImagePlugin._accept(header) is not True
+        or size is None
+        or min(size) < 1
+    ):
+        raise HTTPException(status_code=415, detail="Failed to read image")
+    check_direct_upload_dimensions(*size)
+
+
+class Unsupported16BitTransparency(ValueError):
+    """Pillow's RGBA conversion would discard the original grayscale precision."""
+
+
+def ingest_image_bytes(
+    contents: bytes,
+    current_user: CurrentUserOrDefault,
+    *,
+    image_category: ImageCategory,
+    is_intermediate: bool,
+    board_id: str | None,
+    session_id: str | None = None,
+    project_id: str | None = None,
+    created_at: datetime | None = None,
+    crop_visible: bool | None = False,
+    resize_to: str | None = None,
+    metadata: str | None = None,
+    upload: UploadRequest | None = None,
+    expected_format: str | None = None,
+) -> ImageDTO:
+    """Decode and save an authorized upload in a worker thread."""
     try:
-
-        def _read_image() -> Image.Image:
-            image = Image.open(io.BytesIO(contents))
-            # Pillow discovers PNG text chunks after IDAT only when the pixels are fully loaded.
-            image.load()
-            return image
-
-        pil_image = await asyncio.to_thread(_read_image)
+        if upload is not None and expected_format == "WEBP":
+            _check_webp_canvas(contents)
+        pil_image = Image.open(io.BytesIO(contents), formats=[expected_format] if expected_format else None)
+        if upload is not None:
+            check_direct_upload_dimensions(*pil_image.size)
+        # Pillow discovers PNG text chunks after IDAT only when the pixels are fully loaded.
+        pil_image.load()
+    except HTTPException:
+        raise
     except Exception:
         ApiDependencies.invoker.services.logger.error(traceback.format_exc())
         raise HTTPException(status_code=415, detail="Failed to read image")
 
     # Read file records before pixel transforms: resizing through NumPy discards Image.info.
-    extracted_metadata = await asyncio.to_thread(
-        extract_metadata_from_image,
+    extracted_metadata = extract_metadata_from_image(
         pil_image=pil_image,
         invokeai_metadata_override=metadata,
         invokeai_workflow_override=None,
@@ -159,13 +239,19 @@ async def upload_image(
         logger=ApiDependencies.invoker.services.logger,
     )
 
+    if upload is not None:
+        # The gallery writes PNG and replaces Image.info, including any tRNS transparency.
+        if pil_image.mode == "CMYK":
+            pil_image = pil_image.convert("RGB")
+        elif "transparency" in pil_image.info:
+            if pil_image.mode == "I;16":
+                raise Unsupported16BitTransparency
+            if pil_image.mode in ("1", "L", "P", "RGB"):
+                pil_image = pil_image.convert("RGBA")
+
     if crop_visible:
         try:
-
-            def _crop() -> Image.Image:
-                return pil_image.crop(pil_image.getbbox())
-
-            pil_image = await asyncio.to_thread(_crop)
+            pil_image = pil_image.crop(pil_image.getbbox())
         except Exception:
             raise HTTPException(status_code=500, detail="Failed to crop image")
 
@@ -178,41 +264,30 @@ async def upload_image(
 
         try:
             # heuristic_resize_fast expects an RGB or RGBA image
-            def _resize() -> Image.Image:
-                pil_rgba = pil_image.convert("RGBA")
-                np_image = pil_to_np(pil_rgba)
-                resized_np_image = heuristic_resize_fast(np_image, (resize_dims.width, resize_dims.height))
-                return np_to_pil(resized_np_image)
-
-            pil_image = await asyncio.to_thread(_resize)
+            np_image = pil_to_np(pil_image.convert("RGBA"))
+            pil_image = np_to_pil(heuristic_resize_fast(np_image, (resize_dims.width, resize_dims.height)))
         except Exception:
             raise HTTPException(status_code=500, detail="Failed to resize image")
 
-    try:
-        image_dto = await asyncio.to_thread(
-            ApiDependencies.invoker.services.images.create,
-            image=pil_image,
-            image_origin=ResourceOrigin.EXTERNAL,
-            image_category=image_category,
-            session_id=session_id,
-            board_id=board_id,
-            metadata=extracted_metadata.invokeai_metadata,
-            workflow=extracted_metadata.invokeai_workflow,
-            graph=extracted_metadata.invokeai_graph,
-            resolved_inputs=extracted_metadata.invokeai_resolved_inputs,
-            is_intermediate=is_intermediate,
-            user_id=current_user.user_id,
-            project_id=project_id,
-        )
-    except Exception:
-        ApiDependencies.invoker.services.logger.error(traceback.format_exc())
-        raise HTTPException(status_code=500, detail="Failed to create image")
+    image_dto = ApiDependencies.invoker.services.images.create(
+        upload=upload,
+        image=pil_image,
+        image_origin=ResourceOrigin.EXTERNAL,
+        image_category=image_category,
+        session_id=session_id,
+        board_id=board_id,
+        metadata=extracted_metadata.invokeai_metadata,
+        workflow=extracted_metadata.invokeai_workflow,
+        graph=extracted_metadata.invokeai_graph,
+        resolved_inputs=extracted_metadata.invokeai_resolved_inputs,
+        is_intermediate=is_intermediate,
+        user_id=current_user.user_id,
+        project_id=project_id,
+        created_at=created_at,
+    )
 
     if not is_intermediate and is_gallery_category(image_category):
         ApiDependencies.invoker.services.events.emit_image_uploaded(image_dto, user_id=current_user.user_id)
-
-    response.status_code = 201
-    response.headers["Location"] = image_dto.image_url
 
     return image_dto
 
@@ -422,6 +497,10 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 @images_router.head(
@@ -434,6 +513,10 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 def get_image_full(
@@ -443,19 +526,24 @@ def get_image_full(
     """Gets a full-resolution image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+    when the image storage folder itself is unavailable.
     """
     _assert_image_read_access(image_name, current_user)
     assert_image_move_maintenance_inactive()
 
     try:
-        path = ApiDependencies.invoker.services.images.get_path(image_name)
+        path = ApiDependencies.invoker.services.images.get_served_path(image_name)
         with open(path, "rb") as f:
             content = f.read()
         response = Response(content, media_type="image/png")
         response.headers["Cache-Control"] = _get_image_cache_control()
         response.headers["Content-Disposition"] = f'inline; filename="{image_name}"'
         return response
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing", headers=_NO_STORE)
+    except ImageStorageUnavailableException:
+        raise HTTPException(status_code=503, detail="Image storage unavailable", headers=_NO_STORE)
     except Exception:
         raise HTTPException(status_code=404)
 
@@ -470,6 +558,10 @@ def get_image_full(
             "content": {"image/webp": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
+        503: {
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
+        },
     },
 )
 def get_image_thumbnail(
@@ -479,18 +571,23 @@ def get_image_thumbnail(
     """Gets a thumbnail image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+    when the image storage folder itself is unavailable.
     """
     _assert_image_read_access(image_name, current_user)
     assert_image_move_maintenance_inactive()
 
     try:
-        path = ApiDependencies.invoker.services.images.get_path(image_name, thumbnail=True)
+        path = ApiDependencies.invoker.services.images.get_served_path(image_name, thumbnail=True)
         with open(path, "rb") as f:
             content = f.read()
         response = Response(content, media_type="image/webp")
         response.headers["Cache-Control"] = _get_image_cache_control()
         return response
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing", headers=_NO_STORE)
+    except ImageStorageUnavailableException:
+        raise HTTPException(status_code=503, detail="Image storage unavailable", headers=_NO_STORE)
     except Exception:
         raise HTTPException(status_code=404)
 
@@ -544,7 +641,9 @@ def list_image_dtos(
     limit: int = Query(default=10, ge=0, le=MAX_PAGE_SIZE, description="The number of images per page"),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),
@@ -593,74 +692,16 @@ def delete_images_from_list(
             _assert_image_action(image_name, current_user, ItemAction.Delete)
         raise
 
+    names = partition_image_action(image_names, current_user, ItemAction.Delete)
     try:
-        # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-        # discard the response payload for items the caller had already legitimately deleted.
-        # Without this, the client cache never learns about the partial successes and the
-        # already-deleted records reappear in the UI until the next full refresh.
-        deleted_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        # Dedup while preserving order: a name repeated in the request would otherwise
-        # be processed twice, and the second pass's not-found error would land the same
-        # name in both deleted_images and failed_images.
-        for image_name in dict.fromkeys(image_names):
-            # Bound only once the record has been read, which is what separates the two ways
-            # this loop can raise ImageRecordNotFoundException. Still None means the read itself
-            # failed, so nothing here ever established that the record existed — for an admin
-            # the ownership check is a no-op returning before it touches storage, so a name that
-            # never existed reaches that raise. Set means the record was read a line earlier and
-            # only the delete lost the race.
-            board_id: str | None = None
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Delete)
-                image_dto = ApiDependencies.invoker.services.images.get_dto(image_name)
-                board_id = image_dto.board_id or "none"
-                ApiDependencies.invoker.services.images.delete(image_name)
-                deleted_images.add(image_name)
-                affected_boards.add(board_id)
-            except HTTPException:
-                continue
-            except ImageRecordNotFoundException:
-                if board_id is None:
-                    # Never read, so there is no postcondition the caller asked for and nothing
-                    # for the client to clean up. A skip, as before.
-                    continue
-                # The record is already gone — a concurrent session deleted it after this
-                # iteration read it. The caller asked for it to be gone and it is, so report the
-                # idempotently satisfied postcondition. The client uses deleted_images to remove
-                # stale selections and references. The board is reported with it: every
-                # board-scoped tag getDeleteImagesTags publishes comes from affected_boards, and
-                # it ignores deleted_images by design, so omitting it leaves the board's counts
-                # stale while the name is reported gone.
-                deleted_images.add(image_name)
-                affected_boards.add(board_id)
-                #
-                # Deliberately unlike remove_images_from_board, which skips the same race. Two
-                # reasons it cannot copy this. Its result list feeds
-                # getTagsToInvalidateForImageMutation, so a vanished name there would invalidate
-                # getImageDTO for a record that no longer exists and drive a 404 refetch —
-                # getDeleteImagesTags ignores deleted_images precisely to avoid that. And it
-                # reads the DTO *before* any authorization check, so reporting a 404 as success
-                # would answer for names the caller was never entitled to touch.
-                #
-                # This is narrow only because image_records.get() no longer translates a
-                # sqlite3.Error into this exception — see the comment there. If that
-                # translation ever comes back, a locked or corrupt database would land here
-                # and a whole failed batch would answer 200 with empty result lists.
-            except Exception:
-                # A genuine deletion failure (not an auth/404 skip) — report it so the
-                # client can surface a partial-failure warning, matching the video path.
-                failed_images.add(image_name)
-        return DeleteImagesResult(
-            deleted_images=list(deleted_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
-    except HTTPException:
-        raise
+        outcome = ApiDependencies.invoker.services.images.delete_many(names.allowed)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete images")
+    return DeleteImagesResult(
+        deleted_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 @images_router.post("/gone", operation_id="get_gone_images", response_model=list[str])
@@ -695,32 +736,25 @@ def delete_uncategorized_images(
     """Deletes all uncategorized images owned by the current user (or all if admin)"""
     assert_image_move_maintenance_inactive()
 
+    # Scoped to the caller's own images, the only ones Delete allows a non-admin, so the partition below does not
+    # authorize every other account's uncategorized images just to drop them. It stays the authorization gate.
     image_names = ApiDependencies.invoker.services.board_images.get_all_board_image_names_for_board(
-        board_id="none", categories=None, is_intermediate=None
+        board_id="none",
+        categories=None,
+        is_intermediate=None,
+        user_id=None if current_user.is_admin else current_user.user_id,
     )
 
+    names = partition_image_action(image_names, current_user, ItemAction.Delete)
     try:
-        deleted_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        for image_name in image_names:
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Delete)
-                ApiDependencies.invoker.services.images.delete(image_name)
-                deleted_images.add(image_name)
-                affected_boards.add("none")
-            except HTTPException:
-                # Skip images not owned by the current user
-                pass
-            except Exception:
-                failed_images.add(image_name)
-        return DeleteImagesResult(
-            deleted_images=list(deleted_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
+        outcome = ApiDependencies.invoker.services.images.delete_many(names.allowed)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete images")
+    return DeleteImagesResult(
+        deleted_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 class CopiedImage(BaseModel):
@@ -747,7 +781,7 @@ def copy_images_to_board(
 
     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-    without being parsed and rewritten. Category and origin travel; the originating session and
+    without being parsed and rewritten. Category, origin and creation time travel; the originating session and
     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
     path an import uses.
 
@@ -802,48 +836,16 @@ def star_images_in_list(
             _assert_image_action(image_name, current_user, ItemAction.Star)
         raise
 
+    names = partition_image_action(image_names, current_user, ItemAction.Star)
     try:
-        # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-        # discard the response payload for images that were already starred. Re-raising
-        # turned partial successes into an error-shaped response, so the client never
-        # invalidated caches for the images that did change and the UI showed them
-        # unstarred until the next full refresh. Matches delete_images_from_list and the
-        # video star/unstar routes.
-        starred_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        # Dedup while preserving order — a repeated name would otherwise be processed
-        # twice and could land in both starred_images and failed_images.
-        for image_name in dict.fromkeys(image_names):
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Star)
-                updated_image_dto = ApiDependencies.invoker.services.images.update(
-                    image_name, changes=ImageRecordChanges(starred=True)
-                )
-                starred_images.add(image_name)
-                affected_boards.add(updated_image_dto.board_id or "none")
-            except HTTPException:
-                continue
-            except ImageRecordNotFoundException:
-                # Deleted by a concurrent session — a skip, not a storage failure. See
-                # delete_images_from_list. Reachable here through the get_dto read-back inside
-                # ImageService.update: the UPDATE itself matches no row and raises nothing, so
-                # a name that vanished mid-batch surfaces only on the read that follows.
-                continue
-            except Exception:
-                # A genuine storage failure, not an auth/404 skip: it used to be swallowed
-                # by `pass`, so the client counted the image as starred and the star
-                # silently vanished on reload.
-                failed_images.add(image_name)
-        return StarredImagesResult(
-            starred_images=list(starred_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
-    except HTTPException:
-        raise
+        outcome = ApiDependencies.invoker.services.images.set_starred(names.allowed, starred=True)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to star images")
+    return StarredImagesResult(
+        starred_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 @images_router.post("/unstar", operation_id="unstar_images_in_list", response_model=UnstarredImagesResult)
@@ -860,36 +862,16 @@ def unstar_images_in_list(
             _assert_image_action(image_name, current_user, ItemAction.Star)
         raise
 
+    names = partition_image_action(image_names, current_user, ItemAction.Star)
     try:
-        # See star_images_in_list: skip foreign names instead of re-raising mid-batch, and
-        # report genuine storage failures instead of swallowing them.
-        unstarred_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        for image_name in dict.fromkeys(image_names):
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Star)
-                updated_image_dto = ApiDependencies.invoker.services.images.update(
-                    image_name, changes=ImageRecordChanges(starred=False)
-                )
-                unstarred_images.add(image_name)
-                affected_boards.add(updated_image_dto.board_id or "none")
-            except HTTPException:
-                continue
-            except ImageRecordNotFoundException:
-                # See star_images_in_list.
-                continue
-            except Exception:
-                failed_images.add(image_name)
-        return UnstarredImagesResult(
-            unstarred_images=list(unstarred_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
-    except HTTPException:
-        raise
+        outcome = ApiDependencies.invoker.services.images.set_starred(names.allowed, starred=False)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to unstar images")
+    return UnstarredImagesResult(
+        unstarred_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 class ImagesDownloaded(BaseModel):
@@ -931,10 +913,13 @@ def download_images_from_list(
 
     assert_image_move_maintenance_inactive()
 
-    bulk_download_item_id: str = ApiDependencies.invoker.services.bulk_download.generate_item_id(board_id)
+    bulk_download = ApiDependencies.invoker.services.bulk_download
+    bulk_download_item_id: str = bulk_download.generate_item_id(board_id)
+    # Known before the response, so a client polling at once sees "not ready" rather than "gone".
+    bulk_download.register(bulk_download_item_id + ".zip", current_user.user_id)
 
     background_tasks.add_task(
-        ApiDependencies.invoker.services.bulk_download.handler,
+        bulk_download.handler,
         image_names,
         board_id,
         bulk_download_item_id,
@@ -942,6 +927,22 @@ def download_images_from_list(
         uncategorized_owner_id=None if current_user.is_admin else current_user.user_id,
     )
     return ImagesDownloaded(bulk_download_item_name=bulk_download_item_id + ".zip")
+
+
+class OrphanedBulkDownloads(BaseModel):
+    bulk_download_item_names: list[str] = Field(description="The caller's bulk download items now claimed for fetching")
+
+
+@images_router.post(
+    "/download/claim", operation_id="claim_orphaned_bulk_downloads", response_model=OrphanedBulkDownloads
+)
+def claim_orphaned_bulk_downloads(current_user: CurrentUserOrDefault) -> OrphanedBulkDownloads:
+    """Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.
+
+    Each claimed item must be fetched soon; a second call returns it again only after its lease lapses.
+    """
+    names = ApiDependencies.invoker.services.bulk_download.claim_orphaned(current_user.user_id)
+    return OrphanedBulkDownloads(bulk_download_item_names=names)
 
 
 @images_router.api_route(
@@ -954,7 +955,8 @@ def download_images_from_list(
             "description": "Return the complete bulk download item",
             "content": {"application/zip": {}},
         },
-        404: {"description": "Image not found"},
+        404: {"description": "The bulk download item is not ready yet"},
+        410: {"description": "The bulk download item does not exist, failed, or was already fetched"},
     },
 )
 def get_bulk_download_item(
@@ -968,12 +970,15 @@ def get_bulk_download_item(
     download (tracked by the bulk download service) or an admin.
     """
     try:
-        # Verify the caller owns this download (or is an admin)
-        owner = ApiDependencies.invoker.services.bulk_download.get_owner(bulk_download_item_name)
-        if owner is not None and owner != current_user.user_id and not current_user.is_admin:
+        bulk_download = ApiDependencies.invoker.services.bulk_download
+        owner = bulk_download.get_owner(bulk_download_item_name)
+        if owner is None:
+            raise HTTPException(status_code=410, detail="This download is no longer available")
+        if owner != current_user.user_id and not current_user.is_admin:
             raise HTTPException(status_code=403, detail="Not authorized to access this download")
-
-        path = ApiDependencies.invoker.services.bulk_download.get_path(bulk_download_item_name)
+        path = bulk_download.take_ready(bulk_download_item_name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="This download is not ready yet")
 
         response = FileResponse(
             path,
@@ -982,7 +987,7 @@ def get_bulk_download_item(
             content_disposition_type="inline",
         )
         response.headers["Cache-Control"] = f"max-age={IMAGE_MAX_AGE}"
-        background_tasks.add_task(ApiDependencies.invoker.services.bulk_download.delete, bulk_download_item_name)
+        background_tasks.add_task(bulk_download.delete, bulk_download_item_name)
         return response
     except HTTPException:
         raise
@@ -1006,7 +1011,9 @@ def get_image_names(
     ),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),

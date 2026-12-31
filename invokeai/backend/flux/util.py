@@ -144,6 +144,11 @@ def is_flux_family_vae_config(config: Mapping[str, Any]) -> bool:
     )
 
 
+def is_rgb_vae_config(config: Mapping[str, Any]) -> bool:
+    """Whether a VAE with this config takes and returns three channels, which its latent space does not say."""
+    return config.get("in_channels") == 3 and config.get("out_channels") == 3
+
+
 def get_flux_vae_diffusers_config() -> dict[str, Any]:
     """The FLUX.1 autoencoder as `AutoencoderKL.__init__` keyword arguments.
 

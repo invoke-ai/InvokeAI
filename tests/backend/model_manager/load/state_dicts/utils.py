@@ -105,13 +105,14 @@ def write_shrunk_safetensors(
     one whole scale tile of rows and blocks (`_NVFP4_TILE`), so a released layer stays a valid one and a misaligned
     one stays misaligned. Nothing else that reads a size may use this.
     """
-    tensors: dict[str, torch.Tensor] = {}
+    tensors: dict[str, torch.Tensor] = {
+        f"{layer}.comfy_quant": torch.frombuffer(
+            bytearray(json.dumps(dict(marker)).encode("utf-8")), dtype=torch.uint8
+        ).clone()
+        for layer, marker in (markers or {}).items()
+    }
     for key, (shape, dtype) in keys.items():
-        layer = key.removesuffix(".comfy_quant")
-        if markers is not None and layer != key and layer in markers:
-            raw = json.dumps(dict(markers[layer])).encode("utf-8")
-            tensors[key] = torch.frombuffer(bytearray(raw), dtype=torch.uint8).clone()
-        else:
+        if key not in tensors:
             tensors[key] = torch.zeros(_shrunk_extents(key, shape, dtype), dtype=_TORCH_DTYPES[dtype])
     save_file(tensors, str(path), metadata=dict(metadata) if metadata else None)
     return path
@@ -134,3 +135,13 @@ def _shrunk_extents(key: str, shape: list[int], dtype: str) -> list[int]:
     if len(shape) == 2 and nvfp4_part:
         return [min(extent, limit) for extent, limit in zip(shape, _NVFP4_TILE[dtype], strict=True)]
     return token_extents(shape)
+
+
+def write_sd1_checkpoint_header(path: Path) -> Path:
+    """Write a header-only safetensors file that diffusers' single-file detection classes as an SD 1.x checkpoint.
+
+    For loader tests that fake `from_single_file`: the loader still reads the header to pick the bundled config.
+    """
+    return write_header_only_safetensors(
+        path, {"model.diffusion_model.input_blocks.0.0.weight": ([320, 4, 3, 3], "F16")}
+    )

@@ -1,0 +1,60 @@
+---
+title: इमेज स्टोरेज का रखरखाव
+description: मौजूदा इमेज को मौजूदा फ़ोल्डर लेआउट में ले जाएँ, और उन gallery records और इमेज फ़ाइलों को साफ़ करें जो अब मेल नहीं खातीं।
+lastUpdated: 2026-10-26
+---
+
+InvokeAI मौजूदा इमेज को [`image_subfolder_strategy`](/configuration/invokeai-yaml/#image-subfolder-strategy) द्वारा चुने गए फ़ोल्डर लेआउट में ले जा सकता है। यह इमेज subfolder strategy को `flat` से `date`, `type` या `hash` में बदलने के बाद, या किसी पुरानी इमेज लाइब्रेरी को फिर से व्यवस्थित करते समय उपयोगी है।
+
+यह ऑपरेशन बदलता है कि इमेज फ़ाइलें और thumbnails disk पर कहाँ स्टोर होते हैं। यह इमेज के नाम, boards, जनरेशन metadata या gallery records नहीं बदलता।
+
+## एक्सेस
+
+**Settings → Server → Image storage** खोलें। **Folder layout for new images** select, उसके बाद सेव होने वाली इमेज के लिए `image_subfolder_strategy` को तुरंत बदल देता है। इसके नीचे, **Move existing images** दिखाता है कि कितनी इमेज मौजूदा लेआउट से बाहर स्टोर हैं, पिछले move job की स्थिति क्या है, और **Start Move** तथा **Recover** बटन; हर बटन शुरू होने से पहले पुष्टि माँगता है।
+
+- **Start Move** तब उपलब्ध होता है जब इमेज मौजूदा लेआउट से बाहर स्टोर हों और कोई बाधित job recovery का इंतज़ार न कर रहा हो। जब तक कोई queue item pending या in progress है, server तब भी इसे मना कर देता है।
+- **Recover** सिर्फ़ तब उपलब्ध होता है जब कोई move बाधित हुआ हो और उसे अभी पूरा करना बाकी हो।
+- जब कोई job चल रहा हो या लेआउट का बदलाव सेव हो रहा हो, तब दोनों बटन उपलब्ध नहीं होते। स्टेटस लाइन या बटनों के नीचे का नोट बताता है कि कोई बटन उपलब्ध क्यों नहीं है।
+
+जब कोई job चल रहा हो और Image storage सेटिंग खुली हो, तो स्टेटस हर कुछ सेकंड में रीफ़्रेश होता है और फ़ोल्डर लेआउट नहीं बदला जा सकता। Settings बंद करने से रीफ़्रेश रुक जाता है; मौजूदा स्थिति देखने के लिए उसे फिर से खोलें।
+
+Administrators इमेज moves शुरू कर सकते हैं, recovery को ज़बरदस्ती चला सकते हैं, और मौजूदा move स्थिति देख सकते हैं। अगर multi-user मोड बंद है, तो अकेले लोकल user के पास भी वही एक्सेस होता है। Multi-user मोड में non-admin users को Server सेक्शन नहीं दिखता और वे इमेज move चला या उसकी स्थिति देख नहीं सकते।
+
+## Maintenance मोड
+
+इमेज moves एक maintenance ऑपरेशन के रूप में चलते हैं। Move शुरू होने से पहले, InvokeAI जाँचता है कि queue का कोई काम सक्रिय न हो। जब move चल रहा हो, या कोई बाधित move recovery का इंतज़ार कर रहा हो, तब InvokeAI इमेज पढ़ने, अपलोड, डिलीट, जनरेशन jobs और gallery में बदलावों को filesystem move से टकराने से रोकता है।
+
+UI, move या recovery की स्थिति तब तक दिखाता है जब तक job पूरा न हो जाए या उसे मैन्युअल ध्यान की ज़रूरत न हो। Maintenance सक्रिय रहने के दौरान gallery की इमेज और thumbnails उपलब्ध नहीं हो सकते; खुली gallery, जब तक उसका टैब दिख रहा हो, समय-समय पर जाँच करती रहती है और maintenance खत्म होने के कुछ ही देर बाद उन्हें अपने-आप रीलोड कर देती है, इसलिए आपको पेज रीफ़्रेश करने की ज़रूरत नहीं है।
+
+## क्रैश के बाद काम वापस पाना
+
+Move प्रक्रिया crash के बाद recover हो सकती है। InvokeAI फ़ाइलें ले जाने से पहले हर move job को अपने डेटाबेस में रिकॉर्ड करता है, full-size इमेज और thumbnails को disk पर ले जाता है, और `images.image_subfolder` को सिर्फ़ तब अपडेट करता है जब filesystem move सफल हो जाए।
+
+अगर move के दौरान InvokeAI रुक जाता है, तो recovery अधूरे jobs को फिर से शुरू करती है। अगर recovery को filesystem की कोई अस्पष्ट स्थिति मिलती है, जैसे पुरानी और नई दोनों full-size इमेज फ़ाइलें मौजूद होना या कोई भी फ़ाइल मौजूद न होना, तो वह डेटाबेस को आँख मूँदकर अपडेट करने के बजाय उस आइटम को मैन्युअल मरम्मत के लिए रोक देती है। उसी job के दूसरे आइटम फिर भी पूरे किए जाते हैं, और job को failed के रूप में रिकॉर्ड किए जाने पर maintenance lock छोड़ दिया जाता है।
+
+Recovery उन jobs को पूरा करती है जो रुकने से पहले ही रिकॉर्ड हो चुके थे। जो इमेज अभी तक किसी move job में शामिल नहीं की गई थीं, उन्हें recovery खुद नहीं ले जाती। Image storage सेटिंग बताती है कि अभी कितनी इमेज ले जानी बाकी हैं; जारी रखने के लिए **Start Move** फिर से चलाएँ। जब कोई job बाधित हो, तब **Start Move** उपलब्ध नहीं रहता और स्टेटस आपसे पहले **Recover** चलाने को कहता है।
+
+गायब intermediate इमेज फ़ाइलों को पहले से साफ़ की गई माना जाता है और वे move को नहीं रोकतीं। गायब non-intermediate इमेज फ़ाइलें, न पढ़ी जा सकने वाली इमेज और अधूरी (truncated) इमेज failed आइटम के रूप में रिकॉर्ड की जाती हैं। जब full-size फ़ाइल अब भी अपने मूल path पर हो, तो recovery उसे वहीं छोड़ देती है ताकि उसकी मरम्मत की जा सके या उसे सुरक्षित रूप से हटाया जा सके। अगर किसी पिछले filesystem move ने full-size फ़ाइल को पहले ही उसकी मंज़िल पर रख दिया था, तो recovery उस मंज़िल को बनाए रखती है और आइटम को failed के रूप में रिकॉर्ड करने से पहले डेटाबेस का मिलान करती है। Recovery के lock छोड़ने के बाद, failed फ़ाइल का बैकअप लें और या तो उसे किसी मान्य इमेज से बदलें या gallery से उसका इमेज रिकॉर्ड डिलीट करें, फिर अगर इमेज अभी भी ले जानी बाकी हों तो **Start Move** फिर से चलाएँ। Maintenance सक्रिय रहने के दौरान किसी सक्रिय journal row को डिलीट न करें और `images.image_subfolder` को एडिट न करें।
+
+`date` strategy के लिए, मौजूदा इमेज डेटाबेस में स्टोर उनकी मूल इमेज creation timestamp के आधार पर ले जाई जाती हैं, न कि उस समय के आधार पर जब maintenance job चलाया गया।
+
+सफल moves के बाद बची खाली source डायरेक्टरी, सुरक्षित होने पर हटा दी जाती हैं।
+
+## Gallery का रखरखाव
+
+Gallery maintenance, gallery के records और disk पर मौजूद इमेज फ़ाइलों के बीच के बेमेल को ठीक करता है, उदाहरण के लिए जब फ़ाइलें हाथ से डिलीट की गई हों, या किसी [डिलीट किए गए user](/configuration/multi-user-mode/admin-guide/#deleting-a-user) की इमेज पीछे छूट गई हों। Administrators इसे **Settings → Data & workspace → Gallery maintenance** में खोलते हैं।
+
+| Action | यह क्या करता है |
+| --- | --- |
+| **Remove records for missing images** | उन gallery records को डिलीट करता है जिनकी इमेज फ़ाइल गायब है, साथ में उनकी image-search (semantic index) प्रविष्टियाँ भी। पीछे छूटे thumbnails archive में चले जाते हैं। |
+| **Archive untracked files** | उन इमेज फ़ाइलों को, जिनका कोई gallery record नहीं है, और बिना इमेज वाले thumbnails को archive में ले जाता है। |
+| **Regenerate missing thumbnails** | गायब thumbnails बनाता है। मूल इमेज में कोई बदलाव नहीं होता। |
+
+हर action पहले स्कैन करता है और दिखाता है कि वह क्या बदलेगा; आपकी पुष्टि से पहले कुछ नहीं बदलता, और dialog तब तक इंतज़ार करता है जब तक action पूरा न हो जाए। अगर स्कैन के बाद gallery बदल गई है, तो InvokeAI आपसे फिर से स्कैन करने को कहता है। ये actions हर अकाउंट की इमेज पर लागू होते हैं, जिनमें archived boards पर मौजूद इमेज और intermediates भी शामिल हैं। ये वीडियो पर लागू नहीं होते।
+
+कुछ भी बदलने से पहले, action डेटाबेस का बैकअप लेता है, और archive करने वाले दोनों actions एक archive फ़ोल्डर बनाते हैं। नतीजे में दोनों paths दिखाए जाते हैं:
+
+- **डेटाबेस बैकअप:** `databases/backup/backup-<timestamp>-gallery-maintenance-<id>.db`। [MySQL या MariaDB डेटाबेस](/configuration/external-database/) के साथ कोई बैकअप नहीं बनता; पहले server के टूल्स से उसका बैकअप लें।
+- **Archive** (सिर्फ़ **Remove records for missing images** और **Archive untracked files**): हर run के लिए एक नया फ़ोल्डर, `outputs/images-archive/gallery-maintenance/<action>-<id>/`।
+
+दोनों को तब तक रखें जब तक आपको पक्का न हो जाए कि हटाए गए records या archived फ़ाइलों की ज़रूरत नहीं पड़ेगी। Maintenance, archived फ़ाइलों को वापस gallery में import नहीं करता।

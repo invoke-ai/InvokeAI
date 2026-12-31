@@ -14,14 +14,15 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import LatentsOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.qwen_image_2_1.vae import (
     SPATIAL_SCALE,
     choose_tile_size,
     estimate_working_memory,
+    tile_size_for_the_room_left,
     to_reference,
     to_vae_input,
 )
-from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.qwen_image_vae import patch_qwen_image_vae_tiling
 
 # The VAE downscales 16x and the transformer reads latents in 2x2 slots.
@@ -75,19 +76,32 @@ class QwenImage21ImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoar
         element_size = next(vae_info.model.parameters()).element_size()
         # Encodes are tiled up front like decodes: priced like the decoder on cuDNN, an untiled 2048x2048 canvas box would
         # ask for ~32 GiB.
+        tiled = self.tiled or config.force_tiled_decode
+        auto_tile = config.auto_tiled_decode
         tile_size = choose_tile_size(
             "encode",
             height,
             width,
             element_size,
-            device,
-            tiled=self.tiled or config.force_tiled_decode,
+            vae_info,
+            tiled=tiled,
             tile_size=self.tile_size,
-            auto_tile=config.auto_tiled_decode,
+            auto_tile=auto_tile,
         )
         working_memory = estimate_working_memory("encode", height, width, tile_size, element_size, device)
 
         with vae_info.model_on_device(working_memory=working_memory) as (_, vae):
+            tile_size = tile_size_for_the_room_left(
+                "encode",
+                height,
+                width,
+                element_size,
+                vae_info,
+                tile_size,
+                tiled=tiled,
+                tile_size=self.tile_size,
+                auto_tile=auto_tile,
+            )
             pixels = to_vae_input(image, keep_alpha=self.reference).to(device=device, dtype=vae.dtype).unsqueeze(2)
             with torch.inference_mode(), patch_qwen_image_vae_tiling(vae, tile_size, SPATIAL_SCALE):
                 z = vae.encode(pixels).latent_dist.mode()[:, :, 0]
@@ -99,6 +113,6 @@ class QwenImage21ImageToLatentsInvocation(BaseInvocation, WithMetadata, WithBoar
             std = torch.tensor(vae.config.latents_std).to(z.device, z.dtype).view(1, -1, 1, 1)
             latents = ((z - mean) / std).float().cpu()
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
         name = context.tensors.save(tensor=latents)
         return LatentsOutput(latents=LatentsField(latents_name=name, seed=None), width=width, height=height)

@@ -21,6 +21,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 import torch.nn.functional as F
+from diffusers import attention_backend
+from diffusers.configuration_utils import FrozenDict
 from diffusers.models.autoencoders.autoencoder_kl_flux2 import AutoencoderKLFlux2
 
 from invokeai.app.invocations.flux2.flux2_denoise import FLUX2_MAX_HIDDEN_SIZE, Flux2DenoiseInvocation
@@ -38,7 +40,11 @@ from invokeai.backend.util.attention import (
     rocm_sdpa_uses_math_kernel,
     sdpa_score_matrix_bytes,
 )
-from invokeai.backend.util.vae_working_memory import VAE_FLUX2_SPEC, estimate_vae_working_memory_flux2
+from invokeai.backend.util.vae_working_memory import (
+    VAE_FLUX2_SPEC,
+    VAE_STRIPS_SPEC,
+    estimate_vae_working_memory_flux2,
+)
 from invokeai.backend.working_memory import spec as spec_module
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.platform import Platform
@@ -48,19 +54,36 @@ GB = 1024**3
 
 
 def _mock_bf16_vae() -> MagicMock:
-    """A bf16 `AutoencoderKLFlux2` stand-in for the estimator: the parameter dtype, and the stock geometry a tiled
-    estimate snaps its tile with as `scoped_vae_tiling` does, an 8x downsample and the 0.25 overlap."""
+    """A bf16 `AutoencoderKLFlux2` stand-in for the estimator: the parameter dtype, the stock geometry a tiled
+    estimate snaps its tile with as `scoped_vae_tiling` does, an 8x downsample and the 0.25 overlap, and the stock
+    layers, which run in strips."""
     vae = MagicMock(spec=AutoencoderKLFlux2)
     vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
-    vae.config.block_out_channels = (128, 256, 512, 512)
+    vae.config = FrozenDict(
+        {
+            "block_out_channels": (128, 256, 512, 512),
+            "act_fn": "silu",
+            "down_block_types": ("DownEncoderBlock2D",) * 4,
+            "up_block_types": ("UpDecoderBlock2D",) * 4,
+        }
+    )
     vae.tile_overlap_factor = 0.25
     return vae
 
 
-def _vae_line(conv_backend, operation, pixels, allocator="native", os="linux"):
-    """What the shipped FLUX.2 VAE line reserves in bf16 over `pixels` output pixels on one platform."""
-    values = shipped_coefficients(VAE_FLUX2_SPEC, Platform(conv_backend, allocator, os)).values
+def _vae_line(conv_backend, operation, pixels, allocator="native", os="linux", spec=VAE_FLUX2_SPEC):
+    """What the shipped FLUX.2 VAE line reserves in bf16 over `pixels` output pixels on one platform: the whole pass's,
+    or with `spec` the strips'."""
+    values = shipped_coefficients(spec, Platform(conv_backend, allocator, os)).values
     return int(values[f"k_{operation}_bf16"] * pixels + values[f"b_{operation}_bf16"])
+
+
+@contextmanager
+def _whole_pass():
+    """Price the FLUX.2 VAE's whole pass on a device of type `cuda`, where an untiled pass otherwise runs in strips and
+    is priced on `vae.strips` (`TestUntiledPassOnAGpuRunsInStrips`)."""
+    with patch("invokeai.backend.util.vae_working_memory.runs_in_strips", return_value=False):
+        yield
 
 
 CPU = Platform("cpu", "native", "linux")
@@ -226,9 +249,10 @@ class TestVaeConstantsFollowTheConvBackend:
         def estimate():
             v = MagicMock(spec=AutoencoderKLFlux2)
             v.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
-            return estimate_vae_working_memory_flux2(
-                operation="decode", image_tensor=latents, vae=v, device=torch.device("cuda")
-            ).reservation_bytes
+            with _whole_pass():
+                return estimate_vae_working_memory_flux2(
+                    operation="decode", image_tensor=latents, vae=v, device=torch.device("cuda")
+                ).reservation_bytes
 
         # `_IS_ROCM` is pinned because it is bound at import: on a real HIP build the head-dim
         # guard short-circuits ahead of the probe patched here and charges a score matrix to both
@@ -266,12 +290,13 @@ class TestVaeConstantsFollowTheConvBackend:
         def estimate(px):
             vae = MagicMock(spec=AutoencoderKLFlux2)
             vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
-            return estimate_vae_working_memory_flux2(
-                operation="decode",
-                image_tensor=torch.zeros(1, 32, px // 8, px // 8),
-                vae=vae,
-                device=torch.device("cuda"),
-            ).reservation_bytes
+            with _whole_pass():
+                return estimate_vae_working_memory_flux2(
+                    operation="decode",
+                    image_tensor=torch.zeros(1, 32, px // 8, px // 8),
+                    vae=vae,
+                    device=torch.device("cuda"),
+                ).reservation_bytes
 
         with (
             patch("torch.version.hip", "7.1.25424"),
@@ -715,10 +740,9 @@ class TestVaeTermsDoNotAdd:
     is, and the shipped point there is checked against the floor.
     """
 
-    def _estimate(self, px, device, materializing):
-        vae = MagicMock(spec=AutoencoderKLFlux2)
-        vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.bfloat16)])
-        with _materializing() if materializing else _pinned_build():
+    def _estimate(self, px, device, materializing, whole_pass=True):
+        vae = _mock_bf16_vae()
+        with _materializing() if materializing else _pinned_build(), _whole_pass() if whole_pass else _pinned_build():
             return estimate_vae_working_memory_flux2(
                 operation="decode", image_tensor=torch.zeros(1, 32, px // 8, px // 8), vae=vae, device=device
             ).reservation_bytes
@@ -730,6 +754,14 @@ class TestVaeTermsDoNotAdd:
         score = 16384 * 16384 * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
         assert self._estimate(1024, MATERIALIZING, materializing=True) == max(linear, score)
         assert self._estimate(1024, MATERIALIZING, materializing=True) < linear + score
+
+    def test_the_strips_take_the_larger_term_too(self):
+        """The mid block runs whole in strips, so its score matrix is still a phase of its own: the larger of that and
+        the strips' line is reserved, and at 1024px the matrix is the larger."""
+        linear = _vae_line("cudnn", "decode", 1024 * 1024, spec=VAE_STRIPS_SPEC)
+        score = 16384 * 16384 * SDPA_MATH_BYTES_PER_SCORE_ELEMENT
+        assert linear < score
+        assert self._estimate(1024, MATERIALIZING, materializing=True, whole_pass=False) == score
 
     def test_a_fused_build_is_unaffected(self):
         """The max only ever removes reservation, never adds it: with no score matrix the estimate is
@@ -981,7 +1013,11 @@ class TestSdpaBackendProbe:
 
 
 def _diffusers_backend(name):
-    """Force the process-wide diffusers attention backend, as `DIFFUSERS_ATTN_BACKEND` would."""
+    """Report `name` as the process-wide diffusers backend without activating it.
+
+    For backends whose kernel is not installed here (`flash` on a CPU runner): diffusers' own
+    `attention_backend()` refuses those. Backends it can activate are switched for real instead.
+    """
     from diffusers.models.attention_dispatch import AttentionBackendName
 
     return patch(
@@ -1002,7 +1038,7 @@ class TestDiffusersAttentionDispatchIsConsulted:
     """
 
     def test_forced_math_backend_reaches_the_denoise_estimate(self):
-        with _diffusers_backend("_native_math"):
+        with attention_backend("_native_math"):
             forced_math = _estimate(image_seq_len=4096, device=FUSED)
         native = _estimate(image_seq_len=4096, device=FUSED)
         seq_len = 4096 + 512
@@ -1025,7 +1061,7 @@ class TestDiffusersAttentionDispatchIsConsulted:
                 operation="decode", image_tensor=torch.zeros(1, 32, 128, 128), vae=v, device=FUSED
             ).reservation_bytes
 
-        with _diffusers_backend("_native_math"):
+        with attention_backend("_native_math"):
             forced_math = estimate()
         assert forced_math == estimate()
 
@@ -1035,7 +1071,7 @@ class TestDiffusersAttentionDispatchIsConsulted:
         `_native_math` -- the exact case this lookup exists to catch. Deliberately no cache is
         cleared between the two calls here; the production code must not be holding one."""
         native = _estimate(image_seq_len=4096, device=FUSED)
-        with _diffusers_backend("_native_math"):
+        with attention_backend("_native_math"):
             after_switch = _estimate(image_seq_len=4096, device=FUSED)
         back_to_native = _estimate(image_seq_len=4096, device=FUSED)
 
@@ -1043,28 +1079,15 @@ class TestDiffusersAttentionDispatchIsConsulted:
         assert after_switch - native == (KLEIN_9B_HEADS * seq_len * seq_len * SDPA_MATH_BYTES_PER_SCORE_ELEMENT)
         assert back_to_native == native
 
-    def test_a_model_level_override_reaches_the_registry(self):
-        """Why the estimator does not need the model in hand: it is priced before the transformer is
-        loaded, and `set_attention_backend()` stamps its choice onto the process-wide registry as
-        well as onto the model's attention processors -- deliberately, "so that it propagates
-        gracefully throughout". If diffusers ever stops doing that, a per-model override could
-        disagree with the estimate, and this test is where that shows up."""
-        from diffusers.configuration_utils import ConfigMixin, register_to_config
-        from diffusers.models.attention_dispatch import _AttentionBackendRegistry
-        from diffusers.models.modeling_utils import ModelMixin
-
-        class _Tiny(ModelMixin, ConfigMixin):
-            @register_to_config
-            def __init__(self):
-                super().__init__()
-                self.lin = torch.nn.Linear(2, 2)
-
-        previous = _AttentionBackendRegistry._active_backend
-        try:
-            _Tiny().set_attention_backend("_native_math")
-            assert _diffusers_attention_dispatch() == "math"
-        finally:
-            _AttentionBackendRegistry._active_backend = previous
+    def test_a_backend_that_falls_back_to_native_sdpa_lets_torch_decide(self):
+        """`aiter_sage_hub` serves only unmasked bf16 calls with head dim 128 and hands the rest to
+        native SDPA, so on a torch build that materializes, those calls must still be priced."""
+        with _materializing():
+            native = _estimate(image_seq_len=4096, regional=True, device=MATERIALIZING)
+            with _diffusers_backend("aiter_sage_hub"):
+                hub = _estimate(image_seq_len=4096, regional=True, device=MATERIALIZING)
+        assert hub == native
+        assert hub > _estimate(image_seq_len=4096, regional=True, device=FUSED)
 
     def test_an_unreadable_dispatcher_is_budgeted_as_math(self):
         """`_AttentionBackendRegistry` is private; if diffusers moves it we lose the answer. The
@@ -1177,3 +1200,73 @@ class TestTheSidecarDecisionReachesThePatcher:
 
         assert self._flag_at_the_node(int8) is True
         assert self._flag_at_the_node(torch.nn.Linear(4, 4).to(torch.bfloat16)) is False
+
+
+class TestUntiledPassOnAGpuRunsInStrips:
+    """A single pass of an `AutoencoderKLFlux2` on a device of type `cuda` (CUDA and ROCm) runs over row strips and
+    is priced on `vae.strips`; a tiled pass, and any pass elsewhere, runs its layers whole and is priced on
+    `vae.flux2`."""
+
+    def _estimate(self, operation="decode", px=1024, device=torch.device("cuda"), tile_size=None, vae=None):
+        tensor = torch.zeros(1, 32, px // 8, px // 8) if operation == "decode" else torch.zeros(1, 3, px, px)
+        with (
+            _pinned_build(),
+            patch("invokeai.backend.util.attention._torch_sdpa_materializes_score_matrix", return_value=False),
+        ):
+            return estimate_vae_working_memory_flux2(
+                operation=operation,
+                image_tensor=tensor,
+                vae=vae if vae is not None else _mock_bf16_vae(),
+                tile_size=tile_size,
+                device=device,
+            )
+
+    @pytest.mark.parametrize("operation", ["decode", "encode"])
+    def test_an_untiled_pass_on_a_gpu_is_priced_on_the_strips_lines(self, operation):
+        estimate = self._estimate(operation)
+
+        assert estimate.estimator == VAE_STRIPS_SPEC.id
+        assert estimate.reservation_bytes == _vae_line("cudnn", operation, 1024 * 1024, spec=VAE_STRIPS_SPEC)
+        assert estimate.reservation_bytes < _vae_line("cudnn", operation, 1024 * 1024)
+
+    def test_the_strips_line_is_the_platforms_own(self):
+        with (
+            _pinned_build(),
+            patch("torch.version.hip", "7.1.25424"),
+            patch("invokeai.backend.util.attention._torch_sdpa_materializes_score_matrix", return_value=False),
+        ):
+            estimate = estimate_vae_working_memory_flux2(
+                "decode", torch.zeros(1, 32, 128, 128), _mock_bf16_vae(), device=torch.device("cuda")
+            )
+        assert estimate.estimator == VAE_STRIPS_SPEC.id
+        assert "conv_backend=miopen" in estimate.source
+
+    @pytest.mark.parametrize("operation", ["decode", "encode"])
+    def test_a_tiled_pass_stays_on_the_whole_pass_lines(self, operation):
+        estimate = self._estimate(operation, px=2048, tile_size=512)
+
+        assert estimate.estimator == VAE_FLUX2_SPEC.id
+        assert estimate.features["tile"] == 512
+
+    @pytest.mark.parametrize("tile_size", [1024, 2048])
+    def test_a_tile_that_covers_the_image_is_one_pass_and_is_priced_on_the_strips_lines(self, tile_size):
+        estimate = self._estimate(px=1024, tile_size=tile_size)
+
+        assert estimate == self._estimate(px=1024)
+        assert estimate.estimator == VAE_STRIPS_SPEC.id
+
+    def test_the_cpu_runs_the_whole_pass(self):
+        assert self._estimate(device=FUSED).estimator == VAE_FLUX2_SPEC.id
+
+    def test_a_vae_that_is_not_the_diffusers_autoencoder_runs_the_whole_pass(self):
+        """The vendored Ideogram 4 `AutoEncoder` keeps its own decoder; it is priced on the whole pass's lines."""
+        vendored = torch.nn.Conv2d(1, 1, 1).to(torch.bfloat16)
+
+        assert self._estimate(vae=vendored).estimator == VAE_FLUX2_SPEC.id
+
+    def test_an_fp16_vae_has_no_strips_line(self):
+        vae = _mock_bf16_vae()
+        vae.parameters.return_value = iter([torch.zeros(1, dtype=torch.float16)])
+
+        with pytest.raises(ValueError, match=r"'vae\.strips' has no fp16 decode line"):
+            self._estimate(vae=vae)

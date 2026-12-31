@@ -9,8 +9,12 @@ from pydantic.networks import AnyHttpUrl
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.download import DownloadQueueServiceBase
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.model_install.model_install_common import ModelInstallJob, ModelSource
+from invokeai.app.services.model_install.model_install_common import (
+    ModelInstallJob,
+    ModelSource,
+)
 from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceBase
+from invokeai.backend.quantization.dense_weights import DenseStorage
 
 if TYPE_CHECKING:
     from invokeai.app.services.events.events_base import EventServiceBase
@@ -112,6 +116,7 @@ class ModelInstallServiceBase(ABC):
         config: Optional[ModelRecordChanges] = None,
         access_token: Optional[str] = None,
         inplace: Optional[bool] = False,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         r"""Install the indicated model using heuristics to interpret user intentions.
 
@@ -120,6 +125,7 @@ class ModelInstallServiceBase(ABC):
          will override corresponding autoassigned probe fields in the
          model's config record as described in `import_model()`.
         :param access_token: Optional access token for remote sources.
+        :param weight_storage_if_supported: Skip a known unsupported requested weight storage after identification.
 
         The source can be:
         1. A local file path in posix() format (`/foo/bar` or `C:\foo\bar`)
@@ -144,10 +150,20 @@ class ModelInstallServiceBase(ABC):
         pass
 
     @abstractmethod
+    def quantized_copy_options(self, key: str) -> dict[str, str | None]:
+        """Return each supported quantized-copy target mapped to its refusal reason, or None when available."""
+
+    @abstractmethod
+    def save_quantized_copy(self, key: str, name: str, weight_storage: DenseStorage) -> ModelInstallJob:
+        """Queue a quantized copy of an installed checkpoint without changing its source record or files."""
+
+    @abstractmethod
     def import_model(
         self,
         source: ModelSource,
         config: Optional[ModelRecordChanges] = None,
+        *,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         """Install the indicated model.
 
@@ -158,6 +174,7 @@ class ModelInstallServiceBase(ABC):
          model's config record. Use it to override
          `name`, `description`, `base_type`, `model_type`, `format`,
          `prediction_type`, and/or `image_size`.
+        :param weight_storage_if_supported: Skip a known unsupported requested weight storage after identification.
 
         This will download the model located at `source`,
         probe it, and install it into the models directory.
@@ -271,10 +288,15 @@ class ModelInstallServiceBase(ABC):
 
         :param source: A string representing a URL or repo_id.
 
-        The model file will be downloaded into the system-wide model cache
-        (`models/.cache`) if it isn't already there. Note that the model cache
-        is periodically cleared of infrequently-used entries when the model
-        converter runs.
+        The model file will be downloaded into the download cache directory
+        (`download_cache_dir`, `models/.download_cache` by default), in a folder
+        named after the source, if it isn't already there. A finished download
+        is published with one rename, so an entry this version writes is always
+        complete, and a finished entry is never replaced or removed by later
+        calls. Concurrent calls, also from other processes sharing the
+        directory, download separately and the first to finish wins. An entry
+        that cannot be read (for example for lack of permission, or a dangling
+        link) makes the call raise an `OSError` before anything is downloaded.
 
         Note that this doesn't automatically install or register the model, but is
         intended for use by nodes that need access to models that aren't directly

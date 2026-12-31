@@ -46,7 +46,11 @@ from invokeai.backend.model_manager.starter_models.common import (
     flux2_klein_qwen3_8b_encoder,
     flux2_klein_qwen3_8b_encoder_fp4,
     flux2_klein_qwen3_8b_encoder_int8,
+    flux_vae,
     gemma2_2b_encoder,
+    kandinsky_image_sr,
+    kandinsky_image_sr_gguf_q8_0,
+    kandinsky_image_sr_int8,
     llava_onevision,
     llava_onevision_7b,
     qwen2_5_1_5b_instruct,
@@ -115,6 +119,8 @@ from invokeai.backend.model_manager.starter_models.external import (
     gemini_3_1_flash_image_preview,
     gemini_flash_image,
     gemini_pro_image_preview,
+    minimax_api_h3_image,
+    minimax_api_h3_image_highspeed,
     openai_dall_e_3,
     openai_gpt_image_1,
     openai_gpt_image_1_5,
@@ -144,7 +150,6 @@ from invokeai.backend.model_manager.starter_models.flux import (
     flux_schnell_fp8,
     flux_schnell_quantized,
     flux_schnell_sdnq,
-    flux_vae,
     ip_adapter_flux,
     pid_1_5_decoder_flux_2kto4k,
     pid_1_5_decoder_flux_2kto4k_int8,
@@ -249,6 +254,11 @@ from invokeai.backend.model_manager.starter_models.minimax_h3 import (
     minimax_h3_lightx2v_turbo_lora,
     minimax_h3_ref2va_int8_transformer,
     minimax_h3_turbo_lora,
+)
+from invokeai.backend.model_manager.starter_models.minimax_h3_image import (
+    minimax_h3_image_components,
+    minimax_h3_image_diffusers,
+    minimax_h3_image_int8_transformer,
 )
 from invokeai.backend.model_manager.starter_models.moss_image import (
     moss_image_base,
@@ -358,6 +368,7 @@ from invokeai.backend.model_manager.starter_models.sdxl import (
     union_cnet_sdxl,
 )
 from invokeai.backend.model_manager.starter_models.sdxl_refiner import sdxl_refiner
+from invokeai.backend.model_manager.starter_models.sensenova import sensenova_u16_8b_mot
 from invokeai.backend.model_manager.starter_models.types import (
     StarterModel,
     StarterModelBundle,
@@ -486,6 +497,9 @@ STARTER_MODELS: list[StarterModel] = [
     animesharp_v4_rcan,
     realesrgan_x2,
     swinir,
+    kandinsky_image_sr,
+    kandinsky_image_sr_gguf_q8_0,
+    kandinsky_image_sr_int8,
     t5_base_encoder,
     t5_8b_quantized_encoder,
     t5_gguf_q3_k_s_encoder,
@@ -628,6 +642,7 @@ STARTER_MODELS: list[StarterModel] = [
     qwen3_vl_encoder_8b_gguf_q8_0,
     qwen3_vl_vision_tower_4b,
     qwen3_vl_vision_tower_8b,
+    sensenova_u16_8b_mot,
     moss_image_base,
     moss_image_sft,
     moss_image_base_single_file,
@@ -670,6 +685,9 @@ STARTER_MODELS: list[StarterModel] = [
     minimax_h3_turbo_lora,
     minimax_h3_lightx2v_turbo_lora,
     minimax_h3_lightx2v_ref2v_turbo_lora,
+    minimax_h3_image_int8_transformer,
+    minimax_h3_image_components,
+    minimax_h3_image_diffusers,
     ltx2_5_dev_transformer_int8,
     ltx2_5_distilled_transformer_int8,
     ltx2_5_distilled_transformer_nvfp4,
@@ -699,6 +717,8 @@ STARTER_MODELS: list[StarterModel] = [
     atlascloud_hidream_o1_1_5,
     atlascloud_grok_imagine_image_2,
     atlascloud_nano_banana_2,
+    minimax_api_h3_image,
+    minimax_api_h3_image_highspeed,
     openai_gpt_image_2,
     openai_gpt_image_1_5,
     openai_gpt_image_1,
@@ -903,6 +923,15 @@ minimax_h3_bundle: list[StarterModel] = [
     minimax_h3_lightx2v_ref2v_turbo_lora,
 ]
 
+# The int8 working set for MiniMax-H3-Image (~50 GB): shared components from the official repo, Comfy-Org's
+# pruned int8 transformer and the MiniMax H3 text encoder it shares with the video model. Each description carries
+# the license note.
+minimax_h3_image_bundle: list[StarterModel] = [
+    minimax_h3_image_components,
+    minimax_h3_int8_text_encoder,
+    minimax_h3_image_int8_transformer,
+]
+
 # Base only: each pipeline bundles its own copy of the ~17GB encoder, so the bundle does not download it twice.
 moss_image_bundle: list[StarterModel] = [
     moss_image_base,
@@ -928,6 +957,7 @@ STARTER_BUNDLES: dict[str, StarterModelBundle] = {
     BaseModelType.Flux3: StarterModelBundle(name="FLUX.3", models=flux3_bundle),
     BaseModelType.Wan: StarterModelBundle(name="Wan 2.2", models=wan_bundle),
     BaseModelType.MiniMaxH3: StarterModelBundle(name="MiniMax H3", models=minimax_h3_bundle),
+    BaseModelType.MiniMaxH3Image: StarterModelBundle(name="MiniMax-H3-Image", models=minimax_h3_image_bundle),
     BaseModelType.LTX2: StarterModelBundle(name="LTX 2.5", models=ltx2_bundle),
     BaseModelType.Ideogram4: StarterModelBundle(name="Ideogram 4", models=ideogram_bundle),
     BaseModelType.MossImage: StarterModelBundle(name="MOSS-Image", models=moss_image_bundle),

@@ -253,11 +253,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
             self.ip_adapter, context=context, default_width=self.width, default_height=self.height
         )
 
-        if (
-            self.noise is not None
-            and self.noise.seed is not None
-            and (self.latents is None or getattr(self, "add_noise", True))
-        ):
+        if self.noise is not None and self.noise.seed is not None and (self.latents is None or self.add_noise):
             updates["seed"] = self.noise.seed
         elif self.seed is not None:
             updates["seed"] = self.seed
@@ -387,9 +383,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
                 # Noise the orig_latents by the appropriate amount for the first
                 # timestep in InvokeAI's clipped schedule.
                 #
-                # Euler and Heun consume this InvokeAI schedule. LCM intentionally
-                # creates its own discrete schedule: clipping limits its step count,
-                # but its exact start and terminal sigmas can differ from this schedule.
+                # Every scheduler consumes this InvokeAI schedule, so each starts at t_0.
                 t_0 = timesteps[0]
                 x = t_0 * noise + (1.0 - t_0) * init_latents
             else:

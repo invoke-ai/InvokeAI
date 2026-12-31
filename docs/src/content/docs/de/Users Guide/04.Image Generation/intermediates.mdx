@@ -1,0 +1,144 @@
+---
+title: Intermediates
+description: Speicherplatz zurückgewinnen, indem Sie die temporären Bilder und Videos löschen, die bei der Generierung zurückbleiben, pro Projekt und pro Konto.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
+
+Bei der Generierung bleiben temporäre Bilder und Videos zurück: Canvas-Kompositionen, Filtervorschauen, Staging-Kandidaten und andere Dateien, die nie in der Galerie angekommen sind. Diese **Intermediates** belegen Speicherplatz. **Settings › Intermediates** zeigt, wie viel Platz jedes Projekt zurückgewinnen könnte, und löscht nur, was nichts mehr benötigt.
+
+Öffnen Sie es über die Einstellungen oder über:
+
+- das Aktionsmenü eines Projekts: **Delete intermediates…** öffnet den Abschnitt auf dieses Projekt gefiltert. Entfernen Sie den Projekt-Tag (**Show all projects**), um die anderen zu sehen;
+- **Data & workspace** in den Einstellungen: **Manage intermediates…**;
+- die Seite Users (Administratoren): Die Pinsel-Schaltfläche in der Zeile eines Kontos öffnet den Abschnitt für dieses Konto.
+
+## Der Abschnitt Intermediates
+
+<IntermediatesSettingsSketch label="Skizze der Einstellungen, Abschnitt Intermediates: eine Kopfzeile mit einer Schaltfläche Refresh, ein Suchfeld und ein Kontofilter, eine Leiste zum Auswählen aller Zeilen mit einer Schaltfläche Delete und eine Zeile pro Projekt mit den Zählern Used und Unused. Nummerierte Markierungen kennzeichnen die unten beschriebenen Steuerelemente.">
+  <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Lädt die Zähler neu und erfasst eine laufende, aber nicht angezeigte Löschung, zum Beispiel eine, die in einem anderen Tab gestartet wurde.</Callout>
+  <Callout x={68.75} y={20} labelSide="left" label="Search">Filtert die Zeilen nach Projektname. Administratoren können auch Kontonamen und E-Mail-Adressen durchsuchen.</Callout>
+  <Callout x={82.8} y={19} labelSide="top" label="Kontofilter">Nur für Administratoren. Der Abschnitt beginnt bei Ihrem eigenen Konto; entfernen Sie den Filter (**Show everyone**), um alle Konten aufzulisten, und **My account** kehrt zu Ihrem zurück.</Callout>
+  <Callout x={39.4} y={33.25} labelSide="right" label="Select all">Wählt jede Zeile aus, auf die Such-, Konto- und Projektfilter zutreffen, einschließlich Zeilen auf anderen Seiten; entfernen Sie das Häkchen einer Zeile, um sie auszulassen. Der Text daneben schätzt, was eine Löschung zurückgewinnt.</Callout>
+  <Callout x={96.56} y={33.25} labelSide="top" label="Delete">Öffnet die Bestätigung für die ausgewählten Zeilen. Sie wartet, solange noch eine Löschung läuft.</Callout>
+  <Callout x={60} y={44} labelSide="right" label="Projektzeile">Eine Zeile pro Projekt mit Titelbild, Name und zurückgewinnbarer Größe; werden alle Konten angezeigt, steht der Besitzer vorne. Dateien, deren Größe noch gemessen wird, werden separat gezählt, nie als leer.</Callout>
+  <Callout x={77.5} y={42.5} labelSide="left" label="Used">Intermediates, die eine normale Löschung behält: von einem gespeicherten Dokument referenziert, von eingereihter oder laufender Arbeit verwendet, von einem geöffneten Editor gehalten oder kürzlich erstellt.</Callout>
+  <Callout x={87.2} y={42.5} labelSide="bottom" label="Unused">Intermediates, die nichts mehr benötigt: das, was eine normale Löschung entfernt.</Callout>
+  <Callout x={60.3} y={82.5} labelSide="right" label="Unassigned">Intermediates ohne bekanntes Projekt, markiert als **No project**. Überreste gelöschter Projekte erscheinen hier.</Callout>
+</IntermediatesSettingsSketch>
+
+Die Zeilen sind nach zurückgewinnbarer Größe sortiert, 50 pro Seite. Größen werden im Hintergrund gemessen, zum Beispiel nach einem Upgrade; während das läuft, zeigt sich neben **Delete** ein Ladesymbol, und die Werte wachsen, während die Messung abgeschlossen wird.
+
+## Aufräumen
+
+<Steps>
+
+1. Öffnen Sie **Settings › Intermediates**.
+
+2. Setzen Sie ein Häkchen bei den Projekten, die aufgeräumt werden sollen, oder wählen Sie **Select all**.
+
+3. Klicken Sie auf **Delete**. Die Bestätigung führt eine neue Prüfung auf dem Server aus und zeigt, wie viele Bilder und Videos gelöscht werden, wie viel Platz das ungefähr freigibt und wie viele verwendete Elemente behalten werden und warum.
+
+4. Klicken Sie in der Bestätigung auf **Delete**. Die Löschung läuft auf dem Server, daher können Sie den Abschnitt verlassen; ihr Fortschritt wird über der Liste angezeigt und wieder aufgenommen, wenn Sie zurückkehren oder neu laden.
+
+5. Lesen Sie das Ergebnis: **Deleted**, **Kept** (Elemente, die nach der Prüfung benötigt wurden), **Failed** und **Reclaimed**. Dateien, deren Datensätze entfernt sind, deren Bytes aber noch nicht entfernt werden konnten, erscheinen als **Awaiting removal from disk**; sie werden beim nächsten Serverstart entfernt und nicht als zurückgewonnen gezählt.
+
+6. Wurde die Löschung vorzeitig beendet oder sind einige Elemente fehlgeschlagen, klicken Sie auf **Delete again**. Das öffnet die Bestätigung für dieselbe Auswahl und denselben Modus mit einer neuen Prüfung, sodass genau das erfasst wird, was übrig ist.
+
+</Steps>
+
+## Was eine normale Löschung immer behält
+
+| Behalten | Warum |
+| --- | --- |
+| Medien, die ein ausstehender, wartender oder laufender Job erzeugt hat oder verwendet | Einschließlich zwischengespeicherter Bilder und Videos, die ein Job aus einem früheren Job wiederverwendet, und der Ergebnisse abgeschlossener Schritte eines noch laufenden Workflows, bis der gesamte Workflow beendet ist. |
+| Alles, was in den letzten 30 Minuten erstellt wurde | Ein Upload, den der Browser gleich referenzieren oder einreihen wird, darf vorher nicht verschwinden. Zwischengespeicherte Medien bleiben 30 Minuten nach dem Ende des Jobs geschützt, der sie wiederverwendet hat. |
+| Medien, die ein geöffneter Editor noch verwendet | Ungespeicherte Bearbeitungen und Undo-Verlauf in einem geöffneten Tab. Der Tab hält sie, solange er geöffnet ist; siehe [Grenzen und Sonderfälle](#limits-and-edge-cases). |
+| Medien, die ein gespeichertes Dokument nennt | Projekte und ihre Arbeitsbereiche, Bibliotheks-Workflows (Canvas-Staging-Kandidaten, zugeschnittene Referenzbilder), der gespeicherte Canvas und die Referenzbilder des Legacy-Editors sowie wiederhergestellte Projekte, die bei der Einführung von Projekt-Boards zur Reparatur beiseitegelegt wurden. Nur eine erzwungene Löschung entfernt diese. |
+| Alles, was kein Intermediate mehr ist | Es wurde inzwischen in der Galerie gespeichert. |
+
+Die Bestätigung fasst diese zusammen, zum Beispiel „12 in-use items will be kept. 9 items referenced by saved documents and 3 items created recently.“
+
+:::danger[Erzwungenes Löschen beschädigt gespeicherte Dokumente]
+In der Bestätigung macht **Also delete items that saved documents still reference (advanced)** aus der Löschung eine erzwungene Löschung. Sie entfernt auch Intermediates, die gespeicherte Projekte, Workflows, der Zustand des Legacy-Editors und wiederhergestellte Projekte noch nennen: Diese Dokumente zeigen dann fehlende Bilder, und Rückgängig kann sie möglicherweise nicht mehr wiederherstellen. Dies kann nicht rückgängig gemacht werden.
+
+- Die Bestätigung listet die Dokumente auf, die Referenzen verlieren werden (die ersten 200 und eine Anzahl der übrigen). Zum Bestätigen setzen Sie das Häkchen bei der Kenntnisnahme und geben `DELETE` ein.
+- Eingereihte, laufende, vom Browser gehaltene und aktuelle Arbeit wird weiterhin behalten.
+- Die erzwungene Löschung eines regulären Benutzers behält alles, was das Dokument eines anderen Kontos nennt, etwa einen geteilten Workflow.
+:::
+
+## Berechtigungen
+
+| Aktion | Regulärer Benutzer | Administrator |
+| --- | --- | --- |
+| Intermediates eines Projekts löschen | Eigene Projekte | Jedes Projekt |
+| Intermediates eines Kontos löschen | Eigenes Konto | Jedes Konto |
+| Intermediates aller löschen | Nein | Ja |
+| Referenzierte Intermediates erzwungen löschen | Eigene Dateien, die nur Ihre eigenen Dokumente nennen | Jeder berechtigte Bereich |
+
+## Grenzen und Sonderfälle
+
+<details>
+<summary>Grenzen</summary>
+
+| Grenze | Wert |
+| --- | --- |
+| Kürzlich erstellte Elemente, immer behalten | 30 Minuten |
+| Die Prüfung einer Bestätigung bleibt gültig für | 10 Minuten; danach erneut prüfen |
+| Gleichzeitig geöffnete Bestätigungen pro Konto | 4; das Öffnen einer weiteren lässt die älteste ablaufen |
+| Zeilen in einer Löschung | Bis zu 1.000 angehakte Zeilen oder **Select all** mit bis zu 1.000 ausgelassenen Zeilen |
+| Zeilen, auf die **Select all** zutreffen darf | 10.000; grenzen Sie die Suche ein |
+| Dokumente, die eine erzwungene Löschung beschädigen darf | 10.000; grenzen Sie die Auswahl ein |
+| Ein geöffneter Editor erneuert seine Sperre | Alle 5 Minuten und wenn sein Tab nach einer verpassten Erneuerung wieder in den Vordergrund kommt |
+| Eine Sperre nach dem Absturz ihres Tabs | Läuft 15 Minuten nach ihrer letzten Erneuerung ab |
+| Geöffnete Editoren (Tabs), die Medien halten, pro Konto | 8; darüber hinaus schützt der am längsten nicht erneuerte seine Medien bis zur nächsten Erneuerung nicht mehr |
+| Medien, die ein Editor hält | 50.000 Bilder und 50.000 Videos |
+| Laufende Löschungen | 1 pro Konto, 8 auf dem Server |
+| Abgeschlossene Löschungen, die sich der Server merkt | Die letzten 5 jedes Kontos, bis zum Neustart |
+
+</details>
+
+<details>
+<summary>Was die Prüfung festlegt und was jeder Batch erneut prüft</summary>
+
+Die Prüfung der Bestätigung legt den Zeitpunkt fest, an dem „kürzlich“ beurteilt wird: Danach erstellte Dateien werden nie einbezogen. Jeder Batch prüft seine Elemente dann im Moment der Löschung erneut, sodass ein Intermediate, das inzwischen in der Galerie gespeichert, referenziert oder von einem Job aufgegriffen wurde, behalten wird. Elemente, die nach der Prüfung ungenutzt wurden, werden ebenfalls gelöscht, daher kann die Anzahl der gelöschten Elemente die Schätzung übersteigen.
+
+Eine erzwungene Löschung bestätigt genau die Dokumente, die ihre Bestätigung aufgelistet hat. Ein nach der Prüfung gespeichertes Dokument behält seine Medien; ein Dokument auf der Liste kann weitere Referenzen verlieren, wenn es während der Löschung weitere Elemente nennt.
+
+</details>
+
+<details>
+<summary>Geöffnete Editoren und reine Browser-Entwürfe</summary>
+
+Ein geöffneter Editor hält die Medien, die seine ungespeicherten Inhalte und sein Undo-Verlauf verwenden. Er gibt Namen frei, die die aktuellen Projekte und den Undo-Verlauf verlassen, und gibt die gesamte Sperre frei, wenn der Tab geschlossen wird oder Sie sich abmelden. Ein ungespeicherter Entwurf, der nur in einem geschlossenen Tab existiert, ist daher nicht geschützt: Öffnen Sie ihn erneut, bevor Sie alte Intermediates löschen.
+
+</details>
+
+<details>
+<summary>Wann eine Löschung anhält</summary>
+
+- Eine laufende Löschung hält beim nächsten Batch an, wenn der Server herunterfährt, wenn die [Wartung des Bildspeichers](/users-guide/gallery/image-storage-maintenance/) startet oder wenn das bestätigende Konto deaktiviert wird. Während diese Wartung aktiv ist, wird das Aufräumen abgelehnt.
+- Ein Administrator, der während einer Löschung der Intermediates anderer Konten seine Administratorrechte verliert, hält beim nächsten Batch an. Bei einer erzwungenen Löschung seiner eigenen beschädigt er dann keine Dokumente anderer Konten mehr.
+- Laufende Löschungen existieren im Arbeitsspeicher des Servers. Nach einem Neustart meldet der Abschnitt, dass der Server die Löschung nicht mehr kennt, oder zeigt sie nach einem Neuladen nicht mehr an. Aktualisieren Sie die Liste und löschen Sie erneut, falls noch etwas übrig ist.
+- Ein Konto führt jeweils eine Löschung aus, der Server acht. Ist ein Limit erreicht, warten Sie, bis eine Löschung abgeschlossen ist, bevor Sie eine weitere bestätigen.
+
+</details>
+
+<details>
+<summary>Legacy-Endpunkt</summary>
+
+Die ältere Route `DELETE /api/v1/images/intermediates` bleibt für Administratoren verfügbar. Sie wendet dieselben Regeln wie eine normale Löschung über alle Konten an, behält also referenzierte, aktive und aktuelle Bilder und gibt die Anzahl der gelöschten Bilder zurück. Videos rührt sie nicht an. `GET /api/v1/images/intermediates` zählt die Bilder, die diese Route löschen würde, daher steht die Legacy-Schaltfläche nach dem Ausführen auf null; für einen regulären Benutzer zählt sie nur dessen eigene.
+
+</details>
+
+<details>
+<summary>Bekannte Einschränkungen</summary>
+
+- Canvas-Uploads, die erstellt wurden, bevor der Server das zugehörige Projekt angenommen hat, werden ohne Projekt gespeichert und nie wieder damit verknüpft. Gespeicherte Referenzen und Editor-Sperren schützen sie weiterhin, aber sie erscheinen unter **Unassigned**.
+
+</details>

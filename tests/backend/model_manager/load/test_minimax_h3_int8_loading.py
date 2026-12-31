@@ -10,22 +10,29 @@ routes -- once from the header before committing to the tensor read, once from t
 the header route is only exercised by an actual file.
 """
 
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import torch
+from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3AttnProcessor
 from safetensors.torch import save_file
 
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3AttnProcessor
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_MiniMaxH3_Config
-from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3CheckpointModel
+from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import (
+    MiniMaxH3CheckpointModel,
+)
 from invokeai.backend.model_manager.taxonomy import MiniMaxH3VariantType
+from invokeai.backend.quantization import int8_convrot
 from invokeai.backend.quantization.int8_convrot import (
     Int8ConvrotLinear,
     read_comfy_quant_markers,
 )
+from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
 
 
@@ -110,14 +117,89 @@ def _write_checkpoint(
     return path, original
 
 
-def _load(path: Path) -> torch.nn.Module:
+def _load(path: Path, *, ram_cache: ModelCache | None = None, pruned: bool = True) -> torch.nn.Module:
     config = Main_Checkpoint_MiniMaxH3_Config.model_construct(
-        path=str(path), variant=MiniMaxH3VariantType.FL2VA, pruned=True, name="h3"
+        path=str(path), variant=MiniMaxH3VariantType.FL2VA, pruned=pruned, name="h3"
     )
     loader = object.__new__(MiniMaxH3CheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = ram_cache if ram_cache is not None else admission_cache()
     loader._logger = MagicMock()
     return loader._load_transformer_from_singlefile(config)
+
+
+def _cache_with_host_memory(monkeypatch: pytest.MonkeyPatch, available: int) -> ModelCache:
+    cache = ModelCache(
+        execution_device_working_mem_gb=0.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=1.0,
+        execution_device="cpu",
+        logger=logging.getLogger(__name__),
+        shared_cpu_weights=None,
+    )
+    monkeypatch.setattr(cache.memory_manager, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(memory_manager, "_host_memory_available", lambda: available)
+    return cache
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_a_rotated_head_is_admitted_with_its_rotation_matrix(tmp_path, monkeypatch, fits: bool) -> None:
+    """Decoding the first rotated layer also builds the Hadamard matrix, which outweighs a small head."""
+    torch.manual_seed(0)
+    sd = _tiny_remote_code_state_dict()
+    codes, scale, decoded = quantize_convrot(sd["final_layer.audio_out.weight"], group_size=GROUP_SIZE)
+    sd["final_layer.audio_out.weight"], sd["final_layer.audio_out.weight_scale"] = codes, scale
+    sd["final_layer.audio_out.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
+    )
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+    monkeypatch.setattr(int8_convrot, "_HADAMARD_CACHE", {})
+    # The head's float32 codes and product, then the matrix: 4x4 float64 seed, two float64 copies, float32 result.
+    host_bytes_needed = 2 * codes.numel() * 4 + (4 * 4 * 8 + 2 * GROUP_SIZE**2 * 8 + GROUP_SIZE**2 * 4)
+    cache = _cache_with_host_memory(monkeypatch, host_bytes_needed - int(not fits))
+    try:
+        if fits:
+            model = _load(path, ram_cache=cache)
+            torch.testing.assert_close(model.audio_proj_out.weight.data, decoded)
+        else:
+            with pytest.raises(MemoryError, match="Insufficient host memory"):
+                _load(path, ram_cache=cache)
+        assert bool(int8_convrot._HADAMARD_CACHE) is fits
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
+def test_pruned_single_file_admits_fp32_casts_before_allocation(tmp_path, monkeypatch, fits: bool) -> None:
+    sd = _tiny_remote_code_state_dict()
+    table = sd["adaln_t_table"] = sd["adaln_t_table"].to(torch.float16)
+    head = sd["final_layer.video_out.weight"] = sd["final_layer.video_out.weight"].to(torch.bfloat16)
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+    # Only these two need widening. Their mmap-backed sources cannot pay for the new fp32 tensors.
+    host_bytes_needed = (table.numel() + head.numel()) * torch.float32.itemsize
+    cache = _cache_with_host_memory(monkeypatch, host_bytes_needed - int(not fits))
+
+    make_room = MagicMock(wraps=cache.make_room)
+    monkeypatch.setattr(cache, "make_room", make_room)
+    casts = MagicMock(wraps=int8_convrot.cast_unquantized)
+    monkeypatch.setattr(int8_convrot, "cast_unquantized", casts)
+    try:
+        if fits:
+            model = _load(path, ram_cache=cache)
+            assert model.adaln_t_table.dtype == torch.float32
+            torch.testing.assert_close(model.adaln_t_table, table.float(), rtol=0, atol=0)
+            assert model.proj_out.weight.dtype == torch.float32
+            # The cache makes room for the whole widened model, not only the tensors that were cast.
+            model_bytes = sum(t.nelement() * t.element_size() for t in model.state_dict().values())
+            assert make_room.call_args.args[0] == model_bytes
+        else:
+            with pytest.raises(MemoryError, match="Insufficient host memory"):
+                _load(path, ram_cache=cache)
+            casts.assert_not_called()
+    finally:
+        cache.shutdown()
 
 
 def _quantized_module(model: torch.nn.Module) -> torch.nn.Module:
@@ -237,7 +319,7 @@ def test_the_text_encoder_reads_the_header_the_same_way(tmp_path, monkeypatch) -
         safetensors.torch, "load_file", lambda _path: pytest.fail("the tensors were read for a file refused by name")
     )
     loader = object.__new__(MiniMaxH3TextEncoderCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
 
     with pytest.raises(ValueError, match=r"float8_e4m3fn.*MiniMax H3 text encoder"):
@@ -248,7 +330,7 @@ def _encoder_loader():
     from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3TextEncoderCheckpointModel
 
     loader = object.__new__(MiniMaxH3TextEncoderCheckpointModel)
-    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     return loader
 
@@ -269,6 +351,22 @@ def test_the_text_encoder_refuses_undeclared_fp8_after_the_read(tmp_path) -> Non
         _encoder_loader()._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
 
 
+def test_an_int8_header_cannot_replace_the_text_encoder_marker(tmp_path: Path) -> None:
+    import json
+
+    layer = "model.layers.0.mlp.down_proj"
+    layers = {layer: {"format": "int8_tensorwise", "convrot": False, "full_precision_matrix_mult": True}}
+    path = tmp_path / "encoder.safetensors"
+    save_file(
+        {f"{layer}.weight": torch.zeros(4, 4, dtype=torch.int8), f"{layer}.weight_scale": torch.ones(4, 1)},
+        path,
+        metadata={"_quantization_metadata": json.dumps({"layers": layers})},
+    )
+
+    with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
+        _encoder_loader()._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
+
+
 def test_a_raw_fp8_file_with_no_scale_is_refused_too(tmp_path) -> None:
     """The dtype check keys on the dtype, not on a scale key, and that is what this pins: a raw
     float8 file carries no side channel at all, and this loader assigns without casting, so it would
@@ -284,7 +382,7 @@ def test_a_raw_fp8_file_with_no_scale_is_refused_too(tmp_path) -> None:
         _load(path)
 
 
-def test_an_int8_build_that_also_writes_the_header_still_loads(tmp_path) -> None:
+def test_int8_header_hints_reach_the_split_projections(tmp_path) -> None:
     """The other half of reading the header. No published H3 int8 build writes
     `_quantization_metadata` today, so nothing else in the tree would notice a gate that refused one:
     an `int8_tensorwise` entry has to pass, and so does an entry carrying only a per-layer flag,
@@ -293,15 +391,16 @@ def test_an_int8_build_that_also_writes_the_header_still_loads(tmp_path) -> None
 
     torch.manual_seed(0)
     sd = _tiny_remote_code_state_dict()
-    quantized, scale, _restored = quantize_convrot(sd[QUANTIZED_SOURCE_KEY], group_size=GROUP_SIZE)
-    sd[QUANTIZED_SOURCE_KEY] = quantized
-    sd["blocks.0.attn.out_proj.weight_scale"] = scale
-    sd["blocks.0.attn.out_proj.comfy_quant"] = comfy_quant_marker(
-        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
-    )
+    for layer in ("blocks.0.attn.out_proj", "blocks.0.attn.qkv_proj"):
+        payload = quantize_convrot(sd[f"{layer}.weight"], group_size=GROUP_SIZE)
+        sd[f"{layer}.weight"] = payload.codes
+        sd[f"{layer}.weight_scale"] = payload.scale
+        sd[f"{layer}.comfy_quant"] = comfy_quant_marker(
+            {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": GROUP_SIZE}
+        )
     layers = {
         "blocks.0.attn.out_proj": {"format": "int8_tensorwise"},
-        "blocks.0.mlp.fc1": {"full_precision_matrix_mult": True},
+        "blocks.0.attn.qkv_proj": {"full_precision_matrix_mult": True},
     }
     path = tmp_path / "minimax_h3_int8_convrot_with_header.safetensors"
     save_file(
@@ -311,6 +410,9 @@ def test_an_int8_build_that_also_writes_the_header_still_loads(tmp_path) -> None
     model = _load(path)
 
     assert isinstance(_quantized_module(model), Int8ConvrotLinear)
+    assert not _quantized_module(model).full_precision_matmul
+    for proj in ("to_q", "to_k", "to_v"):
+        assert model.get_submodule(f"transformer_blocks.0.attn.{proj}").full_precision_matmul
 
 
 def test_a_per_tensor_marker_declaring_another_format_is_refused(tmp_path) -> None:

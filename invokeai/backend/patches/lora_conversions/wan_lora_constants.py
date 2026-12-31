@@ -16,9 +16,8 @@
 #      lora_unet_blocks_0_attn1_to_q.lora_down.weight
 #      lora_unet_blocks_0_self_attn_q.lora_down.weight
 #
-# The detection helpers below are shared with ``configs/lora.py`` so the probe
-# and the conversion code agree on what counts as a Wan LoRA. They keep this
-# file circular-import-free.
+# The detection helpers below are shared by Wan's entry in ``lora_families`` and
+# the conversion code, so the two agree on what counts as a Wan LoRA.
 
 import re
 
@@ -40,7 +39,7 @@ _WAN_DIFFUSERS_SUBMODULES = r"(attn1\.|attn2\.|ffn\.net\.)"
 # Native upstream Wan submodules. self_attn / cross_attn collide with Anima's
 # Cosmos DiT naming, so we look for the bare ``.q``/``.k``/``.v``/``.o``
 # projection suffix (no ``_proj`` tail) AND/OR the ``ffn.<digit>`` MLP layout —
-# Anima uses ``mlp`` instead, so this is mutually exclusive.
+# Anima uses ``mlp`` instead.
 _WAN_NATIVE_SUBMODULES = r"(self_attn\.[qkvo](\.|$)|cross_attn\.[qkvo](\.|$)|ffn\.\d+\.)"
 
 # Anti-patterns: keys that would indicate Anima/Cosmos (mlp / adaln_modulation /
@@ -60,7 +59,7 @@ _QWEN_ANTI_RE = re.compile(r"(^|\.)transformer_blocks\.\d+\.")
 # self_attn/cross_attn native or attn1/attn2 diffusers, and its modulation module
 # is called ``modulation``). Mostly redundant with the Anima mlp anti-pattern
 # (H3 LoRAs also carry ``blocks.N.mlp.fc1``), but kept explicit so an H3 LoRA
-# without MLP layers still can't fall through to the Wan probe.
+# without MLP layers still is not taken for Wan.
 _MINIMAX_H3_ANTI_RE = re.compile(r"blocks[\._]\d+[\._](attn[\._]qkv_proj|adaln_proj)|final_layer[\._]adaln_proj")
 _FLUX_ANTI_RE = re.compile(r"(^|\.|_)(double_blocks|single_blocks|single_transformer_blocks)[\._]\d+")
 _Z_IMAGE_ANTI_RE = re.compile(r"diffusion_model\.layers\.\d+\.")
