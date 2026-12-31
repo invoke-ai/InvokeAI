@@ -18,6 +18,7 @@ from invokeai.backend.model_manager.configs.t5_encoder import _safetensors_dir_h
 from invokeai.backend.model_manager.load.model_loaders.flux import _is_sdnq_folder as flux_detect
 from invokeai.backend.model_manager.load.model_loaders.vae import _is_sdnq_vae_folder as vae_detect
 from invokeai.backend.quantization.sdnq.detection import folder_has_sdnq_keys, is_sdnq_folder
+from tests.fixtures.safetensors_files import record_reads
 
 # Every place that asks "is this SDNQ?" — they must not drift apart again.
 ALL_DETECTORS = (is_sdnq_folder, configs_detect, flux_detect, vae_detect)
@@ -91,14 +92,20 @@ def test_an_empty_or_missing_folder_is_not_sdnq(tmp_path: Path, detect) -> None:
     assert detect(tmp_path / "does-not-exist") is False
 
 
-def test_the_key_check_is_exposed_on_its_own_for_the_t5_config(tmp_path: Path) -> None:
+def test_the_key_check_is_exposed_on_its_own_for_the_t5_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`t5_encoder` needs the key half without the marker shortcut; it must be the same code."""
     folder = tmp_path / "t5"
     folder.mkdir()
     _sdnq_pair(folder, sharded=True)
+    log = record_reads(
+        monkeypatch,
+        "invokeai.backend.quantization.sdnq.detection",
+        "invokeai.backend.model_manager.model_on_disk",
+    )
 
     assert folder_has_sdnq_keys(folder) is True
     assert _safetensors_dir_has_sdnq_keys(folder) is True
+    assert log.backends == []
 
 
 def test_a_non_safetensors_sdnq_file_is_not_claimed(tmp_path: Path) -> None:
@@ -108,3 +115,11 @@ def test_a_non_safetensors_sdnq_file_is_not_claimed(tmp_path: Path) -> None:
     (folder / "model.bin").write_bytes(b"\x00")
 
     assert is_sdnq_folder(folder) is False
+
+
+def test_a_truncated_shard_does_not_supply_an_sdnq_scale_key(tmp_path: Path) -> None:
+    _sdnq_pair(tmp_path, sharded=True)
+    scale = tmp_path / "model-00002-of-00002.safetensors"
+    scale.write_bytes(scale.read_bytes()[:-1])
+
+    assert not folder_has_sdnq_keys(tmp_path)

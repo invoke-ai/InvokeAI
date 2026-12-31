@@ -20,10 +20,10 @@ from pathlib import Path
 from typing import Callable
 
 import torch
+from diffusers import MiniMaxH3Transformer3DModel
 
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.minimax_h3.sampling import MiniMaxH3DenoiseState
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Transformer3DModel
 from invokeai.backend.util.cancel_hooks import cancel_before_forward
 from invokeai.backend.util.logging import InvokeAILogger
 

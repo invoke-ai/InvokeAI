@@ -26,6 +26,7 @@ export type ModelBaseColorPalette =
   | 'pink'
   | 'purple'
   | 'red'
+  | 'rose'
   | 'sage'
   | 'silver'
   | 'steel'
@@ -142,6 +143,11 @@ export const MODEL_BASES = {
     base: 'minimax-h3-image',
     label: 'MiniMax-H3-Image',
     colorPalette: 'peach',
+  },
+  sensenova: {
+    base: 'sensenova',
+    label: 'SenseNova',
+    colorPalette: 'rose',
   },
   wan: {
     base: 'wan',

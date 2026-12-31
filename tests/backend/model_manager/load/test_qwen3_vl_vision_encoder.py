@@ -220,16 +220,19 @@ def test_an_int8_tower_stays_int8(tmp_path: Path) -> None:
     rows = original.shape[0]
     rotated = (original.view(rows, -1, CONVROT_GROUP_SIZE) @ hadamard.T).view(rows, -1)
     scale = rotated.abs().amax(dim=1, keepdim=True) / 127.0
-    marker = json.dumps({"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": CONVROT_GROUP_SIZE})
+    marker = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": CONVROT_GROUP_SIZE}
     state_dict[f"{layer}.weight"] = torch.clamp(torch.round(rotated / scale), -128, 127).to(torch.int8)
     state_dict[f"{layer}.weight_scale"] = scale.to(torch.float32)
-    state_dict[f"{layer}.comfy_quant"] = torch.frombuffer(bytearray(marker.encode("utf-8")), dtype=torch.uint8)
+    state_dict[f"{layer}.comfy_quant"] = comfy_quant_marker({**marker, "full_precision_matrix_mult": False})
     path = tmp_path / "qwen3vl_int8.safetensors"
-    loader = _single_file(path, state_dict, te_config)
+    header = {"layers": {layer: {"full_precision_matrix_mult": True}}}
+    loader = _single_file(path, state_dict, te_config, {"_quantization_metadata": json.dumps(header)})
 
     tower = loader._load_model(_checkpoint_config(path), SubModelType.VisionEncoder)
 
-    assert isinstance(tower.blocks[0].attn.proj, Int8ConvrotLinear)
+    projection = tower.blocks[0].attn.proj
+    assert isinstance(projection, Int8ConvrotLinear) and projection.convrot
+    assert projection.full_precision_matmul and not projection.int8_matmul_eligible
     x = torch.randn(4, CONVROT_GROUP_SIZE)
     torch.testing.assert_close(tower.blocks[0].attn.proj(x), reference.visual.blocks[0].attn.proj(x), atol=0.05, rtol=0)
     assert torch.equal(tower.blocks[1].attn.proj.weight, reference.visual.blocks[1].attn.proj.weight)
@@ -334,6 +337,56 @@ def test_an_int8_neighbour_leaves_the_nvfp4_tower_layers_packed_and_reserved(tmp
 
 
 _FIRST_PACKED = f"model.visual.{_NVFP4_TOWER_LAYERS[0]}"
+
+
+def _sharded_nvfp4_tower(tmp_path: Path, first: dict, second: dict, *, marked: bool):
+    state_dict, _, _ = _nvfp4_tower_checkpoint("marker")
+    if not marked:
+        del state_dict[f"{_FIRST_PACKED}.comfy_quant"]
+    weight = f"{_FIRST_PACKED}.weight"
+    first_shard = {weight: state_dict.pop(weight)}
+    for name, tensors, entry in (("a", first_shard, first), ("b", state_dict, second)):
+        layers = {
+            _FIRST_PACKED: entry,
+            "model.language_model.layers.0.mlp.gate_proj": {"full_precision_matrix_mult": "unrelated"},
+        }
+        save_file(
+            {key: tensor.contiguous() for key, tensor in tensors.items()},
+            tmp_path / f"{name}.safetensors",
+            metadata={"_quantization_metadata": json.dumps({"layers": layers})},
+        )
+    tiny_qwen3vl_config().save_pretrained(tmp_path)
+    config = Qwen3VLEncoder_Qwen3VLEncoder_Config.model_construct(
+        path=str(tmp_path), variant=Qwen3VLVariantType.Qwen3VL_4B, name="tiny"
+    )
+    return _loader(Qwen3VLEncoderLoader)._load_model(config, SubModelType.VisionEncoder)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("marked", [False, True], ids=["header_only", "marked"])
+def test_shard_order_cannot_clear_a_tower_nvfp4_precision_hint(tmp_path: Path, reverse: bool, marked: bool) -> None:
+    required = {"full_precision_matrix_mult": True}
+    other = {"format": "nvfp4", "full_precision_matrix_mult": False} if marked else {"format": "nvfp4"}
+    first, second = (other, required) if reverse else (required, other)
+
+    tower = _sharded_nvfp4_tower(tmp_path, first, second, marked=marked)
+
+    restricted, neighbor = (tower.get_submodule(layer) for layer in _NVFP4_TOWER_LAYERS)
+    assert restricted.full_precision_matmul and restricted.native_ineligibility_reason == "static_hint"
+    assert not neighbor.full_precision_matmul and neighbor.native_ineligibility_reason is None
+
+
+@pytest.mark.parametrize(
+    ("invalid", "reason"),
+    [
+        ({"format": "int8_tensorwise"}, "conflicting formats"),
+        ({"full_precision_matrix_mult": "false"}, "full_precision_matrix_mult must be a boolean"),
+    ],
+)
+def test_a_later_valid_tower_declaration_cannot_mask_a_bad_shard(tmp_path: Path, invalid: dict, reason: str) -> None:
+    with pytest.raises(ValueError, match=reason) as error:
+        _sharded_nvfp4_tower(tmp_path, invalid, {"format": "nvfp4"}, marked=True)
+    assert _FIRST_PACKED in str(error.value)
 
 
 @pytest.mark.parametrize(

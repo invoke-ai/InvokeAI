@@ -1,18 +1,15 @@
-import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from .efficientnet_repo.geffnet import tf_efficientnet_b5_ap
 
 
 class Encoder(nn.Module):
     def __init__(self):
         super(Encoder, self).__init__()
 
-        basemodel_name = 'tf_efficientnet_b5_ap'
-        print('Loading base model ()...'.format(basemodel_name), end='')
-        repo_path = os.path.join(os.path.dirname(__file__), 'efficientnet_repo')
-        basemodel = torch.hub.load(repo_path, basemodel_name, pretrained=False, source='local')
-        print('Done.')
+        basemodel = tf_efficientnet_b5_ap(pretrained=False)
 
         # Remove last layer
         print('Removing last two layers (global_pool & classifier).')

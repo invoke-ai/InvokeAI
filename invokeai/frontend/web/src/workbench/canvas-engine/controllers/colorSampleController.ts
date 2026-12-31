@@ -6,7 +6,7 @@ export interface ColorSampleControllerOptions {
   readonly getActiveToolId: () => ToolId;
   /** Switches tools directly; the controller settles its own request around the switch. */
   readonly setTool: (toolId: ToolId) => void;
-  /** Ends a held temporary tool, so a request records the tool the user was really on. */
+  /** Ends a held temporary tool, so its key release cannot switch tools after a request arms or ends. */
   readonly endHeldTool: () => void;
 }
 
@@ -14,7 +14,7 @@ type ColorSampleRouter = (hex: string, phase: ColorSamplePhase) => boolean;
 
 /**
  * Routes eyedropper picks. A one-shot request takes a pick's previews and settles on its release commit, after
- * structural edits are allowed; Escape, a tool change and disposal settle it with null. Unclaimed picks go to the
+ * structural edits are allowed; Escape, a real tool change and disposal settle it with null. Unclaimed picks go to the
  * workbench router while one is installed. A pick belongs to the sink that took its first preview: its commit or cancel
  * goes there alone, so a request armed or settled mid-pick never strays into the router, nor the reverse.
  */
@@ -29,14 +29,15 @@ export class ColorSampleController {
 
   /** Arms the color picker and resolves the picked hex on release, or null when cancelled. */
   requestSample(): Promise<string | null> {
-    // A second request supersedes the first; the earlier caller gets a cancel.
+    // A second request supersedes the first, whose caller gets a cancel, and inherits the tool to return to.
+    const supersededToolId = this.request?.previousToolId;
     this.settle(null, false);
     if (this.disposed) {
       return Promise.resolve(null);
     }
     this.deps.endHeldTool();
     return new Promise<string | null>((resolve) => {
-      this.request = { previousToolId: this.deps.getActiveToolId(), resolve };
+      this.request = { previousToolId: supersededToolId ?? this.deps.getActiveToolId(), resolve };
       this.deps.setTool('colorPicker');
     });
   }
@@ -69,11 +70,14 @@ export class ColorSampleController {
     };
   }
 
-  /** Any move off the eyedropper abandons the sample the caller is awaiting; the requested switch wins. */
-  onToolChange(toolId: ToolId): void {
-    if (toolId !== 'colorPicker') {
-      this.settle(null, false);
+  /** An explicit tool pick abandons the awaited sample; a temporary hold returns to it still armed. */
+  onToolChange(toolId: ToolId, options?: { temporary?: boolean }): void {
+    if (!this.request || options?.temporary) {
+      return;
     }
+    this.settle(null, false);
+    // Picking the very tool being held is no switch, so its release would return to the picker.
+    this.deps.endHeldTool();
   }
 
   /** An armed request is the most recent thing the user opted into, so Escape takes it back first. */
@@ -93,6 +97,8 @@ export class ColorSampleController {
     this.request = null;
     request.resolve(hex);
     if (restoreTool) {
+      // The held tool can be the one to restore; its key release would then return to the picker.
+      this.deps.endHeldTool();
       this.deps.setTool(request.previousToolId);
     }
   }
