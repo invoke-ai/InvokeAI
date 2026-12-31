@@ -1367,6 +1367,28 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/models/i/{key}/working_memory/sd_decode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Working Memory Calibration Sd Decode
+         * @description The dtype an SD1/SDXL decode with this VAE runs in on this machine's GPU now, whether that is its fallback after a
+         *     float16 overflow, and whether the decode at this size is within a plan's decode budget. For a client that submits its
+         *     own graph: the plan sizes and names only its own cases.
+         */
+        get: operations["get_working_memory_calibration_sd_decode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/models/i/{key}/working_memory/summary": {
         parameters: {
             query?: never;
@@ -25823,6 +25845,8 @@ export type components = {
          *         attention_type: Attention type.<br>Valid values: `auto`, `normal`, `xformers`, `sliced`, `torch-sdp`
          *         attention_slice_size: Slice size, valid when attention_type=="sliced".<br>Valid values: `auto`, `balanced`, `max`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`
          *         attention_backend: Attention kernel for the attention inside diffusion models. `auto` uses PyTorch's exact SDPA kernels ranked flash, cuDNN, memory-efficient, math, taking the first one the GPU and build support for each call; it never selects a quantized one. `sage` uses SageAttention 2 for the models listed in the SageAttention docs: faster, most at high resolutions and for video, but quantized, so images differ slightly from `auto` at the same seed. SageAttention is installed separately and needs an NVIDIA GPU with compute capability 8.0 or newer; masked attention, text encoders and VAEs keep PyTorch SDPA. `cudnn`, `flash`, `efficient` and `math` rank that PyTorch kernel first for all attention on CUDA and ROCm GPUs, ahead of the `auto` order. That is never exclusive: a call the kernel cannot serve runs on the next kernel, and the log reports that once per node type and reason (not for the PiD decoder, whose attention is ranked the same but not reported). `math` materializes the full attention score matrix, so it is slow and needs much more memory, which the working-memory estimates of most model families do not reserve, so generations can run out of memory; it is meant for debugging. Images can differ slightly between kernels.<br>Valid values: `auto`, `sage`, `cudnn`, `flash`, `efficient`, `math`
+         *         fp16_accumulation: Run the matrix multiplications of the SD1.5, SDXL and SDXL refiner UNet with float16 accumulation instead of float32 accumulation (PyTorch's `allow_fp16_accumulation`). Measured on an RTX 4090 with SDXL, a denoising step is 1.15-1.2x faster. Only models that run in float16 on NVIDIA GPUs are affected (SD1.5 and SDXL do on most GPUs); it is not applied to bf16 models, SD2, AMD (ROCm; measured no effect on an RX 9060 XT), CPU or Apple Silicon. Images at the same seed keep their composition but differ in fine detail, somewhat more than when only the attention kernel changes (23-41 dB against 27-46 dB PSNR). PyTorch's flag is process-wide, so other work in this process while an SD1.5/SDXL denoise runs (another session, a prompt-expansion model) also accumulates in float16 for that time.
+         *         sd_vae_half_precision: The half-precision dtype in which the SD1.5/SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) run when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting and the fallback act there once it is, and in workflows or API calls with fp32 off; under `bfloat16` that FP16 (and the metadata's vae_precision fp16) means bfloat16. `float16` is the more precise of the two, but some VAEs overflow in it, which produces black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise (49-55 dB PSNR against float32 for SDXL VAE decodes; a whole 1440p two-pass workflow matched the float32 image at 31 dB). Its working memory equals float16's on NVIDIA; on AMD (MIOpen) shipped measurements show up to about 3x for decodes on Windows, about 1.5x for encodes, and about the same on Linux; it is not measured on older AMD GPUs such as the RX 6000 series. Runs as float32 on the CPU and on a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). With either value, a VAE that overflows in float16 on finite latents is rerun once in bfloat16 (float32 on the CPU and without bfloat16) and remembered until InvokeAI restarts, so later runs skip the failed attempt.<br>Valid values: `float16`, `bfloat16`
          *         force_tiled_decode: Whether to enable tiled VAE decode (reduces memory consumption with some performance penalty). A tiled decode is not pixel-identical to a single-pass one: a VAE decoder normalises and attends over the whole image, so the difference is spread across it rather than confined to the tile seams. Also tiles the encode. Read by the SD1.5/SDXL, FLUX.1, FLUX.2, Z-Image, Qwen-Image and Qwen-Image-2.1 VAE nodes, the Anima encode, the Z-Image control encode and the Krea-2 style reference; other model families ignore it.
          *         auto_tiled_decode: Decode large images in tiles when an untiled decode's estimated working memory would take most of the GPU's memory (FLUX.1, FLUX.2, Z-Image, Qwen-Image, Qwen-Image-2.1, Krea-2 and Wan decodes, and Qwen-Image-2.1 encodes). Turn off to decode untiled unless tiling is requested; the FLUX.1, FLUX.2 and Z-Image decodes then still retry tiled after running out of memory. Anima keeps tiling a decode too large for its GPU either way, because tiling is what makes that case fast there.
          *         pil_compress_level: The compress_level setting of PIL.Image.save(), used for PNG encoding. All settings are lossless. 0 = no compression, 1 = fastest with slightly larger filesize, 9 = slowest with smallest filesize. 1 is typically the best setting.
@@ -26338,6 +26362,19 @@ export type components = {
              * @enum {string}
              */
             attention_backend?: "auto" | "sage" | "cudnn" | "flash" | "efficient" | "math";
+            /**
+             * Fp16 Accumulation
+             * @description Run the matrix multiplications of the SD1.5, SDXL and SDXL refiner UNet with float16 accumulation instead of float32 accumulation (PyTorch's `allow_fp16_accumulation`). Measured on an RTX 4090 with SDXL, a denoising step is 1.15-1.2x faster. Only models that run in float16 on NVIDIA GPUs are affected (SD1.5 and SDXL do on most GPUs); it is not applied to bf16 models, SD2, AMD (ROCm; measured no effect on an RX 9060 XT), CPU or Apple Silicon. Images at the same seed keep their composition but differ in fine detail, somewhat more than when only the attention kernel changes (23-41 dB against 27-46 dB PSNR). PyTorch's flag is process-wide, so other work in this process while an SD1.5/SDXL denoise runs (another session, a prompt-expansion model) also accumulates in float16 for that time.
+             * @default false
+             */
+            fp16_accumulation?: boolean;
+            /**
+             * Sd Vae Half Precision
+             * @description The half-precision dtype in which the SD1.5/SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) run when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting and the fallback act there once it is, and in workflows or API calls with fp32 off; under `bfloat16` that FP16 (and the metadata's vae_precision fp16) means bfloat16. `float16` is the more precise of the two, but some VAEs overflow in it, which produces black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise (49-55 dB PSNR against float32 for SDXL VAE decodes; a whole 1440p two-pass workflow matched the float32 image at 31 dB). Its working memory equals float16's on NVIDIA; on AMD (MIOpen) shipped measurements show up to about 3x for decodes on Windows, about 1.5x for encodes, and about the same on Linux. Runs as float32 on the CPU and on a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). With either value, a VAE that overflows in float16 on finite latents is rerun once in bfloat16 (float32 on the CPU and without bfloat16) and remembered until InvokeAI restarts, so later runs skip the failed attempt.
+             * @default float16
+             * @enum {string}
+             */
+            sd_vae_half_precision?: "float16" | "bfloat16";
             /**
              * Force Tiled Decode
              * @description Whether to enable tiled VAE decode (reduces memory consumption with some performance penalty). A tiled decode is not pixel-identical to a single-pass one: a VAE decoder normalises and attends over the whole image, so the difference is spread across it rather than confined to the tile seams. Also tiles the encode. Read by the SD1.5/SDXL, FLUX.1, FLUX.2, Z-Image, Qwen-Image and Qwen-Image-2.1 VAE nodes, the Anima encode, the Z-Image control encode and the Krea-2 style reference; other model families ignore it.
@@ -62694,6 +62731,8 @@ export type components = {
              * @description The estimator line the case measures, `<operation>_<dtype>`
              */
             line: string;
+            /** @description Where the decode node casts the VAE (SD1/SDXL): the dtype this case was sized for and the VAE it decodes with. Send it with the case's run as `planned_decode` */
+            planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationDeviceClass */
         WorkingMemoryCalibrationDeviceClass: {
@@ -62996,14 +63035,33 @@ export type components = {
             estimated_seconds: number | null;
             /**
              * Shared With
-             * @description Other installed models whose operations price with the same lines on this GPU, so a calibration changes their estimates too
+             * @description Other installed models whose operations price with a line the plan's cases measure on this GPU, so a calibration changes their estimates too
              */
             shared_with: components["schemas"]["WorkingMemoryCalibrationSharedModel"][];
             /**
              * Not Covered
-             * @description Operations of the model a calibration does not measure, and why
+             * @description What a calibration does not measure of the model, one entry each: the key (`encode`, or the line `decode_<dtype>`), a colon, then an English reason. Clients localize by the key
              */
             not_covered: string[];
+        };
+        /**
+         * WorkingMemoryCalibrationPlannedDecode
+         * @description The dtype a planned SD1/SDXL decode case runs its VAE in, and the VAE it decodes with. The client sends it back
+         *     with the case's run: the server refuses the run once the VAE would run in another dtype, because the case was sized
+         *     for this one (`sd_vae_precision.sd_vae_run_dtype`).
+         */
+        WorkingMemoryCalibrationPlannedDecode: {
+            /**
+             * Vae Key
+             * @description The model-config key of the VAE the case's graph decodes with
+             */
+            vae_key: string;
+            /**
+             * Dtype
+             * @description The dtype the plan sized the decode for
+             * @enum {string}
+             */
+            dtype: "fp16" | "bf16" | "fp32";
         };
         /** WorkingMemoryCalibrationPointCount */
         WorkingMemoryCalibrationPointCount: {
@@ -63064,6 +63122,8 @@ export type components = {
              * @description How many runs the attempt (attempt_id) queues, 1-256. Sent together with attempt_id, never alone (422), and the same by every run of the attempt: a run that sends another number than the attempt's runs already stored is refused with 409. The attempt's windows feed estimates only once it queued that many runs, those a reset removed since included, and all of them have finished with no item canceled.
              */
             attempt_steps?: number | null;
+            /** @description The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again). Required for a graph with an SD1/SDXL decode node (l2i): without it every item of the run is refused at admission */
+            planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationResetResult */
         WorkingMemoryCalibrationResetResult: {
@@ -63135,6 +63195,29 @@ export type components = {
              */
             attempt_steps: number | null;
         };
+        /**
+         * WorkingMemoryCalibrationSdDecode
+         * @description What an SD1/SDXL decode with one VAE would do on the calibration device now: for a client that brings its own
+         *     graph rather than a plan case.
+         */
+        WorkingMemoryCalibrationSdDecode: {
+            /**
+             * Dtype
+             * @description The dtype the decode runs in, which the run's `planned_decode` must name
+             * @enum {string}
+             */
+            dtype: "fp16" | "bf16" | "fp32";
+            /**
+             * Float16 Fallback
+             * @description Whether `dtype` is the fallback of a VAE that overflowed in float16: the node does not ask for `fp32` and `sd_vae_half_precision` is float16, yet the decode runs in another dtype
+             */
+            float16_fallback: boolean;
+            /**
+             * Fits Budget
+             * @description Whether the reservation of the pass that runs at this size in that dtype (tiled where `tiled` or `force_tiled_decode` and a tile does not cover the image) is within what a calibration plan allows a case
+             */
+            fits_budget: boolean;
+        };
         /** WorkingMemoryCalibrationSharedModel */
         WorkingMemoryCalibrationSharedModel: {
             /** Key */
@@ -63147,7 +63230,7 @@ export type components = {
             type: string;
             /**
              * Lines
-             * @description The lines it shares with the planned model, `<operation>_<dtype>`
+             * @description The lines it shares with the plan's cases, `<operation>_<dtype>`: the ones the cases measure
              */
             lines: string[];
         };
@@ -66563,6 +66646,61 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_working_memory_calibration_sd_decode: {
+        parameters: {
+            query: {
+                /** @description Width of the decoded image in pixels */
+                width: number;
+                /** @description Height of the decoded image in pixels */
+                height: number;
+                /** @description Whether the decode node asks for fp32 */
+                fp32?: boolean;
+                /** @description Whether the decode node asks for tiling */
+                tiled?: boolean;
+                /** @description The decode node's tile_size; 0 for the VAE's own tile, known once it overflowed in float16 and priced at 1024 before */
+                tile_size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the model whose VAE decodes: a standalone VAE, or a main model with its own */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingMemoryCalibrationSdDecode"];
+                };
+            };
+            /** @description The model could not be found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This machine cannot calibrate */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An invalid size, a model no SD1/SDXL decode loads, or a VAE that runs on the CPU */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

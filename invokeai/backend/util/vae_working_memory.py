@@ -14,7 +14,7 @@ from invokeai.backend.model_manager.memory_capacity import execution_capacity_by
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
-from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
+from invokeai.backend.util.vae_tiling_scope import diffusers_latent_tile, diffusers_tile, scoped_vae_tile
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import SHIPPED_MARGIN, convolution_line
 from invokeai.backend.working_memory.platform import platform_for
@@ -104,9 +104,9 @@ def _vae_mid_block_score_matrix_bytes(
 # driver maps beyond the allocator's own figure on the first operation of a process.
 #
 # Each estimator declares the lines of the dtypes it can run, and the estimate prices the dtype the operation will run
-# in, which is not always the dtype the cached VAE holds (see `sd_vae_run_dtype`). CogView4's VAE is an AutoencoderKL
-# too, but a wider one (block widths up to 1024, three layers per block, no mid-block attention): it carries its own
-# lines, about 1.9x the family's for a decode.
+# in, which is not always the dtype the cached VAE holds (see `sd_vae_precision.sd_vae_run_dtype`). CogView4's VAE is an
+# AutoencoderKL too, but a wider one (block widths up to 1024, three layers per block, no mid-block attention): it
+# carries its own lines, about 1.9x the family's for a decode.
 #
 # A tiled operation of the SD1/SDXL, FLUX.1 or FLUX.2 VAE pays the untiled line at its largest tile and, on top of it,
 # the estimator's tiled line in the image's pixels; a tiled decode reserves the larger of that and its assembly line,
@@ -488,7 +488,7 @@ VAE_SD_SPEC = register(
     EstimatorSpec(
         id="vae.sd",
         version=3,
-        coefficients=_convolution_coefficients("fp16", "fp32", tiled=True),
+        coefficients=_convolution_coefficients("fp16", "bf16", "fp32", tiled=True),
         platform_keys=_PLATFORM_KEYS,
         terms=_sd_terms,
         line=convolution_line,
@@ -503,17 +503,19 @@ SD_VAE_TILE_OVERLAP_FACTOR = 0.25
 drift."""
 
 
-def sd_vae_run_dtype(operation: Literal["encode", "decode"], fp32: bool, device: torch.device) -> torch.dtype:
-    """The dtype the SD1/SDXL nodes cast the shared VAE to before they run it: `l2i` and `i2l` cast with this, and
-    `estimate_vae_working_memory_sd15_sdxl` prices it, so the two cannot drift.
+SD_VAE_LARGEST_TILE_SIZE = 1024
+"""The largest `sample_size` of an SD1/SDXL VAE, the tile it runs where the node's `tile_size` is 0: what a pass is
+priced at where the VAE's own is not known, before it overflowed in float16. An upper bound for one with a smaller
+tile."""
 
-    fp32 when the node asks for it, and for a decode on the CPU; fp16 otherwise, on every GPU and for every
-    `precision`, so bf16 never runs. The cached VAE's own dtype says nothing about it: it is the one the VAE was loaded
-    in, which the model cache returns it to when the node's lock ends.
-    """
-    if fp32 or (operation == "decode" and device.type == "cpu"):
-        return torch.float32
-    return torch.float16
+
+def sd_vae_pass_tile(height: int, width: int, tile_size: int | None) -> int | None:
+    """The tile an SD1/SDXL VAE pass over `height` x `width` output pixels runs with, for a tile of `tile_size` pixels,
+    or None where it is a single pass: untiled, or a tile that covers the image on both axes (`AutoencoderKL` tiles only
+    when a side is strictly larger than the tile)."""
+    if tile_size is None or (tile_size >= height and tile_size >= width):
+        return None
+    return tile_size
 
 
 def _upcast_weight_bytes(vae: torch.nn.Module, run_dtype: torch.dtype) -> int:
@@ -529,20 +531,60 @@ def _upcast_weight_bytes(vae: torch.nn.Module, run_dtype: torch.dtype) -> int:
     return sum(p.numel() * max(0, run_dtype.itemsize - p.element_size()) for p in vae.parameters())
 
 
+def _sd_features(
+    operation: Literal["encode", "decode"],
+    height: int,
+    width: int,
+    tile_size: int | None,
+    run_dtype: torch.dtype,
+    vae_class: Literal["AutoencoderKL", "AutoencoderTiny"],
+    batch_size: int,
+    upcast_weight_bytes: int,
+    device: torch.device,
+) -> dict[str, FeatureValue]:
+    """What `VAE_SD_SPEC` prices a pass by, for the node's estimate and the ones made before anything is loaded alike.
+    `tile_size` is the tile that runs, None for a single pass."""
+    features: dict[str, FeatureValue] = {
+        "operation": operation,
+        "height": height,
+        "width": width,
+        "tile": tile_size,
+        "batch_size": batch_size,
+        "dtype": dtype_name(run_dtype),
+        "vae_class": vae_class,
+        "upcast_weight_bytes": upcast_weight_bytes,
+    }
+    # The tiny autoencoder has no mid-block attention.
+    if vae_class == "AutoencoderKL":
+        score_h, score_w = (min(tile_size, height), min(tile_size, width)) if tile_size is not None else (height, width)
+        features["score_matrix_bytes"] = _vae_mid_block_score_matrix_bytes(
+            score_h, score_w, run_dtype, batch_size=batch_size, device=device
+        )
+    return features
+
+
+def sd_vae_snapped_tile_size(tile_size: int) -> int:
+    """The tile, in output pixels, an SD1/SDXL VAE runs for a node's `tile_size` above 0, without the VAE: what
+    `diffusers_tile` gives the 8x autoencoders, as `patch_vae_tiling_params` sets it."""
+    return diffusers_latent_tile(tile_size, LATENT_SCALE_FACTOR, SD_VAE_TILE_OVERLAP_FACTOR) * LATENT_SCALE_FACTOR
+
+
 def estimate_vae_working_memory_sd15_sdxl(
     operation: Literal["encode", "decode"],
     image_tensor: torch.Tensor,
     vae: AutoencoderKL | AutoencoderTiny,
     tile_size: int | None,
-    fp32: bool,
+    run_dtype: torch.dtype,
     device: torch.device | None = None,
 ) -> WorkingMemoryEstimate:
     """Estimate the working memory required to encode or decode the given tensor.
 
-    It was found experimentally that the peak working memory is a line in the number of pixels, per dtype. This
-    estimate is accurate for both SD1 and SDXL. It prices the dtype the node will cast the VAE to (`sd_vae_run_dtype`),
-    not the one the cached VAE holds. `device` is where the VAE will run; it picks the platform's coefficients and
-    defaults to the session device.
+    It was found experimentally that the peak working memory is a line in the number of pixels, per dtype. This estimate
+    is accurate for both SD1 and SDXL. It prices `run_dtype`, the dtype the node casts the VAE to and runs it in
+    (`sd_vae_precision.run_with_float16_fallback` decides it, once per attempt, for the node and this estimate alike),
+    not the one the cached VAE holds. bf16 prices on the untiled lines measured for it; the tiled and assembly lines it
+    adds are declared stand-ins (the larger of fp16's and fp32's, see the entries in `data/vae.json`). `device` is where
+    the VAE will run; it picks the platform's coefficients and defaults to the session device.
 
     `tile_size` is the node's field in output pixels, None for a single pass, and 0 or below for the VAE's own tile,
     which the node leaves in place then. A field above 0 is priced at the tile `patch_vae_tiling_params` gives the VAE
@@ -559,7 +601,6 @@ def estimate_vae_working_memory_sd15_sdxl(
     `vae.decode` takes the whole batch, so a node that keeps one sample passes only that one.
     """
     device = device if device is not None else TorchDevice.choose_torch_device()
-    run_dtype = sd_vae_run_dtype(operation, fp32, device)
     batch_size = image_tensor.shape[0] if image_tensor.dim() >= 4 else 1
     latent_scale_factor_for_operation = LATENT_SCALE_FACTOR if operation == "decode" else 1
     height = latent_scale_factor_for_operation * image_tensor.shape[-2]
@@ -576,27 +617,22 @@ def estimate_vae_working_memory_sd15_sdxl(
     # The tiny autoencoder runs `_tiled_decode` even for a covering tile: one tile over the whole image, with an output
     # buffer and blend masks, a few bytes per pixel. The single pass this prices instead is on the AutoencoderKL lines,
     # which cost many times what its convolutions do (64 channels wide against 512), so it stays an upper bound.
-    if tile_size is not None and tile_size >= height and tile_size >= width:
-        tile_size = None
+    tile_size = sd_vae_pass_tile(height, width, tile_size)
     # The tiny autoencoder's own overlap (0.125) does not matter: the buffers counted for it are an upper bound at any.
     if tile_size is not None and isinstance(vae, AutoencoderKL):
         _check_tile_overlap(vae, overlap_factor)
 
-    features: dict[str, FeatureValue] = {
-        "operation": operation,
-        "height": height,
-        "width": width,
-        "tile": tile_size,
-        "batch_size": batch_size,
-        "dtype": dtype_name(run_dtype),
-        "vae_class": "AutoencoderKL" if isinstance(vae, AutoencoderKL) else "AutoencoderTiny",
-        "upcast_weight_bytes": _upcast_weight_bytes(vae, run_dtype),
-    }
-    if isinstance(vae, AutoencoderKL):
-        score_h, score_w = (min(tile_size, height), min(tile_size, width)) if tile_size is not None else (height, width)
-        features["score_matrix_bytes"] = _vae_mid_block_score_matrix_bytes(
-            score_h, score_w, run_dtype, batch_size=batch_size, device=device
-        )
+    features = _sd_features(
+        operation,
+        height,
+        width,
+        tile_size,
+        run_dtype,
+        "AutoencoderKL" if isinstance(vae, AutoencoderKL) else "AutoencoderTiny",
+        batch_size,
+        _upcast_weight_bytes(vae, run_dtype),
+        device,
+    )
 
     return _estimate(VAE_SD_SPEC, features, device)
 
@@ -1446,6 +1482,9 @@ def estimate_untiled_vae_decode(
     features: dict[str, FeatureValue] = {"operation": "decode", "height": height, "width": width, "dtype": dtype}
     if estimator == VAE_COGVIEW4_SPEC.id:
         return _estimate(VAE_COGVIEW4_SPEC, features, device)
+    if estimator == VAE_SD_SPEC.id:
+        sd_features = _sd_features("decode", height, width, None, torch_dtype, "AutoencoderKL", 1, 0, device)
+        return _estimate(VAE_SD_SPEC, sd_features, device)
     features["score_matrix_bytes"] = _vae_mid_block_score_matrix_bytes(height, width, torch_dtype, device=device)
     if estimator == VAE_SD3_SPEC.id:
         return _estimate(VAE_SD3_SPEC, features, device)
@@ -1453,7 +1492,15 @@ def estimate_untiled_vae_decode(
         return _estimate(VAE_FLUX_SPEC, features | {"tile": None, "batch_size": 1}, device)
     if estimator == VAE_FLUX2_SPEC.id:
         return _estimate(VAE_FLUX2_SPEC, features | {"tile": None, "batch_size": 1}, device)
-    if estimator == VAE_SD_SPEC.id:
-        sd_features = features | {"tile": None, "batch_size": 1, "vae_class": "AutoencoderKL", "upcast_weight_bytes": 0}
-        return _estimate(VAE_SD_SPEC, sd_features, device)
     raise ValueError(f"No untiled decode is priced by working-memory estimator '{estimator}'.")
+
+
+def estimate_tiled_sd_vae_decode(
+    height: int, width: int, tile_size: int, dtype: str, device: torch.device
+) -> WorkingMemoryEstimate:
+    """The estimate a tiled single-image SD1/SDXL decode of `height` x `width` output pixels in `dtype` gets on `device`,
+    in tiles of `tile_size` pixels that do not cover the image (`sd_vae_pass_tile`); like `estimate_untiled_vae_decode`,
+    before anything is loaded."""
+    torch_dtype = {name: candidate for candidate, name in _DTYPE_NAMES.items()}[dtype]
+    features = _sd_features("decode", height, width, tile_size, torch_dtype, "AutoencoderKL", 1, 0, device)
+    return _estimate(VAE_SD_SPEC, features, device)
