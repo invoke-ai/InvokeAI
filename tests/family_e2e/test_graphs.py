@@ -129,7 +129,7 @@ def test_export_request_carries_each_case_with_its_uploaded_images() -> None:
         ("canny.png", True): UploadedImage("upload-2.png", 1024, 768),
     }
     request = build_export_request([case], [MAIN], {"sdxl": {}}, {"sdxl-cn@1024x768": images})
-    assert request["version"] == 1
+    assert request["version"] == 2
     assert (request["models"], request["capabilities"]) == ([MAIN], {"sdxl": {}})
     assert request["cases"] == [
         {

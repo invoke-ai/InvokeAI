@@ -43,13 +43,13 @@ test('writes per-case results through the real module graph and exits 0', async 
       { ...testCase, id: 'missing', model_key: 'missing' },
     ],
     models: [sdxl],
-    version: 1,
+    version: 2,
   };
 
   const { code, response } = await runCli(context, JSON.stringify(request));
 
   assert.equal(code, 0);
-  assert.equal(response.version, 1);
+  assert.equal(response.version, 2);
   assert.deepEqual(
     response.cases.map((result) => [result.id, 'batch' in result]),
     [
@@ -61,8 +61,9 @@ test('writes per-case results through the real module graph and exits 0', async 
 });
 
 for (const [label, requestText] of [
-  ['unparsable JSON', '{ "version": 1,'],
-  ['a malformed request', JSON.stringify({ cases: [], models: [], version: 1 })],
+  ['unparsable JSON', '{ "version": 2,'],
+  ['a malformed request', JSON.stringify({ cases: [], models: [], version: 2 })],
+  ['a version 1 request', JSON.stringify({ capabilities: [], cases: [], models: [], version: 1 })],
 ]) {
   test(`rejects ${label} with exit 2 and writes no response`, async (context) => {
     const { code, response, stderr } = await runCli(context, requestText);

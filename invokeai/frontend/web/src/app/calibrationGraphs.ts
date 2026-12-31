@@ -13,7 +13,7 @@ import { apiFetchJson } from '@platform/transport/http';
 import type { CalibrationWorkerReply } from './calibrationGraphs.worker';
 import type { GraphExportResponse } from './graphExport';
 
-const GRAPH_EXPORT_VERSION = 1;
+const GRAPH_EXPORT_VERSION: GraphExportResponse['version'] = 2;
 
 /**
  * A plan case in the export's snake_case case format. The plan adds what the case measures (`estimator`, `line`), which

@@ -49,7 +49,7 @@ const request = (cases: unknown[], models: unknown[] = MODELS) => ({
   capabilities: architectureCapabilitiesFixture,
   cases,
   models,
-  version: 1,
+  version: 2,
 });
 
 const exportOne = (testCase: Record<string, unknown>, models?: unknown[]) => {
@@ -321,9 +321,17 @@ describe('graph export', () => {
     expect(nodeIds.filter((id) => /_[a-z0-9]{7,9}_[a-z0-9]{4,6}$/.test(id))).toEqual([]);
   });
 
+  it('rejects a version 1 request with instructions for migrating filename-only references', () => {
+    const legacy = request([sdxlCase('legacy', { reference_images: ['photo.png'] })]);
+
+    expect(() => exportGraphs({ ...legacy, version: 1 })).toThrow(
+      /version 1.*version 2.*reference_images.*image_name.*width.*height/
+    );
+  });
+
   it.each([
     ['a non-object request', []],
-    ['another version', { ...request([]), version: 2 }],
+    ['another version', { ...request([]), version: 3 }],
     ['models that are not model configs', request([], [{ key: 'only-a-key' }])],
     ['cases without ids', request([{ mode: 'txt2img' }])],
     ['duplicate case ids', request([sdxlCase('same'), sdxlCase('same')])],

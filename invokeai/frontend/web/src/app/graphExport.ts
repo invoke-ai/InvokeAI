@@ -25,7 +25,7 @@ import { DEFAULT_CANVAS_COMPOSITING } from '@workbench/widgets/canvas/invoke/can
 import { DEFAULT_CANVAS_SCALING } from '@workbench/widgets/canvas/invoke/canvasScaling';
 import { DEFAULT_CANVAS_DENOISING_STRENGTH } from '@workbench/widgets/canvas/invoke/canvasStrength';
 
-const GRAPH_EXPORT_VERSION = 1;
+const GRAPH_EXPORT_VERSION = 2;
 
 /** Durable outputs: Canvas staging would mark them intermediate. */
 const DESTINATION = 'gallery';
@@ -209,7 +209,14 @@ const readRequest = (request: unknown) => {
   }
 
   if (request.version !== GRAPH_EXPORT_VERSION) {
-    throw new GraphExportRequestError(`Unsupported request version ${JSON.stringify(request.version)}; expected 1.`);
+    const migration =
+      request.version === 1
+        ? ' Replace each filename in reference_images with { image_name, width, height } from the upload response.'
+        : '';
+
+    throw new GraphExportRequestError(
+      `Unsupported version ${JSON.stringify(request.version)}. Use version ${GRAPH_EXPORT_VERSION}.${migration}`
+    );
   }
 
   const { capabilities, cases, models } = request;

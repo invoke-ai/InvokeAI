@@ -26,7 +26,7 @@ from scripts.family_e2e.server import TerminationError, spawn_in_job, terminate
 
 logger = logging.getLogger("family_e2e")
 
-EXPORT_VERSION = 1
+EXPORT_VERSION = 2
 WEB_DIR = TOOL_CHECKOUT / "invokeai" / "frontend" / "web"
 EXPORT_TIMEOUT_S = 600
 EXPORT_REQUEST_FILE = "export-request.json"
