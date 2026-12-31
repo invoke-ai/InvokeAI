@@ -162,6 +162,10 @@ class CachedModelOnlyFullLoad:
         """Get the total size (in bytes) of all the weights in the model."""
         return self._total_bytes
 
+    def required_weight_bytes(self) -> int:
+        """The bytes of the weights that are on the compute device whenever the model runs: all of them."""
+        return self._total_bytes
+
     def cpu_state_dict_bytes(self) -> int:
         """Get the alias-aware size of the retained CPU state dict, or zero when no shadow is retained."""
         return self._cpu_state_dict_bytes
