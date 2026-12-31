@@ -65,6 +65,7 @@ import {
   createId,
   getActiveCompatibleLoras,
   hasDistinctWanLowNoiseWeight,
+  toMetadataReferenceImage,
   toModelIdentifier,
   toGraphContract,
 } from './graphBuilder';
@@ -110,9 +111,9 @@ const addReferenceImageMetadata = (graph: BackendGraphContract, settings: Genera
   const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
 
   if (metadata) {
-    metadata.ref_images = settings.referenceImages.filter(
-      (referenceImage) => referenceImage.isEnabled && referenceImage.config.image
-    );
+    metadata.ref_images = settings.referenceImages
+      .filter((referenceImage) => referenceImage.isEnabled && referenceImage.config.image)
+      .map(toMetadataReferenceImage);
   }
 };
 

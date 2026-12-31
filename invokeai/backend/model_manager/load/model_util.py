@@ -22,7 +22,6 @@ from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline im
 from invokeai.backend.image_util.segment_anything.segment_anything_pipeline import SegmentAnythingPipeline
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.taxonomy import AnyModel
-from invokeai.backend.onnx.onnx_runtime import IAIOnnxRuntimeModel
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
@@ -61,6 +60,14 @@ _TOKENIZER_FILENAMES = {
 }
 
 
+class TensorlessAdapter:
+    """Marks a tokenizer wrapper that is no `PreTrainedTokenizerBase` and, like one, holds no tensors."""
+
+
+# Types that hold no tensors: `calc_model_size_by_data` records next to nothing for them.
+TENSORLESS_MODEL_TYPES = (SchedulerMixin, PreTrainedTokenizerBase, ProcessorMixin, TensorlessAdapter)
+
+
 def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
     """Get size of a model in memory in bytes."""
     # TODO(ryand): We should create a CacheableModel interface for all models, and move the size calculations down to
@@ -71,8 +78,6 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         return calc_module_size(model)
     elif isinstance(model, dict):
         return held_tensor_bytes(_checkpoint_tensors(model))
-    elif isinstance(model, IAIOnnxRuntimeModel):
-        return _calc_onnx_model_by_data(model)
     elif isinstance(model, SchedulerMixin):
         return 0
     elif isinstance(model, CLIPTokenizer):
@@ -113,6 +118,8 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
     elif isinstance(model, PreTrainedTokenizerBase):
         # Catch-all for other tokenizer types (e.g., Qwen2Tokenizer, Qwen3Tokenizer).
         # Tokenizers are small relative to models, so returning 0 is acceptable.
+        return 0
+    elif isinstance(model, TensorlessAdapter):
         return 0
     elif isinstance(model, ProcessorMixin):
         # Multimodal processors (e.g. Qwen3VLProcessor, loaded as the MiniMax H3 Processor
@@ -228,12 +235,6 @@ def calc_module_size(model: torch.nn.Module) -> int:
     return mem_params + mem_bufs + quant_state_bytes
 
 
-def _calc_onnx_model_by_data(model: IAIOnnxRuntimeModel) -> int:
-    tensor_size = model.tensors.size() * 2  # The session doubles this
-    mem = tensor_size  # in bytes
-    return mem
-
-
 def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, variant: Optional[str] = None) -> int:
     """Estimate the size of a model on disk in bytes."""
     if model_path.is_file():
@@ -266,14 +267,12 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     bit8_files = {f for f in all_files if ".8bit." in f.name or ".8bit-" in f.name}
     other_files = set(all_files) - fp16_files - bit8_files
 
-    if not variant:  # ModelRepoVariant.DEFAULT evaluates to empty string for compatability with HF
-        files = other_files
-    elif variant == "fp16":
+    if variant == "fp16":
         files = fp16_files
     elif variant == "8bit":
         files = bit8_files
     else:
-        raise NotImplementedError(f"Unknown variant: {variant}")
+        files = other_files
 
     # try read from index if exists
     index_postfix = ".index.json"

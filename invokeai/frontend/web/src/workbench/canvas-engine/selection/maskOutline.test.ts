@@ -71,7 +71,7 @@ describe('traceMaskOutlinePath', () => {
       [255, 255, 255],
     ]);
     const path = traceMaskOutlinePath(grid, ORIGIN);
-    const loops = path.split(' Z').filter((segment) => segment.trim().length > 0);
+    const loops = path?.split(' Z').filter((segment) => segment.trim().length > 0);
     expect(loops).toHaveLength(2);
     expect(path).toContain('M 0 0 L 3 0 L 3 3 L 0 3 Z');
     expect(path).toContain('M 2 1 L 1 1 L 1 2 L 2 2 Z');
@@ -83,7 +83,7 @@ describe('traceMaskOutlinePath', () => {
       [0, 255],
     ]);
     const path = traceMaskOutlinePath(grid, ORIGIN);
-    const loops = path.split(' Z').filter((segment) => segment.trim().length > 0);
+    const loops = path?.split(' Z').filter((segment) => segment.trim().length > 0);
     expect(loops).toHaveLength(2);
     expect(path).toContain('M 0 0 L 1 0 L 1 1 L 0 1 Z');
     expect(path).toContain('M 1 1 L 2 1 L 2 2 L 1 2 Z');
@@ -97,5 +97,32 @@ describe('traceMaskOutlinePath', () => {
     const path = traceMaskOutlinePath(grid, ORIGIN);
     expect(path).toContain('M 0 0 L 1 0 L 1 2 L 0 2 Z');
     expect(path).toContain('M 2 0 L 3 0 L 3 2 L 2 2 Z');
+  });
+
+  it('gives up on a mask with more edges than the limit, unlike a solid one of the same size', () => {
+    const checkerboard = alphaGrid([
+      [255, 0, 255],
+      [0, 255, 0],
+      [255, 0, 255],
+    ]);
+    const solid = alphaGrid([
+      [255, 255, 255],
+      [255, 255, 255],
+      [255, 255, 255],
+    ]);
+    // Five separate pixels have 20 edges; the solid square has 12.
+    expect(traceMaskOutlinePath(checkerboard, ORIGIN, 128, 19)).toBeNull();
+    expect(traceMaskOutlinePath(checkerboard, ORIGIN, 128, 20)).toContain('M 1 1 L 2 1 L 2 2 L 1 2 Z');
+    expect(traceMaskOutlinePath(solid, ORIGIN, 128, 12)).toBe('M 0 0 L 3 0 L 3 3 L 0 3 Z');
+  });
+
+  it('limits a trace that names no limit', () => {
+    // 262,813 separate pixels have 1,051,252 edges, just past 1,048,576.
+    const size = 725;
+    const data = new Uint8ClampedArray(size * size * 4);
+    for (let pixel = 0; pixel < size * size; pixel += 2) {
+      data[pixel * 4 + 3] = 255;
+    }
+    expect(traceMaskOutlinePath({ data, height: size, width: size }, ORIGIN)).toBeNull();
   });
 });

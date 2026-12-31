@@ -20,6 +20,7 @@ from invokeai.app.services.session_processor.session_processor_default import (
 )
 from invokeai.app.services.shared.graph_validation import Graph
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.util.devices import TorchDevice
 
 
 def _model(key: str, base: BaseModelType, type: ModelType) -> ModelIdentifierField:
@@ -49,6 +50,10 @@ class _Cache:
 
     def __init__(self) -> None:
         self.kept: list[set[str]] = []
+        self.sessions: list[str] = []
+
+    def begin_session(self, session_id: str) -> None:
+        self.sessions.append(session_id)
 
     def offload_models_from_vram_except(self, keep_model_keys) -> int:
         self.kept.append(set(keep_model_keys))
@@ -154,7 +159,7 @@ def test_the_runner_offloads_through_its_devices_cache_before_a_switched_session
 
 
 def test_a_failed_offload_is_logged_and_the_session_runs() -> None:
-    class _Broken:
+    class _Broken(_Cache):
         def offload_models_from_vram_except(self, keep_model_keys) -> int:
             raise RuntimeError("CUDA error: an illegal memory access was encountered")
 
@@ -173,6 +178,47 @@ def test_the_setting_turns_it_off() -> None:
     runner._on_before_run_session(_queue_item(_graph(SD2)))  # type: ignore[arg-type]
 
     assert cache.kept == []
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_runner_tells_its_cache_which_session_runs(enabled: bool) -> None:
+    """The cache's VRAM offload order goes by sessions, whether or not a switch of architecture offloads anything."""
+    cache = _Cache()
+    runner, _ = _runner(SimpleNamespace(ram_cache=cache), enabled=enabled)
+
+    runner._on_before_run_session(_queue_item(_graph(SD1)))  # type: ignore[arg-type]
+    assert cache.sessions == ["s"]
+
+
+def test_a_session_runs_without_a_load_service() -> None:
+    runner, logger = _runner(None)
+    ran: list[int] = []
+    runner._on_before_run_session_callbacks = [lambda queue_item: ran.append(queue_item.item_id)]
+
+    runner._on_before_run_session(_queue_item(_graph(SD1)))  # type: ignore[arg-type]
+
+    assert ran == [1]
+    assert logger.warnings == []
+
+
+def test_a_session_advances_only_the_cache_of_its_workers_gpu() -> None:
+    """Sessions on one GPU must not age the models on another."""
+    caches = {"cuda:0": _Cache(), "cuda:1": _Cache()}
+
+    class _PerDeviceLoad:
+        @property
+        def ram_cache(self) -> _Cache:
+            return caches[str(TorchDevice.get_session_device())]
+
+    runner, _ = _runner(_PerDeviceLoad())
+    TorchDevice.set_session_device("cuda:0")
+    try:
+        for _ in range(4):
+            runner._on_before_run_session(_queue_item(_graph(SD1)))  # type: ignore[arg-type]
+    finally:
+        TorchDevice.clear_session_device()
+
+    assert (len(caches["cuda:0"].sessions), caches["cuda:1"].sessions) == (4, [])
 
 
 def test_each_worker_judges_only_its_own_sessions() -> None:
