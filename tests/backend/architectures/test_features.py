@@ -29,6 +29,9 @@ DENOISE_NODE = {
     BaseModelType.MossImage: "moss_image_denoise",
 }
 
+# They all denoise in `denoise_latents`, which has no width field, so DENOISE_NODE leaves them out.
+SD_BASES = (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion2, BaseModelType.StableDiffusionXL)
+
 
 def test_every_architecture_declares_its_features() -> None:
     undeclared = sorted(b.value for b in generative_bases() if get(b, FeaturesFacet) is None)
@@ -60,7 +63,7 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
 
 def test_the_sd_family_grid_is_the_vae_compression() -> None:
     """SD has no width field to constrain — its grid follows from the VAE's 8x downscale."""
-    for base in (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion2, BaseModelType.StableDiffusionXL):
+    for base in SD_BASES:
         facet = get(base, FeaturesFacet)
         assert facet is not None and facet.dimension_grid == 8, base.value
 
@@ -258,6 +261,35 @@ def test_scheduler_applies_to_graph_matches_the_node() -> None:
             disagreements.append(
                 f"{base.value}: {node_type} has scheduler field = {schedulers[node_type]}, "
                 f"facet declares scheduler_applies_to_graph = {features.scheduler_applies_to_graph}"
+            )
+    assert disagreements == []
+
+
+def test_cfg_rescale_is_declared_where_the_denoise_node_reads_it() -> None:
+    """Declaring it False for a node that reads `cfg_rescale_multiplier` hides a control the graph honours and
+    makes webv2 reset it to 0; declaring it True for a node without the field offers a slider that reaches nothing.
+    """
+    reads_rescale = {
+        cls.get_type(): "cfg_rescale_multiplier" in cls.model_json_schema()["properties"]
+        for cls in InvocationRegistry.get_invocation_classes()
+    }
+    denoise_nodes = {
+        **DENOISE_NODE,
+        **dict.fromkeys(SD_BASES, "denoise_latents"),
+        BaseModelType.LTX2: "ltx2_denoise",
+    }
+    # The refiner pass also runs `denoise_latents`, but from the refiner's own settings, which have no CFG rescale.
+    exempt = {BaseModelType.StableDiffusionXLRefiner}
+    assert set(denoise_nodes) | exempt == set(generative_bases()), "map a new base to its denoise node or exempt it"
+
+    disagreements = []
+    for base, node_type in sorted(denoise_nodes.items(), key=lambda item: item[0].value):
+        features = get(base, FeaturesFacet)
+        assert features is not None, base.value
+        if reads_rescale[node_type] != features.supports_cfg_rescale:
+            disagreements.append(
+                f"{base.value}: {node_type} reads cfg_rescale_multiplier = {reads_rescale[node_type]}, "
+                f"facet declares supports_cfg_rescale = {features.supports_cfg_rescale}"
             )
     assert disagreements == []
 

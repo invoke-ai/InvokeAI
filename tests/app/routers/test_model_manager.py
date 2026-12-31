@@ -15,6 +15,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelPanelSchema,
 )
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
+from invokeai.backend.model_manager.metadata import HuggingFaceMetadataFetch, UnknownMetadataException
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
 
 
@@ -755,6 +756,25 @@ def test_convert_model_retains_recovery_source_and_restores_model_name(monkeypat
     assert recovery_path.is_dir()
     assert (recovery_path / "original" / "weights.safetensors").read_text() == "converted"
     assert model_config.name == "Original Model"
+
+
+def test_hugging_face_install_page_shows_the_source_as_text(
+    monkeypatch: Any, client: TestClient, mm2_app_config: Any
+) -> None:
+    services = type("Services", (), {"configuration": mm2_app_config})()
+    monkeypatch.setattr(
+        "invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(DummyInvoker(services))
+    )
+
+    def unknown_repo(*_args: Any, **_kwargs: Any) -> None:
+        raise UnknownMetadataException()
+
+    monkeypatch.setattr(HuggingFaceMetadataFetch, "from_id", unknown_repo)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": "org/repo::<b>&"})
+
+    assert response.status_code == 400
+    assert "Repo ID: org/repo::&lt;b&gt;&amp;</p>" in response.text
 
 
 def test_cancel_model_install_does_not_map_unrelated_value_error_to_conflict(monkeypatch: Any) -> None:
