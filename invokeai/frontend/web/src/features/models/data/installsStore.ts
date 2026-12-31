@@ -67,6 +67,14 @@ const REFRESH_COALESCE_MS = 250;
 const OUTCOME_LIMIT = 64;
 const RATE_SAMPLE_MS = 500;
 const RATE_SMOOTHING = 0.3;
+const COPY_PROGRESS_REFRESH_MS = 1000;
+const COPY_PENDING_STATUSES: ReadonlySet<ModelInstallStatus> = new Set([
+  'waiting',
+  'downloading',
+  'downloads_done',
+  'running',
+  'paused',
+]);
 
 const EMPTY_DISMISSED_IDS: ReadonlySet<number> = new Set();
 const EMPTY_INSTALLS_SNAPSHOT: InstallsSnapshot = {
@@ -105,6 +113,32 @@ const CANCELLATION_ACTIVE_STATUSES: ReadonlySet<ModelInstallStatus> = new Set([
 const refreshFlight = createTrailingSingleFlight();
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let catalogRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let copyProgressRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+const isPendingQuantizedCopy = (job: ModelInstallJob): boolean =>
+  job.operation === 'quantized_copy' && COPY_PENDING_STATUSES.has(job.status);
+
+const scheduleCopyProgressRefresh = (): void => {
+  if (!store.getSnapshot().jobs.some(isPendingQuantizedCopy)) {
+    if (copyProgressRefreshTimer !== null) {
+      clearTimeout(copyProgressRefreshTimer);
+      copyProgressRefreshTimer = null;
+    }
+    return;
+  }
+
+  if (copyProgressRefreshTimer !== null) {
+    return;
+  }
+
+  const owner = captureAccountScope();
+  copyProgressRefreshTimer = setTimeout(() => {
+    copyProgressRefreshTimer = null;
+    if (isAccountScopeCurrent(owner) && store.getSnapshot().jobs.some(isPendingQuantizedCopy)) {
+      void refreshInstalls(owner);
+    }
+  }, COPY_PROGRESS_REFRESH_MS);
+};
 
 registerAccountOwnedResource({
   clear: () => {
@@ -116,6 +150,11 @@ registerAccountOwnedResource({
     if (catalogRefreshTimer !== null) {
       clearTimeout(catalogRefreshTimer);
       catalogRefreshTimer = null;
+    }
+
+    if (copyProgressRefreshTimer !== null) {
+      clearTimeout(copyProgressRefreshTimer);
+      copyProgressRefreshTimer = null;
     }
 
     refreshFlight.reset();
@@ -143,6 +182,8 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
         }
 
         const activeJobIds = new Set(jobs.map((job) => job.id));
+        const { dismissedJobIds, jobs: previousJobs } = store.getSnapshot();
+        const previousJobById = new Map(previousJobs.map((job) => [job.id, job] as const));
         const reconciledJobs: ModelInstallJob[] = jobs.map((job) => {
           const fence = statusFenceByJobId.get(job.id);
 
@@ -153,13 +194,13 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
           if (fence.status === 'cancelled' && CANCELLATION_ACTIVE_STATUSES.has(job.status)) {
             // DELETE can succeed before the worker observes cancellation. Keep the optimistic result until REST reports
             // a terminal state; otherwise a successful refresh can revive the row if its socket was missed.
-            const current = store.getSnapshot().jobs.find((candidate) => candidate.id === job.id) ?? job;
+            const current = previousJobById.get(job.id) ?? job;
             return current.status === 'cancelled' ? current : { ...current, status: 'cancelled' };
           }
 
           if (fence.sequence >= startSequence && !FINAL_STATUSES.has(job.status)) {
             // This request predates the fenced status, so its status is stale.
-            const current = store.getSnapshot().jobs.find((candidate) => candidate.id === job.id) ?? job;
+            const current = previousJobById.get(job.id) ?? job;
             return current.status === fence.status ? current : { ...current, status: fence.status };
           }
 
@@ -177,7 +218,7 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
 
           if (fence.sequence >= startSequence && !(SETTLED_STATUSES.has(fence.status) && knownBeforeStart)) {
             // The job may have been created after the backend served this request.
-            const locallyKnownJob = store.getSnapshot().jobs.find((job) => job.id === jobId);
+            const locallyKnownJob = previousJobById.get(jobId);
 
             if (locallyKnownJob) {
               reconciledJobs.push({ ...locallyKnownJob, status: fence.status });
@@ -205,7 +246,6 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
           }
         }
 
-        const { dismissedJobIds } = store.getSnapshot();
         const retainedDismissed = [...dismissedJobIds].filter((jobId) => activeJobIds.has(jobId));
 
         store.patchSnapshot({
@@ -215,6 +255,12 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
           jobs: reconciledJobs,
           status: 'loaded',
         });
+
+        for (const job of reconciledJobs) {
+          scheduleCatalogRefreshForCompletedCopy(job, previousJobById.get(job.id)?.status);
+        }
+
+        scheduleCopyProgressRefresh();
       })
       .catch((error: unknown) => {
         if (!isAccountScopeCurrent(owner)) {
@@ -230,6 +276,7 @@ export const refreshInstalls = (owner: AccountScope = captureAccountScope()): Pr
           error: getApiErrorMessage(error, 'Failed to load install queue.'),
           status: store.getSnapshot().jobs.length > 0 ? 'loaded' : 'error',
         });
+        scheduleCopyProgressRefresh();
       });
   });
 
@@ -266,6 +313,12 @@ const scheduleCatalogRefresh = (): void => {
   }, REFRESH_COALESCE_MS);
 };
 
+const scheduleCatalogRefreshForCompletedCopy = (job: ModelInstallJob, previousStatus?: ModelInstallStatus): void => {
+  if (job.operation === 'quantized_copy' && job.status === 'completed' && previousStatus !== 'completed') {
+    scheduleCatalogRefresh();
+  }
+};
+
 const noteJobSeen = (jobId: number): void => {
   if (!firstSeenSequenceByJobId.has(jobId)) {
     firstSeenSequenceByJobId.set(jobId, nextStatusFenceSequence++);
@@ -277,9 +330,12 @@ const fenceJobStatus = (jobId: number, status: ModelInstallStatus): void => {
 };
 
 const patchJob = (job: ModelInstallJob): void => {
+  const previousStatus = store.getSnapshot().jobs.find((existing) => existing.id === job.id)?.status;
   store.patchSnapshot({
     jobs: store.getSnapshot().jobs.map((existing) => (existing.id === job.id ? job : existing)),
   });
+  scheduleCatalogRefreshForCompletedCopy(job, previousStatus);
+  scheduleCopyProgressRefresh();
 };
 
 const projectJobStatus = (jobId: number, status: ModelInstallStatus): void => {
@@ -298,6 +354,11 @@ const projectJobStatus = (jobId: number, status: ModelInstallStatus): void => {
 
 /** Replace one job with a backend action result (e.g. pause/resume), newer than any list request in flight. */
 export const replaceInstallJob = (job: ModelInstallJob): void => {
+  const existing = store.getSnapshot().jobs.find((candidate) => candidate.id === job.id);
+  if (existing?.operation === 'quantized_copy' && existing.status === 'completed' && job.status !== 'completed') {
+    return;
+  }
+
   fenceJobStatus(job.id, job.status);
   patchJob(job);
 };
@@ -350,6 +411,8 @@ export const addInstallJob = (job: ModelInstallJob): void => {
 
   const added = fence === undefined || fence.status === job.status ? job : { ...job, status: fence.status };
   store.patchSnapshot({ jobs: [added, ...store.getSnapshot().jobs], status: 'loaded' });
+  scheduleCatalogRefreshForCompletedCopy(added);
+  scheduleCopyProgressRefresh();
 };
 
 const installLogger = createLogger({ area: 'install', namespace: 'models' });
@@ -500,7 +563,9 @@ export const handleModelInstallSocketEvent = (
       modelName: data.config?.name ?? null,
       source: getInstallSourceLabel(data.source),
     });
-    scheduleCatalogRefresh();
+    if (!store.getSnapshot().jobs.some((job) => job.id === data.id && job.operation === 'quantized_copy')) {
+      scheduleCatalogRefresh();
+    }
   } else if (event === 'model_install_error') {
     recordOutcome({
       error: data.error ?? data.error_type ?? 'Unknown install error.',

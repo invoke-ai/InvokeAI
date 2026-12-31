@@ -667,6 +667,43 @@ describe('compileGenerateGraph', () => {
     expect(getEdge(graph, 'denoise_latents', 'ip_adapter')?.source.node_id).toContain('ip_adapter_collector');
   });
 
+  it('records a reference model by identifier without its local path, and still sends the adapter node the full config', () => {
+    const installed = {
+      ...sd1IpAdapter,
+      format: 'invokeai',
+      hash: 'blake3:ip',
+      path: '/models/ip',
+      source: '/models/ip',
+    };
+    const graph = compile(sd1Model, {
+      referenceImages: [
+        {
+          id: 'ref-1',
+          isEnabled: true,
+          config: {
+            beginEndStepPct: [0, 1],
+            clipVisionModel: 'ViT-H',
+            image: refImage,
+            method: 'full',
+            model: installed,
+            type: 'ip_adapter',
+            weight: 1,
+          },
+        },
+      ],
+    });
+    const [recorded] = getNodeByType(graph, 'core_metadata')!.ref_images as { config: { model: unknown } }[];
+
+    expect(getNodeByType(graph, 'ip_adapter')?.ip_adapter_model).toEqual(installed);
+    expect(recorded?.config.model).toEqual({
+      base: 'sd-1',
+      hash: 'blake3:ip',
+      key: 'sd1-ip-adapter',
+      name: 'SD 1 IP Adapter',
+      type: 'ip_adapter',
+    });
+  });
+
   it('generates from the crop while serializing complete original and crop metadata, with the name', () => {
     const croppedReferenceImage = {
       crop: {
@@ -944,7 +981,7 @@ describe('family graph facts', () => {
     const { height, width } = graph.nodes.noise ?? denoise;
     expect(denoiseSize).toEqual({ height, width });
 
-    expect(latents === null).toBe(['ernie-image', 'ideogram-4'].includes(base));
+    expect(latents === null).toBe(['ernie-image', 'ideogram-4', 'sensenova'].includes(base));
     if (latents) {
       expect(named(latents.vae)).toEqual(sourceOf(decode.id, 'vae') ?? { field: 'vae', nodeId: 'model_loader' });
       expect(named(latents.unet)).toEqual(sourceOf(denoise.id, 'unet'));
@@ -1643,7 +1680,50 @@ describe('ERNIE-Image loader components', () => {
       text_encoder_model: picks.mistralEncoderModel,
       vae_model: picks.vae,
     });
-    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: picks.mistralEncoderModel, vae: picks.vae });
+    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: { key: 'ministral' }, vae: { key: 'flux2-vae' } });
+  });
+});
+
+describe('SenseNova graphs', () => {
+  it('records the timestep shift without unsupported sampling parameters', () => {
+    const model: MainModelConfig = {
+      base: 'sensenova',
+      format: 'diffusers',
+      key: 'sensenova',
+      name: 'SenseNova',
+      type: 'main',
+    };
+    const graph = compile(model, { clipSkip: 2, negativePrompt: 'unused negative prompt' });
+    const metadata = getNodeByType(graph, 'core_metadata');
+
+    expect(graph.nodes.negative_prompt).toMatchObject({ type: 'string' });
+    expect(
+      graph.edges.some(
+        (edge) => edge.source.node_id === 'negative_prompt' || edge.destination.node_id === 'negative_prompt'
+      )
+    ).toBe(false);
+    const record = JSON.parse(JSON.stringify(metadata));
+
+    expect(record).toMatchObject({
+      generation_mode: 'sensenova_txt2img',
+      sensenova_timestep_shift: 3,
+    });
+
+    const tunedGraph = compile(model, { sensenovaTimestepShift: 4.5 });
+
+    expect(getNodeByType(tunedGraph, 'sensenova_denoise')).toMatchObject({
+      timestep_shift: 4.5,
+    });
+    expect(getNodeByType(tunedGraph, 'core_metadata')).toMatchObject({
+      sensenova_timestep_shift: 4.5,
+    });
+    expect(record).not.toHaveProperty('clip_skip');
+    expect(record).not.toHaveProperty('negative_prompt');
+    expect(record).not.toHaveProperty('rand_device');
+    expect(record).not.toHaveProperty('scheduler');
+    expect(record).not.toHaveProperty('cfg_rescale_multiplier');
+    expect(record).not.toHaveProperty('seamless_x');
+    expect(record).not.toHaveProperty('seamless_y');
   });
 });
 

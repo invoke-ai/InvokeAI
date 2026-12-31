@@ -1,3 +1,4 @@
+import type { components } from '@api/schema';
 import type {
   BulkDeleteModelsResponse,
   BulkReidentifyModelsResponse,
@@ -7,10 +8,13 @@ import type {
   HFTokenStatus,
   HuggingFaceModels,
   ModelConfig,
+  ModelIdentification,
+  ModelIdentificationOutcome,
   ModelInstallJob,
   ModelRecordChanges,
   OrphanedModelInfo,
   StarterModelResponse,
+  WeightStorage,
 } from '@features/models/core/types';
 
 import { ApiError } from '@platform/transport/http';
@@ -20,26 +24,33 @@ import { browserModelsDataPort } from './transport';
 /** REST client for the backend model manager (`/api/v2/models`). */
 
 const MODELS_BASE = '/api/v2/models';
+const WEIGHT_STORAGE_API = 'weight_storage_api=2';
+const withWeightStorageApi = (url: string): string => `${url}${url.includes('?') ? '&' : '?'}${WEIGHT_STORAGE_API}`;
 const { buildUrl, request, requestJson } = browserModelsDataPort;
 
 export const listModels = async (signal?: AbortSignal): Promise<ModelConfig[]> => {
-  const body = await requestJson<{ models?: ModelConfig[] }>(`${MODELS_BASE}/`, { signal });
+  const body = await requestJson<{ models?: ModelConfig[] }>(withWeightStorageApi(`${MODELS_BASE}/`), { signal });
 
   return body.models ?? [];
 };
 
 /** Model keys in install order, oldest first. Records carry no timestamp, so this listing's order is the only source. */
 export const listModelKeysByDateAdded = async (signal?: AbortSignal): Promise<string[]> => {
-  const body = await requestJson<{ models?: Pick<ModelConfig, 'key'>[] }>(`${MODELS_BASE}/?order_by=created_at`, {
-    signal,
-  });
+  const body = await requestJson<{ models?: Pick<ModelConfig, 'key'>[] }>(
+    withWeightStorageApi(`${MODELS_BASE}/?order_by=created_at`),
+    {
+      signal,
+    }
+  );
 
   return (body.models ?? []).map((model) => model.key);
 };
 
 /** Models whose database record points at a file that no longer exists. */
 export const listMissingModels = async (signal?: AbortSignal): Promise<ModelConfig[]> => {
-  const body = await requestJson<{ models?: ModelConfig[] }>(`${MODELS_BASE}/missing`, { signal });
+  const body = await requestJson<{ models?: ModelConfig[] }>(withWeightStorageApi(`${MODELS_BASE}/missing`), {
+    signal,
+  });
 
   return body.models ?? [];
 };
@@ -54,6 +65,7 @@ export interface Fp8StorageSupportRow {
   type: string;
   format: string;
   supported: boolean;
+  weight_storage?: WeightStorage[];
 }
 
 /**
@@ -61,10 +73,10 @@ export interface Fp8StorageSupportRow {
  * (see `fp8StorageSupportStore`). A key the backend does not serve is not supported.
  */
 export const getFp8StorageSupport = (signal?: AbortSignal): Promise<Fp8StorageSupportRow[]> =>
-  requestJson<Fp8StorageSupportRow[]>(`${MODELS_BASE}/fp8_storage_support`, { signal });
+  requestJson<Fp8StorageSupportRow[]>(withWeightStorageApi(`${MODELS_BASE}/fp8_storage_support`), { signal });
 
 export const updateModel = (key: string, changes: ModelRecordChanges, signal?: AbortSignal): Promise<ModelConfig> =>
-  requestJson<ModelConfig>(`${MODELS_BASE}/i/${encodeURIComponent(key)}`, {
+  requestJson<ModelConfig>(withWeightStorageApi(`${MODELS_BASE}/i/${encodeURIComponent(key)}`), {
     body: JSON.stringify(changes),
     method: 'PATCH',
     signal,
@@ -84,7 +96,10 @@ export const bulkDeleteModels = (keys: string[], signal?: AbortSignal): Promise<
 
 /** Re-probe the model files to refresh auto-detected base/type/format. */
 export const reidentifyModel = (key: string, signal?: AbortSignal): Promise<ModelConfig> =>
-  requestJson<ModelConfig>(`${MODELS_BASE}/i/${encodeURIComponent(key)}/reidentify`, { method: 'POST', signal });
+  requestJson<ModelConfig>(withWeightStorageApi(`${MODELS_BASE}/i/${encodeURIComponent(key)}/reidentify`), {
+    method: 'POST',
+    signal,
+  });
 
 /** Re-probe many models; returns keys only, so callers must refresh the library for the new configs. */
 export const bulkReidentifyModels = (keys: string[], signal?: AbortSignal): Promise<BulkReidentifyModelsResponse> =>
@@ -95,8 +110,57 @@ export const bulkReidentifyModels = (keys: string[], signal?: AbortSignal): Prom
     signal,
   });
 
+/** Wire shape of `ModelIdentificationPreview`. */
+interface ModelIdentificationWire {
+  changed: boolean;
+  proposed?: ModelConfig | null;
+  refusal?: string | null;
+}
+
+const toModelIdentification = (wire: ModelIdentificationWire): ModelIdentification => ({
+  changed: wire.changed,
+  proposed: wire.proposed ?? null,
+  refusal: wire.refusal ?? null,
+});
+
+/** Preview what re-identifying the model would do, without writing anything. Administrators only. */
+export const getModelIdentification = async (key: string, signal?: AbortSignal): Promise<ModelIdentification> =>
+  toModelIdentification(
+    await requestJson<ModelIdentificationWire>(
+      withWeightStorageApi(`${MODELS_BASE}/i/${encodeURIComponent(key)}/identification`),
+      { signal }
+    )
+  );
+
+/**
+ * Preview several models at once; the backend accepts at most 100 keys per request. A key that cannot be previewed
+ * fails alone.
+ */
+export const bulkGetModelIdentification = async (
+  keys: string[],
+  signal?: AbortSignal
+): Promise<ModelIdentificationOutcome[]> => {
+  const body = await requestJson<{
+    results?: { error?: string | null; key: string; preview?: ModelIdentificationWire | null }[];
+  }>(withWeightStorageApi(`${MODELS_BASE}/i/bulk_identification`), {
+    body: JSON.stringify({ keys }),
+    headers: { 'Content-Type': 'application/json' },
+    method: 'POST',
+    signal,
+  });
+
+  return (body.results ?? []).map((result): ModelIdentificationOutcome =>
+    result.preview
+      ? { identification: toModelIdentification(result.preview), key: result.key, status: 'identified' }
+      : { error: result.error ?? '', key: result.key, status: 'failed' }
+  );
+};
+
 export const convertModelToDiffusers = (key: string, signal?: AbortSignal): Promise<ModelConfig> =>
-  requestJson<ModelConfig>(`${MODELS_BASE}/convert/${encodeURIComponent(key)}`, { method: 'PUT', signal });
+  requestJson<ModelConfig>(withWeightStorageApi(`${MODELS_BASE}/convert/${encodeURIComponent(key)}`), {
+    method: 'PUT',
+    signal,
+  });
 
 /** Stable URL for a model's cover image; cache-busted via updated marker. */
 export const getModelImageUrl = (key: string, cacheKey?: string): string =>
@@ -116,14 +180,35 @@ export const deleteModelImage = async (key: string, signal?: AbortSignal): Promi
 export interface InstallModelRequest {
   source: string;
   inplace?: boolean;
+  /** Ask the backend to skip an unsupported storage choice after it identifies the downloaded model. */
+  weightStorageIfSupported?: boolean;
   /** Access token for protected remote sources (e.g. Civitai API key). */
   accessToken?: string;
   /** Overrides for auto-probed config fields (name, base, type, ...). */
   config?: ModelRecordChanges;
 }
 
+export type QuantizedCopyWeightStorage = components['schemas']['QuantizedCopyRequest']['weight_storage'];
+export type QuantizedCopyChoice = components['schemas']['QuantizedCopyChoice'];
+export type QuantizedCopyOptions = components['schemas']['QuantizedCopyOptions'];
+export type SaveQuantizedCopyRequest = components['schemas']['QuantizedCopyRequest'];
+
+export const getQuantizedCopyOptions = (key: string, signal?: AbortSignal): Promise<QuantizedCopyOptions> =>
+  requestJson<QuantizedCopyOptions>(`${MODELS_BASE}/i/${encodeURIComponent(key)}/quantized-copy/options`, { signal });
+
+export const saveQuantizedCopy = (
+  key: string,
+  { name, weight_storage }: SaveQuantizedCopyRequest,
+  signal?: AbortSignal
+): Promise<ModelInstallJob> =>
+  requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/i/${encodeURIComponent(key)}/quantized-copy`), {
+    body: JSON.stringify({ name, weight_storage }),
+    method: 'POST',
+    signal,
+  });
+
 export const installModel = (
-  { accessToken, config, inplace, source }: InstallModelRequest,
+  { accessToken, config, inplace, source, weightStorageIfSupported }: InstallModelRequest,
   signal?: AbortSignal
 ): Promise<ModelInstallJob> => {
   const params = new URLSearchParams({ source });
@@ -133,11 +218,15 @@ export const installModel = (
     params.set('inplace', String(inplace));
   }
 
+  if (weightStorageIfSupported) {
+    params.set('weight_storage_if_supported', 'true');
+  }
+
   if (accessToken) {
     headers['X-Model-Source-Access-Token'] = accessToken;
   }
 
-  return requestJson<ModelInstallJob>(`${MODELS_BASE}/install?${params.toString()}`, {
+  return requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/install?${params.toString()}`), {
     body: JSON.stringify(config ?? {}),
     headers,
     method: 'POST',
@@ -146,12 +235,15 @@ export const installModel = (
 };
 
 export const listModelInstalls = (signal?: AbortSignal): Promise<ModelInstallJob[]> =>
-  requestJson<ModelInstallJob[]>(`${MODELS_BASE}/install`, { signal });
+  requestJson<ModelInstallJob[]>(withWeightStorageApi(`${MODELS_BASE}/install`), { signal });
+
+export const getModelInstallJob = (id: number, signal?: AbortSignal): Promise<ModelInstallJob> =>
+  requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/install/${id}`), { signal });
 
 export const cancelModelInstall = async (id: number, signal?: AbortSignal): Promise<ModelInstallJob | null> => {
-  await request(`${MODELS_BASE}/install/${id}`, { method: 'DELETE', signal });
+  await request(withWeightStorageApi(`${MODELS_BASE}/install/${id}`), { method: 'DELETE', signal });
   try {
-    return await requestJson<ModelInstallJob>(`${MODELS_BASE}/install/${id}`, { signal });
+    return await getModelInstallJob(id, signal);
   } catch (error) {
     // A successful DELETE may prune a settled job before this follow-up GET reaches it.
     if (error instanceof ApiError && error.status === 404) {
@@ -163,13 +255,16 @@ export const cancelModelInstall = async (id: number, signal?: AbortSignal): Prom
 };
 
 export const pauseModelInstall = (id: number, signal?: AbortSignal): Promise<ModelInstallJob> =>
-  requestJson<ModelInstallJob>(`${MODELS_BASE}/install/${id}/pause`, { method: 'POST', signal });
+  requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/install/${id}/pause`), { method: 'POST', signal });
 
 export const resumeModelInstall = (id: number, signal?: AbortSignal): Promise<ModelInstallJob> =>
-  requestJson<ModelInstallJob>(`${MODELS_BASE}/install/${id}/resume`, { method: 'POST', signal });
+  requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/install/${id}/resume`), { method: 'POST', signal });
 
 export const restartFailedModelInstall = (id: number, signal?: AbortSignal): Promise<ModelInstallJob> =>
-  requestJson<ModelInstallJob>(`${MODELS_BASE}/install/${id}/restart_failed`, { method: 'POST', signal });
+  requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/install/${id}/restart_failed`), {
+    method: 'POST',
+    signal,
+  });
 
 /** Restart a single download part (by its file URL) of an install job. */
 export const restartModelInstallFile = (
@@ -177,7 +272,7 @@ export const restartModelInstallFile = (
   fileSource: string,
   signal?: AbortSignal
 ): Promise<ModelInstallJob> =>
-  requestJson<ModelInstallJob>(`${MODELS_BASE}/install/${id}/restart_file`, {
+  requestJson<ModelInstallJob>(withWeightStorageApi(`${MODELS_BASE}/install/${id}/restart_file`), {
     body: JSON.stringify(fileSource),
     method: 'POST',
     signal,

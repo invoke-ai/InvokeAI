@@ -1,7 +1,7 @@
-"""`ruff format` skips the vendored MiniMax-H3 files and nothing else in their package.
+"""`ruff format` skips the vendored MiniMax-H3 file and nothing else in its package.
 
-The vendored files are kept identical to upstream (see `invokeai/backend/minimax_h3/__init__.py`), while
-the first-party modules beside them must stay formatted. A directory or glob exclude could silently exempt
+The vendored `packing.py` keeps upstream's layout (see `invokeai/backend/minimax_h3/__init__.py`), while
+the first-party modules beside it must stay formatted. A directory or glob exclude could silently exempt
 both, so `[tool.ruff.format].exclude` may only list literal files, and the top-level `[tool.ruff]`
 excludes must not hide any module in the package.
 """
@@ -15,16 +15,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "invokeai/backend/minimax_h3"
-VENDORED = {
-    f"{PACKAGE}/{name}"
-    for name in (
-        "autoencoder_kl_minimax_h3.py",
-        "autoencoder_kl_minimax_h3_audio.py",
-        "packing.py",
-        "scheduling_minimax_h3.py",
-        "transformer_minimax_h3.py",
-    )
-}
+VENDORED = {f"{PACKAGE}/packing.py"}
 
 
 def _format_excludes() -> list[str]:
@@ -44,7 +35,7 @@ def test_each_format_exclude_is_a_literal_file() -> None:
 
 
 @pytest.mark.platform_independent
-def test_only_the_vendored_files_in_the_package_are_excluded_from_formatting() -> None:
+def test_only_the_vendored_file_in_the_package_is_excluded_from_formatting() -> None:
     assert {entry for entry in _format_excludes() if entry.startswith(f"{PACKAGE}/")} == VENDORED
 
 

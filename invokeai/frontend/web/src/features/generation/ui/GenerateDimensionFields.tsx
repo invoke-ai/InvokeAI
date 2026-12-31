@@ -56,7 +56,8 @@ interface GenerateDimensionFieldsProps {
 
 type Dimensions = Pick<GenerateSettings, 'height' | 'width'>;
 
-const PREVIEW_STAGE_PX = 108;
+/** A quarter of the size row, from the two field rows' height (64px) up to 88px. */
+const PREVIEW_STAGE_WIDTH = 'clamp(64px, 25cqi, 88px)';
 /** An 8px grip drawn inside a 16px target, so the corner is easy to catch without looking heavier. */
 const SIZE_HANDLE_CSS = {
   '&::after': {
@@ -216,9 +217,13 @@ const SizePreview = ({
     startX: number;
     startY: number;
   } | null>(null);
-  const inner = PREVIEW_STAGE_PX - PREVIEW_PAD_PX * 2;
+  const stageRef = useRef<HTMLDivElement>(null);
   const maxSide = Math.max(current.width, current.height, ghost.width, ghost.height, 1);
-  const scale = inner / maxSide;
+  // Sides as fractions of the stage's padded inner box, whose pixel size CSS picks.
+  const toStageSize = ({ height, width }: Dimensions) => ({
+    height: `calc((100% - ${PREVIEW_PAD_PX * 2}px) * ${height / maxSide})`,
+    width: `calc((100% - ${PREVIEW_PAD_PX * 2}px) * ${width / maxSide})`,
+  });
 
   const snap = (dims: Dimensions): Dimensions => {
     const width = clampDimension(dims.width, grid, max);
@@ -267,37 +272,37 @@ const SizePreview = ({
 
   return (
     <Box
+      ref={stageRef}
       aspectRatio="1/1"
+      alignSelf="flex-start"
       borderColor="bg.emphasized"
       borderWidth={1}
       flexShrink="0"
       position="relative"
       rounded="sm"
-      w={`${PREVIEW_STAGE_PX}px`}
+      w={PREVIEW_STAGE_WIDTH}
     >
       <Box
         borderColor="border.muted"
         borderStyle="dashed"
         borderWidth="1px"
-        h={`${ghost.height * scale}px`}
         left="50%"
         pointerEvents="none"
         position="absolute"
+        style={toStageSize(ghost)}
         top="50%"
         transform="translate(-50%, -50%)"
-        w={`${ghost.width * scale}px`}
       />
       <Box
         bg="bg.emphasized/40"
         borderColor="border.emphasized"
         borderWidth="1.5px"
-        h={`${current.height * scale}px`}
         left="50%"
         position="absolute"
         rounded="2px"
+        style={toStageSize(current)}
         top="50%"
         transform="translate(-50%, -50%)"
-        w={`${current.width * scale}px`}
       >
         <Box
           aria-label={handleLabel}
@@ -334,8 +339,14 @@ const SizePreview = ({
               // An inactive pointer (a synthetic event) cannot be captured; the handle still sees its own events.
             }
 
+            const stage = stageRef.current;
+
+            if (!stage) {
+              return;
+            }
+
             dragRef.current = {
-              scale,
+              scale: (stage.getBoundingClientRect().width - stage.clientLeft * 2 - PREVIEW_PAD_PX * 2) / maxSide,
               startHeight: current.height,
               startWidth: current.width,
               startX: event.clientX,
@@ -705,7 +716,7 @@ export const GenerateDimensionFields = ({
         onReset={modelDefaults ? resetToModelDefaults : undefined}
       >
         <Stack gap="2.5">
-          <HStack alignItems="stretch" gap="2">
+          <HStack alignItems="stretch" containerType="inline-size" gap="2">
             <Stack flex="1" gap="2" minW="0">
               {/* The lock binds width to height, so it sits between the two values it couples. */}
               <GenerateFieldContextMenu

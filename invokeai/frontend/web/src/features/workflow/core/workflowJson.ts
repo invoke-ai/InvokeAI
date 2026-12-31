@@ -11,8 +11,9 @@ import type {
   WorkflowNode,
 } from './types';
 
+import { sortJsonKeys } from './batch';
 import { clearSavedWorkflowDynamicFields } from './callSavedWorkflow';
-import { createWorkflowForm, createWorkflowId } from './document';
+import { createWorkflowForm, createWorkflowId, isWorkflowGroupFrame, restoreWorkflowGroupFrames } from './document';
 import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, foldExternalProviderOptions } from './externalImageOptions';
 import { isInvocationNode } from './types';
 
@@ -31,6 +32,11 @@ const zFieldInstance = z.object({
   value: z.unknown().optional(),
 });
 
+const zVisualGroup = z
+  .object({ id: z.string().trim().min(1), label: z.string().trim().min(1) })
+  .optional()
+  .catch(undefined);
+
 const zInvocationNode = z.object({
   data: z.looseObject({
     inputs: z.record(z.string(), zFieldInstance).catch({}),
@@ -45,6 +51,7 @@ const zInvocationNode = z.object({
   }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('invocation'),
 });
 
@@ -55,6 +62,7 @@ const zNotesNode = z.object({
   }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('notes'),
 });
 
@@ -64,6 +72,7 @@ const zCurrentImageNode = z.object({
   }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('current_image'),
 });
 
@@ -75,6 +84,7 @@ const zConnectorNode = z.object({
     .catch({ label: 'Connector' }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('connector'),
 });
 
@@ -188,6 +198,7 @@ const zWorkflowJson = z.looseObject({
     .object({
       elements: z.record(z.string(), z.unknown()),
       rootElementId: z.string(),
+      visualGroups: z.array(z.unknown()).optional().catch(undefined),
     })
     .nullish()
     .catch(null),
@@ -274,7 +285,7 @@ const parseForm = (
   return form;
 };
 
-export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
+export const parseWorkflowJson = (raw: unknown, translate: (key: string) => string = (key) => key): ParsedWorkflow => {
   const parsed = zWorkflowJson.safeParse(raw);
 
   if (!parsed.success) {
@@ -299,6 +310,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
         data: { label: node.data.label },
         id: node.id,
         position: node.position,
+        ...(node.visualGroup && { visualGroup: node.visualGroup }),
         type: 'connector',
       });
       continue;
@@ -309,6 +321,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
         data: { label: node.data.label, notes: node.data.notes },
         id: node.id,
         position: node.position,
+        ...(node.visualGroup && { visualGroup: node.visualGroup }),
         type: 'notes',
       });
       continue;
@@ -319,6 +332,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
         data: { label: node.data.label },
         id: node.id,
         position: node.position,
+        ...(node.visualGroup && { visualGroup: node.visualGroup }),
         type: 'current_image',
       });
       continue;
@@ -367,6 +381,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
       },
       id: node.id,
       position: node.position,
+      ...(node.visualGroup && { visualGroup: node.visualGroup }),
       type: 'invocation',
     });
   }
@@ -396,7 +411,16 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
     });
   }
 
+  const visualGroups = new Map<string, NonNullable<ProjectGraphState['visualGroups']>[number]>();
+  for (const frame of parsed.data.form?.visualGroups ?? []) {
+    if (isWorkflowGroupFrame(frame) && !visualGroups.has(frame.id)) {
+      visualGroups.set(frame.id, frame);
+    } else {
+      warnings.push(translate('widgets.workflow.invalidVisualGroup'));
+    }
+  }
   const document: ProjectGraphState = {
+    ...(visualGroups.size && { visualGroups: [...visualGroups.values()] }),
     author: parsed.data.author,
     contact: parsed.data.contact,
     description: parsed.data.description,
@@ -412,7 +436,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
     workflowVersion: parsed.data.version,
   };
 
-  return { document, warnings };
+  return { document: restoreWorkflowGroupFrames(document), warnings };
 };
 
 /** Each distinct warning once, in first-seen order with a repeat count; null when there is nothing to say. */
@@ -440,6 +464,7 @@ const serializeInvocationNode = (node: Extract<WorkflowNode, { type: 'invocation
     data: { ...data, id: node.id },
     id: node.id,
     position: { ...node.position },
+    ...(node.visualGroup && { visualGroup: { ...node.visualGroup } }),
     type: node.type,
   };
 };
@@ -475,6 +500,8 @@ const buildSerializedWorkflowJson = (
     form: {
       elements: options.clone ? structuredClone(document.form.elements) : document.form.elements,
       rootElementId: document.form.rootElementId,
+      // The portable schema preserves editor layout extensions in its open form object.
+      ...(document.visualGroups?.length && { visualGroups: document.visualGroups.map((group) => ({ ...group })) }),
     },
     ...(options.libraryWorkflowId ? { id: options.libraryWorkflowId } : {}),
     meta: { category: 'user', version: '3.0.0' },
@@ -485,6 +512,7 @@ const buildSerializedWorkflowJson = (
             data: { ...node.data, id: node.id, isOpen: true, type: 'connector' },
             id: node.id,
             position: { ...node.position },
+            ...(node.visualGroup && { visualGroup: { ...node.visualGroup } }),
             type: node.type,
           }
         : node.type === 'notes' || node.type === 'current_image'
@@ -492,6 +520,7 @@ const buildSerializedWorkflowJson = (
               data: { ...node.data, id: node.id, isOpen: true },
               id: node.id,
               position: { ...node.position },
+              ...(node.visualGroup && { visualGroup: { ...node.visualGroup } }),
               type: node.type,
             }
           : serializeInvocationNode(node, options.clone)
@@ -508,16 +537,15 @@ export const serializeWorkflowJson = (
   options: { libraryWorkflowId?: string } = {}
 ): Record<string, unknown> => buildSerializedWorkflowJson(source, { clone: true, ...options });
 
-/** Stringifies legacy WorkflowV3 JSON directly without deep-cloning immutable source data first. */
+/** Workflow file text with keys sorted at every depth, so a re-saved file diffs only where the workflow changed. */
+export const formatWorkflowFileJson = (workflow: Record<string, unknown>): string =>
+  JSON.stringify(sortJsonKeys(workflow), null, 2);
+
+/** Legacy WorkflowV3 file text; the key sort makes the only copy, so the source is not cloned first. */
 export const stringifyWorkflowJson = (
   source: ProjectGraphState,
-  options: { libraryWorkflowId?: string; space?: number } = {}
-): string =>
-  JSON.stringify(
-    buildSerializedWorkflowJson(source, { clone: false, libraryWorkflowId: options.libraryWorkflowId }),
-    null,
-    options.space ?? 2
-  );
+  options: { libraryWorkflowId?: string } = {}
+): string => formatWorkflowFileJson(buildSerializedWorkflowJson(source, { clone: false, ...options }));
 
 /** True when the workflow has more than one return node, which the legacy WorkflowWithoutID schema cannot accept. */
 export const hasMultipleWorkflowReturnNodes = (document: ProjectGraphState): boolean =>

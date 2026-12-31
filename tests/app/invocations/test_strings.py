@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from invokeai.app.invocations.strings import StringReplaceInvocation, StringSplitInvocation
+from invokeai.app.invocations.strings import StringReplaceInvocation, StringSplitInvocation, StringSplitNegInvocation
 
 
 def test_string_split_blank_delimiter_splits_on_first_whitespace() -> None:
@@ -32,6 +32,21 @@ def test_string_split_splits_on_first_occurrence_of_delimiter() -> None:
 
     assert output.string_1 == "a"
     assert output.string_2 == "b, c"
+
+
+@pytest.mark.parametrize(
+    ("string", "positive", "negative"),
+    [
+        ("cat] dog [blurry]", "cat dog ", " blurry"),
+        ("a ]] b [ugly] c", "a  b  c", " ugly"),
+        ("red [blue] green", "red  green", " blue"),
+    ],
+)
+def test_string_split_negative_sends_only_bracketed_text_to_negative(string: str, positive: str, negative: str) -> None:
+    output = StringSplitNegInvocation(string=string).invoke(MagicMock())
+
+    assert output.positive_string == positive
+    assert output.negative_string == negative
 
 
 @pytest.mark.parametrize(

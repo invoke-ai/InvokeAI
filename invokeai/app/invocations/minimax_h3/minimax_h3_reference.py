@@ -18,6 +18,7 @@ from typing import Literal
 
 import numpy as np
 import torch
+from diffusers import AutoencoderKLMiniMaxH3, AutoencoderKLMiniMaxH3Audio
 
 from invokeai.app.invocations.baseinvocation import (
     BaseInvocation,
@@ -43,8 +44,6 @@ from invokeai.app.services.session_processor.session_processor_common import Can
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.video_audio import extract_audio_pcm
 from invokeai.app.util.video_thumbnails import decoder_frame_count, iter_video_frames, probe_video
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import AutoencoderKLMiniMaxH3
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3_audio import AutoencoderKLMiniMaxH3Audio
 from invokeai.backend.minimax_h3.packing import (
     MINIMAX_H3_CANVAS_MULTIPLE,
     MINIMAX_H3_FPS,

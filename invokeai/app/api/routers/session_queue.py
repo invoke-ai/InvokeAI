@@ -744,11 +744,9 @@ def clear(
     """Clears the queue. Admin users clear (and cancel) all items; non-admin users clear only their
     own items — other users' queued and running items are untouched."""
     try:
-        # The service cancels every in-progress item in scope itself (there can be several
-        # with multiple workers), so there is no per-item authorization to do here: a
-        # non-admin's scope is exactly their own items. The previous single get_current()
-        # check both 403'd users whose arbitrary selected row belonged to someone else and
-        # let a scoped clear interrupt another user's running generation.
+        # The service deletes the scoped items atomically and signals cancellation by their
+        # item IDs. No per-item authorization is needed here: a non-admin's scope is exactly
+        # their own items, leaving other users' queued and running work untouched.
         user_id = None if current_user.is_admin else current_user.user_id
         return ApiDependencies.invoker.services.session_queue.clear(queue_id, user_id=user_id)
     except HTTPException:

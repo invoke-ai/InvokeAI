@@ -262,11 +262,17 @@
               "description": "The submodel of the model to get.",
               "name": "submodel_type",
               "type": "Optional[SubModelType]"
+            },
+            {
+              "default": "None",
+              "description": "Runtime family consuming a shared component, for its opt-in dtype policy.",
+              "name": "model_family",
+              "type": "Optional[BaseModelType]"
             }
           ],
           "return_type": "LoadedModel",
           "returns": "An object representing the loaded model.",
-          "signature": "(identifier: Union[str, ModelIdentifierField], submodel_type: Optional[SubModelType] = None) -> LoadedModel"
+          "signature": "(identifier: Union[str, ModelIdentifierField], submodel_type: Optional[SubModelType] = None, *, model_family: Optional[BaseModelType] = None) -> LoadedModel"
         },
         {
           "description": "Load a model by its attributes.",

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Diffusers_Krea2_Config,
@@ -21,8 +22,9 @@ from invokeai.backend.model_manager.load.model_loaders.krea2 import (
     Qwen3VLEncoderCheckpointLoader,
     Qwen3VLEncoderLoader,
 )
-from invokeai.backend.model_manager.taxonomy import Krea2VariantType, Qwen3VLVariantType, SubModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, Krea2VariantType, Qwen3VLVariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int4ConvrotLinear, Int8ConvrotLinear
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.loader_seams import admission_cache
 from tests.fixtures.safetensors_files import record_reads, served_checkpoint
 
@@ -186,6 +188,13 @@ def test_single_file_loader_decodes_an_int8_convrot_checkpoint(monkeypatch, tmp_
     # 12 GB checkpoint at 12 GB instead of the ~24 GB a dense decode would produce.
     assert isinstance(model.proj, Int8ConvrotLinear)
     assert model.proj.weight.dtype is torch.int8
+    logs = [call.args[0] for call in loader._logger.info.call_args_list]
+    # The storage line states what was installed and says nothing about compute.
+    assert (
+        "Krea-2: kept 1 of 1 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 1 int8); "
+        "decoded 0 to float32."
+    ) in logs
+    assert not any("per forward" in line or "int8_compute" in line for line in logs)
 
     # And it still computes the un-rotated weight, which the fp8 path alone would never produce.
     dequantized = model.proj._dequantized_weight(torch.device("cpu"), torch.float32).flatten()
@@ -294,13 +303,72 @@ def test_diffusers_loader_reaches_transformer_from_pretrained(monkeypatch, tmp_p
     )
 
 
+def _pre_ampere_gpu(monkeypatch) -> torch.device:
+    """An NVIDIA GPU of compute capability 7.5, which accepts bfloat16 but emulates its math."""
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (7, 5))
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda _device=None: "NVIDIA GeForce RTX 2080")
+    # The bfloat16 probe itself, which such a GPU passes.
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_bfloat16_safe_dtype",
+        lambda _device=None: torch.bfloat16,
+    )
+    return torch.device("cuda:0")
+
+
+@pytest.mark.parametrize(
+    ("submodel_type", "expected"),
+    [
+        (SubModelType.Transformer, torch.float16),
+        (SubModelType.TextEncoder, torch.float16),
+        (SubModelType.VisionEncoder, torch.float16),
+        (SubModelType.VAE, torch.bfloat16),
+    ],
+)
+def test_diffusers_loader_runs_krea2_components_in_float16_on_pre_ampere_gpus(
+    monkeypatch, submodel_type, expected
+) -> None:
+    """The components the Krea-2 nodes run opt into float16; the VAE keeps the shared bfloat16-safe policy."""
+    device = _pre_ampere_gpu(monkeypatch)
+    config = Main_Diffusers_Krea2_Config.model_construct(repo_variant=None)
+
+    assert object.__new__(Krea2DiffusersModel)._select_model_dtype(config, submodel_type, device) is expected
+
+
+def test_pre_ampere_float16_reaches_krea2_checkpoints_and_opted_in_qwen3_vl_encoders(monkeypatch) -> None:
+    """A standalone Qwen3-VL encoder is shared with families that have not opted into float16."""
+    device = _pre_ampere_gpu(monkeypatch)
+    transformer = Main_Checkpoint_Krea2_Config.model_construct()
+    encoder = Qwen3VLEncoder_Checkpoint_Config.model_construct()
+
+    transformer_dtype = object.__new__(Krea2CheckpointModel)._select_model_dtype(
+        transformer, SubModelType.Transformer, device
+    )
+    loader = object.__new__(Qwen3VLEncoderCheckpointLoader)
+    assert loader._select_model_dtype(encoder, SubModelType.TextEncoder, device) is torch.bfloat16
+    loader.model_family = BaseModelType.Krea2
+
+    assert transformer_dtype is torch.float16
+    assert loader._select_model_dtype(encoder, SubModelType.TextEncoder, device) is torch.float16
+
+
+def _bare_gguf_loader(device: str = "cpu") -> Krea2GGUFCheckpointModel:
+    """A GGUF loader with just the state `_decision` reads: the device it loads for."""
+    loader = object.__new__(Krea2GGUFCheckpointModel)
+    loader._torch_device = torch.device(device)
+    loader._load_decision = None
+    loader._logger = MagicMock()
+    return loader
+
+
 def test_gguf_loader_constructs_and_materializes_model(monkeypatch, tmp_path) -> None:
     import diffusers
 
     checkpoint_path = tmp_path / "krea2.gguf"
     checkpoint_path.touch()
     config = Main_GGUF_Krea2_Config.model_construct(path=str(checkpoint_path), variant=Krea2VariantType.Turbo)
-    loader = object.__new__(Krea2GGUFCheckpointModel)
+    loader = _bare_gguf_loader()
 
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", _TinyKrea2Transformer, raising=False)
     monkeypatch.setattr(
@@ -347,17 +415,64 @@ def test_gguf_loader_dequantizes_to_the_dtype_denoise_feeds_it(monkeypatch, tmp_
     )
 
     with pytest.raises(_Stop):
-        object.__new__(Krea2GGUFCheckpointModel)._load_from_gguf(config)
+        _bare_gguf_loader(device_type)._load_from_gguf(config)
 
     assert compute_dtypes == [expected]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_gguf_cache_does_not_share_weights_between_pre_ampere_and_ampere_gpus(monkeypatch, tmp_path, reverse) -> None:
+    """The GGUF compute dtype is baked into the tensors, so a 7.5 and an 8.6 card must not adopt one another's copy."""
+    import diffusers
+
+    from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
+    from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
+    from tests.backend.model_manager.load.test_fp8_shared_weight_variants import _load, _loader
+
+    capabilities = {"cuda:0": (7, 5), "cuda:1": (8, 6)}
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capabilities[str(device)])
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: "NVIDIA GeForce RTX 2080")
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda device=None: torch.bfloat16))
+    monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", _TinyKrea2Transformer, raising=False)
+    reads: list[torch.dtype] = []
+
+    def _read(_path, *, compute_dtype, **_kwargs):
+        reads.append(compute_dtype)
+        return {"weight": torch.ones(2, 2, dtype=compute_dtype)}
+
+    monkeypatch.setattr(krea2_module, "gguf_sd_loader", _read)
+    path = tmp_path / "krea2.gguf"
+    path.touch()
+    config = Main_GGUF_Krea2_Config.model_construct(
+        key="krea2", name="krea2", path=str(path), variant=Krea2VariantType.Turbo
+    )
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(10**9, store)
+    old = _loader(Krea2GGUFCheckpointModel, store, budget, "cuda:0", tmp_path)
+    new = _loader(Krea2GGUFCheckpointModel, store, budget, "cuda:1", tmp_path)
+    try:
+        models = {
+            loader: _load(loader, config, SubModelType.Transformer)
+            for loader in ([new, old] if reverse else [old, new])
+        }
+        assert models[old].weight.dtype == torch.float16
+        assert models[new].weight.dtype == torch.bfloat16
+        assert old._get_cache_key(config, SubModelType.Transformer) != new._get_cache_key(
+            config, SubModelType.Transformer
+        )
+        assert sorted(reads, key=str) == [torch.bfloat16, torch.float16]
+    finally:
+        for loader in (old, new):
+            loader._ram_cache.shutdown()
 
 
 def _gguf_driver(monkeypatch, path, model_class):
     import diffusers
 
     config = Main_GGUF_Krea2_Config.model_construct(path=str(path), variant=Krea2VariantType.Turbo)
-    loader = object.__new__(Krea2GGUFCheckpointModel)
-    loader._logger = MagicMock()
+    loader = _bare_gguf_loader()
     monkeypatch.setattr(diffusers, "Krea2Transformer2DModel", model_class, raising=False)
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_torch_device",
@@ -530,6 +645,7 @@ def test_directory_encoder_loader_reaches_transformers_from_pretrained(monkeypat
     (tmp_path / "config.json").write_text("{}")
     config = Qwen3VLEncoder_Qwen3VLEncoder_Config.model_construct(path=str(tmp_path))
     loader = object.__new__(Qwen3VLEncoderLoader)
+    loader._torch_device = torch.device("cpu")
     text_config = SimpleNamespace(rope_parameters={"rope_type": "default"}, rope_scaling=None)
     encoder_config = SimpleNamespace(text_config=text_config)
     # Carries a vision tower, because the loader drops it on what `from_pretrained` returns.
@@ -727,7 +843,8 @@ def test_a_precision_sensitive_layer_is_not_left_int8(monkeypatch, tmp_path) -> 
     assert model.proj.weight.dtype is torch.int8
 
 
-def test_a_checkpoint_mixing_int8_and_fp8_is_refused(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("weight_storage", ["default", "dense"])
+def test_a_checkpoint_mixing_int8_and_fp8_is_refused(monkeypatch, tmp_path, weight_storage) -> None:
     """The int8 branch skips the whole fp8 pipeline, so a layer belonging to the other scheme is
     cast to the compute dtype without its scale while its orphaned `weight_scale` is swallowed by
     `strict=False`. With a scale of 4.0 that weight loads a factor 4 low, in silence. The
@@ -751,6 +868,7 @@ def test_a_checkpoint_mixing_int8_and_fp8_is_refused(monkeypatch, tmp_path) -> N
         "fp8_proj.comfy_quant": torch.frombuffer(bytearray(b'{"format": "float8_e4m3fn"}'), dtype=torch.uint8).clone(),
     }
     loader, config = _int8_transformer_driver(monkeypatch, tmp_path, _TinyMixedKrea2, state_dict)
+    config.default_settings = MainModelDefaultSettings(weight_storage=weight_storage)
 
     with pytest.raises(ValueError, match=r"weight scale\(s\) that no int8 or int4 convrot marker claims"):
         loader._load_from_singlefile(config)
