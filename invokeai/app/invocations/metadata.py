@@ -382,6 +382,7 @@ GENERATION_MODES = Literal[
     "moss_image_img2img",
     "moss_image_inpaint",
     "moss_image_outpaint",
+    "sensenova_txt2img",
     "wan_txt2img",
     "wan_img2img",
     "wan_inpaint",
@@ -431,7 +432,7 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 # other 1.x, ignoring unknown keys); a major bump renames, removes or retypes one. A record
 # without the key predates versioning and is read with the same rules. Documented, with the
 # field table, in docs/development/Architecture/media-metadata.
-CORE_METADATA_VERSION = "1.6.0"
+CORE_METADATA_VERSION = "1.7.0"
 
 
 _LORA_TARGET = Literal["high", "low", "both", "transformer", "unet", "text_encoder", "text_encoder_1", "text_encoder_2"]

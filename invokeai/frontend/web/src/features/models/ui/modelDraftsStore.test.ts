@@ -67,6 +67,13 @@ describe('model drafts store', () => {
     expect(getModelDraft('m')).toBeUndefined();
   });
 
+  it('keeps an explicit weight-storage null as a reset when the legacy selector is absent', () => {
+    recordModelDraftFields('m', 'defaults', { weight_storage: null }, { fp8_storage: true });
+
+    expect(getModelDraft('m')?.defaults?.fields).toEqual({ weight_storage: null });
+    expect(hasUnsavedModelChanges(getModelDraft('m'))).toBe(true);
+  });
+
   it('compares default components by content, so a map edited back to the saved one is no edit', () => {
     const saved = { components: { t5_encoder: 'a' } };
 

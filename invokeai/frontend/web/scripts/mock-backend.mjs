@@ -82,6 +82,73 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
   )
 );
 
+const FP8_STORAGE_SUPPORT_ROWS = [
+  {
+    base: 'flux',
+    type: 'main',
+    format: 'checkpoint',
+    supported: true,
+    weight_storage: ['default', 'fp8'],
+  },
+  {
+    base: 'krea-2',
+    type: 'main',
+    format: 'checkpoint',
+    supported: true,
+    weight_storage: ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'],
+  },
+  {
+    base: 'z-image',
+    type: 'main',
+    format: 'checkpoint',
+    supported: true,
+    weight_storage: ['default', 'dense', 'fp8_invokeai', 'int8', 'nvfp4'],
+  },
+];
+const LEGACY_FP8_CHOICES = new Set(['fp8', 'fp8_invokeai']);
+
+// Like the server: with weight_storage_api=2, main records carry the class choices of their support-table row.
+const withWeightStorageOptions = (model, url) => {
+  if (url.searchParams.get('weight_storage_api') !== '2' || model.type !== 'main') {
+    return clone(model);
+  }
+  const row = FP8_STORAGE_SUPPORT_ROWS.find(
+    (candidate) => candidate.base === model.base && candidate.type === model.type && candidate.format === model.format
+  );
+  return row ? { ...clone(model), weight_storage_options: [...row.weight_storage] } : clone(model);
+};
+
+const mergeModelUpdate = (model, changes) => {
+  const updated = { ...model, ...changes, key: model.key };
+  const incoming = changes.default_settings;
+
+  if (incoming !== null && incoming !== undefined && typeof incoming === 'object' && !Array.isArray(incoming)) {
+    updated.default_settings = { ...model.default_settings, ...incoming };
+
+    if (Object.hasOwn(incoming, 'weight_storage')) {
+      updated.default_settings.fp8_storage = incoming.weight_storage === 'fp8' ? true : null;
+    } else if (Object.hasOwn(incoming, 'fp8_storage')) {
+      const currentStorage =
+        model.default_settings?.weight_storage ?? (model.default_settings?.fp8_storage === true ? 'fp8' : 'default');
+      if (incoming.fp8_storage === true) {
+        if (!LEGACY_FP8_CHOICES.has(currentStorage)) {
+          updated.default_settings.weight_storage = null;
+          updated.default_settings.fp8_storage = true;
+        } else {
+          updated.default_settings.fp8_storage = currentStorage === 'fp8' ? true : null;
+        }
+      } else if (LEGACY_FP8_CHOICES.has(currentStorage)) {
+        updated.default_settings.weight_storage = 'default';
+        updated.default_settings.fp8_storage = null;
+      } else {
+        updated.default_settings.fp8_storage = null;
+      }
+    }
+  }
+
+  return updated;
+};
+
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
  * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant), `missingImageFiles` (image names whose records stay
@@ -458,6 +525,8 @@ const createState = (profile, clock) => {
     imageStorage: createImageStorage(),
     models,
     modelProbes: new Map(),
+    /** Why a model's file is recognised and refused as unusable; only `POST /__models` seeds entries. */
+    modelRefusals: new Map(),
     mutationClock: 0,
     nextBoardNumber: fixture.boards.length + 1,
     nextImageNumber: fixture.images.length + 1,
@@ -1360,10 +1429,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           ...(body.set === undefined ? [] : MODEL_SEED_SETS[body.set]),
           ...(Array.isArray(body.models) ? body.models.map((record) => ({ record })) : []),
         ];
-        for (const { probe, record } of entries) {
+        for (const { probe, record, refusal } of entries) {
           state.models.set(record.key, clone(record));
           if (probe) {
             state.modelProbes.set(record.key, clone(probe));
+          }
+          if (refusal) {
+            state.modelRefusals.set(record.key, refusal);
           }
         }
         return json(200, { keys: entries.map(({ record }) => record.key), ok: true });
@@ -1500,6 +1572,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
           strict_password_checking: false,
+          remember_me_days: 30,
         });
       }
 
@@ -2432,6 +2505,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
         return json(200, faults.capabilities === 'empty' ? [] : ARCHITECTURE_CAPABILITIES);
       }
+      if (method === 'GET' && path === '/api/v2/models/fp8_storage_support') {
+        return json(200, FP8_STORAGE_SUPPORT_ROWS);
+      }
       if (method === 'GET' && path === '/api/v2/models/starter_models') {
         return json(200, getStarterModelsResponse(state));
       }
@@ -2442,6 +2518,44 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         return json(200, []);
       }
 
+      // The preview of re-identification: the same probe, written nowhere. `changed` compares the four fields the
+      // backend compares.
+      const identify = (key) => {
+        const model = state.models.get(key);
+        if (!model) {
+          return undefined;
+        }
+        const refusal = state.modelRefusals.get(key) ?? null;
+        if (refusal) {
+          return { changed: false, proposed: null, refusal };
+        }
+        const proposed = { ...model, ...state.modelProbes.get(key) };
+        const changed = ['type', 'format', 'base', 'variant'].some(
+          (field) => (proposed[field] ?? null) !== (model[field] ?? null)
+        );
+        return { changed, proposed: clone(proposed), refusal: null };
+      };
+
+      const identificationMatch = /^\/api\/v2\/models\/i\/([^/]+)\/identification$/.exec(path);
+      if (method === 'GET' && identificationMatch) {
+        const preview = identify(decodeURIComponent(identificationMatch[1]));
+        return preview ? json(200, preview) : json(404, { detail: 'Model not found' });
+      }
+
+      if (method === 'POST' && path === '/api/v2/models/i/bulk_identification') {
+        const body = await readJsonBody(request);
+        const keys = Array.isArray(body.keys) ? [...new Set(body.keys)] : [];
+        if (keys.length > 100) {
+          return json(422, { detail: 'At most 100 keys per request' });
+        }
+        return json(200, {
+          results: keys.map((key) => {
+            const preview = identify(key);
+            return preview ? { key, preview } : { error: 'Model not found', key };
+          }),
+        });
+      }
+
       const reidentifyMatch = /^\/api\/v2\/models\/i\/([^/]+)\/reidentify$/.exec(path);
       if (method === 'POST' && reidentifyMatch) {
         // Like the backend's re-probe: fields recorded since the model was installed are filled in.
@@ -2449,6 +2563,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const model = state.models.get(key);
         if (!model) {
           return json(404, { detail: 'Model not found' });
+        }
+        if (state.modelRefusals.has(key)) {
+          return json(400, { detail: `Unable to identify model format: ${state.modelRefusals.get(key)}` });
         }
         const identified = { ...model, ...state.modelProbes.get(key) };
         state.models.set(key, identified);
@@ -2463,16 +2580,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(404, { detail: 'Model not found' });
         }
         if (method === 'PATCH') {
-          // Fields replace stored ones wholesale, as in update_model, but without the backend's validation or 409s.
-          const updated = { ...model, ...(await readJsonBody(request)), key };
+          // Default settings are field updates, so API2's changed-only writes preserve unrelated defaults.
+          const updated = mergeModelUpdate(model, await readJsonBody(request));
           state.models.set(key, updated);
-          return json(200, clone(updated));
+          return json(200, withWeightStorageOptions(updated, url));
         }
-        return json(200, model);
+        return json(200, withWeightStorageOptions(model, url));
       }
 
       if (method === 'GET' && (path === '/api/v2/models' || path === '/api/v2/models/')) {
-        return json(200, { models: [...state.models.values()] });
+        return json(200, { models: [...state.models.values()].map((model) => withWeightStorageOptions(model, url)) });
       }
 
       if (path.startsWith('/api/v1/model_relationships')) {

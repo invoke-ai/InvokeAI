@@ -150,7 +150,7 @@ def _make_context(
     ctx.config.get.return_value = SimpleNamespace(log_tokenization=False)
     ctx.models.get_config.return_value = SimpleNamespace(format=model_format)
 
-    def _load(identifier: ModelIdentifierField):
+    def _load(identifier: ModelIdentifierField, **_kwargs: object):
         if identifier.type == ModelType.LoRA:
             return SimpleNamespace(model=patches_by_key[identifier.key], model_in_ram=nullcontext)
         return loaded_by_key[identifier.key]
@@ -169,6 +169,7 @@ def _lora_entries(output) -> list[tuple[str, float, str | None]]:
 @pytest.fixture(autouse=True)
 def _float32_dtypes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda device: torch.float32)
+    monkeypatch.setattr(TorchDevice, "choose_krea2_text_encoder_dtype", lambda device: torch.float32)
     monkeypatch.setattr(TorchDevice, "choose_anima_inference_dtype", lambda device: torch.float32)
 
 

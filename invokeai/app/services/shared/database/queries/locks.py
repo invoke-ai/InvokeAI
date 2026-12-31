@@ -33,6 +33,8 @@ class DatabaseLock(StrEnum):
     # enqueue request's receipt and writing it. Clearing the queue also takes this lock to serialize deletion
     # with admission. Worker claims use conditional row updates instead.
     SESSION_QUEUE_ADMISSION = "session_queue_admission"
+    # Counting a caller's receipts and reserving an upload key are one step.
+    MEDIA_UPLOAD_ADMISSION = "media_upload_admission"
 
 
 @functools.cache
