@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
-from transformers import PreTrainedTokenizerBase, Qwen3Config, Qwen3ForCausalLM
+from transformers import Qwen3Config, Qwen3ForCausalLM
 
 from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Qwen3Encoder_Config
 from invokeai.backend.model_manager.configs.roles import view_as
@@ -37,7 +37,8 @@ def _qwen3_folder(root: Path) -> Qwen3ForCausalLM:
         )
     ).eval()
     model.save_pretrained(root)
-    vocab = {"<unk>": 0, **{f"w{i}": i for i in range(1, 32)}}
+    # The loader takes a folder's tokenizer only if it encodes "a".
+    vocab = {"<unk>": 0, "a": 1, **{f"w{i}": i for i in range(2, 32)}}
     tokenizer = Tokenizer(models.WordLevel(vocab, unk_token="<unk>"))
     tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
     tokenizer.save(str(root / "tokenizer.json"))
@@ -76,7 +77,7 @@ def test_a_qwen3_folder_identified_as_a_text_llm_loads_as_the_qwen3_encoder_of_i
     assert isinstance(model, Qwen3ForCausalLM)
     for name, tensor in reference.state_dict().items():
         assert torch.equal(model.state_dict()[name], tensor), name
-    assert isinstance(loader._load_model(view, SubModelType.Tokenizer), PreTrainedTokenizerBase)
+    assert loader._load_model(view, SubModelType.Tokenizer)("a").input_ids == [1]
 
 
 def test_the_tokenizer_of_a_root_layout_folder_is_not_sized_as_the_whole_folder(
@@ -86,5 +87,7 @@ def test_the_tokenizer_of_a_root_layout_folder_is_not_sized_as_the_whole_folder(
     record = text_llm_qwen3_folder("k", Qwen3VariantType.Qwen3_06B).model_copy(update={"path": str(tmp_path)})
     view = view_as(record, ModelType.Qwen3Encoder)
 
-    assert loader.get_size_fs(view, tmp_path, SubModelType.Tokenizer) == 0
+    # config.json is one of the files a tokenizer load reads; the weights are not.
+    tokenizer_bytes = sum((tmp_path / name).stat().st_size for name in ("config.json", "tokenizer.json"))
+    assert loader.get_size_fs(view, tmp_path, SubModelType.Tokenizer) == tokenizer_bytes
     assert loader.get_size_fs(view, tmp_path, SubModelType.TextEncoder) > 0
