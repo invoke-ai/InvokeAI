@@ -1,3 +1,7 @@
+import pytest
+
+from invokeai.app.services.shared.graph import GraphExecutionState
+from invokeai.app.services.shared.workflow_graph_builder import build_graph_from_workflow
 from tests.app.services import workflow_call_test_utils as workflow_call_tests
 
 
@@ -145,6 +149,50 @@ def test_run_respects_child_if_branching(monkeypatch) -> None:
 
 def test_run_supports_nested_call_saved_workflow_execution(monkeypatch) -> None:
     workflow_call_tests.test_run_supports_nested_call_saved_workflow_execution(monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "case", ["saved", "nested-type-change", "connected", "different-selection", "overridden-value", "malformed-name"]
+)
+def test_root_call_ignores_only_obsolete_saved_literals(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    queue = workflow_call_tests._DummySessionQueue()
+    runner, events, records = workflow_call_tests._build_workflow_runner(monkeypatch, session_queue=queue)
+    document = records.get("workflow-nested").workflow
+    obsolete = "saved_workflow_input::old-node::value"
+    fields = document.nodes[0]["data"]["inputs"]
+    if case in {"saved", "nested-type-change"}:
+        fields[obsolete]["value"] = {"items": [1], "label": "old"}
+    elif case == "connected":
+        document.edges[0]["targetHandle"] = obsolete
+        fields[obsolete]["value"] = 4
+    elif case == "malformed-name":
+        fields["saved_workflow_input::bad"] = fields.pop(obsolete)
+    graph = build_graph_from_workflow(document.model_dump(), workflow_mode="root")
+    if case in {"saved", "nested-type-change"}:
+        graph.nodes["nested-call"].workflow_inputs[obsolete] = {
+            "label": "old",
+            "items": [True if case == "nested-type-change" else 1],
+        }
+    elif case == "different-selection":
+        fields["workflow_id"]["value"] = "other"
+    elif case == "overridden-value":
+        graph.nodes["nested-call"].workflow_inputs[obsolete] = 100
+
+    item = queue._ensure_queue_item(1, GraphExecutionState(graph=graph))
+    item.workflow = document
+    workflow_call_tests._drain_workflow_call_queue(runner.workflow_call_queue_lifecycle, queue, item)
+
+    if case == "saved":
+        assert events.errors == []
+        assert queue.completed_item_ids == [100, 1]
+        assert queue.items[100].session.graph.nodes["leaf-add"].a == 13
+    else:
+        assert queue.enqueued_child_item_ids == []
+        assert queue.failed_item_ids == [1]
+        if case == "malformed-name":
+            assert "saved_workflow_input::bad" in events.errors[0][3]
+        else:
+            assert f"'{obsolete}' is not exposed" in events.errors[0][3]
 
 
 def test_run_cascades_nested_child_workflow_failures_to_all_parents(monkeypatch) -> None:
