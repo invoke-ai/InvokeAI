@@ -34,6 +34,13 @@ export interface DynamicPromptsConfig {
   seedBehaviour: DynamicPromptsSeedBehaviour;
 }
 
+const VARIANT_WEIGHT_RE = /[ \t\r\n]*(?:\d+(?:\.\d*)?|\.\d+)::/y;
+
+export const getVariantWeightEnd = (prompt: string, start: number): number => {
+  VARIANT_WEIGHT_RE.lastIndex = start;
+  return VARIANT_WEIGHT_RE.test(prompt) ? VARIANT_WEIGHT_RE.lastIndex : start;
+};
+
 const WILDCARD_NAME_SEGMENT = '[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?';
 const WILDCARD_NAME_SOURCE = `${WILDCARD_NAME_SEGMENT}(?:/${WILDCARD_NAME_SEGMENT})*`;
 

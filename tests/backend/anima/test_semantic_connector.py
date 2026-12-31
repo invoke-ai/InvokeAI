@@ -173,3 +173,38 @@ def test_a_transformer_with_the_connector_refuses_to_run_without_qwen3_5() -> No
         )
     with pytest.raises(ValueError, match="needs Qwen3.5 conditioning"):
         model.preprocess_text_embeds(torch.empty(1, 3, 1024), torch.zeros(1, 3, dtype=torch.long))
+
+
+@pytest.mark.parametrize("use_connector", [False, True], ids=["native", "semantic"])
+def test_prompt_weights_must_produce_finite_fp16_conditioning(
+    use_connector: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = AnimaSemanticConnectorConfig() if use_connector else None
+    with accelerate.init_empty_weights():
+        model = AnimaTransformer(**{**ANIMA_TRANSFORMER_CONFIG, "num_blocks": 1}, semantic_connector=config)
+
+    # Fix the adapter output so even the exact fp16 boundary is independent of model weights and kernels.
+    adapter = model.anima_v2_connector if use_connector else model.llm_adapter
+    output = torch.tensor([[[2, -3], [4, 5], [6, -7], [1, -0.5]]], dtype=torch.float16)
+    monkeypatch.setattr(adapter, "forward", lambda *_: output)
+    weights = torch.tensor([1, 0, 2, 65504], dtype=torch.float16).reshape(1, 4, 1)
+
+    def condition() -> torch.Tensor:
+        return model.preprocess_text_embeds(
+            torch.zeros_like(output),
+            torch.arange(4).unsqueeze(0),
+            t5xxl_weights=weights,
+            semantic_states=[torch.zeros_like(output)] if use_connector else None,
+            timesteps=torch.tensor([0.5]) if use_connector else None,
+        )
+
+    expected = torch.tensor([[[2, -3], [0, 0], [12, -14], [65504, -32752]]], dtype=torch.float16)
+    torch.testing.assert_close(condition()[:, :4], expected, atol=0, rtol=0)
+
+    # The same valid weight can overflow when the adapter's output changes with the timestep.
+    output[0, -1, -1] = -2
+    with pytest.raises(ValueError, match="non-finite.*Reduce.*prompt weights"):
+        condition()
+    output[0, -1, -1] = float("nan")
+    with pytest.raises(ValueError, match="non-finite"):
+        condition()

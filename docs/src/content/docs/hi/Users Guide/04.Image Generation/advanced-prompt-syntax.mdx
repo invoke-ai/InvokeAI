@@ -1,7 +1,7 @@
 ---
 title: उन्नत Prompt Syntax
-description: Prompts पर बारीक नियंत्रण — SD 1.5, SD 2.x और SDXL के लिए attention weighting, blending और conjunctions, और कई विकल्पों, weights, variables और comments के लिए advanced dynamic prompt syntax।
-lastUpdated: 2026-10-28
+description: Prompts पर बारीक नियंत्रण के लिए SD और Anima में attention weighting, SD में blending और conjunctions, और कई विकल्पों, weights, variables और comments के लिए advanced dynamic prompt syntax।
+lastUpdated: 2026-12-31
 sidebar:
   order: 3
 ---
@@ -10,10 +10,10 @@ sidebar:
 
 ## Attention के वज़न तय करना
 
-Attention weighting से prompt के कुछ हिस्से बाकी की तुलना में ज़्यादा या कम असर डालते हैं। यह Compel syntax इस्तेमाल करता है, जो **SD 1.5, SD 2.x और SDXL** पर लागू होता है। नई model families, जिनमें FLUX, Z-Image, CogView4 और Qwen Image शामिल हैं, इसे इस्तेमाल नहीं करतीं, और ये symbols model को सामान्य text के रूप में भेजे जाते हैं।
+Attention weighting से prompt के कुछ हिस्से बाकी की तुलना में ज़्यादा या कम असर डालते हैं। **SD 1.5, SD 2.x और SDXL** इसके लिए Compel इस्तेमाल करते हैं। **Anima** नीचे दिए गए तरीकों से weights स्वीकार करता है और उन्हें अपनी text conditioning पर लागू करता है। इसका text encoder Compel से स्वतंत्र रूप से चलता है। FLUX, Z-Image, CogView4 और Qwen Image जैसी दूसरी model families को ये चिह्न सामान्य text की तरह भेजे जाते हैं।
 
 :::note[Compatibility नोट]
-  अगर कोई weighted prompt अनदेखा होता लगे, तो देखें कि आप कौन-सा model इस्तेमाल कर रहे हैं। इस सेक्शन का syntax सिर्फ़ SD 1.5, SD 2.x और SDXL पर असर डालता है। Prompt field weights, groups और embeddings को सिर्फ़ तभी रंगता है जब इनमें से कोई model चुना हो; किसी दूसरे model के साथ, या कोई model न होने पर, ये सादे text के रूप में दिखते हैं।
+  अगर किसी weighted prompt का असर न दिखे, तो देखें कि आपने कौन-सा model चुना है। Anima में attention weights काम करते हैं, लेकिन Compel के `.blend()` और `.and()` functions और embeddings काम नहीं करते। Prompt field में समर्थित groups और weights हाइलाइट होते हैं। असमर्थित methods के नाम सादे text की तरह दिखते हैं, फिर भी उनके arguments में attention काम करता है। SD 1.5, SD 2.x और SDXL में समर्थित embeddings और prompt functions भी हाइलाइट होते हैं।
 :::
 
 | Syntax | असर |
@@ -53,15 +53,43 @@ background crowd-
 
 Groups को nest किया जा सकता है, और weights आपस में मिल जाते हैं। `(portrait with (blue eyes)1.3)1.1` में, बाहरी group पूरे phrase को मज़बूत करता है, और `blue eyes` को और भी ज़्यादा ज़ोर मिलता है।
 
+### Anima में attention weights
+
+Anima में आप Compel की तरह शब्द के अंत में suffix लगा सकते हैं (`hair+`, `hair--`), weight के साथ या उसके बिना groups को एक-दूसरे के अंदर रख सकते हैं (`(long hair)2`, `((hair)+)0.5`) और दोहरे उद्धरण चिह्नों में लिखे text को weight दे सकते हैं (`"red blue"2`, `"red (blue)2"+`)। आप `hair.attend(2)`, `(long hair).attend(++)` या `"red blue" .attend (--)` भी लिख सकते हैं। `.attend` को सीधे कॉल करते समय उसके आसपास स्पेस दे सकते हैं। संख्या या चिह्न वाले सामान्य suffix को उस text के ठीक बाद लिखें जिसका weight बदलना है।
+
+एक-दूसरे के अंदर रखे गए weights आपस में गुणा होते हैं। `"red (blue)2"+` में red का weight `1.1` और blue का `2.2` है। विपरीत चिह्नों के गुणक भी आपस में गुणा होते हैं, इसलिए `(hair-)+` का weight `0.99` है। Anima text को encode करने के बाद weights लागू करता है। `1` का weight तटस्थ है और `0` संबंधित adapter vectors को शून्य कर देता है।
+
+Numeric weights बिना किसी चिह्न के लिखें। हर अलग weight और हर संयुक्त weight का मान परिमित होना चाहिए और `65504` से ज़्यादा नहीं हो सकता। इस सीमा के अंदर भी बड़े weights से generation अस्थिर हो सकता है। अगर weight लागू करने पर text conditioning में कोई मान अपरिमित या अमान्य हो जाए, तो Anima denoising से पहले ही रुक जाता है। Weights घटाकर फिर कोशिश करें।
+
+सिर्फ़ कोष्ठक लगाने से text का एक group बनता है और उसे अलग से कोई weight नहीं मिलता। कोष्ठक और दोहरे उद्धरण चिह्न ज्यों के त्यों रखने के लिए `\(cosplay\)` और `\"` लिखें। `hair\+` जैसे उदाहरण में escape किए गए चिह्न का असर तटस्थ रहता है। Compel के escape sequences `\+`, `\-`, `\.`, `\=` और `\,` में backslash encoder को भेजे गए text में भी रहता है। कोष्ठक और उद्धरण चिह्नों को escape करने वाला backslash हट जाता है। `((red)2` जैसा अधूरा बाहरी group उसके अंदर दिखने वाले weight समेत ज्यों का त्यों रहता है।
+
+दोहरे उद्धरण चिह्नों के अंदर `\n`, `\t` और `\r` को attention पढ़ने से पहले whitespace में बदला जाता है। `"cat\ndog+"2` में cat का weight `2` और dog का `2.2` है। Editor में और keyboard से बदलाव करते समय escape sequences वैसे ही दिखते हैं जैसे आपने लिखे थे। इनके पहले के अतिरिक्त backslash और `\v` ज्यों के त्यों रहते हैं। उद्धरण चिह्नों में शब्दों के साथ `\f` लिखने से वह पूरा अंश अमान्य हो जाता है और तटस्थ weight के साथ मूल text के रूप में रहता है। उद्धरण चिह्नों के बाहर backslash और अक्षर के ये संयोजन ज्यों के त्यों रहते हैं।
+
+Compel की तरह यहाँ भी संदर्भ तय करता है कि text के अलग-अलग हिस्से कहाँ शुरू और खत्म होते हैं। सबसे बाहरी स्तर पर `a(b)2` और `foo.bar+` ज्यों के त्यों रहते हैं। `(a(b)2)` या `(foo.bar+)2` में अंदर का attention लागू होता है। अगर पहचाने गए दो हिस्सों के बीच कोई ASCII whitespace नहीं है, तो उनके बीच एक स्पेस जुड़ता है। इस तरह `red+(blue)2` से `red blue`, `(red)2_blue` से `red _blue` और `(foo.bar+)2` से `foo . bar` बनता है।
+
+सबसे बाहरी स्तर पर अगर कॉमा के बाद ASCII whitespace हो या prompt वहीं खत्म हो जाए, तो Anima कॉमा से पहले स्पेस नहीं जोड़ता। `red+, cat` और `(red)1.1, cat` दोनों से encoder को `red, cat` मिलता है। बिना स्पेस वाली सूचियों में `red,blue+` से `red, blue` और `(red)2,blue` से `red , blue` बनता है। Group के अंदर हर कॉमा अलग हिस्सा होता है।
+
+आपके लिखे whitespace और नई पंक्तियाँ बनी रहती हैं। अगर कोई attention या group नहीं पहचाना गया और कोई escape sequence decode नहीं हुआ, तो prompt बिल्कुल वैसा ही रहता है। Nonbreaking space, em space और U+0085 उसी हिस्से में रहते हैं और ASCII स्पेस की तरह शब्द को अलग नहीं करते।
+
+Anima में `.and()`, `.blend()`, `.swap()` और embeddings निष्पादित नहीं होते। Method के विराम चिह्न मूल text में रहते हैं और उसके arguments में समर्थित attention काम करता है, भले ही लिखते समय कॉल अभी अधूरी हो। उदाहरण के लिए `.and(dog+)` में `dog` को weight मिलता है। Numeric suffix के बाद method के नाम के आगे का बिंदु बना रहता है। इसलिए `(cat)2.and(dog+)` में cat का weight `2` और dog का `1.1` होता है और `.and()` निष्पादित नहीं होता।
+
+Groups और दोहरे उद्धरण चिह्नों के अंदर अंकों के बीच का दशमलव बिंदु उसी शब्द का हिस्सा रहता है। उदाहरण के लिए `(about 1.5m tall)` लिखने पर encoder को `about 1.5m tall` मिलता है। Anima के model card में ComfyUI का कोलन वाला syntax है। InvokeAI में `(masterpiece:1.2)` लिखने पर मूल text `masterpiece:1.2` तटस्थ weight के साथ भेजा जाता है। `masterpiece` को `1.2` का weight देने के लिए `(masterpiece)1.2` लिखें।
+
 ### Keyboard से weights बदलना
 
-Prompt field में, text चुनें और उसका attention बढ़ाने या घटाने के लिए **Ctrl+Up** या **Ctrl+Down** दबाएँ। कुछ भी चुना न होने पर, shortcut cursor वाले शब्द पर लागू होता है। किसी group के parentheses या weight को चुनने पर उसका content target होता है। Shortcut तब काम करता है जब SD 1.5, SD 2.x या SDXL model चुना हो; किसी दूसरे model के साथ keys अपना सामान्य text-editing व्यवहार रखती हैं।
+Prompt field में text चुनें और उसका attention बढ़ाने या घटाने के लिए **Ctrl+Up** या **Ctrl+Down** दबाएँ। कुछ भी चुना न होने पर shortcut उस शब्द पर लागू होता है जहाँ cursor है। किसी group के कोष्ठक या weight को चुनने पर उसके अंदर का text बदलता है। यह shortcut SD 1.5, SD 2.x, SDXL और Anima के साथ काम करता है। दूसरे models में इन keys से सामान्य text editing होती है। Anima में Compel की तरह `blue-green` या `hair!` जैसे शब्दों के विराम चिह्न उसी शब्द का हिस्सा रहते हैं।
 
 - Group के अंदर का selection सिर्फ़ चुने गए शब्दों को बदलता है। Group की सीमा पार करने वाला selection दोनों तरफ़ के चुने गए शब्दों को बदलता है।
 - Symbolic weights एक `+` या `-` step आगे-पीछे होते हैं। Numeric weights प्रभावी attention के `0.1` से बदलते हैं, inherited group weights सहित।
 - Numeric attention preference नए weights को नियंत्रित करती है; मौजूदा group weights अपनी style बनाए रखते हैं।
-- एक जैसे weights वाला आसपास का content आपस में merge हो जाता है, और बदला गया content अगले keypress के लिए चुना रहता है।
-- Prompt functions के अंदर, shortcut prompt arguments बदलता है और function parameters को बनाए रखता है। Weight बदलाव को undo करने के लिए **Ctrl+Z** इस्तेमाल करें।
+- SD models में एक जैसे weights वाले आस-पास के हिस्से मिल जाते हैं। Anima में selection के बाहर के विराम चिह्न, escape sequences, method calls और प्रभावी weights बने रहते हैं। बदला गया हिस्सा अगली बार key दबाने के लिए चुना रहता है।
+- Anima में किसी group की सीमा का चिह्न चुनने से पूरा group बदलता है। अगर अंदर के numeric weights अलग-अलग हैं तो हर चुना हुआ प्रभावी weight `0.1` से बदलता है। पूरे group का weight शून्य से बढ़ाकर `0.1` कर सकते हैं। शून्य weight वाले group के सिर्फ़ एक हिस्से को बदलने से अगर दूसरे weights बरकरार नहीं रह सकते तो बदलाव लागू नहीं होता। ऐसा बदलाव भी लागू नहीं होता जो मूल text को बदल दे, numeric weight को ऋणात्मक कर दे या weight की सीमा पार कर दे।
+- Anima के dynamic prompts में cursor या selection किसी एक विकल्प के अंदर या उसके आसपास के text में रखें।
+  - `a {long hair|short hair} cat` में पहले `hair` पर **Ctrl+Up** दबाने से numeric attention की सेटिंग के अनुसार `a {long hair+|short hair} cat` या `a {long (hair)1.1|short hair} cat` मिलता है। सिर्फ़ लंबे बालों वाले विकल्प में ज़ोर बढ़ता है।
+  - Symbolic weights के साथ `{2::red|blue}, long hair` में `red` पर **Ctrl+Up** दबाने से `{2::red+|blue}, long hair` मिलता है। Sampling weight `2::` वही रहता है, इसलिए `red` पर ज़ोर बढ़ता है लेकिन उसके चुने जाने की संभावना नहीं बढ़ती।
+  - `__color__ hair, smiling cat` में आप `hair`, `smiling` या `cat` का weight बदल सकते हैं। Shortcut wildcard के नाम `__color__` को ज्यों का त्यों रखता है।
+  - अगर बदलाव स्पष्ट न हो या selection कई विकल्पों में फैला हो तो shortcut कुछ नहीं बदलता। एक विकल्प के अंदर दूसरे विकल्प या variables वाले expressions होने पर भी prompt ज्यों का त्यों रह सकता है।
+- SD के prompt functions में shortcut prompt arguments को बदलता है और function parameters को बनाए रखता है। Anima में मूल text की तरह रखे गए methods के arguments में भी समर्थित attention बदल सकते हैं। Weight में बदलाव को undo करने के लिए **Ctrl+Z** दबाएँ।
 
 ### `.blend()` से blending
 
@@ -95,6 +123,8 @@ A bear \(with razor-sharp teeth\) in a forest
 ## Dynamic prompt का उन्नत सिंटैक्स
 
 [Dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) syntax के ये अतिरिक्त रूप variations बनाने पर बारीक नियंत्रण देते हैं।
+
+Dynamic prompts के विस्तार में `$` और `%` आरक्षित चिह्न हैं। इन्हें सामान्य text की तरह इस्तेमाल करने के लिए **Dynamic** खोलें और **Use dynamic prompts** बंद करें।
 
 ### एक से ज़्यादा विकल्प चुनना
 

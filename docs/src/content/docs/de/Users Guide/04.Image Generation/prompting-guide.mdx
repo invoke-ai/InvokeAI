@@ -1,7 +1,7 @@
 ---
 title: Prompting-Leitfaden
 description: Prompts schreiben, die funktionieren, und dann mit Prompt-Vorlagen, dynamischen Prompts und Wildcards weitergehen.
-lastUpdated: 2026-10-28
+lastUpdated: 2026-11-08
 sidebar:
   order: 2
 ---
@@ -332,4 +332,4 @@ Wenn einige Wildcards bereits in Ihrer Bibliothek existieren oder nicht importie
 
 ## Erweiterte Syntax
 
-Für eine feinere Steuerung behandelt [Erweiterte Prompt-Syntax](/users-guide/image-generation/advanced-prompt-syntax/) die [Attention-Gewichtung](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) — Teile eines Prompts stärker oder schwächer gewichten und Prompts mischen, bei SD 1.5, SD 2.x und SDXL — sowie die [erweiterte Syntax für dynamische Prompts](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) zum Auswählen mehrerer Optionen, Gewichten von Optionen, Variablen und Kommentaren.
+[Erweiterte Prompt-Syntax](/users-guide/image-generation/advanced-prompt-syntax/) erklärt die [Attention-Gewichtung](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) bei SD 1.5, SD 2.x, SDXL und Anima. Anima akzeptiert auch Text in doppelten Anführungszeichen und explizite Gewichte mit `.attend()`. Nicht geschlossene Gruppen bleiben wörtlich erhalten. Bei Änderungen per Tastatur bleiben Text und effektive Gewichte außerhalb der Auswahl erhalten. Mit SD-Modellen können Sie Prompts mischen und kombinieren. Anima übernimmt diese Aufrufe als Text, berücksichtigt aber Gewichtungen in ihren Argumenten. Der Leitfaden behandelt auch die [erweiterte Syntax für dynamische Prompts](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) zur Mehrfachauswahl, zur Gewichtung von Optionen und zur Verwendung von Variablen und Kommentaren.

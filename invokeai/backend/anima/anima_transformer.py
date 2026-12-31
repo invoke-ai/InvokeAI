@@ -1121,6 +1121,9 @@ class AnimaTransformer(MiniTrainDIT):
             out = self.llm_adapter(text_embeds, text_ids)
         if t5xxl_weights is not None:
             out = out * t5xxl_weights
+            # A representable weight can still overflow on a particular token or timestep.
+            if not torch.isfinite(out).all():
+                raise ValueError(f"Anima text conditioning is non-finite in {out.dtype}. Reduce the prompt weights.")
         if out.shape[1] < 512:
             out = F.pad(out, (0, 0, 0, 512 - out.shape[1]))
         return out

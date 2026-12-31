@@ -6,6 +6,7 @@ import type { DynamicPromptsFieldConfig } from '@features/generation/ui/promptFi
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
+import { parseAnimaPrompt } from '@features/generation/core/prompt/ast';
 import { PositivePromptField } from '@features/generation/ui/promptFields/PositivePromptField';
 import { adjustFocusedPromptAttention } from '@features/generation/ui/promptFields/promptAttentionHotkeys';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -133,37 +134,40 @@ it('keeps positive prompt actions enabled when stale view mode has no active tem
   expect(host.querySelector<HTMLButtonElement>('[aria-label="widgets.generate.imageToPrompt"]')?.disabled).toBe(false);
 });
 
+const renderPromptModel = (selectedModel: GenerateModelConfig, value = 'a cat+') =>
+  act(() => {
+    root?.render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChakraProvider value={system}>
+            <DndContext>
+              <PositivePromptField
+                heightPx={96}
+                loras={[]}
+                projectId="project-1"
+                selectedModel={selectedModel}
+                showSyntaxHighlighting
+                value={value}
+                onChange={vi.fn()}
+                onResizeEnd={vi.fn()}
+                onUsePrompt={vi.fn()}
+              />
+            </DndContext>
+          </ChakraProvider>
+        </QueryClientProvider>
+      </I18nextProvider>
+    );
+  });
+
 it('colours and weights attention syntax only while the selected model reads it', async () => {
   const sdxl: GenerateModelConfig = { base: 'sdxl', key: 'sdxl', name: 'SDXL', type: 'main' };
+  const anima: GenerateModelConfig = { base: 'anima', key: 'anima', name: 'Anima', type: 'main' };
   const krea: GenerateModelConfig = { base: 'krea-2', key: 'krea', name: 'Krea-2 Turbo', type: 'main' };
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
 
-  const render = (selectedModel: GenerateModelConfig) =>
-    act(() => {
-      root?.render(
-        <I18nextProvider i18n={i18n}>
-          <QueryClientProvider client={new QueryClient()}>
-            <ChakraProvider value={system}>
-              <DndContext>
-                <PositivePromptField
-                  heightPx={96}
-                  loras={[]}
-                  projectId="project-1"
-                  selectedModel={selectedModel}
-                  showSyntaxHighlighting
-                  value="a cat+"
-                  onChange={vi.fn()}
-                  onResizeEnd={vi.fn()}
-                  onUsePrompt={vi.fn()}
-                />
-              </DndContext>
-            </ChakraProvider>
-          </QueryClientProvider>
-        </I18nextProvider>
-      );
-    });
+  const render = renderPromptModel;
   const textarea = () => host!.querySelector('textarea')!;
   // Plain text renders as bare text; only syntax gets a coloured span.
   const colouredSegments = () => [...host!.querySelectorAll('pre span')].map((span) => span.textContent);
@@ -194,6 +198,115 @@ it('colours and weights attention syntax only while the selected model reads it'
   expect(highlightedText()).toBe('a cat+');
   expect(await weightCat()).toBe(true);
   await expect.poll(() => textarea().value).toBe('a cat++');
+
+  await render(anima);
+  expect(textarea().getAttribute('data-prompt-syntax-profile')).toBe('anima');
+  expect(colouredSegments()).toEqual(['++']);
+  expect(highlightedText()).toBe('a cat++');
+  expect(await weightCat()).toBe(true);
+  await expect.poll(() => textarea().value).toBe('a cat+++');
+});
+
+it.each([
+  ['((red, blue).and() cat)2', 'red', 2.1, 'blue', 2],
+  ['(cat)2next', 'next', 1.1, 'cat', 2],
+  ['foo\\(bar\\)+ cat', 'cat', 1.1, 'foo(bar)', 1.1],
+  ['.and(dog+', 'dog', 1.21, '.and(', 1],
+] as const)(
+  'keeps Anima attention semantics through the browser hotkey: %s',
+  async (prompt, target, expected, other, otherWeight) => {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await renderPromptModel({ base: 'anima', key: 'anima', name: 'Anima', type: 'main' }, prompt);
+    const input = host.querySelector('textarea')!;
+    const caret = prompt.indexOf(target) + (target === 'next' ? 0 : 1);
+    input.focus();
+    input.setSelectionRange(caret, caret);
+    await act(() => {
+      expect(adjustFocusedPromptAttention('increment', false)).toBe(true);
+    });
+    await expect.poll(() => input.value).not.toBe(prompt);
+    const parsed = parseAnimaPrompt(input.value);
+    expect(parsed.text).toBe(parseAnimaPrompt(prompt).text);
+    for (const [word, weight] of [
+      [target, expected],
+      [other, otherWeight],
+    ] as const) {
+      const index = parsed.text.indexOf(word);
+      expect(parsed.ranges.find(({ start, end }) => start <= index && end > index)?.weight).toBeCloseTo(weight, 10);
+    }
+    expect(host.querySelector('pre')?.textContent).toContain(input.value);
+  }
+);
+
+it.each(['(cat (dog)2)0.1', '(cat (dog)65504)0.5'])(
+  'keeps the input and caret unchanged when an Anima group hotkey cannot adjust every descendant: %s',
+  async (prompt) => {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await renderPromptModel({ base: 'anima', key: 'anima', name: 'Anima', type: 'main' }, prompt);
+    const input = host.querySelector('textarea')!;
+    const onInput = vi.fn();
+    input.addEventListener('input', onInput);
+    input.focus();
+    input.setSelectionRange(0, 0);
+
+    await act(() => {
+      expect(adjustFocusedPromptAttention('decrement', false)).toBe(false);
+    });
+
+    expect(input.value).toBe(prompt);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(0);
+    expect(document.activeElement).toBe(input);
+    expect(onInput).not.toHaveBeenCalled();
+  }
+);
+
+it('allows the Anima group hotkey when all descendants can reach zero', async () => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await renderPromptModel({ base: 'anima', key: 'anima', name: 'Anima', type: 'main' }, '(cat (dog)1)0.1');
+  const input = host.querySelector('textarea')!;
+  input.focus();
+  input.setSelectionRange(0, 0);
+
+  await act(() => {
+    expect(adjustFocusedPromptAttention('decrement', false)).toBe(true);
+  });
+
+  await expect.poll(() => input.value).toBe('(cat (dog)1)0');
+});
+
+it.each(['(dog (cat)+)', '(cat)+(dog)'])('keeps repeated Anima hotkeys on the promoted group in %s', async (prompt) => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await renderPromptModel({ base: 'anima', key: 'anima', name: 'Anima', type: 'main' }, prompt);
+  const input = host.querySelector('textarea')!;
+  const caret = prompt.indexOf('cat') + 1;
+  input.focus();
+  input.setSelectionRange(caret, caret);
+  await act(() => {
+    expect(adjustFocusedPromptAttention('decrement', false)).toBe(true);
+  });
+  expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe('(cat)');
+  await act(() => {
+    expect(adjustFocusedPromptAttention('decrement', false)).toBe(true);
+  });
+  const parsed = parseAnimaPrompt(input.value);
+  expect(parsed.text).toBe(parseAnimaPrompt(prompt).text);
+  for (const [word, weight] of [
+    ['cat', 0.9],
+    ['dog', 1],
+  ] as const) {
+    const start = parsed.text.indexOf(word);
+    expect(parsed.ranges.find((range) => range.start <= start && range.end > start)?.weight).toBeCloseTo(weight, 10);
+  }
+  expect(document.activeElement).toBe(input);
 });
 
 const DYNAMIC_PROMPTS: DynamicPromptsFieldConfig = {
@@ -217,6 +330,7 @@ const renderField = async ({
   onTemplateViewModeChange,
   onUsePrompt = vi.fn(),
   promptTemplate,
+  selectedModel,
   showSyntaxHighlighting = false,
   value,
 }: {
@@ -227,6 +341,7 @@ const renderField = async ({
   onTemplateViewModeChange?: (isTemplateViewMode: boolean) => void;
   onUsePrompt?: (prompt: { negativePrompt: string | null; positivePrompt: string }) => void;
   promptTemplate?: PromptTemplateSnapshot;
+  selectedModel?: GenerateModelConfig;
   showSyntaxHighlighting?: boolean;
   value: string;
 }) => {
@@ -248,7 +363,7 @@ const renderField = async ({
                 loras={[]}
                 projectId="project-1"
                 promptTemplate={promptTemplate}
-                selectedModel={undefined}
+                selectedModel={selectedModel}
                 showSyntaxHighlighting={showSyntaxHighlighting}
                 value={value}
                 onChange={onChange}
@@ -265,6 +380,35 @@ const renderField = async ({
 };
 
 const textarea = () => host!.querySelector('textarea')!;
+
+it.each([
+  [true, false, false, 'hair+'],
+  [true, true, true, '(hair)1.1'],
+  [false, true, false, 'hair|short+'],
+] as const)(
+  'uses the dynamic expansion setting (%s) independently of highlighting (%s) for Anima weighting (numeric %s)',
+  async (enabled, showSyntaxHighlighting, numeric, selected) => {
+    const value = 'a {long hair|short hair} cat';
+    parseDynamicPrompts.mockResolvedValue({ error: null, prompts: ['a long hair cat', 'a short hair cat'] });
+    await renderField({
+      dynamicPrompts: { ...DYNAMIC_PROMPTS, enabled },
+      selectedModel: { base: 'anima', key: 'anima', name: 'Anima', type: 'main' },
+      showSyntaxHighlighting,
+      value,
+    });
+    const input = textarea();
+    const caret = value.indexOf('hair') + 1;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+    await act(() => {
+      expect(adjustFocusedPromptAttention('increment', numeric)).toBe(true);
+    });
+    expect(input.value).toBe(enabled ? `a {long ${selected}|short hair} cat` : 'a {long hair|short+ hair} cat');
+    expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(selected);
+    expect(document.activeElement).toBe(input);
+  }
+);
+
 const buttonNamed = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.getAttribute('aria-label') === name || button.textContent === name
