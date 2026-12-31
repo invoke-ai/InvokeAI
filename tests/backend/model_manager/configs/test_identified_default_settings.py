@@ -21,6 +21,7 @@ from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_FLUX_Config
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_QwenImage_Config, Main_Checkpoint_Wan_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     mxfp8_marker,
@@ -209,9 +210,9 @@ def _diffusers_folder_with_float8(tmp_path: Path, weight_file: str | None) -> Pa
     return folder
 
 
-def test_a_denoiser_file_whose_header_is_not_a_json_object_does_not_fail_identification(tmp_path: Path) -> None:
+@pytest.mark.parametrize("header", [b"[]", JSON_NESTED_TOO_DEEP.encode()], ids=["not-an-object", "nested-too-deep"])
+def test_a_denoiser_file_with_an_unusable_header_does_not_fail_identification(tmp_path: Path, header: bytes) -> None:
     folder = _diffusers_folder_with_float8(tmp_path, None)
-    header = b"[]"
     (folder / "unet" / "diffusion_pytorch_model.safetensors").write_bytes(len(header).to_bytes(8, "little") + header)
 
     result = ModelConfigFactory.from_model_on_disk(folder, allow_unknown=False)

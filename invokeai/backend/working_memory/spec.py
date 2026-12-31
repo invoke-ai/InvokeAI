@@ -21,6 +21,7 @@ ESTIMATOR_MODULES: Final = (
     "invokeai.backend.birefnet.working_memory",
     "invokeai.backend.minimax_h3_image.vae",
     "invokeai.backend.moss_image.working_memory",
+    "invokeai.backend.kandinsky_image_sr.working_memory",
     "invokeai.backend.sensenova.working_memory",
     "invokeai.backend.qwen_image_2_1.vae",
     "invokeai.backend.util.vae_working_memory",

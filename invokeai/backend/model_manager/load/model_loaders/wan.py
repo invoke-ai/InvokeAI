@@ -31,7 +31,10 @@ from invokeai.backend.model_manager.configs.main import (
     _is_benign_extra_key,
     _is_native_wan_layout,
 )
-from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_GGUF_Config
+from invokeai.backend.model_manager.configs.wan_t5_encoder import (
+    WanT5Encoder_GGUF_Config,
+    resolve_wan_t5_encoder_dir,
+)
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
@@ -871,11 +874,6 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
         return f"{WAN_FOLDER_STORAGE_PREFIX}{target}"
 
     @staticmethod
-    def _encoder_folder(root: Path) -> Path:
-        nested = root / "text_encoder"
-        return nested if nested.exists() else root
-
-    @staticmethod
     def _encoder_config(folder: Path) -> dict | None:
         path = folder / "config.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -911,7 +909,7 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
     def _dense_encoder_size(
         self, config: AnyModelConfig, model_path: Path, *, include_binary_staging: bool = False
     ) -> int | None:
-        folder = self._encoder_folder(model_path)
+        folder = resolve_wan_t5_encoder_dir(model_path)
         model_config = self._encoder_config(folder)
         if model_config is None or self._has_quantization_or_fusion(model_config) or self._uses_adapter(folder):
             return None
@@ -977,7 +975,7 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
         if submodel_type == SubModelType.TextEncoder:
             from transformers import UMT5EncoderModel
 
-            target = self._encoder_folder(root)
+            target = resolve_wan_t5_encoder_dir(root)
             model_config = self._encoder_config(target)
             # Preserve the existing path for quantized/fused and adapter-only folders.
             dtype = (
