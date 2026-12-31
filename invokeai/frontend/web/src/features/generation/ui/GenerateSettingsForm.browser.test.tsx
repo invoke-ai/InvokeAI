@@ -13,6 +13,7 @@ import { ensureArchitectureCapabilitiesLoaded } from '@features/models/architect
 import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { createExternalStoreCore, type ExternalStoreCore } from '@platform/state/externalStoreCore';
+import { createProjectedExternalStore } from '@platform/state/projectedExternalStore';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -190,13 +191,23 @@ const storedValues = (projectId = 'project-1') => {
   return values;
 };
 
+const invocationRoute = createExternalStoreCore({ sourceId: 'generate' });
+const canvasControls = createExternalStoreCore({ isLoaded: false });
 const NO_QUEUE_INSIGHTS = { secondsPerRun: null, seedHistory: [] };
 
 const createStableGroups = () => ({
-  CanvasDenoisingStrength: () => null,
+  CanvasDenoisingStrengthField: () => <input aria-label="strength" />,
+  CanvasDenoisingStrengthSummary: () => null,
   CanvasGenerationSections: () => null,
-  CanvasRenderSize: () => null,
+  CanvasRenderSizeControls: () => null,
   account: { currentUserId: null, multiuserEnabled: false },
+  canvasControlsLoaded: createProjectedExternalStore({ select: ({ isLoaded }) => isLoaded, source: canvasControls }),
+  canvasFrame: createExternalStoreCore({
+    height: 512,
+    scaling: { height: null, method: 'none', width: null },
+    width: 512,
+  }),
+  invocationSource: createProjectedExternalStore({ select: ({ sourceId }) => sourceId, source: invocationRoute }),
   aspectRatioPresets: { isFull: false, presets: [], remove: noop, save: () => null, update: noop },
   capabilities: { canManagePromptTemplates: false, canManageSharedSystemPrompts: false },
   gallery: {
@@ -246,7 +257,6 @@ const buildAdapter = (activeProjectId = 'project-1', applyModelDefaultsOnSwitch 
     project: {
       activeProjectId,
       applyModelDefaultsOnSwitch,
-      invocationSourceId: 'generate',
       readActiveProjectId: () => liveProjectId,
       showPromptSyntaxHighlighting: false,
     },
@@ -326,6 +336,8 @@ beforeEach(async () => {
   ]);
   patches = [];
   switchDefaults.load = null;
+  invocationRoute.setSnapshot({ sourceId: 'generate' });
+  canvasControls.setSnapshot({ isLoaded: false });
   stableGroups = createStableGroups();
   // Seeded, never-stale reads keep late responses from landing inside a counted window.
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -346,6 +358,32 @@ afterEach(async () => {
   root = null;
   commits.clear();
   accountLifecycle.invalidate();
+});
+
+describe('invocation route', () => {
+  it('builds canvas controls once loaded and keeps them, like shared controls, through route changes', async () => {
+    const slider = stepsScrubber().querySelector<HTMLElement>('[role="slider"]')!;
+    const strength = () => host!.querySelector<HTMLInputElement>('[aria-label="strength"]');
+    const route = (sourceId: string) => settle(() => invocationRoute.setSnapshot({ sourceId }));
+    slider.focus();
+    expect(strength()).toBeNull();
+
+    await settle(() => canvasControls.setSnapshot({ isLoaded: true }));
+    const built = strength()!;
+    expect(built.checkVisibility()).toBe(false);
+
+    await route('canvas');
+    expect(built.checkVisibility()).toBe(true);
+
+    await route('generate');
+    expect(built.checkVisibility()).toBe(false);
+
+    await route('canvas');
+    expect(strength()).toBe(built);
+    expect(built.checkVisibility()).toBe(true);
+    expect(stepsScrubber().querySelector('[role="slider"]')).toBe(slider);
+    expect(document.activeElement).toBe(slider);
+  });
 });
 
 describe('Canvas hosted-provider preflight', () => {
@@ -380,16 +418,15 @@ describe('Canvas hosted-provider preflight', () => {
         })),
       })
     );
-    const adapter = buildAdapter();
-    adapter.project = { ...adapter.project, invocationSourceId: 'canvas' };
-    await renderAdapter(adapter);
+    await renderAdapter(buildAdapter());
+    await settle(() => invocationRoute.setSnapshot({ sourceId: 'canvas' }));
     const hint = 'widgets.generate.canvasReferenceImageBudgetHint';
     const issue = 'Seedream supports at most 15 images total (reference + init + output), got 16.';
     expect(host!.textContent).toContain(hint);
     expect(host!.textContent).not.toContain(issue);
-    await renderAdapter(buildAdapter());
+    await settle(() => invocationRoute.setSnapshot({ sourceId: 'generate' }));
     expect(host!.textContent).not.toContain(hint);
-    await renderAdapter(adapter);
+    await settle(() => invocationRoute.setSnapshot({ sourceId: 'canvas' }));
     await settle(() => {
       const references = storedValues().getSnapshot().referenceImages as { isEnabled: boolean }[];
       storedValues().patchSnapshot({
@@ -719,7 +756,6 @@ describe('GenerateSettingsForm render isolation', () => {
       ...buildAdapter('next-account-project'),
       project: {
         activeProjectId: 'next-account-project',
-        invocationSourceId: 'generate',
         showPromptSyntaxHighlighting: false,
       },
       settings: { patchGenerateSettings: (patch: Record<string, unknown>) => nextAccountPatches.push(patch) },

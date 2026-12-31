@@ -1716,7 +1716,7 @@ const runNativeWidgetRecoveryJourney = async (browser, failures, activeWorker = 
     await page.screenshot({ path: resolve(output, `${id}-failed.png`) });
     const before = await page.evaluate(() => performance.timeOrigin);
     const draft = 'Native import recovery keeps this held prompt';
-    const prompt = page.getByLabel('Positive prompt', { exact: true });
+    const prompt = page.getByRole('combobox', { exact: true, name: 'Positive prompt' });
     await prompt.fill(draft);
     const unsaved = await fetch(`${backendOrigin}/api/v1/projects/fixture-project-001`).then((response) =>
       response.json()
@@ -1765,9 +1765,9 @@ const runNativeWidgetRecoveryJourney = async (browser, failures, activeWorker = 
       .waitFor();
     await centerRegion(page).locator('[data-widget-loading]').waitFor({ state: 'detached' });
     await centerRegion(page).locator('[data-testid="widget-failure"]').waitFor({ state: 'detached' });
-    await page.getByLabel('Positive prompt', { exact: true }).waitFor();
+    await page.getByRole('combobox', { exact: true, name: 'Positive prompt' }).waitFor();
     assert.equal(
-      await page.getByLabel('Positive prompt', { exact: true }).inputValue(),
+      await page.getByRole('combobox', { exact: true, name: 'Positive prompt' }).inputValue(),
       failures > 1 ? `${draft} after cancel` : draft
     );
     assert.deepEqual(requests, [...Array(failures).fill(503), 200]);

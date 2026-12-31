@@ -16,7 +16,6 @@ import { GenerateProviderOptionsSection } from './GenerateProviderOptionsSection
 
 vi.mock('./GenerationUiContext', () => ({
   useGenerationUi: () => ({
-    project: { invocationSourceId: 'generate' },
     sectionPreferences: { sectionsOpen: { providerOptions: true }, setSectionsOpen: vi.fn() },
   }),
 }));

@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { ChakraProvider } from '@chakra-ui/react';
 import { ResizeHandle } from '@platform/ui/ResizeHandle';
 import { system } from '@theme/system';
+import { layerContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createCanvasEngine, type CanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { createEngineRegistry } from '@workbench/canvas-operations/engineRegistry';
 import { createEmptyCanvasState } from '@workbench/canvasMigration';
@@ -15,7 +16,7 @@ import { FocusRegionProvider, useFocusRegionProps } from '@workbench/focusRegion
 import { createTestFocusController } from '@workbench/focusRegions.testing';
 import { WorkbenchFocusProvider } from '@workbench/WorkbenchRuntime';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
-import { act, StrictMode, useRef, useState } from 'react';
+import { act, Activity, StrictMode, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
@@ -53,9 +54,7 @@ const delay = (ms: number): Promise<void> =>
 
 const createTrackedRegistry = (gracePeriodMs: number): EngineRegistry => {
   const registry = createEngineRegistry({ gracePeriodMs });
-  // Registered before references and roots, so reverse-order cleanup releases those first and then lets the registry's
-  // grace timers finish.
-  addCleanup(() => delay(gracePeriodMs + 20));
+  addCleanup(registry.disposeAll);
   return registry;
 };
 
@@ -233,7 +232,72 @@ describe('CanvasSurface browser lifecycle', () => {
 
     await delay(gracePeriodMs + 20);
     expect(registry.getEngine('project-a')).toBeUndefined();
-    expect(registry.getEngine('project-b')).toBeUndefined();
+    expect(registry.getEngine('project-b')).toBe(projectB);
+  });
+});
+
+describe('CanvasSurface shown again', () => {
+  it('keeps its frame and pixels, then draws what changed meanwhile', async () => {
+    const registry = createTrackedRegistry(30_000);
+    const bitmap = new OffscreenCanvas(64, 64);
+    const context = bitmap.getContext('2d')!;
+    context.fillStyle = '#ff0000';
+    context.fillRect(0, 0, 64, 64);
+    const blob = await bitmap.convertToBlob();
+    const state = createEmptyCanvasState(64, 64);
+    state.document.stacks = stacksFrom([
+      layerContract('red', 'raster', {
+        source: { image: { height: 64, imageName: 'red.png', width: 64 }, type: 'image' },
+      }),
+    ]);
+    const imageResolver = vi.fn(() => Promise.resolve(blob));
+    const deps = { ...createEngineDeps(state), imageResolver };
+    const { engine } = acquireTrackedEngine(registry, 'project-a', deps);
+    engine.interaction.set('checkerColors', { a: '#0000ff', b: '#0000ff' });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const { root } = createTrackedRoot(host);
+    const show = (visible: boolean) =>
+      act(() =>
+        root.render(
+          <Activity mode={visible ? 'visible' : 'hidden'}>
+            <StrictCanvasHarness engine={engine} />
+          </Activity>
+        )
+      );
+    const colors = () => {
+      const { height, width } = host.querySelector('canvas')!;
+      const read = host.querySelector('canvas')!.getContext('2d')!;
+      return [
+        Array.from(read.getImageData(width / 2, height / 2, 1, 1).data.subarray(0, 3)),
+        Array.from(read.getImageData(1, 1, 1, 1).data.subarray(0, 3)),
+      ];
+    };
+    const [red, green, blue] = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+    ];
+
+    await show(true);
+    await vi.waitFor(() => expect(colors()).toEqual([red, blue]));
+
+    await show(false);
+    registry.releaseEngine('project-a');
+    await engine.lifecycle.beginCooldown();
+    engine.interaction.set('checkerColors', { a: '#00ff00', b: '#00ff00' });
+    registry.getOrCreateEngine('project-a', deps, createCanvasEngine);
+    const heldFrames: FrameRequestCallback[] = [];
+    const requestFrame = vi
+      .spyOn(globalThis, 'requestAnimationFrame')
+      .mockImplementation((callback) => heldFrames.push(callback));
+    await show(true);
+    expect(colors()).toEqual([red, blue]);
+    requestFrame.mockRestore();
+    heldFrames.forEach((callback) => callback(performance.now()));
+    await vi.waitFor(() => expect(colors()).toEqual([red, green]));
+    expect(imageResolver).toHaveBeenCalledOnce();
   });
 });
 

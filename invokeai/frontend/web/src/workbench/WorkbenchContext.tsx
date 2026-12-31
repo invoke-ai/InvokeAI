@@ -209,6 +209,7 @@ export const WorkbenchProvider = ({
           }
         },
       });
+      liveCanvasEngines.close();
       const pendingExit: PersistenceExit = {
         settled: exit.settled.then(releasePersistence),
         supersede: () => {

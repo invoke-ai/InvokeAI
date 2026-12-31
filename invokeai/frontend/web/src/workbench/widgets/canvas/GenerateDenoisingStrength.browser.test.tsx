@@ -1,8 +1,6 @@
-import type { CanvasDenoisingStrength, GenerationUiAdapter } from '@features/generation/react';
 import type { Project } from '@workbench/projectContracts';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { GenerationUiProvider } from '@features/generation/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
 import { readCanvasDenoisingStrength } from '@workbench/widgets/canvas/invoke/canvasStrength';
@@ -24,23 +22,21 @@ vi.mock('@workbench/WorkbenchContext', async () => {
   };
 });
 
-import { GenerateDenoisingStrength } from './GenerateDenoisingStrength';
-
-const generationUi = {
-  sectionPreferences: { sectionsOpen: {}, setSectionsOpen: () => undefined },
-} as unknown as GenerationUiAdapter;
+import { GenerateDenoisingStrengthField, GenerateDenoisingStrengthSummary } from './GenerateDenoisingStrength';
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const sectionRendered = vi.fn();
-const Section = ({ slots }: { slots: CanvasDenoisingStrength }) => {
+const Section = () => {
   sectionRendered();
   return (
     <div>
-      <div data-testid="header">{slots.summary}</div>
-      {slots.field}
+      <div data-testid="header">
+        <GenerateDenoisingStrengthSummary />
+      </div>
+      <GenerateDenoisingStrengthField />
     </div>
   );
 };
@@ -59,9 +55,7 @@ beforeEach(async () => {
   await act(() =>
     root?.render(
       <ChakraProvider value={system}>
-        <GenerationUiProvider adapter={generationUi}>
-          <GenerateDenoisingStrength>{(slots) => <Section slots={slots} />}</GenerateDenoisingStrength>
-        </GenerationUiProvider>
+        <Section />
       </ChakraProvider>
     )
   );

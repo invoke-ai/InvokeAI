@@ -9,7 +9,7 @@ import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
-import { GenerateDenoisingStrength } from '@workbench/widgets/canvas/GenerateDenoisingStrength';
+import { GenerateDenoisingStrengthField } from '@workbench/widgets/canvas/GenerateDenoisingStrength';
 import { DEFAULT_CANVAS_DENOISING_STRENGTH } from '@workbench/widgets/canvas/invoke/canvasStrength';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -173,7 +173,7 @@ const mountEditor = async ({ strict = false, withStrength = false } = {}) => {
       {/* A real Generate control that holds its edits in a debounced draft. */}
       {withStrength ? (
         <GenerationUiProvider adapter={generationUi}>
-          <GenerateDenoisingStrength>{({ field }) => field}</GenerateDenoisingStrength>
+          <GenerateDenoisingStrengthField />
         </GenerationUiProvider>
       ) : null}
     </WorkbenchProvider>

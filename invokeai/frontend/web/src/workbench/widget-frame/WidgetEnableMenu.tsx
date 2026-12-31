@@ -137,7 +137,7 @@ export const WidgetEnableMenu = ({
 
   return (
     <>
-      <Menu.Root ids={triggerIds} positioning={positioning}>
+      <Menu.Root ids={triggerIds} lazyMount positioning={positioning} unmountOnExit>
         <Tooltip content={triggerLabel} ids={triggerIds} positioning={tooltipPositioning}>
           <Menu.Trigger asChild>{getWidgetEnableMenuTriggerButton(triggerLabel, trigger)}</Menu.Trigger>
         </Tooltip>

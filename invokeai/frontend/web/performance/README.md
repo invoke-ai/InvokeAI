@@ -13,6 +13,8 @@ The routine browser gate visits each fixture twice in fresh browser contexts. Bo
 
 `pnpm test:performance:browser:profile` runs the full sampling plan from `performance/architecture-fixtures.json`: one warmup, one unscored trace, and five scored observations per fixture. Use it after the performance build for timing investigation and traces of every route. Baseline updates always use this plan. Full profiles report timing medians and variance; routine reports identify `mode: resources` and omit those fields. Resource reference files contain only resource measurements and work with either mode.
 
+Budgets describe a cold route and a cold first visit: the gate holds the page's idle callbacks that set no timeout, which is how `workbench/shell/LayoutPreparation.tsx` readies the other panels. A last visit lets that work run, waits for `invokeai:ready:layouts`, then presses each other built-in preset once. It fails if preparation loads more than `maxScriptBytes`, or if a switch requests a script, builds a widget that was not already rendered hidden, or mounts a visible `[data-widget-loading]`; switch times are only reported.
+
 ## Byte budgets
 
 Baseline byte budgets record measurements only. Each byte ceiling is the lower of `max(1%, 4 KB)` over the **higher of base reference and committed measurement**, and `max(10%, 32 KB)` over the committed measurement (`deriveLimit` in `scripts/performance-budgets.mjs`).

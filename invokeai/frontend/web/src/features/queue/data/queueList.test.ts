@@ -95,6 +95,22 @@ describe('queue list', () => {
     expect(refreshed.covered).toBe(1_100);
   });
 
+  it('drops finished items deleted while at least as many new ones finished', async () => {
+    const items = Array.from({ length: 300 }, (_, index) => createQueueItemDTO(index + 1));
+    const { base: before, client, extension, signal } = await readList(items);
+    const paged = await readQueueListExtension(queueBackend, {}, before, { ...extension, wantCovered: 300 }, signal);
+    items.splice(9, 2);
+    items.push(...[301, 302, 303].map((id) => createQueueItemDTO(id)));
+
+    await client.invalidateQueries({ queryKey: queueKeys.readModel({}) });
+    const base = await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
+    const refreshed = await readQueueListExtension(queueBackend, {}, base, paged, signal);
+
+    expect(getQueueListing(base, refreshed).items.map(({ id }) => id)).toEqual(
+      items.map((item) => item.item_id).reverse()
+    );
+  });
+
   it('stops loading pages on its own after a read fails, until a retry reads the page', async () => {
     accountLifecycle.activate('queue-list-page-failure');
     const server = createQueueServer(longQueue());
@@ -186,5 +202,20 @@ describe('queue list', () => {
 
     expect(failedRows()).toEqual([5, 4, 3, 2, 1]);
     close();
+  });
+
+  it('keeps its rows once the widget hides, with the page it was still reading', async () => {
+    const { client, close, list } = await openList(longQueue());
+    const page = requestQueueListPage(client, {}, 'all', false);
+
+    close();
+    await page;
+    // A cache time of zero drops an unobserved list on the next timer.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+
+    expect(list().shown.all).toBe(2 * QUEUE_TAB_PAGE);
+    expect(hasPendingQueueListRequest(list())).toBe(false);
   });
 });

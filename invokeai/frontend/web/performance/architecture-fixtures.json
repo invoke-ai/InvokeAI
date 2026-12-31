@@ -23,6 +23,17 @@
       "workflowNodes": 100
     }
   },
+  "preparedSwitches": {
+    "maxScriptBytes": 8500000,
+    "path": "/#/app?project=fixture-project-001",
+    "preparedMark": "invokeai:ready:layouts",
+    "presets": [
+      { "preset": "Edit", "readyMark": "invokeai:ready:widget:center:canvas" },
+      { "preset": "Video", "readyMark": "invokeai:ready:widget:center:preview" },
+      { "preset": "Workflow", "readyMark": "invokeai:ready:widget:center:workflow" }
+    ],
+    "stateProfile": "representative"
+  },
   "routes": [
     {
       "id": "launchpad",

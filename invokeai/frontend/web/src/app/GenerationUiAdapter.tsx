@@ -45,6 +45,8 @@ import {
   useWorkbenchPreferenceSelector,
 } from '@workbench/settings/store';
 import { useNotify } from '@workbench/useNotify';
+import { readCanvasScaling } from '@workbench/widgets/canvas/invoke/canvasScaling';
+import { canvasSlotsResource } from '@workbench/widgets/canvas/manifest';
 import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import {
   useActiveProjectSelector,
@@ -52,22 +54,50 @@ import {
   useWorkbenchCommands,
   useWorkbenchInternalStore,
 } from '@workbench/WorkbenchContext';
-import { lazy, useCallback, useMemo } from 'react';
+import { lazy, use, useCallback, useMemo, useState } from 'react';
 
 export const getGenerationSelectedGalleryImage = getSelectedGalleryImageFromValues;
 type GalleryItemSelection = ReturnType<typeof getSelectedGalleryImageFromValues>;
 
 const ModelSelect = lazy(() => import('@features/models/react').then((module) => ({ default: module.ModelSelect })));
-const loadCanvasGenerateSlots = () => import('@workbench/widgets/canvas/GenerateCanvasSections');
-const GenerateCanvasSections = lazy(() =>
-  loadCanvasGenerateSlots().then((module) => ({ default: module.GenerateCanvasSections }))
-);
-const GenerateCanvasRenderSize = lazy(() =>
-  loadCanvasGenerateSlots().then((module) => ({ default: module.GenerateCanvasRenderSize }))
-);
-const GenerateDenoisingStrength = lazy(() =>
-  loadCanvasGenerateSlots().then((module) => ({ default: module.GenerateDenoisingStrength }))
-);
+
+/** Null for the mount that finds a failed download, which it restarts once. */
+const useCanvasSlots = () => {
+  const [isRestarting, setIsRestarting] = useState(() => canvasSlotsResource.getStatus() === 'failed');
+  useMountEffect(() => {
+    if (isRestarting) {
+      void canvasSlotsResource.retry().catch(() => undefined);
+      setIsRestarting(false);
+    }
+  });
+  return isRestarting ? null : use(canvasSlotsResource.load());
+};
+const CanvasGenerationSections: GenerationUiAdapter['CanvasGenerationSections'] = () => {
+  const slots = useCanvasSlots();
+  return slots ? <slots.GenerateCanvasSections /> : null;
+};
+const CanvasRenderSizeControls: GenerationUiAdapter['CanvasRenderSizeControls'] = (props) => {
+  const slots = useCanvasSlots();
+  return slots ? <slots.GenerateCanvasRenderSizeControls {...props} /> : null;
+};
+const CanvasDenoisingStrengthField: GenerationUiAdapter['CanvasDenoisingStrengthField'] = () => {
+  const slots = useCanvasSlots();
+  return slots ? <slots.GenerateDenoisingStrengthField /> : null;
+};
+const CanvasDenoisingStrengthSummary: GenerationUiAdapter['CanvasDenoisingStrengthSummary'] = () => {
+  const slots = useCanvasSlots();
+  return slots ? <slots.GenerateDenoisingStrengthSummary /> : null;
+};
+
+const canvasControlsLoaded: GenerationUiAdapter['canvasControlsLoaded'] = {
+  getSnapshot: () => canvasSlotsResource.getStatus() === 'loaded',
+  subscribe: canvasSlotsResource.subscribe,
+};
+
+type CanvasFrame = ReturnType<GenerationUiAdapter['canvasFrame']['getSnapshot']>;
+
+const isSameCanvasFrame = (left: CanvasFrame, right: CanvasFrame): boolean =>
+  left.height === right.height && left.width === right.width && shallowEqual(left.scaling, right.scaling);
 
 const RECENT_RUN_WINDOW = 10;
 const SEED_HISTORY_LIMIT = 6;
@@ -230,10 +260,28 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
       }),
     [store]
   );
-  const projectState = useActiveProjectSelector((activeProject) => ({
-    activeProjectId: activeProject.id,
-    invocationSourceId: activeProject.invocation.sourceId,
-  }));
+  const canvasFrame = useMemo(
+    () =>
+      createProjectedExternalStore({
+        isEqual: isSameCanvasFrame,
+        select: ({ activeProject }): CanvasFrame => {
+          const { height, width } = activeProject.canvas.document.bbox;
+
+          return { height, scaling: readCanvasScaling(getProjectWidgetValues(activeProject, 'canvas')), width };
+        },
+        source: store,
+      }),
+    [store]
+  );
+  const invocationSource = useMemo(
+    () =>
+      createProjectedExternalStore({
+        select: (snapshot): string => snapshot.activeProject.invocation.sourceId,
+        source: store,
+      }),
+    [store]
+  );
+  const activeProjectId = useActiveProjectSelector((activeProject) => activeProject.id);
   const showPromptSyntaxHighlighting = useWorkbenchPreferenceSelector(
     (preferences) => preferences.showPromptSyntaxHighlighting
   );
@@ -242,12 +290,12 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
   );
   const project = useMemo<GenerationUiAdapter['project']>(
     () => ({
-      ...projectState,
+      activeProjectId,
       applyModelDefaultsOnSwitch,
       readActiveProjectId: () => store.getSnapshot().activeProject.id,
       showPromptSyntaxHighlighting,
     }),
-    [applyModelDefaultsOnSwitch, projectState, showPromptSyntaxHighlighting, store]
+    [activeProjectId, applyModelDefaultsOnSwitch, showPromptSyntaxHighlighting, store]
   );
   const promptHistoryItems = useActiveProjectSelector((activeProject) => activeProject.promptHistory);
   const selectedGalleryImageStore = useMemo(
@@ -477,14 +525,18 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
 
   const adapter = useMemo<GenerationUiAdapter>(
     () => ({
-      CanvasDenoisingStrength: GenerateDenoisingStrength,
-      CanvasGenerationSections: GenerateCanvasSections,
-      CanvasRenderSize: GenerateCanvasRenderSize,
+      CanvasDenoisingStrengthField,
+      CanvasDenoisingStrengthSummary,
+      CanvasGenerationSections,
+      CanvasRenderSizeControls,
       account: accountGroup,
       aspectRatioPresets,
+      canvasControlsLoaded,
+      canvasFrame,
       capabilities: capabilitiesGroup,
       gallery: galleryGroup,
       generateValues,
+      invocationSource,
       models: modelsGroup,
       notifications: notificationsGroup,
       presets: presetsGroup,
@@ -498,9 +550,11 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
     [
       accountGroup,
       aspectRatioPresets,
+      canvasFrame,
       capabilitiesGroup,
       galleryGroup,
       generateValues,
+      invocationSource,
       modelsGroup,
       notificationsGroup,
       presetsGroup,

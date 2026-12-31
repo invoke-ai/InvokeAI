@@ -148,6 +148,8 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/workbench/widgets/layers/layerTypeIcon.ts',
   '/platform/ui/ScrollableMenuContent.tsx',
   '/app/GalleryUiAdapter.tsx',
+  '/features/generation/canvasProcessingSize.ts',
+  '/features/generation/core/canvas/canvasProcessingSize.ts',
   '/features/generation/core/prompt/ast.ts',
   '/features/generation/core/prompt/attention.ts',
   '/features/generation/data/dynamicPromptsQueries.ts',
@@ -192,6 +194,7 @@ const EDITOR_BOOT_SHARED_MODULES = [
 
 // Editor runtime the workbench store reaches; ungrouped, Rolldown splits it by importer set into extra boot requests.
 const WORKBENCH_RUNTIME_SHARED_MODULES = [
+  '/features/generation/core/minimaxH3ImageCanvas.ts',
   // Layer factories and engine actions share the adapter helper; keep it in the existing boot request.
   '/workbench/controlAdapters.ts',
   // The document model and engine actions share these boot primitives.
@@ -489,12 +492,6 @@ const CANVAS_ENGINE_BOOT_MODULES = [
   '/workbench/canvas-engine/samCoordinates.ts',
 ];
 
-/** The public entry only re-exports the policy, so it rides in the policy's chunk; alone it costs a request. */
-const CANVAS_PROCESSING_SIZE_MODULES = [
-  '/features/generation/canvasProcessingSize.ts',
-  '/features/generation/core/canvas/canvasProcessingSize.ts',
-];
-
 const LAZY_CHAKRA_COMPONENT =
   /\/node_modules\/(?:@chakra-ui\/react\/dist\/[^/]+\/components\/(?:native-select|radio-group|table|tag|tags-input)|@ark-ui\/react\/dist\/components\/(?:radio-group|tags-input)|@zag-js\/tags-input\/dist)\//;
 
@@ -593,12 +590,6 @@ export default defineConfig({
                 (id.includes('/src/workbench/canvas-engine/') &&
                   !matchesAnySuffix(id, WORKBENCH_RUNTIME_SHARED_MODULES) &&
                   !matchesAnySuffix(id, CANVAS_ENGINE_BOOT_MODULES)),
-            },
-            {
-              includeDependenciesRecursively: false,
-              name: 'canvasProcessingSize',
-              priority: 30,
-              test: (id) => matchesAnySuffix(id, CANVAS_PROCESSING_SIZE_MODULES),
             },
             {
               includeDependenciesRecursively: false,

@@ -145,6 +145,16 @@ export const loadWidgets = (typeIds: readonly WidgetTypeId[]): Promise<unknown> 
     })
   );
 
+/** Loads ahead of use. A failure it causes is forgotten, so opening the widget starts its own download. */
+export const prefetchWidgets = async (typeIds: readonly WidgetTypeId[]): Promise<void> => {
+  const unstarted = typeIds.filter((typeId) => getWidgetById(typeId)?.implementation.getStatus() === 'idle');
+
+  await loadWidgets(typeIds);
+  for (const typeId of unstarted) {
+    getWidgetById(typeId)?.implementation.reset();
+  }
+};
+
 /** Whether every renderable widget in the set is already in memory. */
 export const areWidgetsLoaded = (typeIds: readonly WidgetTypeId[]): boolean =>
   typeIds.every((typeId) => {

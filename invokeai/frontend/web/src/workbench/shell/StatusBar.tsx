@@ -36,11 +36,8 @@ import {
   getWidgetRegionEndDropId,
   isWidgetInstanceDragData,
 } from '@workbench/widgetDnd';
-import { resolveWidgetLabel } from '@workbench/widgetLabels';
 import { closeWidgetPlacement, openWidgetPlacement, revealWidgetPlacement } from '@workbench/widgetPlacementCommands';
-import { areWidgetPlacementProjectsEqual, getWidgetPlacementProject } from '@workbench/widgetPlacementMeta';
 import {
-  createWidgetRegionViewModelFromState,
   getWidgetRegionItems,
   isCompactBottomItem,
   isExpandableBottomItem,
@@ -61,11 +58,15 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { areInstanceIdListsEqual } from './useMountedInstanceIds';
+import { useReadPlacementProject, useRegionViewModel } from './useRegionPlacement';
+
 interface BottomWidgetItem extends PlacedWidgetRegionItem<WidgetPlacementInstanceMeta> {
   isExpandable: boolean;
   isPopover: boolean;
 }
 
+const NO_INSTANCE_IDS: WidgetInstanceId[] = [];
 const BOTTOM_MENU_POSITIONING = { placement: 'top-end' } as const;
 const WIDGET_POPOVER_POSITIONING = { placement: 'top-end' } as const;
 const BOTTOM_MENU_TRIGGER = { kind: 'bottom' } as const;
@@ -124,41 +125,33 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
   const [capacity] = useState(createCompactWidgetCapacity);
   const bindSpacer = useCallback((element: HTMLDivElement | null) => capacity.bindSpacer(element), [capacity]);
   const { t } = useTranslation();
-  const placementProject = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
-  const bottomRegion = useActiveProjectSelector((project) => project.widgetRegions.bottom);
+  const readPlacement = useReadPlacementProject();
+  const activeInstanceId = useActiveProjectSelector(({ widgetRegions: { bottom } }) =>
+    bottom.isCollapsed ? null : bottom.activeInstanceId
+  );
+  const alignEndIds = useActiveProjectSelector(
+    (project) => project.widgetRegions.bottom.alignEndInstanceIds ?? NO_INSTANCE_IDS,
+    areInstanceIdListsEqual
+  );
   const { widgets } = useWorkbenchCommands();
   const [enableMenuTarget, setEnableMenuTarget] = useState<{ x: number; y: number } | null>(null);
   const [instanceMenuTarget, setInstanceMenuTarget] = useState<WidgetInstanceContextMenuTarget | null>(null);
-  const getWidgetLabel = useCallback(
-    (manifest: Parameters<typeof resolveWidgetLabel>[0]) => resolveWidgetLabel(manifest, t),
-    [t]
+  const viewModel = useRegionViewModel('bottom');
+  const items = useMemo(() => getWidgetRegionItems(viewModel), [viewModel]);
+  const compactItems = useMemo(
+    () =>
+      viewModel.placedItems
+        .filter(isCompactBottomItem)
+        .map((item) => ({ ...item, isExpandable: isExpandableBottomItem(item), isPopover: isPopoverBottomItem(item) })),
+    [viewModel]
   );
-  const bottomRegionViewModel = createWidgetRegionViewModelFromState({
-    getWidgetLabel,
-    region: 'bottom',
-    regionState: bottomRegion,
-    widgetInstances: placementProject.widgetInstances,
-    widgets: getWidgetsForRegion('bottom'),
-  });
-  const items = getWidgetRegionItems(bottomRegionViewModel);
-  const compactItems = items.flatMap((item): BottomWidgetItem[] => {
-    if (!isCompactBottomItem(item)) {
-      return [];
-    }
-
-    return [{ ...item, isExpandable: isExpandableBottomItem(item), isPopover: isPopoverBottomItem(item) }];
-  });
   // Preserve instance order within clusters; only rendering splits them.
-  const alignEndIds = useMemo(
-    () => new Set(bottomRegion.alignEndInstanceIds ?? []),
-    [bottomRegion.alignEndInstanceIds]
-  );
-  const startItems = compactItems.filter((item) => !alignEndIds.has(item.id));
-  const endItems = compactItems.filter((item) => alignEndIds.has(item.id));
-  const sortableInstanceIds = useMemo(
-    () => [...startItems.map((item) => item.id), ...endItems.map((item) => item.id)],
-    [startItems, endItems]
-  );
+  const { endItems, sortableInstanceIds, startItems } = useMemo(() => {
+    const start = compactItems.filter((item) => !alignEndIds.includes(item.id));
+    const end = compactItems.filter((item) => alignEndIds.includes(item.id));
+
+    return { endItems: end, sortableInstanceIds: [...start, ...end].map((item) => item.id), startItems: start };
+  }, [alignEndIds, compactItems]);
   const openEnableMenu = useCallback((event: MouseEvent) => {
     // Chips' popovers, tooltips and the bar's own menus are portalled; a right-click in them is theirs.
     if (!isEventFromOwnDom(event)) {
@@ -179,7 +172,7 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
             widgets,
             getWidgetById,
             instanceId: item.id,
-            project: placementProject,
+            project: readPlacement(),
             region: 'bottom',
           })
         : openWidgetPlacement({
@@ -188,19 +181,19 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
             options: { createNew: item.allowMultiple, preferredRegions: ['bottom'] },
             typeId: item.typeId,
           }),
-    [placementProject, widgets]
+    [readPlacement, widgets]
   );
   const handleSelect = useCallback(
     (instanceId: WidgetInstanceId) =>
-      revealWidgetPlacement({ instanceId, project: placementProject, region: 'bottom', widgets }),
-    [placementProject, widgets]
+      revealWidgetPlacement({ instanceId, project: readPlacement(), region: 'bottom', widgets }),
+    [readPlacement, widgets]
   );
   const setItemAlignment = useCallback(
     (item: WidgetEnableMenuItem, align: 'start' | 'end') =>
       widgets.setAlignment({ align, instanceId: item.id, region: 'bottom' }),
     [widgets]
   );
-  const isItemAlignedEnd = useCallback((item: WidgetEnableMenuItem) => alignEndIds.has(item.id), [alignEndIds]);
+  const isItemAlignedEnd = useCallback((item: WidgetEnableMenuItem) => alignEndIds.includes(item.id), [alignEndIds]);
   const dnd = useDndContext();
   const showDropChrome =
     dropState.isActive && dropState.isAllowed && isWidgetInstanceDragData(dnd.active?.data.current);
@@ -247,7 +240,7 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
             <CompactBottomWidget
               key={item.id}
               item={item}
-              isActive={item.isExpandable && item.id === bottomRegion.activeInstanceId && !bottomRegion.isCollapsed}
+              isActive={item.isExpandable && item.id === activeInstanceId}
               onContextMenu={openInstanceMenu}
               onSelect={handleSelect}
             />
@@ -272,7 +265,7 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
             <CompactBottomWidget
               key={item.id}
               item={item}
-              isActive={item.isExpandable && item.id === bottomRegion.activeInstanceId && !bottomRegion.isCollapsed}
+              isActive={item.isExpandable && item.id === activeInstanceId}
               onContextMenu={openInstanceMenu}
               onSelect={handleSelect}
             />

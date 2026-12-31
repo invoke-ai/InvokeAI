@@ -26,6 +26,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@workbench/WorkbenchContext', () => ({
+  useDebouncedWorkbenchSelector: vi.fn(),
   useWorkbenchCommands: () => store.commands,
   useWorkbenchSelector: <Selected,>(
     selector: (snapshot: ReturnType<WorkbenchInternalStore['getSnapshot']>) => Selected

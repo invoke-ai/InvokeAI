@@ -1,8 +1,12 @@
 import type { WidgetManifest } from '@workbench/widgetContracts';
 
+import { createDeferredResource } from '@workbench/deferredResource';
 import { WandSparklesIcon } from 'lucide-react';
 
 import { canvasSettingsContribution } from './settingsContribution';
+
+/** The Generate form's canvas controls, one chunk. The canvas widget's load includes it, so both are ready together. */
+export const canvasSlotsResource = createDeferredResource(() => import('./GenerateCanvasSections'));
 
 export const canvasWidgetManifest: WidgetManifest = {
   allowMultiple: false,
@@ -12,7 +16,15 @@ export const canvasWidgetManifest: WidgetManifest = {
   icon: WandSparklesIcon,
   id: 'canvas',
   label: (t) => t('widgets.labels.canvas'),
-  load: () => import('./implementation').then((module) => module.widgetImplementation),
+  load: async () => {
+    const [{ widgetImplementation }] = await Promise.all([
+      import('./implementation'),
+      // The Generate form shows these controls beside the canvas; it reports their failure itself.
+      canvasSlotsResource.load().catch(() => undefined),
+    ]);
+
+    return widgetImplementation;
+  },
   settings: canvasSettingsContribution,
   version: 1,
 };

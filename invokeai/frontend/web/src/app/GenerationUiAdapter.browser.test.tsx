@@ -2,6 +2,7 @@ import type { GalleryBoard } from '@features/gallery/contracts';
 import type { GenerationUiAdapter } from '@features/generation/react';
 import type { QueueServerItemDTO } from '@features/queue/data/serverTypes';
 import type { Project } from '@workbench/projectContracts';
+import type * as canvasManifestModule from '@workbench/widgets/canvas/manifest';
 import type { ReactNode } from 'react';
 
 import { galleryBoardsOptions } from '@features/gallery/queries';
@@ -12,9 +13,10 @@ import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { getWorkbenchPreferences, patchWorkbenchPreferences } from '@workbench/settings/store';
+import { canvasSlotsResource } from '@workbench/widgets/canvas/manifest';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
-import { act } from 'react';
+import { act, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -52,6 +54,15 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useWorkbenchCommands: () => store.commands,
   useWorkbenchInternalStore: () => store,
 }));
+
+const loadCanvasSlots = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
+vi.mock('@workbench/widgets/canvas/manifest', async (importOriginal) => {
+  const { createDeferredResource } = await import('@workbench/deferredResource');
+  return {
+    ...(await importOriginal<typeof canvasManifestModule>()),
+    canvasSlotsResource: createDeferredResource(loadCanvasSlots),
+  };
+});
 
 const selectSeeds = (insights: Insights) => insights.seedHistory;
 const selectSecondsPerRun = (insights: Insights) => insights.secondsPerRun;
@@ -309,6 +320,24 @@ describe('Generation adapter queue insights', () => {
 
     expect(itemIdReads()).toHaveLength(2);
     expect(adapter.queueInsights.getSnapshot().seedHistory).toBe(before.seedHistory);
+  });
+});
+
+describe('Generation adapter canvas controls', () => {
+  it('downloads failed controls again when they are next shown', async () => {
+    loadCanvasSlots
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ GenerateDenoisingStrengthField: () => 'strength' });
+    await render(null);
+    await canvasSlotsResource.load().catch(() => undefined);
+
+    const { CanvasDenoisingStrengthField: Field } = adapter;
+    await render(
+      <Suspense>
+        <Field />
+      </Suspense>
+    );
+    await vi.waitFor(() => expect(host.textContent).toBe('strength'));
   });
 });
 

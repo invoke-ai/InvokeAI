@@ -35,20 +35,6 @@ const shellMocks = vi.hoisted(() => ({
       right: { activeInstanceId: 'gallery', instanceIds: ['gallery'], isCollapsed: false },
     },
   },
-  placementProject: {
-    floatingPlacements: { 'image-map-instance': { returnIndex: 0, returnRegion: 'center' } },
-    projectId: 'project-1',
-    widgetInstances: {
-      'image-map-instance': { id: 'image-map-instance', typeId: 'image-map' },
-      gallery: { id: 'gallery', typeId: 'gallery' },
-    },
-    widgetRegions: {
-      bottom: { activeInstanceId: null, instanceIds: [] },
-      center: { activeInstanceId: null, instanceIds: [] },
-      left: { activeInstanceId: null, instanceIds: [] },
-      right: { activeInstanceId: 'gallery', instanceIds: ['gallery'] },
-    },
-  },
   widgets: {
     closeFloating: vi.fn(),
     dockFloating: vi.fn(),
@@ -68,6 +54,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useActiveProjectSelector: <Selected,>(selector: (project: typeof shellMocks.project) => Selected) =>
     selector(shellMocks.project),
   useWorkbenchCommands: () => ({ notifications: { recordWidgetFailure: vi.fn() }, widgets: shellMocks.widgets }),
+  useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: shellMocks.project }) }),
 }));
 
 vi.mock('@features/gallery/utility', () => ({
@@ -109,10 +96,6 @@ vi.mock('@workbench/widgetDnd', () => ({
   widgetCollisionDetection: () => [],
   workbenchAutoScroll: {},
 }));
-vi.mock('@workbench/widgetPlacementMeta', () => ({
-  areWidgetPlacementProjectsEqual: () => true,
-  getWidgetPlacementProject: () => shellMocks.placementProject,
-}));
 vi.mock('@workbench/widgetRegionViewModel', () => ({
   createWidgetRegionViewModelFromState: () => ({ availableItems: [], placedItems: [] }),
   getWidgetRegionItems: () => [],
@@ -128,7 +111,8 @@ vi.mock('./CenterArea', () => ({ CenterArea: () => null }));
 vi.mock('./DocumentTitleProgress', () => ({ DocumentTitleProgress: () => null }));
 vi.mock('./LayoutUndoNotices', () => ({ LayoutUndoNotices: () => null }));
 vi.mock('./notifications', () => ({ WorkbenchNotificationToaster: () => null }));
-vi.mock('./Panels', () => ({ LeftPanel: () => null, RightPanel: () => null }));
+vi.mock('./LayoutPreparation', () => ({ LayoutPreparation: (props: { children: ReactNode }) => props.children }));
+vi.mock('./Panels', () => ({ WidgetPanelSlot: () => null }));
 vi.mock('./PasteMediaRuntime', () => ({ PasteMediaRuntime: () => null }));
 vi.mock('./ProjectConflictBanner', () => ({ ProjectConflictBanner: () => null }));
 vi.mock('./QueueRecoveryBanner', () => ({ QueueRecoveryBanner: () => null }));
@@ -161,12 +145,7 @@ describe('WorkbenchShell rail focus', () => {
   it('moves focus to a docked panel after selecting its rail tab while a floating window held focus', async () => {
     const controller = createWorkbenchFocusController({
       getProjectId: () => shellMocks.project.id,
-      isFloating: (instanceId) =>
-        Boolean(
-          shellMocks.placementProject.floatingPlacements[
-            instanceId as keyof typeof shellMocks.placementProject.floatingPlacements
-          ]
-        ),
+      isFloating: (instanceId) => instanceId in shellMocks.project.floatingWidgets,
     });
     controller.activate({ instanceId: 'image-map-instance', kind: 'floating' });
 

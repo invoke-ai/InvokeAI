@@ -18,9 +18,10 @@ import { GenerateGuidanceSection } from './GenerateGuidanceSection';
 vi.mock('./GenerationUiContext', () => ({
   useGenerationUi: () => ({
     models: { status: 'loaded' },
-    project: { activeProjectId: 'project', invocationSourceId: 'generate', showPromptSyntaxHighlighting: false },
+    project: { activeProjectId: 'project', showPromptSyntaxHighlighting: false },
     sectionPreferences: { sectionsOpen: { guidance: true }, setSectionsOpen: vi.fn() },
   }),
+  useIsCanvasSource: () => false,
 }));
 vi.mock('./reference-images/GenerateReferenceImagesSection', () => ({ GenerateReferenceImagesContent: () => null }));
 vi.mock('./GenerateConceptsSection', async () => {

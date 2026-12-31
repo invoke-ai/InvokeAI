@@ -49,6 +49,11 @@ export const describeLayoutUndoNotice = (
   return routeMessage === undefined ? { title } : { message: routeMessage, title };
 };
 
+/** The toaster renders at once: called sooner, it would hold up the layout it reports, or commit it half-updated. */
+const afterPaint = (callback: () => void): void => {
+  requestAnimationFrame(() => setTimeout(callback));
+};
+
 /** Undo toasts for layout steps, withdrawn once their step is no longer the project's latest. */
 export const LayoutUndoNotices = () => {
   const subscribe = useWorkbenchSubscription();
@@ -84,8 +89,8 @@ export const LayoutUndoNotices = () => {
         const shownStep = shownSteps.get(project.id);
 
         if (shownStep !== undefined && top?.id !== shownStep) {
-          withdrawNotificationUndos(`layout:${project.id}`);
           shownSteps.delete(project.id);
+          afterPaint(() => withdrawNotificationUndos(`layout:${project.id}`));
         }
 
         // An undo uncovers an older step and a merge keeps the top one: both were seen.
@@ -99,15 +104,20 @@ export const LayoutUndoNotices = () => {
         const entryId = top.id;
         // Read at call time, so the toast follows a language changed since the shell mounted.
         const { message, title } = describeLayoutUndoNotice(top.notice, top, project, account, i18next.t);
+        const transient = top.notice.kind === 'switchPreset';
 
-        notify.undoable(title, {
-          ...(message === undefined ? {} : { message }),
-          onUndo: () => layout.undo(projectId, entryId),
-          projectId,
-          supersedes: `layout:${projectId}`,
-          transient: top.notice.kind === 'switchPreset',
-        });
         shownSteps.set(projectId, entryId);
+        afterPaint(() => {
+          if (shownSteps.get(projectId) === entryId) {
+            notify.undoable(title, {
+              ...(message === undefined ? {} : { message }),
+              onUndo: () => layout.undo(projectId, entryId),
+              projectId,
+              supersedes: `layout:${projectId}`,
+              transient,
+            });
+          }
+        });
       }
     });
   });

@@ -10,7 +10,6 @@ import { useExternalStoreSelector } from '@platform/state/selectors';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { GenerateAdvancedFields } from './GenerateAdvancedFields';
-import { GenerateCanvasSections } from './GenerateCanvasSections';
 import { GenerateComponentsSection } from './GenerateComponentsSection';
 import {
   applyGenerateSettingsPatch,
@@ -29,7 +28,7 @@ import { GenerateModelCard } from './GenerateModelCard';
 import { GenerateProviderOptionsSection } from './GenerateProviderOptionsSection';
 import { GenerateRefinerSection } from './GenerateRefinerSection';
 import { GenerateRenderSection } from './GenerateRenderSection';
-import { useGenerationUi } from './GenerationUiContext';
+import { CanvasSourceOnly, useGenerationUi, useIsCanvasSource } from './GenerationUiContext';
 import { GeneratePromptFields } from './promptFields';
 import { areGenerationIssuesEqual, GenerateIssuesProvider } from './shared/GenerateIssues';
 
@@ -62,8 +61,8 @@ export const GenerateSettingsForm = ({
   settings,
   supportedModels,
 }: GenerateSettingsFormProps) => {
-  const ui = useGenerationUi();
-  const isCanvasSource = ui.project.invocationSourceId === 'canvas';
+  const { CanvasGenerationSections } = useGenerationUi();
+  const isCanvasSource = useIsCanvasSource();
   const [draft] = useState(() => createExternalStoreCore(settings));
   const latestSettingsRef = useRef(settings);
   const pendingUpdateRef = useRef<PendingGenerateSettingsUpdate>(null);
@@ -355,7 +354,9 @@ export const GenerateSettingsForm = ({
           onCommitImmediate={commitPatchImmediately}
         />
 
-        <GenerateCanvasSections />
+        <CanvasSourceOnly>
+          <CanvasGenerationSections />
+        </CanvasSourceOnly>
       </Stack>
     </GenerateIssuesProvider>
   );

@@ -128,6 +128,8 @@ export interface CompositeFrame {
     /** What must be repainted; absent repaints everything. */
     damage?: FrameDamage
   ): void;
+  /** Enforces the budget with the last frame's working set, for pixels loaded while nothing draws. */
+  reclaim(): void;
   dispose(): void;
 }
 
@@ -200,6 +202,7 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
   // A bounded or empty repaint reads only part of the working set; the usage window stays open from the last full
   // repaint so artifacts it skipped are not evicted as unused.
   let fullFrameUsage: ReturnType<typeof raster.beginFrame> | null = null;
+  let lastWorkingSet: ReadonlySet<string> = new Set();
   let boundsMemo = new Map<string, LeafBoundsMemo>();
   let mipmapAffordable = true;
   let settled = false;
@@ -385,8 +388,10 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
       if (frameDamage.kind === 'full' && !usedMaskScratch) {
         deps.maskScratch.releaseMaskScratch();
       }
+      lastWorkingSet = activeFrameLayerIds;
       enforceBudget(activeFrameLayerIds, fullFrameUsage);
     },
+    reclaim: () => enforceBudget(lastWorkingSet, fullFrameUsage ?? raster.beginFrame()),
     dispose: cancelSettle,
   };
 };

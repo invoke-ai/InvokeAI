@@ -48,7 +48,7 @@ export class RasterMemoryBudgetController {
   private readonly pins = new Map<string, Set<RasterMemoryLease>>();
   private disposed = false;
 
-  constructor(options: { budgetBytes?: number } = {}) {
+  constructor(private readonly options: { budgetBytes?: number; onUnpinned?: () => void } = {}) {
     this.budgetBytes = normalizedBytes(options.budgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES);
   }
 
@@ -119,6 +119,7 @@ export class RasterMemoryBudgetController {
       layerPins?.delete(lease);
       if (layerPins?.size === 0) {
         this.pins.delete(layerId);
+        this.options.onUnpinned?.();
       }
     });
     const layerPins = this.pins.get(layerId) ?? new Set<RasterMemoryLease>();

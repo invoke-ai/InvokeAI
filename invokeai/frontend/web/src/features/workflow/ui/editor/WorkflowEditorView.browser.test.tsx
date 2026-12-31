@@ -8,7 +8,7 @@ import { createProjectGraph, projectGraphReducer } from '@features/workflow/util
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
-import { act } from 'react';
+import { act, Activity, type ActivityProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -217,7 +217,7 @@ const PngExportAvailability = () => {
 const renderEditor = async (
   root: Root,
   project: ReturnType<typeof createProjectStore>,
-  options?: Parameters<typeof createAdapter>[1]
+  { mode, ...options }: Parameters<typeof createAdapter>[1] & Pick<ActivityProps, 'mode'> = {}
 ) => {
   const adapter = createAdapter(project, options);
 
@@ -228,7 +228,9 @@ const renderEditor = async (
           <QueryClientProvider client={new QueryClient()}>
             <WorkflowUiProvider adapter={adapter}>
               <PngExportAvailability />
-              <WorkflowEditorView runtime={runtime} />
+              <Activity mode={mode}>
+                <WorkflowEditorView runtime={runtime} />
+              </Activity>
             </WorkflowUiProvider>
           </QueryClientProvider>
         </ChakraProvider>
@@ -1089,6 +1091,63 @@ describe('WorkflowEditorView edges and minimap', () => {
     expect(restingOpacity).not.toBe('0.25');
   });
 
+  it('keeps its nodes, view and selection while hidden, and shows what changed meanwhile', async () => {
+    const graph = {
+      ...createProjectGraph('hide-and-show'),
+      edges: [edge('ab', 'a', 'b')],
+      nodes: [addNode('a', 0, 0), addNode('b', 400, 0)],
+    };
+    const project = createProjectStore(graph);
+    const nodeElement = (id: string) => host.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`);
+    const minimapNodes = () => [...host.querySelectorAll('.react-flow__minimap-node')];
+
+    await renderEditor(root, project, { showMinimap: true });
+    await expect.poll(minimapNodes).toHaveLength(2);
+    await expect.poll(getWorkflowFlowInstance).toBeTruthy();
+    await act(() => userEvent.click(nodeElement('a')!));
+    await expect.poll(getSelectedNodes).toEqual(['a']);
+    await act(() => getWorkflowFlowInstance()!.setViewport({ x: 60, y: 40, zoom: 1 }));
+    const viewport = getWorkflowFlowInstance()!.getViewport();
+    const kept = [nodeElement('a'), nodeElement('b'), edgeElement('ab'), ...minimapNodes()];
+
+    await renderEditor(root, project, { mode: 'hidden', showMinimap: true });
+    await act(() =>
+      project.setGraph({
+        ...graph,
+        edges: [...graph.edges, edge('bc', 'b', 'c')],
+        nodes: [...graph.nodes, addNode('c', 400, 300)],
+      })
+    );
+    host.style.width = '600px';
+    await renderEditor(root, project, { showMinimap: true });
+
+    await expect.poll(() => edgeElement('bc')).not.toBeNull();
+    expect(kept.map((element) => element!.isConnected)).toEqual([true, true, true, true, true]);
+    expect(getSelectedNodes()).toEqual(['a']);
+    expect(getWorkflowFlowInstance()!.getViewport()).toEqual(viewport);
+  });
+
+  it('builds its nodes while hidden, and shows them fitted with their edges', async () => {
+    const graph = {
+      ...createProjectGraph('first-render-hidden'),
+      edges: [edge('ab', 'a', 'b')],
+      nodes: [addNode('a', 5000, 5000), addNode('b', 5400, 5000)],
+    };
+    const project = createProjectStore(graph);
+    const nodeElements = () => [...host.querySelectorAll('.react-flow__node')];
+
+    await renderEditor(root, project, { mode: 'hidden' });
+    await expect.poll(nodeElements).toHaveLength(2);
+    const built = nodeElements();
+
+    await renderEditor(root, project);
+
+    await expect.poll(() => edgeElement('ab')).not.toBeNull();
+    await expect.poll(() => getWorkflowFlowInstance()!.getViewport().x).toBeLessThan(-1000);
+    expect(nodeElements()).toHaveLength(2);
+    expect(built.map((element) => element.isConnected)).toEqual([true, true]);
+  });
+
   it('exports edges at the same strength whether or not a node is selected in the editor', async () => {
     const graph = {
       ...createProjectGraph('emphasis-export'),
@@ -1097,6 +1156,7 @@ describe('WorkflowEditorView edges and minimap', () => {
     };
     await renderEditor(root, createProjectStore(graph));
     await expect.poll(() => edgeElement('cd')).not.toBeNull();
+    await expect.poll(() => host.querySelector('[data-png-export-available="true"]')).not.toBeNull();
     const exportedOpacities = async () => {
       let opacities: string[] = [];
       exportMocks.rasterize.mockReset();
@@ -1109,7 +1169,8 @@ describe('WorkflowEditorView edges and minimap', () => {
       await act(() =>
         userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.exportAsPng"]')!)
       );
-      await expect.poll(() => exportMocks.rasterize.mock.calls.length).toBe(1);
+      // The first export loads its modules, which a busy test server transforms late.
+      await expect.poll(() => exportMocks.rasterize.mock.calls.length, { timeout: 5_000 }).toBe(1);
       await expect
         .poll(() => host.querySelector('button[aria-label="widgets.workflow.exportAsPng"]:disabled'))
         .toBeNull();

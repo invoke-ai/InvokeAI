@@ -63,6 +63,7 @@ import {
 } from '@xyflow/react';
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
   useId,
@@ -228,6 +229,9 @@ export const getZoomedOutMountViewport = (
     : null;
 };
 
+const getMountViewport = (...args: Parameters<typeof getZoomedOutMountViewport>): Viewport =>
+  getZoomedOutMountViewport(...args) ?? DEFAULT_VIEWPORT;
+
 interface WorkflowFlowModel {
   edges: WorkflowFlowEdge[];
   nodes: WorkflowFlowNode[];
@@ -386,6 +390,31 @@ export const getRenderedFlowModel = (
 ): WorkflowFlowModel | null =>
   model && isLargeGraph && !isFullGraphMounted ? getInitialRenderFlowModel(model, viewport) : model;
 
+/** XYFlow fills its store in effects, which a hidden render skips, and empties it in a cleanup, which hiding also runs. */
+const prepareFlowStore = (
+  flowStore: ReturnType<typeof useStoreApi<WorkflowFlowNode, WorkflowFlowEdge>>,
+  model: WorkflowFlowModel | null,
+  { x, y, zoom }: Viewport
+) => {
+  if (model) {
+    flowStore.getState().setNodes(model.nodes);
+    flowStore.getState().setEdges(model.edges);
+  }
+  flowStore.setState({
+    reset: () => {
+      flowStore.getState().cancelConnection();
+      flowStore.setState({
+        connectionClickStartHandle: null,
+        nodesSelectionActive: false,
+        paneDragging: false,
+        userSelectionActive: false,
+        userSelectionRect: null,
+      });
+    },
+    transform: [x, y, zoom],
+  });
+};
+
 const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const projectGraph = useWorkflowProjectSelector((project) => project.projectGraph);
   const hasAutoBoard = useWorkflowProjectSelector((project) => isNamedAutoBoard(project.autoBoardId));
@@ -432,20 +461,20 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     () => getWorkflowViewportKey(projectId, workflowId, runtime.instanceId),
     [projectId, runtime.instanceId, workflowId]
   );
-  const [fitOnMount] = useState(() =>
-    getWorkflowViewport(viewportKey) === null ? projectGraph.nodes.map(({ id, position }) => ({ id, position })) : null
+  const [isFittedOnMount] = useState(() => getWorkflowViewport(viewportKey) === null);
+  const [isMeasured, setIsMeasured] = useState(!isFittedOnMount || isLargeGraph);
+  // A visible editor is measured before this turns true; a hidden one runs no effects and builds its flow meanwhile.
+  const isPastFirstRender = useDeferredValue(true, false);
+  const [openingViewport] = useState<Viewport>(
+    () =>
+      getWorkflowViewport(viewportKey) ??
+      (isLargeGraph
+        ? DEFAULT_VIEWPORT
+        : getMountViewport(projectGraph.nodes, { height: window.innerHeight, width: window.innerWidth / 2 }))
   );
-  // Undefined until measured; large graphs choose their first nodes from the default viewport.
-  const [mountViewport, setMountViewport] = useState<Viewport | null | undefined>(() =>
-    fitOnMount && !isLargeGraph ? undefined : null
-  );
-  const mountContainerRef = useRef<HTMLDivElement>(null);
   // XYFlow recreates its controller when React Activity reveals this view and reads this object on reconnect, so it is
   // a mutable copy that tracks the view, never the state it starts from.
-  const defaultViewport = useMemo(
-    () => getWorkflowViewport(viewportKey) ?? { ...(mountViewport ?? DEFAULT_VIEWPORT) },
-    [mountViewport, viewportKey]
-  );
+  const defaultViewport = useMemo(() => ({ ...openingViewport }), [openingViewport]);
   const perfSource = useMemo<WorkflowPerfSource>(
     () => ({
       area: 'editor',
@@ -488,6 +517,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           }),
         }
   );
+  useState(() => prepareFlowStore(flowStore, initialBuild?.model ?? null, openingViewport));
   // What the flow model was last built from, so the rebuild below skips inputs the model already reflects.
   const lastBuiltModelRef = useRef<LastBuiltFlowModel | null>(initialBuild?.builtFrom ?? null);
   const [flowModel, setFlowModel] = useState<WorkflowFlowModel | null>(initialBuild?.model ?? null);
@@ -676,17 +706,22 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   }, [groupDrag, renderedFlowNodes]);
   const renderedFlowEdges = renderedFlowModel?.edges ?? EMPTY_FLOW_EDGES;
 
-  // Measured before paint, so the flow mounts once at the viewport its nodes first render for.
+  // Measured before paint and before XYFlow's effects read the viewport, so the flow opens where its nodes render for.
   useLayoutEffect(() => {
-    if (mountViewport !== undefined || !fitOnMount) {
+    if (isMeasured) {
       return;
     }
 
-    const height = mountContainerRef.current?.clientHeight ?? 0;
-    const width = mountContainerRef.current?.clientWidth ?? 0;
+    const height = editorRef.current?.clientHeight ?? 0;
+    const width = editorRef.current?.clientWidth ?? 0;
 
-    setMountViewport(width > 0 && height > 0 ? getZoomedOutMountViewport(fitOnMount, { height, width }) : null);
-  }, [fitOnMount, mountViewport]);
+    if (width > 0 && height > 0) {
+      const { x, y, zoom } = Object.assign(defaultViewport, getMountViewport(projectGraph.nodes, { height, width }));
+
+      flowStore.setState({ transform: [x, y, zoom] });
+    }
+    setIsMeasured(editorRef.current !== null);
+  }, [defaultViewport, flowStore, isMeasured, projectGraph.nodes]);
 
   useEffect(() => {
     markWorkbenchPerf(perfMountMarkRef.current, perfSource);
@@ -1560,8 +1595,8 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     return <WorkflowEditorPreparingState edgeCount={projectGraph.edges.length} nodeCount={projectGraph.nodes.length} />;
   }
 
-  if (mountViewport === undefined) {
-    return <Box ref={mountContainerRef} bg="bg.inset" h="full" w="full" />;
+  if (!isMeasured && !isPastFirstRender) {
+    return <Box ref={editorRef} bg="bg.inset" h="full" w="full" />;
   }
 
   return (
@@ -1668,7 +1703,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       ) : null}
       {flowInstance ? (
         <WorkflowSelectionRequestRuntime
-          fitOnMount={fitOnMount}
+          fitOnMount={isFittedOnMount ? projectGraph.nodes : null}
           flowInstance={flowInstance}
           frames={frames}
           isLargeGraph={isLargeGraph}

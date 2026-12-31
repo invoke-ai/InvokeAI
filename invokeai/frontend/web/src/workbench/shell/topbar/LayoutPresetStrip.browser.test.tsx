@@ -52,6 +52,7 @@ vi.mock('@workbench/WorkbenchContext', () => {
       settlesImmediately?: (previous: Selected, next: Selected) => boolean
     ) => useDebouncedValue(useWorkbenchSelector(selector, isEqual), debounceMs, { isEqual, settlesImmediately }),
     useWorkbenchCommands: () => store.commands,
+    useWorkbenchQueries: () => store.queries,
     useWorkbenchSelector,
   };
 });

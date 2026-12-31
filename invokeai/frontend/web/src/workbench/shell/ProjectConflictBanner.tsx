@@ -28,7 +28,10 @@ export const ProjectConflictBanner = () => {
   const { t } = useTranslation();
   const projectId = useActiveProjectId();
   const queries = useWorkbenchQueries();
-  const sync = useProjectSyncSelector((snapshot) => snapshot.projects[projectId]);
+  const { conflict, schemaRefusal } = useProjectSyncSelector((snapshot) => ({
+    conflict: snapshot.projects[projectId]?.conflict,
+    schemaRefusal: snapshot.projects[projectId]?.schemaRefusal,
+  }));
   const localDraftStatus = useProjectSyncSelector((snapshot) => snapshot.localDraftStatus);
   const recoverableDrafts = useProjectSyncSelector((snapshot) => snapshot.recoverableDrafts);
   const persistence = useWorkbenchPersistenceService();
@@ -179,8 +182,6 @@ export const ProjectConflictBanner = () => {
     }
   }, [persistence, persistenceAdapter, projectId, projects, recoverableDraft, resolutionAction, run, saveAsNew, t]);
 
-  const conflict = sync?.conflict;
-  const schemaRefusal = sync?.schemaRefusal;
   const hasProjectAlert = Boolean(conflict || schemaRefusal || localDraftStatus !== 'ok');
   const title = schemaRefusal
     ? t('shell.projectConflict.schemaTitle')

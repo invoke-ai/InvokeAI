@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
-import type { AspectRatioId, GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
+import type { AspectRatioId, GenerateModelConfig, GenerateSettings, PidMode } from '@features/generation/core/types';
 
 import { Box, HStack, Icon, Menu, Portal, Stack, Text } from '@chakra-ui/react';
 import {
@@ -8,6 +8,7 @@ import {
   matchAspectRatio,
 } from '@features/generation/core/aspectRatioPresets';
 import { getDefaultGenerateSettings, getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
+import { resolveCanvasProcessingSize } from '@features/generation/core/canvas/canvasProcessingSize';
 import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
 import {
   ASPECT_RATIO_MAP,
@@ -16,7 +17,12 @@ import {
   deriveAspectRatioId,
   getActiveAspectRatio,
   isAspectRatioLocked,
+  isGenerateModelConfig,
 } from '@features/generation/core/settings';
+import {
+  getArchitectureCapabilitiesSnapshot,
+  subscribeArchitectureCapabilities,
+} from '@features/models/architecturesStore';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { IconButton } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
@@ -28,10 +34,11 @@ import { useTranslation } from 'react-i18next';
 
 import { type GenerateDraft, pickGenerateSettings } from './generateDebounce';
 import {
-  type CanvasRenderSize,
+  CanvasSourceOnly,
   type GenerationQueueInsights,
   useGenerationQueueInsights,
   useGenerationUi,
+  useIsCanvasSource,
 } from './GenerationUiContext';
 import { AspectRatioLockButton, AspectRatioPicker } from './shared/AspectRatioPicker';
 import { ExternalSizeSelect } from './shared/ExternalSizeSelect';
@@ -187,21 +194,21 @@ const ResetSizeMenu = ({ choices }: { choices: readonly ResetSizeChoice[] }) => 
 /** Respect ratio lock during drag and snap to the grid on release; arrow keys move by one grid step. */
 const SizePreview = ({
   current,
-  ghost,
   grid,
   handleLabel,
+  hasCanvasSize,
   isRatioConstrained,
   max,
   onCancelDrag,
   onDraft,
   onCommitDims,
   ratio,
+  recommended,
 }: {
   current: Dimensions;
-  /** A dashed size to match the current rectangle against. */
-  ghost: Dimensions;
   grid: number;
   handleLabel: string;
+  hasCanvasSize: boolean;
   isRatioConstrained: boolean;
   max: number;
   /** A drag the browser or the user called off (touch scroll, Escape, lost capture) leaves the size as it was. */
@@ -209,7 +216,10 @@ const SizePreview = ({
   onDraft: (dims: Dimensions) => void;
   onCommitDims: (dims: Dimensions) => void;
   ratio: number;
+  recommended: Dimensions;
 }) => {
+  const renderSize = useRenderSize({ hasCanvasSize, shown: current });
+  const ghost = renderSize.isCanvasSize ? renderSize.size : recommended;
   const dragRef = useRef<{
     scale: number;
     startHeight: number;
@@ -378,7 +388,114 @@ const SizePreview = ({
   );
 };
 
+const selectIdentity = <T,>(value: T): T => value;
 const selectSecondsPerRun = (insights: GenerationQueueInsights) => insights.secondsPerRun;
+
+interface RenderSizeProps {
+  /** False for a hosted provider: it is asked for the frame itself and buckets that to its own size table. */
+  hasCanvasSize: boolean;
+  shown: Dimensions;
+}
+
+const selectRenderSizeValues = ({ height, model, pidMode, width }: Record<string, unknown>) => ({
+  height,
+  model: isGenerateModelConfig(model) ? model : null,
+  pidMode: (pidMode ?? 'off') as PidMode,
+  width,
+});
+
+const selectNothing = () => null;
+const subscribeToNothing = () => () => undefined;
+
+/** The size a canvas run generates at before it is resized to the frame; null until a model is stored, or off `when`. */
+const useCanvasRenderSize = (shown: Dimensions, when = true): Dimensions | null => {
+  const { canvasFrame, generateValues } = useGenerationUi();
+  const frame = useExternalStoreSelector(
+    when ? canvasFrame.subscribe : subscribeToNothing,
+    canvasFrame.getSnapshot,
+    when ? selectIdentity : selectNothing
+  );
+  const values = useExternalStoreSelector(
+    when ? generateValues.subscribe : subscribeToNothing,
+    generateValues.getSnapshot,
+    when ? selectRenderSizeValues : selectNothing
+  );
+  const isCommitted =
+    (typeof values?.width !== 'number' || values.width === shown.width) &&
+    (typeof values?.height !== 'number' || values.height === shown.height);
+  // The compiler reads the exact frame, which the settings hold rounded; a resize still being dragged is only here.
+  const source = isCommitted ? frame : shown;
+
+  // Read in the capabilities selector, so their arrival replaces the fallback grid.
+  return useExternalStoreSelector(
+    when ? subscribeArchitectureCapabilities : subscribeToNothing,
+    getArchitectureCapabilitiesSnapshot,
+    () =>
+      frame && source && values?.model
+        ? resolveCanvasProcessingSize(
+            values.model,
+            values.pidMode,
+            { height: source.height, width: source.width },
+            frame.scaling
+          )
+        : null
+  );
+};
+
+const useRenderSize = ({ hasCanvasSize, shown }: RenderSizeProps): { isCanvasSize: boolean; size: Dimensions } => {
+  const isCanvasSize = useIsCanvasSource(hasCanvasSize);
+  const canvasSize = useCanvasRenderSize(shown, isCanvasSize);
+
+  return { isCanvasSize, size: canvasSize ?? shown };
+};
+
+/** Apart from the section, so a route change re-renders these alone. */
+const CanvasRenderSizeField = ({ shown }: { shown: Dimensions }) => {
+  const { CanvasRenderSizeControls } = useGenerationUi();
+
+  return <CanvasRenderSizeControls size={useCanvasRenderSize(shown)} />;
+};
+
+const SizeSummary = ({ hasCanvasSize, shown }: RenderSizeProps) => {
+  const { size } = useRenderSize({ hasCanvasSize, shown });
+  const shownLabel = `${shown.width}×${shown.height}`;
+
+  return size.width !== shown.width || size.height !== shown.height
+    ? `${shownLabel} → ${size.width}×${size.height}`
+    : shownLabel;
+};
+
+const SizeFooter = ({
+  hasCanvasSize,
+  placement,
+  recommended,
+  shown,
+}: RenderSizeProps & { placement: 'besidePreview' | 'underRenderSize'; recommended: Dimensions }) => {
+  const { t } = useTranslation();
+  const secondsPerRun = useGenerationQueueInsights(selectSecondsPerRun);
+  const { isCanvasSize, size } = useRenderSize({ hasCanvasSize, shown });
+
+  if (isCanvasSize !== (placement === 'underRenderSize')) {
+    return null;
+  }
+
+  const isResized = size.width !== shown.width || size.height !== shown.height;
+  const isRecommended = size.width === recommended.width && size.height === recommended.height;
+
+  return (
+    <HStack gap="2" minH="5" mt="auto">
+      <Text color="fg.muted" fontSize="xs">
+        {isResized ? `${size.width}×${size.height} · ` : ''}
+        {t('widgets.generate.megapixelsValue', { value: ((size.width * size.height) / 1_000_000).toFixed(2) })}
+        {isRecommended ? ` · ${t('widgets.generate.sizeRecommended')}` : ''}
+        {/* Grounded in this project's recent completed runs, never a guess. */}
+        {secondsPerRun !== null
+          ? ` · ${t('widgets.generate.secondsPerRun', { value: Math.round(secondsPerRun) })}`
+          : ''}
+      </Text>
+    </HStack>
+  );
+};
 
 const selectDimensionSettings = pickGenerateSettings([
   'aspectRatioId',
@@ -397,9 +514,8 @@ export const GenerateDimensionFields = ({
   selectedModel,
 }: GenerateDimensionFieldsProps) => {
   const { i18n, t } = useTranslation();
-  const { aspectRatioPresets, CanvasRenderSize: CanvasRenderSizeSlot, models, project } = useGenerationUi();
+  const { aspectRatioPresets, models } = useGenerationUi();
   const settings = useExternalStoreSelector(draft.subscribe, draft.getSnapshot, selectDimensionSettings);
-  const secondsPerRun = useGenerationQueueInsights(selectSecondsPerRun);
   const [draftDimensions, setDraftDimensions] = useState<Dimensions | null>(null);
   const modelDefaults = selectedModel ? getDefaultGenerateSettings(selectedModel) : null;
   const dimensions = getGenerationDimensions(selectedModel);
@@ -651,7 +767,6 @@ export const GenerateDimensionFields = ({
     dimensionGrid,
     dimensionMax
   );
-  const frameLabel = `${displayDimensions.width}×${displayDimensions.height}`;
   const isAtModelDefaultSize =
     modelDefaults === null ||
     (displayDimensions.width === modelDefaults.width && displayDimensions.height === modelDefaults.height);
@@ -672,164 +787,147 @@ export const GenerateDimensionFields = ({
     />
   );
 
-  /** In canvas mode the frame is generated at the render size; elsewhere the two are the same. */
-  const renderSection = (canvas: CanvasRenderSize | null) => {
-    const renderSize = canvas?.size ?? displayDimensions;
-    const isResized = renderSize.width !== displayDimensions.width || renderSize.height !== displayDimensions.height;
-    const isAtRecommendedRenderSize =
-      renderSize.width === recommendedDimensions.width && renderSize.height === recommendedDimensions.height;
+  const externalModel = selectedModel?.type === 'external_image_generator' ? selectedModel : null;
+  const hasCanvasSize = externalModel === null;
+  const isExternalOnCanvas = useIsCanvasSource(externalModel !== null);
 
-    const footer = (
-      <HStack gap="2" minH="5" mt="auto">
-        <Text color="fg.muted" fontSize="xs">
-          {isResized ? `${renderSize.width}×${renderSize.height} · ` : ''}
-          {t('widgets.generate.megapixelsValue', {
-            value: ((renderSize.width * renderSize.height) / 1_000_000).toFixed(2),
-          })}
-          {isAtRecommendedRenderSize ? ` · ${t('widgets.generate.sizeRecommended')}` : ''}
-          {/* Grounded in this project's recent completed runs, never a guess. */}
-          {secondsPerRun !== null
-            ? ` · ${t('widgets.generate.secondsPerRun', { value: Math.round(secondsPerRun) })}`
-            : ''}
-        </Text>
-      </HStack>
-    );
-
-    return (
-      <GenerateCollapsibleSection
-        label={t('widgets.generate.size')}
-        summary={[
-          isResized ? `${frameLabel} → ${renderSize.width}×${renderSize.height}` : frameLabel,
-          isRatioConstrained ? (
-            <>
-              <Icon as={LockIcon} aria-hidden boxSize="3" verticalAlign="-0.125em" />
-              <Text as="span" srOnly>
-                {t('widgets.generate.aspectRatioLocked')}
-              </Text>
-            </>
-          ) : null,
-        ]}
-        defaultOpen
-        isChanged={!isAtModelDefaultSize}
-        sectionId="dimensions"
-        resetLabel={sizeSectionResetLabel}
-        onReset={modelDefaults ? resetToModelDefaults : undefined}
-      >
-        <Stack gap="2.5">
-          <HStack alignItems="stretch" containerType="inline-size" gap="2">
-            <Stack flex="1" gap="2" minW="0">
-              {/* The lock binds width to height, so it sits between the two values it couples. */}
-              <GenerateFieldContextMenu
-                fieldLabel={t('widgets.generate.size')}
-                copyValue={() => `${displayDimensions.width}x${displayDimensions.height}`}
-                isAtDefault={isAtModelDefaultSize}
-                resetLabel={getFieldResetLabel('size', selectedModel, models.getBaseLabel, t)}
-                onReset={modelDefaults ? resetToModelDefaults : undefined}
-              >
-                <HStack alignItems="center" gap="1">
-                  <Stack flex="1" gap={DIMENSION_ROW_GAP} minW="0">
-                    {dimensionField('width')}
-                    {dimensionField('height')}
-                  </Stack>
-                  <Box css={LOCK_BRACKET_CSS} data-locked={isRatioConstrained ? '' : undefined}>
-                    <svg aria-hidden="true" data-part="bracket" viewBox="0 0 28 64">
-                      <path d={LOCK_BRACKET_PATH} />
-                    </svg>
-                    <AspectRatioLockButton isLocked={isRatioConstrained} size="sm" onToggle={toggleLock} />
-                  </Box>
-                </HStack>
-              </GenerateFieldContextMenu>
-              <GenerateIssueNotes section="dimensions" />
-              {project.invocationSourceId === 'canvas' ? (
-                // One frame-size model: the canvas frame is this size, so editing either edits both.
-                <Tooltip content={t('widgets.generate.linkedToCanvasFrameHelp')}>
-                  {/* Focusable so the help tooltip opens from the keyboard too; screen readers get it inline. */}
-                  <HStack color="fg.muted" focusVisibleRing="outside" gap="1" rounded="l1" tabIndex={0} w="fit-content">
-                    <Icon as={Link2Icon} aria-hidden boxSize="3" />
-                    <Text fontSize="xs">{t('widgets.generate.linkedToCanvasFrame')}</Text>
-                    <Text srOnly>{t('widgets.generate.linkedToCanvasFrameHelp')}</Text>
-                  </HStack>
-                </Tooltip>
-              ) : null}
-
-              {selectedModel?.type === 'external_image_generator' ? (
-                <ExternalSizeSelect
-                  isCanvasFrame={project.invocationSourceId === 'canvas'}
-                  model={selectedModel}
-                  settings={{
-                    externalImageSize: settings.externalImageSize,
-                    height: displayDimensions.height,
-                    width: displayDimensions.width,
-                  }}
-                  onCommit={commitSettings}
-                />
-              ) : null}
+  return (
+    <GenerateCollapsibleSection
+      label={t('widgets.generate.size')}
+      summary={[
+        <SizeSummary key="size" hasCanvasSize={hasCanvasSize} shown={displayDimensions} />,
+        isRatioConstrained ? (
+          <>
+            <Icon as={LockIcon} aria-hidden boxSize="3" verticalAlign="-0.125em" />
+            <Text as="span" srOnly>
+              {t('widgets.generate.aspectRatioLocked')}
+            </Text>
+          </>
+        ) : null,
+      ]}
+      defaultOpen
+      isChanged={!isAtModelDefaultSize}
+      sectionId="dimensions"
+      resetLabel={sizeSectionResetLabel}
+      onReset={modelDefaults ? resetToModelDefaults : undefined}
+    >
+      <Stack gap="2.5">
+        <HStack alignItems="stretch" containerType="inline-size" gap="2">
+          <Stack flex="1" gap="2" minW="0">
+            {/* The lock binds width to height, so it sits between the two values it couples. */}
+            <GenerateFieldContextMenu
+              fieldLabel={t('widgets.generate.size')}
+              copyValue={() => `${displayDimensions.width}x${displayDimensions.height}`}
+              isAtDefault={isAtModelDefaultSize}
+              resetLabel={getFieldResetLabel('size', selectedModel, models.getBaseLabel, t)}
+              onReset={modelDefaults ? resetToModelDefaults : undefined}
+            >
               <HStack alignItems="center" gap="1">
-                <AspectRatioPicker
-                  currentSize={displayDimensions}
-                  getSizeForRatio={(ratio) =>
-                    calculateNewSize(
-                      ratio,
-                      displayDimensions.width * displayDimensions.height,
-                      dimensionGrid,
-                      dimensionMax
-                    )
-                  }
-                  lockedRatio={lockedRatio}
-                  presets={aspectRatioPresets}
-                  onChange={applyAspectRatio}
-                />
-                <ResetSizeMenu choices={resetSizeChoices} />
-                <Box css={SWAP_COLUMN_CSS}>
-                  <Tooltip content={t('widgets.generate.swapWidthAndHeight')}>
-                    <IconButton
-                      aria-label={t('widgets.generate.swapWidthAndHeight')}
-                      variant="outline"
-                      onClick={swapDimensions}
-                    >
-                      <ArrowLeftRightIcon />
-                    </IconButton>
-                  </Tooltip>
+                <Stack flex="1" gap={DIMENSION_ROW_GAP} minW="0">
+                  {dimensionField('width')}
+                  {dimensionField('height')}
+                </Stack>
+                <Box css={LOCK_BRACKET_CSS} data-locked={isRatioConstrained ? '' : undefined}>
+                  <svg aria-hidden="true" data-part="bracket" viewBox="0 0 28 64">
+                    <path d={LOCK_BRACKET_PATH} />
+                  </svg>
+                  <AspectRatioLockButton isLocked={isRatioConstrained} size="sm" onToggle={toggleLock} />
                 </Box>
               </HStack>
-              {canvas ? null : footer}
-            </Stack>
-            <SizePreview
-              current={displayDimensions}
-              ghost={canvas ? renderSize : recommendedDimensions}
-              grid={dimensionGrid}
-              max={dimensionMax}
-              handleLabel={t('widgets.generate.sizePreviewHandle')}
-              isRatioConstrained={isRatioConstrained}
-              ratio={
-                isRatioConstrained
-                  ? getActiveAspectRatio({ aspectRatioValue: settings.aspectRatioValue, ...displayDimensions })
-                  : dimensionRatio
-              }
-              onCancelDrag={() => setDraftDimensions(null)}
-              onCommitDims={(dims) => {
-                setDraftDimensions(dims);
-                commitDimensions(dims);
-              }}
-              onDraft={setDraftDimensions}
+            </GenerateFieldContextMenu>
+            <GenerateIssueNotes section="dimensions" />
+            <CanvasSourceOnly>
+              <Tooltip content={t('widgets.generate.linkedToCanvasFrameHelp')}>
+                {/* Focusable so the help tooltip opens from the keyboard too; screen readers get it inline. */}
+                <HStack color="fg.muted" focusVisibleRing="outside" gap="1" rounded="l1" tabIndex={0} w="fit-content">
+                  <Icon as={Link2Icon} aria-hidden boxSize="3" />
+                  <Text fontSize="xs">{t('widgets.generate.linkedToCanvasFrame')}</Text>
+                  <Text srOnly>{t('widgets.generate.linkedToCanvasFrameHelp')}</Text>
+                </HStack>
+              </Tooltip>
+            </CanvasSourceOnly>
+            {externalModel ? (
+              <ExternalSizeSelect
+                isCanvasFrame={isExternalOnCanvas}
+                model={externalModel}
+                settings={{
+                  externalImageSize: settings.externalImageSize,
+                  height: displayDimensions.height,
+                  width: displayDimensions.width,
+                }}
+                onCommit={commitSettings}
+              />
+            ) : null}
+            <HStack alignItems="center" gap="1">
+              <AspectRatioPicker
+                currentSize={displayDimensions}
+                getSizeForRatio={(ratio) =>
+                  calculateNewSize(
+                    ratio,
+                    displayDimensions.width * displayDimensions.height,
+                    dimensionGrid,
+                    dimensionMax
+                  )
+                }
+                lockedRatio={lockedRatio}
+                presets={aspectRatioPresets}
+                onChange={applyAspectRatio}
+              />
+              <ResetSizeMenu choices={resetSizeChoices} />
+              <Box css={SWAP_COLUMN_CSS}>
+                <Tooltip content={t('widgets.generate.swapWidthAndHeight')}>
+                  <IconButton
+                    aria-label={t('widgets.generate.swapWidthAndHeight')}
+                    variant="outline"
+                    onClick={swapDimensions}
+                  >
+                    <ArrowLeftRightIcon />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            </HStack>
+            <SizeFooter
+              hasCanvasSize={hasCanvasSize}
+              placement="besidePreview"
+              recommended={recommendedDimensions}
+              shown={displayDimensions}
             />
-          </HStack>
-          {canvas ? (
-            <>
-              {canvas.controls}
-              {footer}
-            </>
-          ) : null}
-        </Stack>
-      </GenerateCollapsibleSection>
-    );
-  };
-
-  // Switching source remounts the section's subtree; that is deliberate, as its state lives in this component. A hosted
-  // provider is asked for the frame itself (it buckets to its own size table), so there is no render size.
-  return project.invocationSourceId === 'canvas' && selectedModel?.type !== 'external_image_generator' ? (
-    <CanvasRenderSizeSlot frame={displayDimensions}>{renderSection}</CanvasRenderSizeSlot>
-  ) : (
-    renderSection(null)
+          </Stack>
+          <SizePreview
+            current={displayDimensions}
+            hasCanvasSize={hasCanvasSize}
+            grid={dimensionGrid}
+            max={dimensionMax}
+            recommended={recommendedDimensions}
+            handleLabel={t('widgets.generate.sizePreviewHandle')}
+            isRatioConstrained={isRatioConstrained}
+            ratio={
+              isRatioConstrained
+                ? getActiveAspectRatio({ aspectRatioValue: settings.aspectRatioValue, ...displayDimensions })
+                : dimensionRatio
+            }
+            onCancelDrag={() => setDraftDimensions(null)}
+            onCommitDims={(dims) => {
+              setDraftDimensions(dims);
+              commitDimensions(dims);
+            }}
+            onDraft={setDraftDimensions}
+          />
+        </HStack>
+        {hasCanvasSize ? (
+          <>
+            <CanvasSourceOnly>
+              <CanvasRenderSizeField shown={displayDimensions} />
+            </CanvasSourceOnly>
+            <SizeFooter
+              hasCanvasSize
+              placement="underRenderSize"
+              recommended={recommendedDimensions}
+              shown={displayDimensions}
+            />
+          </>
+        ) : null}
+      </Stack>
+    </GenerateCollapsibleSection>
   );
 };

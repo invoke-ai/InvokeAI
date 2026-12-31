@@ -29,8 +29,8 @@ type QueueListBackend = Pick<QueueBackendPort, 'readItemIds' | 'readItemsById' |
 
 /**
  * What the Queue widget lists beyond the read model: the scope's ids newest first as far as `covered`, with an item for
- * each outside the read model (a summary, or for the rows a visited tab shows, a full read). Kept only while the widget
- * is open.
+ * each outside the read model (a summary, or for the rows a visited tab shows, a full read). Outlives the widget by the
+ * query cache time, so a hidden or closed widget returns with its rows.
  */
 export interface QueueListExtension {
   /** Newest-first ids of the scope, as far as read. */
@@ -41,9 +41,7 @@ export interface QueueListExtension {
   exhaustive: boolean;
   /** Items of covered ids outside the read model. */
   items: Record<number, QueueItemReadModel>;
-  /** The scope's total and finished counts when `ids` were read: either dropping means items were deleted. */
   total: number;
-  finished: number;
   /** When the unfinished `items` were last summarized. */
   reconciledAt: number;
   /** Rows each visited tab shows, each read in full when shown. */
@@ -101,7 +99,8 @@ const readIds = async (backend: QueueListBackend, scope: QueueQueryScope, wanted
 
 /**
  * The scope's ids as far as the list covers: new ones from a head read in front of the ids already read (finished
- * history never changes and ids are never reused), or every id again as far as covered once items were deleted.
+ * history never changes and ids are never reused), or every id again as far as covered once items were deleted: the
+ * total then grew by less than the new ids, however many there are and however long ago the last read was.
  */
 const readCoveredIds = async (
   backend: QueueListBackend,
@@ -110,23 +109,24 @@ const readCoveredIds = async (
   previous: QueueListExtension | undefined,
   signal: AbortSignal
 ) => {
-  const { canceled, completed, failed, total } = base.status.queue;
-  const deleted = previous && (total < previous.total || completed + failed + canceled < previous.finished);
   const wanted = Math.max(QUEUE_RECENT_WINDOW, previous?.covered ?? 0, previous?.wantCovered ?? 0);
 
-  if (previous && !deleted && previous.ids.length > 0) {
+  if (previous && previous.ids.length > 0) {
     const head = await readIds(backend, scope, HEAD_READ, signal);
-    const boundary = head.ids.indexOf(previous.ids[0]!);
+    const arrived = head.ids.indexOf(previous.ids[0]!);
 
-    if (head.exhaustive && boundary !== -1) {
-      return { covered: Math.max(wanted, previous.covered + boundary), exhaustive: true, ids: head.ids };
-    }
-    if (boundary !== -1) {
-      const ids = [...head.ids.slice(0, boundary), ...previous.ids];
-      const covered = Math.max(wanted, previous.covered + boundary);
+    if (arrived !== -1) {
+      const covered = Math.max(wanted, previous.covered + arrived);
+      const deleted = base.status.queue.total < previous.total + arrived;
 
-      return covered <= ids.length || previous.exhaustive
-        ? { covered: Math.min(covered, ids.length), exhaustive: previous.exhaustive, ids }
+      if (head.exhaustive) {
+        return { covered, exhaustive: true, ids: head.ids };
+      }
+
+      const ids = [...head.ids.slice(0, arrived), ...previous.ids];
+
+      return !deleted && (covered <= ids.length || previous.exhaustive)
+        ? { covered, exhaustive: previous.exhaustive, ids }
         : { covered, ...(await readIds(backend, scope, covered, signal)) };
     }
   }
@@ -203,7 +203,6 @@ export const readQueueListExtension = async (
   const extensionOf = (): QueueListExtension => ({
     covered,
     exhaustive,
-    finished: counts.completed + counts.failed + counts.canceled,
     ids,
     items,
     reconciledAt: reconcile ? now : previous!.reconciledAt,
@@ -292,8 +291,6 @@ export const queueListOptions = (
     const key = queueKeys.list(scope);
 
     return queryOptions({
-      // Dropped once the widget closes or its scope changes, and with it everything loaded past the read model.
-      gcTime: 0,
       queryFn: ({ client, signal }): Promise<QueueListExtension> =>
         readWithoutDeletedResults(client, withoutDeletedItemResults, async () => {
           const requestSignal = AbortSignal.any([signal, owner.signal]);
@@ -374,7 +371,13 @@ export const requestQueueListPage = async (
     return;
   }
   if (!extension || !base) {
+    const isRetry = client.getQueryState(key)?.status === 'error';
+
     await client.refetchQueries({ exact: true, queryKey: key }, { cancelRefetch: false, throwOnError: true });
+    // The first read adds no page, so one asked for while it ran follows it.
+    if (!auto && !isRetry) {
+      await requestQueueListPage(client, scope, filter, true);
+    }
     return;
   }
 

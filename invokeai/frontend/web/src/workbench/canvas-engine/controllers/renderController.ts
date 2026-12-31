@@ -8,6 +8,9 @@ import type { RasterMemoryBudgetController, RasterMemoryLease } from './rasterMe
 
 import { PreviewStateController } from './previewStateController';
 
+/** Which controller drew the frame a canvas element holds; React keeps the element across a hide or a project switch. */
+const frameOwners = new WeakMap<HTMLCanvasElement, symbol>();
+
 const wrapCanvasSurface = (canvas: HTMLCanvasElement): RasterSurface => {
   const ctx = canvas.getContext('2d');
   if (!ctx) {
@@ -82,6 +85,8 @@ export class RenderController {
   private keyboardRoot: HTMLElement | null = null;
   private resolveKeyOwner: ((event: KeyboardEvent) => CanvasKeyOwner) | null = null;
   private disposed = false;
+  private readonly frameId = Symbol('canvas-frame');
+  private holdsOwnFrame = false;
 
   constructor(private readonly options: RenderControllerOptions) {
     this.scheduler = createRenderScheduler(options);
@@ -150,6 +155,7 @@ export class RenderController {
     if (this.input) {
       this.detach();
     }
+    this.holdsOwnFrame = frameOwners.get(screenCanvas) === this.frameId;
     this.screen = wrapCanvasSurface(screenCanvas);
     this.overlay = wrapCanvasSurface(overlayCanvas);
     this.input = overlayCanvas;
@@ -181,7 +187,8 @@ export class RenderController {
     this.scheduler.resume();
     this.options.setViewportReady(true);
     this.options.updateCursor();
-    this.scheduler.invalidate({ all: true });
+    // A frame of our own needs only what was invalidated while detached; the overlay cursor went with the input.
+    this.scheduler.invalidate(this.holdsOwnFrame ? { overlay: true } : { all: true });
     this.options.updateAnimation();
   }
 
@@ -224,9 +231,22 @@ export class RenderController {
     this.options.updateAnimation();
   }
 
-  resize(width: number, height: number): void {
-    this.screen?.resize(width, height);
-    this.overlay?.resize(width, height);
+  /** Sizes the backing stores, which clears them, unless they already hold this engine's frame at that size. */
+  resize(width: number, height: number): 'kept' | 'cleared' | 'first' {
+    const { overlay, screen } = this;
+    if (
+      this.holdsOwnFrame &&
+      [screen, overlay].every((surface) => surface?.width === width && surface.height === height)
+    ) {
+      return 'kept';
+    }
+    const result = this.holdsOwnFrame ? 'cleared' : 'first';
+    screen?.resize(width, height);
+    overlay?.resize(width, height);
+    if (screen) {
+      frameOwners.set(screen.canvas as HTMLCanvasElement, this.frameId);
+      this.holdsOwnFrame = true;
+    }
     if (this.maskScratch) {
       const { surface } = this.maskScratch;
       if (width === 0 || height === 0) {
@@ -235,6 +255,7 @@ export class RenderController {
         this.resizeMaskScratch(Math.min(width, surface.width), Math.min(height, surface.height));
       }
     }
+    return result;
   }
 
   dispose(): void {

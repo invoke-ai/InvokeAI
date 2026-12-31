@@ -85,6 +85,8 @@ const OVERLAY_MODIFIERS = [restrictToVerticalAxis];
 /** How long the pointer rests on a collapsed group before it opens to accept the drop. */
 const HOVER_EXPAND_DELAY_MS = 600;
 const OVERSCAN_ROWS = 6;
+/** Rows for a usual panel height render before the first measurement, so a hidden panel is ready when it is shown. */
+const INITIAL_RECT = { height: 400, width: 0 };
 
 interface DragState {
   readonly activeId: string;
@@ -335,6 +337,7 @@ export const LayersTree = ({
       estimateSize,
       getItemKey,
       getScrollElement,
+      initialRect: INITIAL_RECT,
       overscan: OVERSCAN_ROWS,
       rangeExtractor,
       scrollPaddingStart: LAYER_HEADER_HEIGHT_PX,

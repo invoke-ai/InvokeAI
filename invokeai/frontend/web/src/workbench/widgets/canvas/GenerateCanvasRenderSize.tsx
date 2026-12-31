@@ -2,11 +2,10 @@
 
 import type { NumberInput as ChakraNumberInput, SelectValueChangeDetails } from '@chakra-ui/react';
 import type { CanvasScaleMethod, CanvasScalingSettings, PidMode } from '@features/generation/contracts';
-import type { CanvasRenderSizeProps } from '@features/generation/react';
+import type { CanvasRenderSizeControlsProps } from '@features/generation/react';
 import type { Project } from '@workbench/projectContracts';
 
 import { Box, createListCollection, HStack, NumberInput, Stack, Text } from '@chakra-ui/react';
-import { resolveCanvasProcessingSize } from '@features/generation/canvasProcessingSize';
 import { clampDimension, getGenerationDimensions, isGenerateModelConfig } from '@features/generation/settings';
 import {
   getArchitectureCapabilitiesSnapshot,
@@ -35,62 +34,28 @@ const selectScaling = (project: Project): CanvasScalingSettings =>
 const scalingEqual = (a: CanvasScalingSettings, b: CanvasScalingSettings): boolean =>
   a.method === b.method && a.width === b.width && a.height === b.height;
 
-const readSize = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
-
-/** Use the stored model and PiD mode as compileCanvasGraph does, so the displayed size follows the same policy. */
-const selectProcessingContext = (project: Project) => {
-  const generate = getProjectWidgetValues(project, 'generate') as {
-    height?: unknown;
-    model?: unknown;
-    pidMode?: PidMode;
-    width?: unknown;
-  };
+const selectSizingContext = (project: Project) => {
+  const generate = getProjectWidgetValues(project, 'generate') as { model?: unknown; pidMode?: PidMode };
+  const { height, width } = project.canvas.document.bbox;
   return {
-    bbox: project.canvas.document.bbox,
-    committedFrame: { height: readSize(generate.height), width: readSize(generate.width) },
+    frameHeight: height,
+    frameWidth: width,
     lockedRatio: readLockedAspectRatio(generate),
-    model: isGenerateModelConfig(generate.model) ? generate.model : null,
+    model: isGenerateModelConfig(generate.model) ? generate.model : undefined,
     pidMode: generate.pidMode ?? 'off',
   };
 };
 
-type ProcessingContext = ReturnType<typeof selectProcessingContext>;
-
-const processingContextEqual = (a: ProcessingContext, b: ProcessingContext): boolean =>
-  a.bbox.width === b.bbox.width &&
-  a.bbox.height === b.bbox.height &&
-  a.committedFrame.width === b.committedFrame.width &&
-  a.committedFrame.height === b.committedFrame.height &&
-  a.lockedRatio === b.lockedRatio &&
-  a.model === b.model &&
-  a.pidMode === b.pidMode;
-
-export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizeProps) => {
+export const GenerateCanvasRenderSizeControls = ({ size }: CanvasRenderSizeControlsProps) => {
   const { t } = useTranslation();
   const { widgets } = useWorkbenchCommands();
   const scaling = useActiveProjectSelector(selectScaling, scalingEqual);
-  const context = useActiveProjectSelector(selectProcessingContext, processingContextEqual);
-  // The committed frame resolves from the exact bbox, as the compiler does; a resize the Size section has not committed
-  // yet resolves from the size it shows, so the preview follows a drag.
-  const isFrameCommitted =
-    (context.committedFrame.width === null || context.committedFrame.width === frame.width) &&
-    (context.committedFrame.height === null || context.committedFrame.height === frame.height);
-  const sourceWidth = isFrameCommitted ? context.bbox.width : frame.width;
-  const sourceHeight = isFrameCommitted ? context.bbox.height : frame.height;
-  // Read policy inside the capability selector so arrival replaces fallback grid/area despite compiler memoization.
-  const { dimensions, processingSize } = useExternalStoreSelector(
+  const { frameHeight, frameWidth, lockedRatio, model, pidMode } = useActiveProjectSelector(selectSizingContext);
+  // Read inside the capability selector so arrival replaces the fallback grid despite compiler memoization.
+  const dimensions = useExternalStoreSelector(
     subscribeArchitectureCapabilities,
     getArchitectureCapabilitiesSnapshot,
-    useCallback(() => {
-      const { model } = context;
-      return {
-        dimensions: getGenerationDimensions(model ?? undefined, context.pidMode),
-        processingSize: model
-          ? resolveCanvasProcessingSize(model, context.pidMode, { height: sourceHeight, width: sourceWidth }, scaling)
-          : null,
-      };
-    }, [context, scaling, sourceHeight, sourceWidth])
+    useCallback(() => getGenerationDimensions(model, pidMode), [model, pidMode])
   );
 
   const methodLabel = useCallback(
@@ -116,21 +81,20 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
       // Custom starts from the size the frame renders at today, so both sides are pinned and a later frame resize
       // cannot move one of them.
       const seed =
-        method === 'manual' && processingSize
+        method === 'manual' && size
           ? {
-              [CANVAS_SCALING_KEYS.height]: scaling.height ?? processingSize.height,
-              [CANVAS_SCALING_KEYS.width]: scaling.width ?? processingSize.width,
+              [CANVAS_SCALING_KEYS.height]: scaling.height ?? size.height,
+              [CANVAS_SCALING_KEYS.width]: scaling.width ?? size.width,
             }
           : {};
       patch({ ...seed, [CANVAS_SCALING_KEYS.method]: method });
     },
-    [patch, processingSize, scaling.height, scaling.width]
+    [patch, scaling.height, scaling.width, size]
   );
   const snap = useCallback(
     (value: number) => clampDimension(value, dimensions.grid, dimensions.max),
     [dimensions.grid, dimensions.max]
   );
-  const { lockedRatio } = context;
   // Typing needs the raw digits to land; the size snaps to the grid on commit (Enter / blur), and the compiler clamps
   // whatever is persisted meanwhile. A locked ratio derives the other side as the frame's own width and height do:
   // unsnapped while typing, both sides snapped on commit.
@@ -182,7 +146,7 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
   const descriptionId = useId();
   const triggerProps = useMemo(() => ({ 'aria-describedby': descriptionId }), [descriptionId]);
   const description = t('widgets.generate.renderSize.description');
-  const controls = (
+  return (
     <Stack gap="1.5" minW="0">
       {/* The legacy name for this setting lives in the tooltip, so people who knew it can still find it. */}
       <Tooltip content={description} placement="top">
@@ -204,15 +168,13 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
       </Tooltip>
       {scaling.method === 'manual' ? (
         <HStack gap="1" minW="0">
-          {sideInput(t('widgets.generate.renderSize.width'), scaling.width ?? context.bbox.width, widthHandlers)}
+          {sideInput(t('widgets.generate.renderSize.width'), scaling.width ?? frameWidth, widthHandlers)}
           <Text aria-hidden color="fg.muted" flexShrink="0" fontSize="xs">
             ×
           </Text>
-          {sideInput(t('widgets.generate.renderSize.height'), scaling.height ?? context.bbox.height, heightHandlers)}
+          {sideInput(t('widgets.generate.renderSize.height'), scaling.height ?? frameHeight, heightHandlers)}
         </HStack>
       ) : null}
     </Stack>
   );
-
-  return children({ controls, size: processingSize });
 };

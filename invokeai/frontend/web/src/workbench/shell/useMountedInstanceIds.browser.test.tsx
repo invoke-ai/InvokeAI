@@ -6,6 +6,7 @@ import {
   getActiveInstanceIdsOutside,
   useMountedInstanceIds,
   withoutInstancesShownElsewhere,
+  withPreparedInstances,
 } from './useMountedInstanceIds';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,6 +74,13 @@ describe('mounted instance ids', () => {
     await rerender('c');
 
     expect(latest.ids).toEqual(['b', 'c']);
+  });
+
+  it('gives prepared instances only the slots recently shown ones leave free', () => {
+    expect(withPreparedInstances(['a'], ['a', 'b', 'c', 'd'], 3)).toEqual(['a', 'b', 'c']);
+    expect(withPreparedInstances(['a', 'b', 'c'], ['d'], 3)).toEqual(['a', 'b', 'c']);
+    // A region showing nothing keeps the slot its widget will need.
+    expect(withPreparedInstances([], ['a', 'b', 'c'], 3)).toEqual(['a', 'b']);
   });
 
   it('keeps the set stable when the active id does not change', async () => {

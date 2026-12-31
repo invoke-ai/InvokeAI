@@ -242,14 +242,16 @@ const renderView = async (
     store.commands.canvas.apply(projectId, { imageIndex: 0, type: 'setStagedImageIndex' });
   }
   harness.store = store;
-  harness.engine = createCanvasEngine({
-    backend: domRaster ? createDomRasterBackend() : createTestStubRasterBackend(),
-    ensureProjectOnServer: () => Promise.resolve(),
-    imageResolver: () => Promise.resolve(new Blob()),
-    mutationPort: createCanvasProjectMutationPort(store, projectId),
-    projectId,
-    reportError: () => undefined,
-  });
+  const createEngine = () =>
+    createCanvasEngine({
+      backend: domRaster ? createDomRasterBackend() : createTestStubRasterBackend(),
+      ensureProjectOnServer: () => Promise.resolve(),
+      imageResolver: () => Promise.resolve(new Blob()),
+      mutationPort: createCanvasProjectMutationPort(store, projectId),
+      projectId,
+      reportError: () => undefined,
+    });
+  harness.engine = createEngine();
   beforeRender?.(harness.engine);
   host = document.createElement('div');
   host.style.height = '600px';
@@ -309,6 +311,14 @@ const renderView = async (
     extensions,
     projectId,
     store,
+    replaceEngine: async () => {
+      harness.engine!.lifecycle.dispose();
+      harness.engine = createEngine();
+      const stagedRegions = vi.spyOn(harness.engine.previews, 'setStagedRegions');
+      const editRefusals = vi.spyOn(harness.engine.tools, 'onEditRefused');
+      await render(extensions);
+      return { editRefusals, stagedRegions };
+    },
     replaceRuntime: async () => {
       const next = createExtensionRegistry();
       harness.extensions = next;
@@ -417,6 +427,15 @@ describe('Canvas hotkey registration lifetime', () => {
     root = null;
     expect(next.stores.commands.list()).toEqual([]);
     expect(next.stores.hotkeys.list()).toEqual([]);
+  });
+});
+
+describe('Canvas shown again with another engine', () => {
+  it('feeds and listens to the engine that replaced its own', async () => {
+    const { replaceEngine } = await renderView('completed');
+    const { editRefusals, stagedRegions } = await replaceEngine();
+    expect(stagedRegions).toHaveBeenCalledWith([expect.objectContaining({ selected: true })]);
+    expect(editRefusals).toHaveBeenCalledOnce();
   });
 });
 

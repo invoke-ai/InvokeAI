@@ -35,6 +35,7 @@ vi.mock('@workbench/WorkbenchContext', () => {
     useDebouncedWorkbenchSelector: <Selected,>(selector: (snapshot: ReturnType<typeof useSnapshot>) => Selected) =>
       selector(useSnapshot()),
     useWorkbenchCommands: () => commands,
+    useWorkbenchQueries: () => store.queries,
     useWorkbenchSelector: <Selected,>(selector: (snapshot: ReturnType<typeof useSnapshot>) => Selected) =>
       selector(useSnapshot()),
   };
@@ -58,10 +59,10 @@ let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const nextFrame = (): Promise<void> =>
+const nextPaint = (): Promise<void> =>
   act(async () => {
     await new Promise((resolve) => {
-      requestAnimationFrame(() => resolve(null));
+      requestAnimationFrame(() => setTimeout(() => resolve(null)));
     });
   });
 
@@ -104,7 +105,7 @@ const press = (element: Element, button = 0, pointerType = 'mouse'): Promise<voi
 
 afterEach(async () => {
   // Drained while the tree that queued it is still mounted, so no activation frame can leak into the next test.
-  await nextFrame();
+  await nextPaint();
   await act(() => root?.unmount());
   host?.remove();
   host = null;
@@ -129,23 +130,24 @@ describe('LayoutPresetStrip acknowledgment', () => {
     expect(store.getSnapshot().activeProject.layout.presetId).toBe('compose');
   });
 
-  it('activates on the frame after the acknowledgment, not inside the handler', async () => {
+  it('activates once the acknowledgment has painted, not inside the handler or before that paint', async () => {
     const activate = vi.fn<ActivatePreset>(() => Promise.resolve('edit'));
 
     await render({ activatePreset: activate, activePresetId: 'compose' });
 
-    const editTab = presetTab('edit');
+    let callsBeforePaint = -1;
 
     await act(async () => {
-      editTab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, cancelable: true }));
-
-      // Checked before yielding: the handler itself must not have dispatched.
-      expect(activate).not.toHaveBeenCalled();
+      presetTab('edit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, cancelable: true }));
+      // Registered after the strip's own frame callback, so it runs last before the paint.
+      requestAnimationFrame(() => {
+        callsBeforePaint = activate.mock.calls.length;
+      });
       await Promise.resolve();
     });
+    await nextPaint();
 
-    await nextFrame();
-
+    expect(callsBeforePaint).toBe(0);
     expect(activate).toHaveBeenCalledWith('edit');
   });
 
@@ -155,7 +157,7 @@ describe('LayoutPresetStrip acknowledgment', () => {
     await render({ activatePreset: activate, activePresetId: 'compose' });
 
     await press(presetTab('compose'));
-    await nextFrame();
+    await nextPaint();
 
     expect(activate).not.toHaveBeenCalled();
   });
@@ -166,7 +168,7 @@ describe('LayoutPresetStrip acknowledgment', () => {
     await render({ activatePreset: activate, activePresetId: 'compose' });
 
     await press(presetTab('edit'), 0, 'touch');
-    await nextFrame();
+    await nextPaint();
 
     expect(activate).not.toHaveBeenCalled();
     expect(presetTab('edit').getAttribute('aria-selected')).toBe('false');
@@ -179,7 +181,7 @@ describe('LayoutPresetStrip acknowledgment', () => {
     await render({ activatePreset: activate, activePresetId: 'compose' });
 
     await press(presetTab('edit'), 2);
-    await nextFrame();
+    await nextPaint();
 
     expect(activate).not.toHaveBeenCalled();
     expect(presetTab('edit').getAttribute('aria-selected')).toBe('false');
@@ -201,7 +203,7 @@ describe('LayoutPresetStrip acknowledgment', () => {
 
     expect(presetTab('edit').getAttribute('aria-selected')).toBe('true');
 
-    await nextFrame();
+    await nextPaint();
 
     expect(activate).toHaveBeenCalledWith('edit');
     expect(presetTab('edit').getAttribute('aria-selected')).toBe('true');

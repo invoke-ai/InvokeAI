@@ -1,4 +1,4 @@
-import { Box, ChakraProvider } from '@chakra-ui/react';
+import { Box, ChakraProvider, Menu, Portal } from '@chakra-ui/react';
 import { getWorkflowFlowInstance } from '@features/workflow/ui/editor/flowInstanceStore';
 import { WorkflowEditorView } from '@features/workflow/ui/editor/WorkflowEditorView';
 import {
@@ -8,6 +8,8 @@ import {
 } from '@features/workflow/ui/editor/workflowViewportStore';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { createProjectGraph } from '@features/workflow/utility';
+import { MenuContent } from '@platform/ui/Menu';
+import { closeWidgetOverlays } from '@platform/ui/widgetOverlays';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act } from 'react';
@@ -178,6 +180,7 @@ vi.mock('@workbench/WorkbenchContext', async () => {
     useActiveProjectSelector: (selector: (project: unknown) => unknown) =>
       selector(useSyncExternalStore(keepAliveMocks.subscribe, keepAliveMocks.getProject)),
     useWorkbenchCommands: () => ({ widgets: {} }),
+    useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: keepAliveMocks.getProject() }) }),
     useWorkbenchSelector: (selector: (snapshot: { backendConnection: { status: string } }) => unknown) =>
       selector({ backendConnection: { status: 'connected' } }),
   };
@@ -283,7 +286,21 @@ vi.mock('@workbench/widget-frame', () => {
   return {
     MissingWidgetFrame: () => null,
     WidgetIdentityIcon: () => <Box boxSize="3.5" />,
-    WidgetChromeSlotById: () => null,
+    WidgetChromeSlotById: ({ instanceId, slot }: { instanceId: string; slot: string }) =>
+      slot === 'actions' ? (
+        <Menu.Root>
+          <Menu.Trigger data-chrome={`actions:${instanceId}`}>Zoom</Menu.Trigger>
+          <Portal>
+            <Menu.Positioner>
+              <MenuContent>
+                <Menu.Item value="fit">Fit</Menu.Item>
+              </MenuContent>
+            </Menu.Positioner>
+          </Portal>
+        </Menu.Root>
+      ) : (
+        <span data-chrome={`${slot}:${instanceId}`} />
+      ),
     WidgetRendererById: ({ instanceId }: { instanceId: string }) => (
       <Box
         data-hotkey-widget-instance-id={instanceId}
@@ -300,7 +317,7 @@ vi.mock('@workbench/widget-frame', () => {
 });
 
 import { CenterArea } from './CenterArea';
-import { RightPanel } from './Panels';
+import { WidgetPanelSlot } from './Panels';
 
 const i18n = createInstance();
 void i18n.use(initReactI18next).init({
@@ -339,8 +356,12 @@ const renderCenterArea = async () => {
   };
 
   return {
+    // The store closes widget overlays before it publishes a layout that shows other widgets.
     setActiveInstanceId: (instanceId: string | undefined) =>
-      publish(() => keepAliveMocks.setActiveInstanceId(instanceId)),
+      publish(() => {
+        closeWidgetOverlays();
+        keepAliveMocks.setActiveInstanceId(instanceId);
+      }),
     setProjectId: (projectId: string) => publish(() => keepAliveMocks.setProjectId(projectId)),
     setRightInstanceId: (instanceId: string) => publish(() => keepAliveMocks.setRightInstanceId(instanceId)),
   };
@@ -357,7 +378,7 @@ const renderRightPanel = async (isShown: boolean) => {
       root?.render(
         <I18nextProvider i18n={i18n}>
           <ChakraProvider value={system}>
-            <RightPanel instanceId="layers" isShown={nextIsShown} />
+            <WidgetPanelSlot instanceId="layers" isShown={nextIsShown} region="right" />
           </ChakraProvider>
         </I18nextProvider>
       );
@@ -564,6 +585,38 @@ describe('preset switch keep-alive', () => {
     expect(restoredNodeBounds.left).toBeLessThan(restoredFlowBounds.right);
     expect(restoredNodeBounds.bottom).toBeGreaterThan(restoredFlowBounds.top);
     expect(restoredNodeBounds.top).toBeLessThan(restoredFlowBounds.bottom);
+  });
+
+  it('keeps the header actions of a kept center view hidden with it, and their menus closed on return', async () => {
+    const { setActiveInstanceId } = await renderCenterArea();
+    const actions = () => host?.querySelector<HTMLElement>('[data-chrome="actions:canvas"]') ?? null;
+    const canvasActions = actions();
+
+    const openMenu = () => document.querySelector<HTMLElement>('[role="menu"][data-state="open"]');
+
+    expect(canvasActions).not.toBeNull();
+    await act(async () => {
+      canvasActions?.click();
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(openMenu()));
+
+    await setActiveInstanceId('workflow:center');
+
+    expect(openMenu()).toBeNull();
+    expect(actions()).toBe(canvasActions);
+    expect(getComputedStyle(canvasActions as Element).display).toBe('none');
+
+    await setActiveInstanceId('canvas');
+    await act(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        })
+    );
+
+    expect(openMenu()).toBeNull();
+    expect(canvasActions?.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('leaves a hidden widget out of the tab order', async () => {

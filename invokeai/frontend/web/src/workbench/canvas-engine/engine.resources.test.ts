@@ -169,6 +169,8 @@ describe('engine working-set protection', () => {
 
     engine.surface.attach(fakeCanvas(), fakeCanvas());
     engine.surface.resize(100, 100, 1);
+    // A real size change composites in the same task.
+    engine.surface.resize(120, 100, 1);
 
     expect(raster.layers.peek('hidden')).toBeUndefined();
     expect(raster.layers.peek('dirty')).toBeDefined();
@@ -179,13 +181,34 @@ describe('engine working-set protection', () => {
   });
 });
 
+describe('an idle engine', () => {
+  it('returns to its budget when an operation lets go of layers it loaded', async () => {
+    const { engine, raster } = createFramedEngine(new Set());
+    const pin = raster.memory.pin('hidden');
+    await engine.lifecycle.beginCooldown();
+    expect(raster.layers.peek('dirty')).toBeUndefined();
+    expect(raster.memory.snapshot().overageBytes).toBeGreaterThan(0);
+
+    pin.release();
+    await vi.waitFor(() => expect(raster.memory.snapshot().overageBytes).toBe(0));
+    engine.lifecycle.dispose();
+  });
+});
+
 describe('engine raster resource lifecycle', () => {
-  it('releases base, derived and group surfaces after a successful cooldown', async () => {
+  it('keeps its surfaces through a successful cooldown until they are released', async () => {
     const { engine, raster } = createEngine();
     expect(raster.memory.snapshot()).toMatchObject({ baseBytes: 400, groupBytes: 400 });
 
+    engine.lifecycle.releaseReconstructible();
+    void engine.previews.requestLayerThumbnail('other');
+    expect(engine.stores.thumbnailStatus.get('other')).toBe('loading');
     await expect(engine.lifecycle.beginCooldown()).resolves.toBe('cooled');
+    // Its rasterization was cancelled, so the thumbnail has to ask again.
+    expect(engine.stores.thumbnailStatus.get('other')).toBeUndefined();
+    expect(raster.memory.snapshot()).toMatchObject({ baseBytes: 400, groupBytes: 400 });
 
+    engine.lifecycle.releaseReconstructible();
     expect(raster.memory.snapshot()).toMatchObject({ baseBytes: 0, derivedBytes: 0, groupBytes: 0 });
     engine.lifecycle.dispose();
   });
@@ -205,6 +228,7 @@ describe('engine raster resource lifecycle', () => {
     const { engine, raster } = createEngine(store);
 
     await expect(engine.lifecycle.beginCooldown()).resolves.toBe('dirty');
+    engine.lifecycle.releaseReconstructible();
 
     expect(raster.layers.peek('layer')).toBeDefined();
     expect(raster.memory.snapshot().baseBytes).toBe(400);

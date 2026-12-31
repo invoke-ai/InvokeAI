@@ -17,24 +17,13 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import type { CanvasRenderSizeProps } from './GenerationUiContext';
-
 import { GenerateDimensionFields } from './GenerateDimensionFields';
+import { type GenerationUiAdapter, GenerationUiProvider } from './GenerationUiContext';
 
-const harness = vi.hoisted(() => ({
-  aspectRatioPresets: [] as { height: number; id: string; label: string; width: number }[],
-  invocationSourceId: 'generate',
-}));
-
-vi.mock('./GenerationUiContext', () => ({
-  useGenerationQueueInsights: (select: (insights: unknown) => unknown) =>
-    select({ secondsPerRun: null, seedHistory: [] }),
-  useGenerationUi: () => ({
-    CanvasRenderSize: ({ children, frame }: CanvasRenderSizeProps) =>
-      children({
-        controls: <div data-testid="render-size-controls" />,
-        size: { height: frame.height * 2, width: frame.width * 2 },
-      }),
+const harness = { aspectRatioPresets: [] as { height: number; id: string; label: string; width: number }[] };
+const store = <Snapshot,>(snapshot: Snapshot) => ({ getSnapshot: () => snapshot, subscribe: () => () => undefined });
+const buildAdapter = () =>
+  ({
     aspectRatioPresets: {
       isFull: false,
       presets: harness.aspectRatioPresets,
@@ -42,11 +31,14 @@ vi.mock('./GenerationUiContext', () => ({
       save: vi.fn(),
       update: vi.fn(),
     },
+    canvasControlsLoaded: store(false),
+    canvasFrame: store({ height: 512, scaling: { height: null, method: 'none', width: null }, width: 512 }),
+    generateValues: store({}),
+    invocationSource: store('generate'),
     models: { getBaseLabel: (base: string) => ({ 'sd-1': 'SD 1.x', sdxl: 'SDXL' })[base] ?? base },
-    project: { invocationSourceId: harness.invocationSourceId },
+    queueInsights: store({ secondsPerRun: null, seedHistory: [] }),
     sectionPreferences: { sectionsOpen: { dimensions: true }, setSectionsOpen: vi.fn() },
-  }),
-}));
+  }) as unknown as GenerationUiAdapter;
 
 const i18n = createInstance();
 void i18n.use(initReactI18next).init({
@@ -126,13 +118,15 @@ const render = async (settings: Partial<GenerateSettings>, model: GenerateModelC
     root?.render(
       <ChakraProvider value={system}>
         <I18nextProvider i18n={i18n}>
-          <GenerateDimensionFields
-            draft={draft}
-            projectId="project"
-            selectedModel={model ?? undefined}
-            onCommit={onCommit}
-            onResetSize={onResetSize}
-          />
+          <GenerationUiProvider adapter={buildAdapter()}>
+            <GenerateDimensionFields
+              draft={draft}
+              projectId="project"
+              selectedModel={model ?? undefined}
+              onCommit={onCommit}
+              onResetSize={onResetSize}
+            />
+          </GenerationUiProvider>
         </I18nextProvider>
       </ChakraProvider>
     );
@@ -161,7 +155,6 @@ const unmountAndReset = async () => {
 
 afterEach(async () => {
   harness.aspectRatioPresets = [];
-  harness.invocationSourceId = 'generate';
   await unmountAndReset();
 });
 

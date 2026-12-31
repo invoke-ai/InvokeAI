@@ -6,6 +6,7 @@ import { getDefaultGenerateSettings } from '@features/generation/core/baseGenera
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { createExternalStoreCore, type ExternalStoreCore } from '@platform/state/externalStoreCore';
+import { createProjectedExternalStore } from '@platform/state/projectedExternalStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -15,30 +16,24 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import type { CanvasDenoisingStrengthProps } from './GenerationUiContext';
-
 import { GenerateRenderSection } from './GenerateRenderSection';
+import { type GenerationUiAdapter, GenerationUiProvider } from './GenerationUiContext';
 
 const seedHistory = [
   { seed: 777, thumbnailUrl: null },
   { seed: 888, thumbnailUrl: null },
 ];
 
-const harness = vi.hoisted(() => ({ invocationSourceId: 'generate' }));
-
-vi.mock('./GenerationUiContext', () => ({
-  useGenerationQueueInsights: (select: (insights: unknown) => unknown) => select({ secondsPerRun: null, seedHistory }),
-  useGenerationUi: () => ({
-    CanvasDenoisingStrength: ({ children }: CanvasDenoisingStrengthProps) =>
-      children({
-        summary: <span data-testid="strength-badge">75%</span>,
-        field: <div data-testid="strength-field" />,
-      }),
-    models: { getBaseLabel: (base: string) => ({ 'sd-1': 'SD 1.x', sdxl: 'SDXL' })[base] ?? base },
-    project: { invocationSourceId: harness.invocationSourceId },
-    sectionPreferences: { sectionsOpen: { render: true }, setSectionsOpen: vi.fn() },
-  }),
-}));
+const route = createExternalStoreCore({ sourceId: 'generate' });
+const uiAdapter = {
+  CanvasDenoisingStrengthField: () => <div data-testid="strength-field" />,
+  CanvasDenoisingStrengthSummary: () => <span data-testid="strength-badge">75%</span>,
+  canvasControlsLoaded: { getSnapshot: () => false, subscribe: () => () => {} },
+  invocationSource: createProjectedExternalStore({ select: ({ sourceId }) => sourceId, source: route }),
+  models: { getBaseLabel: (base: string) => ({ 'sd-1': 'SD 1.x', sdxl: 'SDXL' })[base] ?? base },
+  queueInsights: createExternalStoreCore({ secondsPerRun: null, seedHistory }),
+  sectionPreferences: { sectionsOpen: { render: true }, setSectionsOpen: vi.fn() },
+} as unknown as GenerationUiAdapter;
 
 const i18n = createInstance();
 void i18n.use(initReactI18next).init({
@@ -195,12 +190,14 @@ const render = async (model: GenerateModelConfig, settings: Partial<GenerateSett
       <QueryClientProvider client={new QueryClient()}>
         <ChakraProvider value={system}>
           <I18nextProvider i18n={i18n}>
-            <GenerateRenderSection
-              draft={draft}
-              selectedModel={model}
-              onCommit={onCommit}
-              onCommitImmediate={commitImmediate}
-            />
+            <GenerationUiProvider adapter={uiAdapter}>
+              <GenerateRenderSection
+                draft={draft}
+                selectedModel={model}
+                onCommit={onCommit}
+                onCommitImmediate={commitImmediate}
+              />
+            </GenerationUiProvider>
           </I18nextProvider>
         </ChakraProvider>
       </QueryClientProvider>
@@ -222,8 +219,8 @@ const summaryText = () =>
   [...(host?.querySelectorAll('[data-section-summary] > *') ?? [])].map((item) => item.textContent?.trim()).join(' · ');
 
 afterEach(async () => {
-  harness.invocationSourceId = 'generate';
   await settle(() => root?.unmount());
+  route.setSnapshot({ sourceId: 'generate' });
   host?.remove();
   host = null;
   root = null;
@@ -277,10 +274,7 @@ describe('GenerateRenderSection denoising strength', () => {
     expect(host?.querySelector('[data-testid="strength-field"]')).toBeNull();
     expect(host?.querySelector('[data-testid="strength-badge"]')).toBeNull();
 
-    await settle(() => root?.unmount());
-    host?.remove();
-    harness.invocationSourceId = 'canvas';
-    await render(sd1Model);
+    await settle(() => route.setSnapshot({ sourceId: 'canvas' }));
 
     const header = host?.querySelector('[data-part="trigger"]');
     expect(header?.querySelector('[data-testid="strength-badge"]')).not.toBeNull();

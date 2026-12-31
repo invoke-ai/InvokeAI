@@ -6,15 +6,16 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { segmentTabsPanelId, segmentTabsTabId } from '@platform/ui';
 import { ListSectionHeader } from '@platform/ui/list/ListSectionHeader';
 import { ListStack } from '@platform/ui/list/ListStack';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-
-import type { QueueListLoadState } from './queueListStore';
 
 import { useQueueLoadState } from './queueDataStore';
 import { QUEUE_FILTER_TABS_ID } from './QueueFilterTabs';
 import { QueueItemRow } from './QueueItemRow';
+import { findQueueListItem, refreshQueueList, type QueueListLoadState } from './queueListStore';
 import { QueueLoadMore } from './QueueLoadMore';
+import { useQueueQueryScope } from './queueScope';
 import { useQueueUi } from './QueueUiContext';
 import { clearPendingQueueItemReveal, type QueueItemRevealRequest } from './queueUiStore';
 
@@ -95,16 +96,30 @@ export const RecentSection = ({
 const UnavailableRevealConsumer = ({ request }: { request: QueueItemRevealRequest }) => {
   const { t } = useTranslation();
   const { notify } = useQueueUi();
+  const client = useQueryClient();
+  const scope = useQueueQueryScope();
 
   useMountEffect(() => {
-    if (!clearPendingQueueItemReveal(request.requestId)) {
-      return;
-    }
+    let isMounted = true;
 
-    notify.info(
-      t('widgets.queue.revealUnavailable', { id: request.itemId }),
-      t('widgets.queue.revealUnavailableDescription')
-    );
+    void refreshQueueList(client, scope).then(() => {
+      if (
+        !isMounted ||
+        findQueueListItem(client, scope, request.itemId) ||
+        !clearPendingQueueItemReveal(request.requestId)
+      ) {
+        return;
+      }
+
+      notify.info(
+        t('widgets.queue.revealUnavailable', { id: request.itemId }),
+        t('widgets.queue.revealUnavailableDescription')
+      );
+    });
+
+    return () => {
+      isMounted = false;
+    };
   });
 
   return null;

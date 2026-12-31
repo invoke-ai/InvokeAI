@@ -1,17 +1,17 @@
 import type { PromptHistoryItem } from '@features/generation/contracts';
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import type { ExpandPromptSuggestion, GenerateLora, GenerateModelConfig } from '@features/generation/core/types';
+import type { GenerationSelectedImage } from '@features/generation/ui/GenerationUiContext';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 
-import { Box, Text } from '@chakra-ui/react';
 import { supportsPromptAttentionSyntax } from '@features/generation/core/prompt/compel';
 import { getEffectivePositivePrompt, getPositivePromptTemplateChunks } from '@features/generation/core/promptTemplates';
 import { useRegisterGenerateDraftFlusher } from '@features/generation/ui/generateDraftRegistry';
 import { useDebouncedDraftValue } from '@features/generation/ui/useDebouncedDraftValue';
 import { useDynamicPrompts } from '@features/generation/ui/useDynamicPrompts';
 import { useWildcards } from '@features/generation/ui/useWildcards';
-import { DropZone, Field } from '@platform/ui';
-import { useCallback, useMemo, useRef } from 'react';
+import { Field } from '@platform/ui';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { DynamicPromptsFieldConfig } from './DynamicPromptsPanel';
@@ -32,8 +32,8 @@ import {
   registerPositivePromptElement,
 } from './promptFocus';
 import { promptHistoryNavigation } from './promptHistoryNavigation';
+import { PromptImageDropZone } from './PromptImageDropZone';
 import { PromptTextarea } from './PromptTextarea';
-import { usePromptImageDrop } from './usePromptImageDrop';
 import { usePromptTriggerAutocomplete } from './usePromptTriggerAutocomplete';
 import { usePromptTriggerPicker } from './usePromptTriggerPicker';
 
@@ -154,13 +154,8 @@ export const PositivePromptField = ({
   // Preserve textarea identity for sizing/hotkeys; only an actual template makes it read-only.
   const isViewingMerged = isTemplateViewMode && promptTemplate !== null;
 
-  // Disable drops while merged view hides authored text. Destructure the ref to keep compiler analysis safe.
-  const {
-    droppedImage,
-    isDragActive: isImageDragActive,
-    isOver: isImageDropOver,
-    setNodeRef: setImageDropRef,
-  } = usePromptImageDrop({ disabled: isViewingMerged });
+  const [dropped, setDropped] = useState<GenerationSelectedImage | null>(null);
+  const droppedImage = useMemo(() => ({ image: dropped, onClear: () => setDropped(null) }), [dropped]);
 
   const autocomplete = usePromptTriggerAutocomplete({
     isDisabled: isViewingMerged,
@@ -317,7 +312,8 @@ export const PositivePromptField = ({
 
   return (
     <Field hint="positivePrompt" label={t('common.prompt')} labelEnd={labelEnd}>
-      <Box ref={setImageDropRef} position="relative">
+      {/* No drops while the merged view hides the authored text. */}
+      <PromptImageDropZone disabled={isViewingMerged} onDropImage={setDropped}>
         <PromptTextarea
           {...autocomplete.comboboxProps}
           aria-label={t('widgets.generate.positivePrompt')}
@@ -341,25 +337,7 @@ export const PositivePromptField = ({
           onKeyDown={handlePromptKeyDown}
           onResizeEnd={onResizeEnd}
         />
-        {/* Keep pointer events off; dnd-kit targets the wrapper. */}
-        {isImageDragActive ? (
-          <DropZone
-            alignItems="center"
-            display="flex"
-            inset="0"
-            isOver={isImageDropOver}
-            justifyContent="center"
-            pointerEvents="none"
-            position="absolute"
-            variant="overlay"
-            zIndex="2"
-          >
-            <Text color="fg" fontSize="lg" fontWeight="700" textAlign="center">
-              {t('widgets.generate.dropImageToPrompt')}
-            </Text>
-          </DropZone>
-        ) : null}
-      </Box>
+      </PromptImageDropZone>
       {dynamicPrompts ? (
         <DynamicPromptsNotice config={dynamicPrompts} expansion={expansion} prompt={effectivePositivePrompt} />
       ) : null}

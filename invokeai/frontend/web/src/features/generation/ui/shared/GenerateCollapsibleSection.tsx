@@ -42,12 +42,14 @@ type Props = {
 
 /** Open: a card (title bar over tray). Folded: a title row between hairlines, hidden beside open or pointed rows. */
 const POINTED = ':has(> [data-part="trigger"]:hover)';
+/** Also the last shown one: a kept canvas-only section after it is hidden, not gone. */
+const LAST = ':is(:last-child, :has(+ .generate-section[style*="display: none"]))';
 const SECTION_STYLES = {
-  '&:last-child': { borderBottomWidth: '1px' },
+  [`&${LAST}`]: { borderBottomWidth: '1px' },
   [`&:is([data-state="open"], ${POINTED}), .generate-section:is([data-state="open"], ${POINTED}) + &`]: {
     borderTopColor: 'transparent',
   },
-  [`&:last-child:is([data-state="open"], ${POINTED})`]: { borderBottomColor: 'transparent' },
+  [`&${LAST}:is([data-state="open"], ${POINTED})`]: { borderBottomColor: 'transparent' },
   // Revealed fields stop below the pinned title, not under it.
   '& > [data-part="content"] *': { scrollMarginTop: 'calc(var(--chakra-sizes-9) + var(--chakra-spacing-7))' },
 } as const;
@@ -106,8 +108,11 @@ const TRIGGER_STYLES = {
   },
   '@container scroll-state(stuck: top)': { '&::after': { opacity: 1 } },
 } as const;
-// Separators are drawn, so the summary reads as its values; the empty alternative keeps them out of the name.
-const SUMMARY_STYLES = { '& > * + *::before': { content: '"·" / ""', marginInline: '1.5' } } as const;
+// Separators are drawn, so the summary reads as its values; the empty alternative keeps them out of the name. An item
+// that renders nothing right now gets none.
+const SUMMARY_STYLES = {
+  '& > :not(:empty) ~ :not(:empty)::before': { content: '"·" / ""', marginInline: '1.5' },
+} as const;
 
 const isShownSummary = (item: ReactNode) => item !== null && item !== undefined && item !== false && item !== '';
 

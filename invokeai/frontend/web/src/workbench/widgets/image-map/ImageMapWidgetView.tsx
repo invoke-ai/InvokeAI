@@ -1,6 +1,6 @@
 import type { StarterModel } from '@features/models';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { Box, Button, Center, Link, Spinner, Stack, Text } from '@chakra-ui/react';
 import { getGalleryMediaFilter, toGalleryMediaKind } from '@features/gallery/contracts';
@@ -13,6 +13,7 @@ import {
   useStartersSelector,
 } from '@features/models';
 import { useMountEffect } from '@platform/react/useMountEffect';
+import { createDeferredResource } from '@workbench/deferredResource';
 import {
   getImageMapClickSelectsCluster,
   getImageMapClusterEps,
@@ -33,8 +34,10 @@ import {
 } from '@workbench/image-map/imageMapStore';
 import { isIndexing } from '@workbench/image-map/indexProgress';
 import { useWidgetValuesSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Suspense, use, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
+
+import type ImageMapPlotComponent from './ImageMapPlot';
 
 import { ClusterSelectionChip } from './ClusterSelectionChip';
 import { ImageIndexActivityBadge, ImageIndexProgressPanel } from './ImageIndexProgress';
@@ -46,8 +49,21 @@ const CLEAR_CLUSTER_SELECTION_COMMAND = 'image-map.clearClusterSelection';
 const OVERLAY_COLUMN_TOP = 'calc(var(--chakra-spacing-2) + var(--wb-center-chrome-inset, 0px))';
 const MAP_SURFACE_FOCUS_STYLE = { outline: '2px solid {colors.accent.solid}', outlineOffset: '-2px' } as const;
 
-// Load Plotly only when the map widget is shown.
-const ImageMapPlot = lazy(() => import('./ImageMapPlot'));
+const plotResource = createDeferredResource(() => import('./ImageMapPlot'));
+
+const ImageMapPlot = (props: ComponentProps<typeof ImageMapPlotComponent>) => {
+  const { default: Plot } = use(plotResource.load());
+
+  return <Plot {...props} />;
+};
+
+export const PrepareImageMap = () => {
+  useMountEffect(() => {
+    void plotResource.load().catch(plotResource.reset);
+  });
+
+  return null;
+};
 
 const handleRefresh = () => {
   void refreshImageMapPoints();
