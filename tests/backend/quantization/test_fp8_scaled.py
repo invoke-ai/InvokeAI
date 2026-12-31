@@ -48,6 +48,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     translate_torchao_fp8_layers,
     warn_on_unattached_scales,
 )
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.quantized_payloads import (
     MX_BLOCK_SIZE,
     mxfp8_marker,
@@ -196,6 +197,11 @@ class TestExtract:
     def test_malformed_metadata_is_ignored(self):
         assert parse_quantization_metadata({"_quantization_metadata": "not json"}) == {}
         assert parse_quantization_metadata(None) == {}
+
+    def test_metadata_nested_too_deep_is_not_read_as_no_declaration(self):
+        """Identification's guards refuse formats declared here, so a file that may declare one stops with the error."""
+        with pytest.raises(RecursionError):
+            parse_quantization_metadata({"_quantization_metadata": JSON_NESTED_TOO_DEEP})
 
     def test_layer_hints_override_metadata(self):
         q, scale = _fp8_weight(32, 16)

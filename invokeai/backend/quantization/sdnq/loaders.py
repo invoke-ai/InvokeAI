@@ -3,7 +3,7 @@
 import gc
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Union
 
@@ -67,8 +67,28 @@ def _parse_quantization_config(config_path: Path) -> dict[str, Any]:
     if not config_path.exists():
         return {}
 
-    with open(config_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            config = json.load(f)
+    except (ValueError, RecursionError) as e:  # bad JSON or UTF-8, or JSON nested past the interpreter's limit
+        raise ValueError(f"{config_path} is not valid JSON ({e})") from e
+    if not isinstance(config, dict):
+        raise ValueError(f"{config_path} is not a JSON object")
+    return config
+
+
+def read_sdnq_quantization_config(weights_path: Path) -> dict[str, Any]:
+    """The settings `sdnq_sd_loader` unpacks `weights_path` (a folder or one file) with: the
+    `quantization_config.json` beside the weights, or {} where there is none.
+
+    Identification reads them through here too, so that it refuses weights the loader cannot unpack.
+
+    Raises:
+        OSError: The file could not be read.
+        ValueError: The file is there but its content is not a JSON object.
+    """
+    folder = weights_path if weights_path.is_dir() else weights_path.parent
+    return _parse_quantization_config(folder / "quantization_config.json")
 
 
 _DTYPE_NAME_TO_QUANT_TYPE = {
@@ -206,6 +226,60 @@ def _get_original_shape(
     return weight.shape
 
 
+def _per_tensor_dtypes(quant_config: dict[str, Any]) -> dict[str, str]:
+    """The dtype label of each tensor of a dynamic-mixed-precision model.
+
+    SDNQ stores ``modules_dtype_dict`` as ``{dtype_name: [list of layer keys]}``; this is it the other way round.
+    """
+    per_tensor: dict[str, str] = {}
+    modules_dtype_dict = quant_config.get("modules_dtype_dict") or {}
+    if isinstance(modules_dtype_dict, dict):
+        for dtype_name, layer_keys in modules_dtype_dict.items():
+            if isinstance(layer_keys, list):
+                for layer_key in layer_keys:
+                    per_tensor[layer_key] = dtype_name
+    return per_tensor
+
+
+def sdnq_weight_shape(weights_path: Path, name: str, headers: Mapping[str, Mapping[str, Any]]) -> Sequence[int]:
+    """The shape `sdnq_sd_loader` gives the weight `name`, worked out without reading any tensor data.
+
+    Args:
+        weights_path: The folder or file the loader is handed, whose settings say how the weight is packed.
+        name: A `<layer>.weight` in `headers`.
+        headers: The safetensors header entries of those weights, of all shards together.
+
+    Returns:
+        The unpacked shape, or the stored one where the weight has no scale beside it or where the settings and
+        headers do not give an unpacked one.
+    """
+    stored = headers[name]["shape"]
+    base = name.removesuffix(".weight")
+    scale = headers.get(f"{base}.scale")
+    if scale is None:
+        return stored
+
+    def shape_only(entry: Mapping[str, Any]) -> torch.Tensor:
+        # uint8 is the one stored dtype that the loader can take for packed without the settings saying so.
+        return torch.empty(entry["shape"], dtype=torch.uint8 if entry["dtype"] == "U8" else torch.int8, device="meta")
+
+    try:
+        quant_config = read_sdnq_quantization_config(weights_path)
+        weight, scale_tensor = shape_only(headers[name]), shape_only(scale)
+        quant_type = _infer_quantization_type(
+            weight.dtype,
+            f"{base}.zero_point" in headers,
+            quant_config,
+            weight=weight,
+            scale=scale_tensor,
+            tensor_name=name,
+            per_tensor_dtype=_per_tensor_dtypes(quant_config).get(name),
+        )
+        return _get_original_shape(weight, quant_config, name, quant_type, scale=scale_tensor)
+    except (OSError, ValueError, TypeError, RuntimeError):  # settings or shapes the loader cannot use either
+        return stored
+
+
 def sdnq_sd_loader(
     model_path: Path,
     compute_dtype: torch.dtype = torch.bfloat16,
@@ -231,28 +305,17 @@ def sdnq_sd_loader(
         safetensors_files = sorted(model_path.glob("*.safetensors"))
         if not safetensors_files:
             raise ValueError(f"No safetensors files found in {model_path}")
-        config_path = model_path / "quantization_config.json"
     else:
         safetensors_files = [model_path]
-        config_path = model_path.parent / "quantization_config.json"
 
     # Load quantization config if available
-    quant_config = _parse_quantization_config(config_path)
+    quant_config = read_sdnq_quantization_config(model_path)
 
     # Get group_size from config (default: 128 for SDNQ)
     # Note: group_size=0 in config means per-tensor quantization or it needs to be inferred
     config_group_size = quant_config.get("group_size", 128)
 
-    # Build a reverse map for dynamic-mixed-precision models. SDNQ stores
-    # ``modules_dtype_dict`` as ``{dtype_name: [list of layer keys]}``; we flip it to
-    # ``{layer_key: dtype_name}`` for O(1) lookup during the per-tensor type inference.
-    per_tensor_dtype_map: dict[str, str] = {}
-    modules_dtype_dict = quant_config.get("modules_dtype_dict") or {}
-    if isinstance(modules_dtype_dict, dict):
-        for dtype_name, layer_keys in modules_dtype_dict.items():
-            if isinstance(layer_keys, list):
-                for layer_key in layer_keys:
-                    per_tensor_dtype_map[layer_key] = dtype_name
+    per_tensor_dtype_map = _per_tensor_dtypes(quant_config)
 
     # Load and merge all safetensors shards.
     raw_sd: dict[str, torch.Tensor] = {}

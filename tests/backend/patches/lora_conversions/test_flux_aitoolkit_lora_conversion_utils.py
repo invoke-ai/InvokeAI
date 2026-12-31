@@ -23,6 +23,7 @@ from tests.backend.patches.lora_conversions.lora_state_dicts.flux_lora_diffusers
     state_dict_keys as flux_diffusers_state_dict_keys,
 )
 from tests.backend.patches.lora_conversions.lora_state_dicts.utils import keys_to_mock_state_dict
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 
 def test_is_state_dict_likely_in_flux_aitoolkit_format():
@@ -37,6 +38,12 @@ def test_is_state_dict_likely_in_flux_aitoolkit_format():
 def test_is_state_dict_likely_in_flux_kohya_format_false(sd_keys: dict[str, list[int]]):
     state_dict = keys_to_mock_state_dict(sd_keys)
     assert not is_state_dict_likely_in_flux_aitoolkit_format(state_dict)
+
+
+@pytest.mark.parametrize("software", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_unreadable_software_metadata_is_not_the_aitoolkit_format(software: str):
+    state_dict = keys_to_mock_state_dict(flux_aitoolkit_state_dict_keys)
+    assert not is_state_dict_likely_in_flux_aitoolkit_format(state_dict, metadata={"software": software})
 
 
 def test_flux_aitoolkit_transformer_state_dict_is_in_invoke_format():

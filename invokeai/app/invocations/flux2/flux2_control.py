@@ -39,8 +39,10 @@ class Flux2ControlField(BaseModel):
     end_step_percent: float = Field(default=1.0, ge=0.0, le=1.0, description=_END_DESCRIPTION)
     tiled: bool = Field(
         default=False,
-        description="Encode the control images in tiles. The denoise encodes them at generation size, where an "
-        "untiled FLUX.2 VAE encode takes several GB.",
+        description="Encode the control images in tiles. The denoise encodes them at generation size. Untiled, a "
+        "2048x2048 FLUX.2 VAE encode in row strips (the default on NVIDIA and AMD GPUs) takes 2.2 to 2.6 GiB in bf16 "
+        "and 4.1 to 4.3 GiB in fp32. In one pass (the `vae_strips` setting off, or a VAE the strips do not support) it "
+        "takes 8.3 to 13.2 GiB in bf16 on those GPUs. Other devices always encode in one pass.",
     )
     tile_size: int = Field(default=0, ge=0, multiple_of=8, description=_TILE_SIZE_DESCRIPTION)
 
