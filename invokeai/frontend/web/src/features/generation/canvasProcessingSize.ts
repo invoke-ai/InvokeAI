@@ -1,2 +1,2 @@
-/** Load processing-size policy lazily to keep canvas dependencies out of the initial bundle. */
+/** Apart from `canvasGraph`, so reading a render size does not load the graph compiler. */
 export { resolveCanvasProcessingSize } from './core/canvas/canvasProcessingSize';

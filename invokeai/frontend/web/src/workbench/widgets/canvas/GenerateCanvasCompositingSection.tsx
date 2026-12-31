@@ -127,12 +127,14 @@ export const GenerateCanvasCompositingSection = () => {
     [patch]
   );
 
-  // The generate form outlives the canvas widget's engine lease, so the sampler peeks non-owningly at click time
-  // instead of holding an engine alive.
-  const handleSampleInfillColor = useCallback(
-    () => getCanvasEngine(projectId)?.tools.requestColorSample() ?? Promise.resolve(null),
-    [projectId]
-  );
+  // The generate form outlives the canvas widget's engine lease, so the sampler peeks non-owningly at click time.
+  const handleSampleInfillColor = useCallback(() => {
+    const engine = getCanvasEngine(projectId);
+    // With the canvas hidden there is nothing to pick from.
+    return engine?.lifecycle.getLifecycleState() === 'active'
+      ? engine.tools.requestColorSample()
+      : Promise.resolve(null);
+  }, [projectId]);
 
   const opt = (key: string) => t(`widgets.generate.compositingOptions.${key}`);
 

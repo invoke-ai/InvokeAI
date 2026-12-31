@@ -15,7 +15,11 @@ export interface DeferredResource<T> {
   getStatus: () => DeferredResourceStatus;
   load: () => Promise<T>;
   preload: () => void;
+  /** Forgets a failure, so the next read starts a new load. */
+  reset: () => void;
   retry: () => Promise<T>;
+  /** Hears each load settle; subscribing never starts one. */
+  subscribe: (listener: () => void) => () => void;
 }
 
 type ResourceState<T> =
@@ -29,6 +33,14 @@ export const createDeferredResource = <T>(
   validate?: (value: T) => T
 ): DeferredResource<T> => {
   let state: ResourceState<T> = { status: 'idle' };
+  const listeners = new Set<() => void>();
+
+  const settle = (settled: ResourceState<T>): void => {
+    state = settled;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
 
   const start = (): Promise<T> => {
     const promise: TrackedThenable<T> = Promise.resolve()
@@ -40,12 +52,12 @@ export const createDeferredResource = <T>(
       (value) => {
         promise.status = 'fulfilled';
         promise.value = value;
-        state = { promise, status: 'loaded', value };
+        settle({ promise, status: 'loaded', value });
       },
       (error: unknown) => {
         promise.status = 'rejected';
         promise.reason = error;
-        state = { error, promise, status: 'failed' };
+        settle({ error, promise, status: 'failed' });
       }
     );
     return promise;
@@ -59,18 +71,30 @@ export const createDeferredResource = <T>(
     return start();
   };
 
+  const reset = (): void => {
+    if (state.status === 'failed') {
+      state = { status: 'idle' };
+    }
+  };
+
   return {
     getStatus: () => state.status,
     load,
     preload: () => {
       void load().catch(() => undefined);
     },
+    reset,
     retry: () => {
-      if (state.status === 'failed') {
-        state = { status: 'idle' };
-      }
+      reset();
 
       return load();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 };

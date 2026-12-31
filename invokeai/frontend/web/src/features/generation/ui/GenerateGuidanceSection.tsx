@@ -26,7 +26,7 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { GenerateConceptsContent, isCompatibleLora, isConceptInstalled } from './GenerateConceptsSection';
-import { useGenerationUi } from './GenerationUiContext';
+import { useGenerationUi, useIsCanvasSource } from './GenerationUiContext';
 import { GenerateReferenceImagesContent } from './reference-images/GenerateReferenceImagesSection';
 import { GenerateCollapsibleSection } from './shared/GenerateCollapsibleSection';
 
@@ -69,6 +69,7 @@ export const GenerateGuidanceSection = ({
     : 0;
   const ui = useGenerationUi();
   const catalogStatus = ui.models.status;
+  const needsEmptyCanvasFrame = useIsCanvasSource(needsEmptyCanvasFrameForReferenceBudget(selectedModel, settings));
   // A concept's own switch is disabled while it cannot load, so the bulk switch passes it by too.
   const canToggleConcept = useCallback(
     (lora: GenerateLora) =>
@@ -176,8 +177,7 @@ export const GenerateGuidanceSection = ({
           onCommit={onReferenceCommit}
           onCommitImmediate={onCommitImmediate}
         />
-        {ui.project.invocationSourceId === 'canvas' &&
-        needsEmptyCanvasFrameForReferenceBudget(selectedModel, settings) ? (
+        {needsEmptyCanvasFrame ? (
           <Text color="fg.warning" fontSize="xs" role="status" textWrap="pretty">
             {t('widgets.generate.canvasReferenceImageBudgetHint')}
           </Text>

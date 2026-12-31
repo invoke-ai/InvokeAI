@@ -1,9 +1,9 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
-import type { CanvasRenderSize } from '@features/generation/react';
-import type { ReactNode } from 'react';
+import type { GenerationUiAdapter } from '@features/generation/react';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
+import { GenerationUiProvider } from '@features/generation/react';
 import { GenerateDimensionFields } from '@features/generation/ui/GenerateDimensionFields';
 import {
   resetArchitectureCapabilities,
@@ -11,9 +11,11 @@ import {
 } from '@features/models/core/architectureCapabilities';
 import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
-import { useExternalStoreSelector } from '@platform/state/selectors';
+import { createProjectedExternalStore } from '@platform/state/projectedExternalStore';
+import { shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { applyThemeToRoot } from '@theme/applyTheme';
 import { system } from '@theme/system';
+import { readCanvasScaling } from '@workbench/widgets/canvas/invoke/canvasScaling';
 import { createInstance } from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -33,7 +35,6 @@ const harness = vi.hoisted(() => ({
     setSnapshot: (next: HarnessProject) => void;
     subscribe: (listener: () => void) => () => void;
   },
-  slot: null as unknown,
 }));
 
 vi.mock('@workbench/WorkbenchContext', () => ({
@@ -57,11 +58,10 @@ vi.mock('@workbench/widgetState', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getProjectWidgetValues: (project: HarnessProject, widgetId: string) => project.values[widgetId] ?? {},
 }));
-vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  useGenerationQueueInsights: (select: (insights: unknown) => unknown) =>
-    select({ secondsPerRun: null, seedHistory: [] }),
-  useGenerationUi: () => ({
+import { GenerateCanvasRenderSizeControls } from './GenerateCanvasRenderSize';
+
+const buildAdapter = (): GenerationUiAdapter =>
+  ({
     aspectRatioPresets: {
       isFull: false,
       presets: [],
@@ -69,16 +69,28 @@ vi.mock('@features/generation/ui/GenerationUiContext', async (importOriginal) =>
       save: () => null,
       update: () => undefined,
     },
-    CanvasRenderSize: harness.slot,
+    CanvasRenderSizeControls: GenerateCanvasRenderSizeControls,
+    canvasControlsLoaded: { getSnapshot: () => true, subscribe: () => () => undefined },
+    canvasFrame: createProjectedExternalStore({
+      isEqual: (left, right) => left.source === right.source,
+      select: (source: HarnessProject) => ({
+        height: source.canvas.document.bbox.height,
+        scaling: readCanvasScaling(source.values.canvas),
+        source,
+        width: source.canvas.document.bbox.width,
+      }),
+      source: harness.project,
+    }),
+    generateValues: createProjectedExternalStore({
+      isEqual: shallowEqual<Record<string, unknown>>,
+      select: (source) => source.values.generate ?? {},
+      source: harness.project,
+    }),
+    invocationSource: { getSnapshot: () => harness.invocationSourceId, subscribe: () => () => undefined },
     models: { getBaseLabel: (base: string) => base },
-    project: { invocationSourceId: harness.invocationSourceId },
+    queueInsights: createExternalStoreCore({ secondsPerRun: null, seedHistory: [] }),
     sectionPreferences: { sectionsOpen: { dimensions: true }, setSectionsOpen: () => undefined },
-  }),
-}));
-
-import { GenerateCanvasRenderSize } from './GenerateCanvasRenderSize';
-
-harness.slot = GenerateCanvasRenderSize;
+  }) as unknown as GenerationUiAdapter;
 
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
@@ -112,7 +124,11 @@ const createProject = ({
   values: { canvas, generate: { ...frame, ...generate, model, pidMode: 'off' } },
 });
 
-const mount = async (children: ReactNode) => {
+const renderSizeSection = async (
+  project: HarnessProject,
+  { height, width }: { height: number; width: number } = project.canvas.document.bbox
+) => {
+  harness.project = createExternalStoreCore(project);
   applyThemeToRoot('classic');
   host = document.createElement('div');
   host.style.width = '350px';
@@ -121,30 +137,26 @@ const mount = async (children: ReactNode) => {
   await act(() => {
     root?.render(
       <I18nextProvider i18n={i18n}>
-        <ChakraProvider value={system}>{children}</ChakraProvider>
+        <ChakraProvider value={system}>
+          <GenerationUiProvider adapter={buildAdapter()}>
+            <GenerateDimensionFields
+              draft={createExternalStoreCore({
+                ...getDefaultGenerateSettings(SD1_MODEL),
+                aspectRatioId: 'Free',
+                aspectRatioIsLocked: false,
+                height,
+                width,
+              })}
+              projectId="project"
+              selectedModel={SD1_MODEL}
+              onCommit={vi.fn()}
+              onResetSize={vi.fn()}
+            />
+          </GenerationUiProvider>
+        </ChakraProvider>
       </I18nextProvider>
     );
   });
-};
-
-const renderSizeSection = async (project: HarnessProject) => {
-  harness.project = createExternalStoreCore(project);
-  const { height, width } = project.canvas.document.bbox;
-  await mount(
-    <GenerateDimensionFields
-      draft={createExternalStoreCore({
-        ...getDefaultGenerateSettings(SD1_MODEL),
-        aspectRatioId: 'Free',
-        aspectRatioIsLocked: false,
-        height,
-        width,
-      })}
-      projectId="project"
-      selectedModel={SD1_MODEL}
-      onCommit={vi.fn()}
-      onResetSize={vi.fn()}
-    />
-  );
 };
 
 const canvasValues = () => harness.project.getSnapshot().values.canvas;
@@ -193,60 +205,36 @@ afterEach(async () => {
   resetArchitectureCapabilities();
 });
 
-describe('GenerateCanvasRenderSize', () => {
-  it('reports the size the graph will generate at, on the grid the model variant declares', async () => {
-    harness.project = createExternalStoreCore(
+describe('canvas render size', () => {
+  it('is the size the graph will generate at, on the grid the model variant declares', async () => {
+    await renderSizeSection(
       createProject({
         canvas: { scaleMethod: 'manual', scaledHeight: 720, scaledWidth: 1280 },
         frame: { height: 720, width: 1280 },
         model: WAN_TI2V_MODEL,
       })
     );
-    let reported: CanvasRenderSize['size'] = null;
-    await mount(
-      <GenerateCanvasRenderSize frame={{ height: 720, width: 1280 }}>
-        {({ size }) => {
-          reported = size;
-          return null;
-        }}
-      </GenerateCanvasRenderSize>
-    );
     // Before the table the fallback grid is 8, and 720 sits on it.
-    expect(reported).toEqual({ height: 720, width: 1280 });
+    expect(badgeText()).toBe('1280×720');
 
     await act(() => {
       setArchitectureCapabilities(architectureCapabilitiesFixture);
     });
 
-    const { height, width } = reported ?? { height: 0, width: 0 };
+    const [, width, height] = /→ (\d+)×(\d+)/.exec(badgeText() ?? '')!.map(Number);
     expect(width).toBe(1280);
-    expect(height % 32).toBe(0);
-    expect(height).not.toBe(720);
+    expect(height! % 32).toBe(0);
   });
-
-  const reportFor = async (project: HarnessProject, frame: { height: number; width: number }) => {
-    harness.project = createExternalStoreCore(project);
-    const reported: { size: CanvasRenderSize['size'] } = { size: null };
-    await mount(
-      <GenerateCanvasRenderSize frame={frame}>
-        {({ size }) => {
-          reported.size = size;
-          return null;
-        }}
-      </GenerateCanvasRenderSize>
-    );
-    return reported;
-  };
 
   it('follows a frame the Size section has not committed yet', async () => {
     setArchitectureCapabilities(architectureCapabilitiesFixture);
     // Committed at 384x384, which Auto would grow to 512x512; a 600x600 drag is already past the optimum.
-    const reported = await reportFor(createProject({ frame: { height: 384, width: 384 }, model: SD1_MODEL }), {
+    await renderSizeSection(createProject({ frame: { height: 384, width: 384 }, model: SD1_MODEL }), {
       height: 600,
       width: 600,
     });
 
-    expect(reported.size).toEqual({ height: 600, width: 600 });
+    expect(badgeText()).toBe('600×600');
   });
 
   it('resolves a committed frame from the exact bbox, as the graph compiler does', async () => {
@@ -255,9 +243,9 @@ describe('GenerateCanvasRenderSize', () => {
     // keep. The exact 830x1216 is not one, so Auto grows it toward 1024x1024's area.
     const project = createProject({ frame: { height: 1216, width: 832 }, model: SDXL_MODEL });
     project.canvas.document.bbox.width = 830;
-    const reported = await reportFor(project, { height: 1216, width: 832 });
+    await renderSizeSection(project, { height: 1216, width: 832 });
 
-    expect(reported.size).toEqual({ height: 1240, width: 848 });
+    expect(badgeText()).toBe('832×1216 → 848×1240');
   });
 });
 

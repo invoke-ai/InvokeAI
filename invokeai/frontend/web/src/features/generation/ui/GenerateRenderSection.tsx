@@ -5,7 +5,6 @@ import type {
   GenerateSettings,
   Ideogram4SamplerPreset,
 } from '@features/generation/core/types';
-import type { ReactNode } from 'react';
 
 import { Box, createListCollection, HStack, Image, Input, Stack, Text } from '@chakra-ui/react';
 import {
@@ -53,16 +52,17 @@ import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Select } from '@platform/ui/Select';
 import { SliderNumberField } from '@platform/ui/SliderNumberField';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { GenerateConditioningRebalanceField } from './GenerateConditioningRebalanceField';
 import { type GenerateDraft, pickGenerateSettings } from './generateDebounce';
 import {
-  type CanvasDenoisingStrength,
+  CanvasSourceOnly,
   type GenerationQueueInsights,
   useGenerationQueueInsights,
   useGenerationUi,
+  useIsCanvasSource,
 } from './GenerationUiContext';
 import { GenerateCollapsibleSection } from './shared/GenerateCollapsibleSection';
 import { GenerateFieldContextMenu } from './shared/GenerateFieldContextMenu';
@@ -623,6 +623,17 @@ const RENDER_RESET_LABEL_KEYS = {
   },
 } as const satisfies Record<string, Record<DefaultSource, string>>;
 
+/** Reads the route itself, so a route change does not re-render the section. */
+const CanvasStrengthSummary = () => {
+  const { CanvasDenoisingStrengthSummary } = useGenerationUi();
+
+  return useIsCanvasSource() ? (
+    <Suspense fallback={null}>
+      <CanvasDenoisingStrengthSummary />
+    </Suspense>
+  ) : null;
+};
+
 export const GenerateRenderSection = ({
   draft,
   onCommit,
@@ -630,7 +641,9 @@ export const GenerateRenderSection = ({
   selectedModel,
 }: GenerateRenderSectionProps) => {
   const { t } = useTranslation();
-  const { CanvasDenoisingStrength: CanvasDenoisingStrengthSlot, models, project } = useGenerationUi();
+  const { CanvasDenoisingStrengthField, models } = useGenerationUi();
+  // A hosted provider edits the canvas composite at its own strength, so the canvas adds none for it.
+  const usesCanvasStrength = selectedModel?.type !== 'external_image_generator';
   const settings = useExternalStoreSelector(draft.subscribe, draft.getSnapshot, selectRenderSettings);
   const modelDefaults = selectedModel ? getDefaultGenerateSettings(selectedModel) : null;
   const uiPolicy = getGenerationUiPolicy(selectedModel);
@@ -696,109 +709,9 @@ export const GenerateRenderSection = ({
           guidance: uiPolicy.guidanceLabel,
         });
 
-  const renderFields = (strengthField: ReactNode) => (
-    <>
-      {!isIdeogram4 && !uiPolicy.samplingFixed ? (
-        <>
-          <GenerateFieldContextMenu
-            fieldLabel={t('widgets.generate.steps')}
-            copyValue={() => String(settings.steps)}
-            isAtDefault={modelDefaults !== null && settings.steps === modelDefaults.steps}
-            resetLabel={resetLabel('steps')}
-            onReset={modelDefaults ? () => onCommit({ steps: modelDefaults.steps }) : undefined}
-          >
-            <ScrubberField
-              defaultValue={modelDefaults?.steps}
-              hint="steps"
-              inputMax={Number.MAX_SAFE_INTEGER}
-              label={t('widgets.generate.steps')}
-              marks={modelDefaults ? [modelDefaults.steps] : undefined}
-              max={STEPS_SLIDER_MAX}
-              min={1}
-              step={1}
-              value={settings.steps}
-              onChange={(steps) => commitNumber('steps', steps)}
-            />
-          </GenerateFieldContextMenu>
-          <GenerateFieldContextMenu
-            fieldLabel={uiPolicy.guidanceLabel}
-            copyValue={() => String(settings.cfgScale)}
-            isAtDefault={modelDefaults !== null && settings.cfgScale === modelDefaults.cfgScale}
-            resetLabel={resetLabel('cfgScale')}
-            onReset={modelDefaults ? () => onCommit({ cfgScale: modelDefaults.cfgScale }) : undefined}
-          >
-            <ScrubberField
-              defaultValue={modelDefaults?.cfgScale}
-              error={guidanceError}
-              hint="guidance"
-              inputMax={guidanceInputMax}
-              label={uiPolicy.guidanceLabel}
-              marks={modelDefaults ? [modelDefaults.cfgScale] : undefined}
-              max={guidanceSliderMax}
-              min={uiPolicy.guidanceMin}
-              step={0.5}
-              value={settings.cfgScale}
-              onChange={(cfgScale) => commitNumber('cfgScale', cfgScale)}
-            />
-          </GenerateFieldContextMenu>
-          {/* The scrubber shows the message; this adds its one-step fix. */}
-          <GenerateIssueNotes field="cfgScale" fixesOnly section="render" />
-        </>
-      ) : null}
-      {strengthField}
-      {familyBase === 'moss-image' ? (
-        <MossImageSkipLayersField settings={settings} onCommitImmediate={onCommitImmediate} />
-      ) : null}
-      {familyBase === 'krea-2' ? (
-        <GenerateConditioningRebalanceField
-          settings={settings}
-          onCommit={onCommit}
-          onCommitImmediate={onCommitImmediate}
-        />
-      ) : null}
-      {familyBase === 'wan' ? <WanLowNoiseGuidanceField settings={settings} onCommit={onCommit} /> : null}
-      {familyBase === 'z-image' ? (
-        <TimestepShiftField
-          helpText={t('widgets.generate.timestepShiftHelp')}
-          shift={settings.zImageShift}
-          onChange={(zImageShift) => onCommit({ zImageShift })}
-        />
-      ) : null}
-      {familyBase === 'qwen-image' ? (
-        <TimestepShiftField
-          helpText={t('widgets.generate.qwenImageShiftHelp')}
-          shift={settings.qwenImageShift}
-          onChange={(qwenImageShift) => onCommit({ qwenImageShift })}
-        />
-      ) : null}
-      {familyBase === 'flux' ? <FluxDypeFields settings={settings} onCommit={onCommit} /> : null}
-      {familyBase === 'flux3' ? <Flux3PromptUpsamplerField settings={settings} onCommit={onCommit} /> : null}
-      {uiPolicy.schedulerVisible ? (
-        <GenerateFieldContextMenu
-          fieldLabel={t('widgets.generate.scheduler')}
-          copyValue={() => settings.scheduler}
-          isAtDefault={modelDefaults !== null && settings.scheduler === modelDefaults.scheduler}
-          resetLabel={resetLabel('scheduler')}
-          onReset={modelDefaults ? () => onCommit({ scheduler: modelDefaults.scheduler }) : undefined}
-        >
-          <Field hint="scheduler" label={t('widgets.generate.scheduler')} labelPlacement="inside">
-            <Combobox
-              aria-label={t('widgets.generate.scheduler')}
-              options={getSchedulerOptions(selectedModel, settings.scheduler)}
-              value={settings.scheduler}
-              onValueChange={(scheduler) => onCommit({ scheduler })}
-            />
-          </Field>
-        </GenerateFieldContextMenu>
-      ) : null}
-      {isIdeogram4 ? <Ideogram4SamplingFields settings={settings} onCommit={onCommit} /> : null}
-      {uiPolicy.seedVisible ? <SeedField settings={settings} onCommit={onCommit} /> : null}
-      {familyBase === 'krea-2' ? <Krea2SeedVarianceFields settings={settings} onCommit={onCommit} /> : null}
-      {familyBase === 'z-image' ? <ZImageSeedVarianceFields settings={settings} onCommit={onCommit} /> : null}
-    </>
-  );
+  const strengthSummary = usesCanvasStrength ? <CanvasStrengthSummary /> : null;
 
-  const renderSection = (canvas: CanvasDenoisingStrength | null) => (
+  return (
     <GenerateCollapsibleSection
       label={t('widgets.generate.render')}
       defaultOpen={false}
@@ -807,8 +720,8 @@ export const GenerateRenderSection = ({
       status={seedStatus}
       summary={
         uiPolicy.samplingFixed
-          ? [canvas?.summary, seedSummary]
-          : [sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]
+          ? [strengthSummary, seedSummary]
+          : [sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, strengthSummary, seedSummary]
       }
       onReset={modelDefaultsPatch ? () => onCommit(modelDefaultsPatch) : undefined}
       // The seed, strength and family fields keep their values: only these have model defaults to return to.
@@ -816,16 +729,108 @@ export const GenerateRenderSection = ({
     >
       <Stack gap="2.5">
         <GenerateIssueNotes section="render" />
-        {renderFields(canvas?.field ?? null)}
+        {!isIdeogram4 && !uiPolicy.samplingFixed ? (
+          <>
+            <GenerateFieldContextMenu
+              fieldLabel={t('widgets.generate.steps')}
+              copyValue={() => String(settings.steps)}
+              isAtDefault={modelDefaults !== null && settings.steps === modelDefaults.steps}
+              resetLabel={resetLabel('steps')}
+              onReset={modelDefaults ? () => onCommit({ steps: modelDefaults.steps }) : undefined}
+            >
+              <ScrubberField
+                defaultValue={modelDefaults?.steps}
+                hint="steps"
+                inputMax={Number.MAX_SAFE_INTEGER}
+                label={t('widgets.generate.steps')}
+                marks={modelDefaults ? [modelDefaults.steps] : undefined}
+                max={STEPS_SLIDER_MAX}
+                min={1}
+                step={1}
+                value={settings.steps}
+                onChange={(steps) => commitNumber('steps', steps)}
+              />
+            </GenerateFieldContextMenu>
+            <GenerateFieldContextMenu
+              fieldLabel={uiPolicy.guidanceLabel}
+              copyValue={() => String(settings.cfgScale)}
+              isAtDefault={modelDefaults !== null && settings.cfgScale === modelDefaults.cfgScale}
+              resetLabel={resetLabel('cfgScale')}
+              onReset={modelDefaults ? () => onCommit({ cfgScale: modelDefaults.cfgScale }) : undefined}
+            >
+              <ScrubberField
+                defaultValue={modelDefaults?.cfgScale}
+                error={guidanceError}
+                hint="guidance"
+                inputMax={guidanceInputMax}
+                label={uiPolicy.guidanceLabel}
+                marks={modelDefaults ? [modelDefaults.cfgScale] : undefined}
+                max={guidanceSliderMax}
+                min={uiPolicy.guidanceMin}
+                step={0.5}
+                value={settings.cfgScale}
+                onChange={(cfgScale) => commitNumber('cfgScale', cfgScale)}
+              />
+            </GenerateFieldContextMenu>
+            {/* The scrubber shows the message; this adds its one-step fix. */}
+            <GenerateIssueNotes field="cfgScale" fixesOnly section="render" />
+          </>
+        ) : null}
+        {usesCanvasStrength ? (
+          <CanvasSourceOnly>
+            <CanvasDenoisingStrengthField />
+          </CanvasSourceOnly>
+        ) : null}
+        {familyBase === 'moss-image' ? (
+          <MossImageSkipLayersField settings={settings} onCommitImmediate={onCommitImmediate} />
+        ) : null}
+        {familyBase === 'krea-2' ? (
+          <GenerateConditioningRebalanceField
+            settings={settings}
+            onCommit={onCommit}
+            onCommitImmediate={onCommitImmediate}
+          />
+        ) : null}
+        {familyBase === 'wan' ? <WanLowNoiseGuidanceField settings={settings} onCommit={onCommit} /> : null}
+        {familyBase === 'z-image' ? (
+          <TimestepShiftField
+            helpText={t('widgets.generate.timestepShiftHelp')}
+            shift={settings.zImageShift}
+            onChange={(zImageShift) => onCommit({ zImageShift })}
+          />
+        ) : null}
+        {familyBase === 'qwen-image' ? (
+          <TimestepShiftField
+            helpText={t('widgets.generate.qwenImageShiftHelp')}
+            shift={settings.qwenImageShift}
+            onChange={(qwenImageShift) => onCommit({ qwenImageShift })}
+          />
+        ) : null}
+        {familyBase === 'flux' ? <FluxDypeFields settings={settings} onCommit={onCommit} /> : null}
+        {familyBase === 'flux3' ? <Flux3PromptUpsamplerField settings={settings} onCommit={onCommit} /> : null}
+        {uiPolicy.schedulerVisible ? (
+          <GenerateFieldContextMenu
+            fieldLabel={t('widgets.generate.scheduler')}
+            copyValue={() => settings.scheduler}
+            isAtDefault={modelDefaults !== null && settings.scheduler === modelDefaults.scheduler}
+            resetLabel={resetLabel('scheduler')}
+            onReset={modelDefaults ? () => onCommit({ scheduler: modelDefaults.scheduler }) : undefined}
+          >
+            <Field hint="scheduler" label={t('widgets.generate.scheduler')} labelPlacement="inside">
+              <Combobox
+                aria-label={t('widgets.generate.scheduler')}
+                options={getSchedulerOptions(selectedModel, settings.scheduler)}
+                value={settings.scheduler}
+                onValueChange={(scheduler) => onCommit({ scheduler })}
+              />
+            </Field>
+          </GenerateFieldContextMenu>
+        ) : null}
+        {isIdeogram4 ? <Ideogram4SamplingFields settings={settings} onCommit={onCommit} /> : null}
+        {uiPolicy.seedVisible ? <SeedField settings={settings} onCommit={onCommit} /> : null}
+        {familyBase === 'krea-2' ? <Krea2SeedVarianceFields settings={settings} onCommit={onCommit} /> : null}
+        {familyBase === 'z-image' ? <ZImageSeedVarianceFields settings={settings} onCommit={onCommit} /> : null}
       </Stack>
     </GenerateCollapsibleSection>
-  );
-
-  // Switching source remounts the section's subtree, as the Size section does. A hosted provider edits the canvas
-  // composite at its own strength, so the canvas adds none for it.
-  return project.invocationSourceId === 'canvas' && selectedModel?.type !== 'external_image_generator' ? (
-    <CanvasDenoisingStrengthSlot>{renderSection}</CanvasDenoisingStrengthSlot>
-  ) : (
-    renderSection(null)
   );
 };

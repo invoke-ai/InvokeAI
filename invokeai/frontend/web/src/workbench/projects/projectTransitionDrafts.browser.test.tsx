@@ -6,7 +6,7 @@ import { GenerationUiProvider } from '@features/generation/react';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
-import { GenerateDenoisingStrength } from '@workbench/widgets/canvas/GenerateDenoisingStrength';
+import { GenerateDenoisingStrengthField } from '@workbench/widgets/canvas/GenerateDenoisingStrength';
 import {
   DEFAULT_CANVAS_DENOISING_STRENGTH,
   readCanvasDenoisingStrength,
@@ -83,7 +83,7 @@ const HarnessBody = () => {
       <button onClick={() => void openProject(target.id, target.name)}>open</button>
       <button onClick={() => closeProject(harness.store.queries.getProject(target.id)!)}>close</button>
       <GenerationUiProvider adapter={generationUi}>
-        <GenerateDenoisingStrength>{({ field }) => field}</GenerateDenoisingStrength>
+        <GenerateDenoisingStrengthField />
       </GenerationUiProvider>
     </ChakraProvider>
   );

@@ -9,8 +9,8 @@ import type {
 } from '@features/generation/core/types';
 import type { DynamicPromptsFieldConfig } from '@features/generation/ui/promptFields/DynamicPromptsPanel';
 import type { PromptEditor } from '@features/generation/ui/promptFields/promptEditor';
+import type { DroppedPromptImage } from '@features/generation/ui/promptFields/PromptImageDropZone';
 import type { PromptTemplateChange } from '@features/generation/ui/promptFields/PromptTemplatesButton';
-import type { DroppedPromptImage } from '@features/generation/ui/promptFields/usePromptImageDrop';
 import type { DynamicPromptsExpansion } from '@features/generation/ui/useDynamicPrompts';
 import type { ChangeEvent, MouseEvent } from 'react';
 

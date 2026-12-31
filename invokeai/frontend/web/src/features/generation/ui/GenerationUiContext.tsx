@@ -1,4 +1,8 @@
-import type { GenerationModelCatalogItem, PromptHistoryItem } from '@features/generation/contracts';
+import type {
+  CanvasScalingSettings,
+  GenerationModelCatalogItem,
+  PromptHistoryItem,
+} from '@features/generation/contracts';
 import type { AspectRatioPresetsPort } from '@features/generation/core/aspectRatioPresets';
 import type { RebalancePreset } from '@features/generation/core/conditioningRebalance';
 import type { GenerateSettings } from '@features/generation/core/types';
@@ -6,7 +10,7 @@ import type { ReadableExternalStore } from '@platform/state/projectedExternalSto
 import type { ComponentType, ReactNode } from 'react';
 
 import { type EqualityFn, shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
-import { createContext, use } from 'react';
+import { Activity, createContext, Suspense, use, useSyncExternalStore } from 'react';
 
 export interface GenerationModelSelectProps {
   className?: string;
@@ -52,40 +56,31 @@ export interface GeneratePresetRecord {
   values: Record<string, unknown>;
 }
 
-export interface CanvasRenderSize {
-  controls: ReactNode;
-  /** The result is generated at this size, then resized to the frame; null until a model is selected. */
+export interface GenerationCanvasFrame {
+  height: number;
+  scaling: CanvasScalingSettings;
+  width: number;
+}
+
+export interface CanvasRenderSizeControlsProps {
   size: { height: number; width: number } | null;
-}
-
-export interface CanvasRenderSizeProps {
-  children: (renderSize: CanvasRenderSize) => ReactNode;
-  /** The frame as the Size section shows it, including a resize that has not been committed yet. */
-  frame: { height: number; width: number };
-}
-
-export interface CanvasDenoisingStrength {
-  summary: ReactNode;
-  field: ReactNode;
-}
-
-export interface CanvasDenoisingStrengthProps {
-  children: (strength: CanvasDenoisingStrength) => ReactNode;
 }
 
 /** This port keeps Generation independent of Workbench. */
 export interface GenerationUiAdapter {
-  /** Wraps the Render section in canvas mode, which adds denoising strength to it. */
-  CanvasDenoisingStrength: ComponentType<CanvasDenoisingStrengthProps>;
+  CanvasDenoisingStrengthField: ComponentType;
+  CanvasDenoisingStrengthSummary: ComponentType;
   CanvasGenerationSections: ComponentType;
-  /** Wraps the Size section in canvas mode, where the frame and the render size can differ. */
-  CanvasRenderSize: ComponentType<CanvasRenderSizeProps>;
+  CanvasRenderSizeControls: ComponentType<CanvasRenderSizeControlsProps>;
   account: {
     currentUserId: string | null;
     multiuserEnabled: boolean;
   };
   /** The account's saved aspect ratios, shared with the canvas Frame tool. */
   aspectRatioPresets: AspectRatioPresetsPort;
+  /** Whether the `Canvas*` components' code is in memory; reading it never starts the download. */
+  canvasControlsLoaded: ReadableExternalStore<boolean>;
+  canvasFrame: ReadableExternalStore<GenerationCanvasFrame>;
   capabilities: {
     /** Bulk import/export of prompt templates; the backend routes are admin-only. */
     canManagePromptTemplates: boolean;
@@ -134,13 +129,14 @@ export interface GenerationUiAdapter {
   };
   /** The active project's stored Generate values; a store so edits do not re-render every adapter consumer. */
   generateValues: ReadableExternalStore<Record<string, unknown>>;
+  /** The active project's Invoke route; a store so a layout switch re-renders only the controls that differ by route. */
+  invocationSource: ReadableExternalStore<string>;
   project: {
     activeProjectId: string;
     /** The Generate cog's "Apply model defaults when switching models", resolved for the active project. */
     applyModelDefaultsOnSwitch: boolean;
     /** The active project now, for work that resumes after the render that started it. */
     readActiveProjectId(): string;
-    invocationSourceId: string;
     showPromptSyntaxHighlighting: boolean;
   };
   promptHistory: {
@@ -220,6 +216,29 @@ export function useGenerateValues<Selected>(
 }
 
 const selectIdentity = <T,>(value: T): T => value;
+
+/** Whether Invoke goes to the canvas and `when` holds, so a caller that needs the answer only sometimes renders only then. */
+export const useIsCanvasSource = (when = true): boolean => {
+  const { invocationSource } = useGenerationUi();
+  return useExternalStoreSelector(
+    invocationSource.subscribe,
+    invocationSource.getSnapshot,
+    (sourceId) => when && sourceId === 'canvas'
+  );
+};
+
+/** Built hidden once its code is in memory, so the first canvas route, like every later one, only reveals it. */
+export const CanvasSourceOnly = ({ children }: { children: ReactNode }) => {
+  const { canvasControlsLoaded } = useGenerationUi();
+  const isCanvasSource = useIsCanvasSource();
+  const isLoaded = useSyncExternalStore(canvasControlsLoaded.subscribe, canvasControlsLoaded.getSnapshot);
+
+  return isCanvasSource || isLoaded ? (
+    <Activity mode={isCanvasSource ? 'visible' : 'hidden'}>
+      <Suspense fallback={null}>{children}</Suspense>
+    </Activity>
+  ) : null;
+};
 
 export const useSelectedGalleryImage = (): GenerationSelectedImage | null => {
   const { selectedImageStore } = useGenerationUi().gallery;

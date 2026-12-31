@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 import type { GenerateDraft } from './generateDebounce';
 import type { ModelSwitchDefaults } from './shared/modelDefaultsReset';
 
-import { GenerationModelSelect as ModelSelect, useGenerationUi } from './GenerationUiContext';
+import { GenerationModelSelect as ModelSelect, useGenerationUi, useIsCanvasSource } from './GenerationUiContext';
 import {
   clearGenerateModelSwitchConfirmation,
   describeModelSwitchChanges,
@@ -74,8 +74,6 @@ export const GenerateModelCard = ({
   const { openManager } = ui.models;
   const projectId = ui.project.activeProjectId;
   const selectId = useId();
-  // On a Canvas source the width and height are the frame, which a switch keeps for a hosted provider.
-  const isCanvasFrame = ui.project.invocationSourceId === 'canvas';
   const openManagerForMainModels = useCallback(() => openManager({ modelType: 'main' }), [openManager]);
   const [isRetryingModels, setIsRetryingModels] = useState(false);
   const { refresh: refreshModels } = ui.models;
@@ -85,6 +83,8 @@ export const GenerateModelCard = ({
   }, [refreshModels]);
   // Shared with the palette, which asks this card to confirm a lossy switch it cannot show itself.
   const pendingSwitchModel = usePendingGenerateModelSwitch(projectId);
+  // On a Canvas source the width and height are the frame, which a switch keeps for a hosted provider.
+  const isPendingOnCanvas = useIsCanvasSource(pendingSwitchModel !== null);
   const modelIssues = useGenerateSectionIssues('model');
   const isMissing =
     selectedModel !== undefined && models.length > 0 && !models.some((model) => model.key === selectedModel.key);
@@ -98,7 +98,7 @@ export const GenerateModelCard = ({
         ? describeModelSwitchChanges(
             getGenerateModelSelectionResult({
               currentValues: settings,
-              isCanvasFrame,
+              isCanvasFrame: isPendingOnCanvas,
               model: pendingSwitchModel,
               models,
             }),
@@ -112,6 +112,7 @@ export const GenerateModelCard = ({
 
   const readSwitch = (model: GenerateModelConfig) => {
     const before = draft.getSnapshot();
+    const isCanvasFrame = ui.invocationSource.getSnapshot() === 'canvas';
     const result = getGenerateModelSelectionResult({ currentValues: before, isCanvasFrame, model, models });
 
     return { before, result, switchedValues: getGenerateValuesRevertPatch(before, result.settings) };

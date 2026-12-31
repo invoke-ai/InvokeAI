@@ -1,8 +1,6 @@
-import type { CanvasDenoisingStrength, CanvasDenoisingStrengthProps } from '@features/generation/react';
-import type { ReactNode } from 'react';
-
 import { HStack } from '@chakra-ui/react';
 import { useDebouncedDraftValue, useRegisterGenerateDraftFlusher } from '@features/generation/react';
+import { createExternalStore } from '@platform/state/externalStore';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import {
   CANVAS_DENOISING_STRENGTH_KEY,
@@ -14,7 +12,7 @@ import {
 } from '@workbench/widgets/canvas/invoke/canvasStrength';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
-import { createContext, use, useCallback, useMemo } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DenoisingStrengthWave } from './DenoisingStrengthWave';
@@ -26,23 +24,22 @@ const formatStrengthPercent = (value: number): string => `${Math.round(value * 1
 const selectCanvasStrength = (project: Parameters<typeof getProjectWidgetValues>[0]): number =>
   readCanvasDenoisingStrength(getProjectWidgetValues(project, 'canvas'));
 
-interface StrengthDraft {
-  value: number;
-  setValue: (value: number) => void;
-}
+/** What the mounted field shows, for the summary outside it; null while there is no field. */
+const shownStrength = createExternalStore<{ value: number | null }>({ value: null });
 
-const StrengthDraftContext = createContext<StrengthDraft | null>(null);
-
-const useStrengthDraft = (): StrengthDraft => {
-  const draft = use(StrengthDraftContext);
-  if (!draft) {
-    throw new Error('Denoising strength controls render inside GenerateDenoisingStrength.');
-  }
-  return draft;
+export const GenerateDenoisingStrengthSummary = () => {
+  const committed = useActiveProjectSelector(selectCanvasStrength);
+  const strength = shownStrength.useSelector(({ value }) => value) ?? committed;
+  return (
+    <HStack as="span" display="inline-flex" gap="1.5" verticalAlign="middle">
+      {formatStrengthPercent(strength)}
+      <DenoisingStrengthWave value={strength} />
+    </HStack>
+  );
 };
 
-/** Owns the strength draft; `children` keep element identity so a scrub re-renders only draft readers. */
-const StrengthDraftProvider = ({ children }: { children: ReactNode }) => {
+export const GenerateDenoisingStrengthField = () => {
+  const { t } = useTranslation();
   const { widgets } = useWorkbenchCommands();
   const projectId = useActiveProjectSelector((project) => project.id);
   const strength = useActiveProjectSelector(selectCanvasStrength);
@@ -63,27 +60,12 @@ const StrengthDraftProvider = ({ children }: { children: ReactNode }) => {
 
   useRegisterGenerateDraftFlusher(flushDraftValue);
 
-  const draft = useMemo<StrengthDraft>(
-    () => ({ setValue: setDraftValue, value: draftValue }),
-    [draftValue, setDraftValue]
-  );
+  // Before paint, and after the draft hook's own resets, so the summary never shows a value the field does not.
+  useLayoutEffect(() => {
+    shownStrength.setSnapshot({ value: draftValue });
+  }, [draftValue]);
+  useLayoutEffect(() => () => shownStrength.setSnapshot({ value: null }), []);
 
-  return <StrengthDraftContext value={draft}>{children}</StrengthDraftContext>;
-};
-
-const StrengthSummary = () => {
-  const { value } = useStrengthDraft();
-  return (
-    <HStack as="span" display="inline-flex" gap="1.5" verticalAlign="middle">
-      {formatStrengthPercent(value)}
-      <DenoisingStrengthWave value={value} />
-    </HStack>
-  );
-};
-
-const StrengthField = () => {
-  const { t } = useTranslation();
-  const { setValue, value } = useStrengthDraft();
   return (
     <ScrubberField
       defaultValue={DEFAULT_CANVAS_DENOISING_STRENGTH}
@@ -93,15 +75,8 @@ const StrengthField = () => {
       max={MAX_CANVAS_DENOISING_STRENGTH}
       min={MIN_CANVAS_DENOISING_STRENGTH}
       step={0.01}
-      value={value}
-      onChange={setValue}
+      value={draftValue}
+      onChange={setDraftValue}
     />
   );
 };
-
-const STRENGTH_SLOTS: CanvasDenoisingStrength = { field: <StrengthField />, summary: <StrengthSummary /> };
-
-/** Lays out the Render section with canvas denoising strength: its summary in the title, its control under guidance. */
-export const GenerateDenoisingStrength = ({ children }: CanvasDenoisingStrengthProps) => (
-  <StrengthDraftProvider>{children(STRENGTH_SLOTS)}</StrengthDraftProvider>
-);

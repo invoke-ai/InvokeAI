@@ -85,7 +85,7 @@ const generationAdapterBase = {
   },
   models: { catalog: [], ensureLoaded: noop, openManager: noop, status: 'loaded' },
   notifications: { error: noop, info: noop, reportError: noop, undoable: noop },
-  project: { activeProjectId: 'project', invocationSourceId: 'upscale', showPromptSyntaxHighlighting: false },
+  project: { activeProjectId: 'project', showPromptSyntaxHighlighting: false },
   promptHistory: { clear: noop, items: [], remove: noop, restore: noop },
 };
 

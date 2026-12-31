@@ -1,9 +1,6 @@
 export {
   GenerationUiProvider,
-  type CanvasDenoisingStrength,
-  type CanvasDenoisingStrengthProps,
-  type CanvasRenderSize,
-  type CanvasRenderSizeProps,
+  type CanvasRenderSizeControlsProps,
   type GenerationUiAdapter,
 } from './ui/GenerationUiContext';
 export { flushGenerateDrafts, useRegisterGenerateDraftFlusher } from './ui/generateDraftRegistry';
