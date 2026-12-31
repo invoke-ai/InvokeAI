@@ -4,6 +4,8 @@ The model loader checks its own selection, but in the workflow editor this node 
 output -- Anima's loader hands out the 4B.
 """
 
+import gc
+import weakref
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -13,6 +15,8 @@ import torch
 
 from invokeai.app.invocations.model import ModelIdentifierField, MossImageEngramsField, Qwen35EncoderField
 from invokeai.app.invocations.text_encoder.moss_image_text_encoder import MossImageTextEncoderInvocation
+from invokeai.backend.model_manager.load.load_base import LoadedModel
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
@@ -204,6 +208,56 @@ class TestArtistEngrams:
         context.models.load.assert_called_once()
         assert info.prompt_embeds.shape == (self.PROMPT_LENGTH, DIM)
         assert info.text_attention_bias is None
+
+    @pytest.mark.parametrize(
+        ("prompt", "strength"),
+        [("by wlop, a cat", 1.0), ("a cat", 1.0), ("by wlop, a cat", 0.0)],
+        ids=["artist_matched", "no_artist_matched", "strength_zero"],
+    )
+    def test_a_table_the_cache_releases_can_be_freed_before_the_encoder_runs(
+        self, monkeypatch: pytest.MonkeyPatch, prompt: str, strength: float
+    ) -> None:
+        cache = ModelCache(
+            execution_device="cpu",
+            execution_device_working_mem_gb=1,
+            enable_partial_loading=False,
+            keep_ram_copy_of_weights=False,
+            max_ram_cache_size_gb=1,
+        )
+        table = ArtistEngramTable(engram_rows(), list(ARTISTS))
+        held_by = {"table": weakref.ref(table), "weight": weakref.ref(table.weight)}
+        cache.put("tard", table)
+        del table
+        alive_in_encode: list[str] = []
+
+        def load(_identifier: ModelIdentifierField) -> LoadedModel:
+            record, claim = cache.get_with_first_use_claim("tard")
+            return LoadedModel(None, record, cache, first_use_claim=claim)
+
+        def fake_encode(self: MossImageTextEncoderInvocation, context: object, prompt: str) -> torch.Tensor:
+            assert cache.drop_model("tard") == 1
+            gc.collect()
+            alive_in_encode.extend(name for name, ref in held_by.items() if ref() is not None)
+            return torch.zeros(TestArtistEngrams.PROMPT_LENGTH, DIM)
+
+        monkeypatch.setattr(MossImageTextEncoderInvocation, "_encode", fake_encode)
+        context = MagicMock()
+        context.models.load = load
+        context.conditioning.save.return_value = "conditioning"
+
+        try:
+            MossImageTextEncoderInvocation(
+                prompt=prompt,
+                qwen3_5_encoder=Qwen35EncoderField(
+                    tokenizer=_identifier("tokenizer", SubModelType.Tokenizer),
+                    text_encoder=_identifier("encoder", SubModelType.TextEncoder),
+                ),
+                engrams=self._engrams(strength),
+            ).invoke(context)
+        finally:
+            cache.shutdown()
+
+        assert alive_in_encode == []
 
     def test_without_engrams_the_node_behaves_as_before(self, monkeypatch: pytest.MonkeyPatch) -> None:
         encoded, context, info = self._run(monkeypatch, "by wlop, a cat", engrams=None)

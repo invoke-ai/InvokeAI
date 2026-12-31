@@ -62,21 +62,7 @@ class MossImageTextEncoderInvocation(BaseInvocation):
         artists: list[ResolvedEngram] = []
         artist_rows: torch.Tensor | None = None
         if self.engrams is not None:
-            # In RAM only, and only while the prompt is parsed and the artists' rows copied out: the table never
-            # computes, so it must not stay held through the Qwen3.5-9B load and forward.
-            with context.models.load(self.engrams.engrams).model_in_ram() as table:
-                if not isinstance(table, ArtistEngramTable):
-                    raise TypeError(f"Expected an artist engram table, got {type(table).__name__}.")
-                # The triggers always leave the prompt; at strength 0 they apply nothing.
-                prompt, artists = table.index.tokenize_prompt(self.prompt)
-                if artists and self.engrams.strength > 0.0:
-                    artist_rows = select_artist_rows(table, artists)
-            outcome = "" if self.engrams.strength > 0.0 else ", trigger removed, not applied at strength 0"
-            for artist in artists:
-                context.logger.info(
-                    f"MOSS-TARD engram: {artist.name} (weight {artist.weight:g}, matched {artist.match_kind} "
-                    f"from {artist.raw!r}{outcome})"
-                )
+            prompt, artists, artist_rows = self._read_engrams(context, self.engrams)
 
         # Detached and on the CPU: this node may run on a borrowed idle GPU, released as soon as it returns.
         prompt_embeds = self._encode(context, prompt).detach().to("cpu")
@@ -92,6 +78,31 @@ class MossImageTextEncoderInvocation(BaseInvocation):
         )
         conditioning_name = context.conditioning.save(conditioning_data)
         return MossImageConditioningOutput.build(conditioning_name)
+
+    def _read_engrams(
+        self, context: InvocationContext, engrams: MossImageEngramsField
+    ) -> tuple[str, list[ResolvedEngram], torch.Tensor | None]:
+        """The prompt without its artist triggers, the artists it names, and a copy of their rows if they apply.
+
+        A method of its own so that no reference to the table outlives it: the table never computes, so the cache must
+        be able to free it before the Qwen3.5-9B load and forward.
+        """
+        artist_rows: torch.Tensor | None = None
+        # In RAM only, and only while the prompt is parsed and the artists' rows copied out.
+        with context.models.load(engrams.engrams).model_in_ram() as table:
+            if not isinstance(table, ArtistEngramTable):
+                raise TypeError(f"Expected an artist engram table, got {type(table).__name__}.")
+            # The triggers always leave the prompt; at strength 0 they apply nothing.
+            prompt, artists = table.index.tokenize_prompt(self.prompt)
+            if artists and engrams.strength > 0.0:
+                artist_rows = select_artist_rows(table, artists)
+        outcome = "" if engrams.strength > 0.0 else ", trigger removed, not applied at strength 0"
+        for artist in artists:
+            context.logger.info(
+                f"MOSS-TARD engram: {artist.name} (weight {artist.weight:g}, matched {artist.match_kind} "
+                f"from {artist.raw!r}{outcome})"
+            )
+        return prompt, artists, artist_rows
 
     def _encode(self, context: InvocationContext, prompt: str) -> torch.Tensor:
         # Imported here: transformers' qwen3_5 modeling module costs ~0.25 s, which every app start would otherwise
