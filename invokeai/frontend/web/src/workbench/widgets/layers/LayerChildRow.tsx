@@ -316,7 +316,7 @@ const LayerChildRowComponent = ({
           </Text>
         )}
         {child.text && !renaming ? (
-          <Text color="fg.subtle" flex="1 1 0" fontSize="xs" id={textId} minW="0" truncate>
+          <Text color="fg.muted" flex="1 1 0" fontSize="xs" id={textId} minW="0" truncate>
             {child.text}
           </Text>
         ) : null}

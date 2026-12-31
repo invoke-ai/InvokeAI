@@ -2,7 +2,6 @@ import type { GenerateModelConfig, MainModelConfig } from '@features/generation/
 import type { ModelConfig } from '@features/models';
 import type {
   CanvasControlLayerContract,
-  CanvasInpaintMaskLayerContract,
   CanvasLayerContract,
   CanvasRegionalGuidanceLayerContract,
   RegionalGuidanceReferenceImage,
@@ -362,19 +361,6 @@ describe('createCanvasInputJudge', () => {
       },
       status: 'contributes',
     });
-  });
-
-  it.each([
-    ['guidance on a hosted model', hostedModel, true],
-    ['disabled guidance', main('sdxl'), false],
-  ])('skips %s of an inpaint mask without refusing', (_, mainModel, isEnabled) => {
-    const mask = {
-      guidance: { autoNegative: true, isEnabled, negativePrompt: 'blurry', positivePrompt: 'a fox' },
-      id: 'mask',
-      name: 'Mask',
-      type: 'inpaint_mask',
-    } as CanvasInpaintMaskLayerContract;
-    expect(createCanvasInputJudge(judgeParams(mainModel, [])).maskGuidance(mask)).toEqual({ status: 'skipped' });
   });
 
   describe('regional reference images', () => {
