@@ -1,7 +1,7 @@
 ---
 title: Upscaling
-description: Ein Bild mit einem Upscaler-Modell vergrößern und optional mit einem Hauptmodell neue Details hinzufügen, im Panel Upscale oder über das Bildmenü der Galerie.
-lastUpdated: 2026-10-26
+description: Ein Bild im Panel Upscale mit einem Upscaler-Modell vergrößern, optional gefolgt von einem Detail-Durchgang mit einem Hauptmodell, oder mit einem Super-Resolution-Diffusionsmodell; oder über das Bildmenü der Galerie mit einem Upscaler allein.
+lastUpdated: 2026-12-02
 sidebar:
   order: 8
 ---
@@ -18,26 +18,31 @@ import PipelineStep from '@components/pipeline/PipelineStep.astro';
 import modelOnly from '../assets/upscale-model-only.webp';
 import refine from '../assets/upscale-refine.webp';
 
-Das Panel **Upscale** vergrößert ein Bild. Zuerst vergrößert es ein Upscaler-Modell, das über Spandrel ausgeführt wird (etwa eine Real-ESRGAN-Variante). Im Modus **Refine** führt anschließend ein Hauptmodell einen kurzen Bild-zu-Bild-Durchgang über das Ergebnis aus, um Details hinzuzufügen, die zu Ihrem Prompt passen.
+Das Panel **Upscale** vergrößert ein Bild. Meist vergrößert es ein Upscaler-Modell, das über Spandrel ausgeführt wird (etwa eine Real-ESRGAN-Variante); im Modus **Refine** führt anschließend ein Hauptmodell einen kurzen Bild-zu-Bild-Durchgang über das Ergebnis aus, um Details hinzuzufügen, die zu Ihrem Prompt passen. Im Modus **SR model** vergrößert stattdessen ein Super-Resolution-Diffusionsmodell, Kandinsky ImageSR, das Bild allein.
 
-Öffnen Sie das Panel im linken Bereich, wo es in den Layouts Compose und Edit hinter Generate und im Layout Video hinter Video liegt. Um ein Bild aus der Galerie hochzuskalieren, ohne es zu öffnen, verwenden Sie das Bildmenü (siehe [Upscaling über das Bildmenü](#upscaling-from-the-image-menu)).
+Öffnen Sie das Panel im linken Bereich, wo es in den Layouts Compose und Edit hinter Generate und im Layout Video hinter Video liegt. Um ein Bild aus der Galerie nur mit einem Upscaler hochzuskalieren, ohne das Panel zu öffnen, verwenden Sie das Bildmenü (siehe [Upscaling über das Bildmenü](#upscaling-from-the-image-menu)); SR model läuft nur im Panel.
 
 <Pipeline label="Ablauf eines Upscales">
   <PipelineStep title="Quellbild" />
-  <PipelineStep title="Upscaler-Modell" description="Ausgeführt über Spandrel" />
   <PipelineBranch>
-    <PipelineLane label="Model only" />
+    <PipelineLane label="Model only">
+      <PipelineStep title="Upscaler-Modell" description="Ausgeführt über Spandrel" />
+    </PipelineLane>
     <PipelineLane label="Refine">
+      <PipelineStep title="Upscaler-Modell" description="Ausgeführt über Spandrel" />
       <PipelineStep title="Schärfen" />
       <PipelineStep title="Detail-Durchgang" description="Hauptmodell und Prompt" />
+    </PipelineLane>
+    <PipelineLane label="SR model">
+      <PipelineStep title="Super-Resolution-Modell" description="Kandinsky ImageSR" />
     </PipelineLane>
   </PipelineBranch>
   <PipelineStep title="Ergebnis" />
 </Pipeline>
 
-Ist kein Modell einer Art installiert, die das Panel benötigt (ein Spandrel-Upscaler, ein unterstütztes Hauptmodell oder das Tile- oder Union-ControlNet, das ein Modell erfordert), weist die jeweilige Auswahl darauf hin und bietet **Install a model** an, was Add Models im Model Manager öffnet, gefiltert auf diese Art. Benutzer, die keine Modelle verwalten dürfen, werden stattdessen gebeten, sich an einen Administrator zu wenden.
+Ist kein Modell einer Art installiert, die das Panel benötigt (ein Spandrel-Upscaler, ein unterstütztes Hauptmodell, das Tile- oder Union-ControlNet, das ein Modell erfordert, ein Kandinsky-ImageSR-Modell oder das FLUX.1-VAE, das eines braucht), weist die jeweilige Auswahl darauf hin und bietet **Install a model** an, was Add Models im Model Manager öffnet, gefiltert auf diese Art. Benutzer, die keine Modelle verwalten dürfen, werden stattdessen gebeten, sich an einen Administrator zu wenden.
 
-## Refine oder Model only
+## Refine, Model only oder SR model
 
 Der Schalter **Mode** oben im Panel legt fest, wie das Bild hochskaliert wird.
 
@@ -48,9 +53,12 @@ Der Schalter **Mode** oben im Panel legt fest, wie das Bild hochskaliert wird.
   <Card title="Model only" icon="rocket">
     Nur der Upscaler: kein Hauptmodell, kein Prompt, kein Detail-Durchgang. Schneller und treu zur Quelle. Wird unabhängig von **Iterations** immer nur einmal in die Warteschlange gestellt, weil der Upscaler jedes Mal dasselbe Bild liefert.
   </Card>
+  <Card title="SR model" icon="seti:image">
+    Ein Super-Resolution-Diffusionsmodell allein, derzeit Kandinsky ImageSR 2.0: kein Hauptmodell, kein Prompt, kein Seed. Fügt in einem einzigen Schritt eigene Details hinzu und wird ebenfalls nur einmal in die Warteschlange gestellt, weil es jedes Mal dasselbe Bild liefert. Siehe [SR model](#sr-model).
+  </Card>
 </CardGrid>
 
-Beim Wechsel des Modus bleiben Ihre Refine-Einstellungen erhalten, sodass sie beim Zurückwechseln wiederhergestellt werden. Model only benötigt die Liste der Modellfähigkeiten, die Refine lädt, nicht und funktioniert daher auch, während diese Liste lädt oder nicht geladen werden konnte.
+Beim Wechsel des Modus bleiben die Einstellungen der anderen erhalten, sodass sie beim Zurückwechseln wiederhergestellt werden. Model only und SR model benötigen die Liste der Modellfähigkeiten, die Refine lädt, nicht und funktionieren daher auch, während diese Liste lädt oder nicht geladen werden konnte.
 
 <ImageCompare label="Ergebnisse von Model only und Refine im Vergleich">
   <CompareImage slot="before" src={modelOnly} alt="Model only: ein illustriertes Mädchen mit rotem Schal in einem verschneiten Dorf in der Abenddämmerung, allein vom Upscaler vergrößert. Ihre Augen und die Laterne neben ihr sind weich und verschmiert." label="Model only" />
@@ -61,7 +69,7 @@ Beim Wechsel des Modus bleiben Ihre Refine-Einstellungen erhalten, sodass sie be
 ## Das Panel Upscale
 
 <UpscalePanelSketch label="Skizze des Panels Upscale im Modus Refine neben Preview: der Schalter Mode, der Abschnitt Source and treatment mit Quellbild, Größenvorschau, Spandrel-Modell, Scale, Treatment-Presets, Creativity und Structure sowie die eingeklappten Abschnitte Detail guidance, Generation und Advanced. Nummerierte Markierungen kennzeichnen die unten beschriebenen Steuerelemente.">
-  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** oder **Model only**. Model only blendet alles unterhalb von **Scale** aus.</Callout>
+  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine**, **Model only** oder **SR model**. Model only blendet alles unterhalb von **Scale** aus; SR model zeigt stattdessen eigene Felder (siehe [SR model](#sr-model)).</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Quellbild">Wählen Sie ein Bild aus der Galerie, ziehen Sie eines hinein oder laden Sie eines hoch.</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Größenvorschau">Eingabegröße, **Scale**, Ausgabegröße und Ausgabefläche. Model only zeigt zusätzlich die **Native scale** des Upscalers. Ab 50 Megapixeln wird die Ausgabe als **Large output** gekennzeichnet: Sie dauert deutlich länger und benötigt mehr VRAM.</Callout>
   <Callout x={46.72} y={49.82} labelSide="right" label="Spandrel-Modell">Der Upscaler. Wählen Sie einen, der zu Ihrem Bild passt: Fotografie, Illustration oder Strichzeichnung.</Callout>
@@ -149,7 +157,7 @@ Wo eine Familie kein Tile-ControlNet hat, ist **Structure** ausgeblendet. Wo sie
 Ein Wert, der „beim Auswählen des Modells gesetzt“ wird, ist die Standardeinstellung des Modells, die Sie im Model Manager ändern können. Beim Wechsel von FLUX.2 zu einer anderen Familie wird **Steps** auf 30 zurückgesetzt.
 
 :::note[Ausgabegröße]
-FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image und MOSS-Image benötigen Größen, die ein Vielfaches von 16 sind. Ist das vergrößerte Bild das nicht, verkleinert das Panel es vor dem Detail-Durchgang leicht auf die nächste passende Größe: Aus 2040 px werden 2032 px. Andere Familien sowie Model only runden auf ein Vielfaches von 8 ab.
+FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image und MOSS-Image benötigen Größen, die ein Vielfaches von 16 sind. Ist das vergrößerte Bild das nicht, verkleinert das Panel es vor dem Detail-Durchgang leicht auf die nächste passende Größe: Aus 2040 px werden 2032 px. Andere Familien sowie Model only runden auf ein Vielfaches von 8 ab. SR model liefert genau die Quellgröße mal **Scale**.
 :::
 
 ## Creativity pro Familie
@@ -212,6 +220,21 @@ Upscaler speichern ihre native Skalierung bei der Installation. Ein mit einer fr
 </Steps>
 
 Nur Benutzer, die Modelle verwalten dürfen, können neu identifizieren; andere werden gebeten, sich an einen Administrator zu wenden.
+
+## SR model
+
+**SR model** führt Kandinsky ImageSR 2.0, ein für Super-Resolution trainiertes Diffusionsmodell, auf dem Quellbild aus. Es vergrößert das Bild in einem einzigen Diffusionsschritt und fügt eigene feine Details hinzu, ohne Hauptmodell, Prompt oder Seed. Installieren Sie es über Add Models, als Diffusers-Ordner oder als GGUF- oder INT8-ConvRot-Build seines Transformers.
+
+- **SR model**: das Kandinsky-ImageSR-Modell. Der Diffusers-Ordner dekodiert mit seinem eigenen VAE.
+- **FLUX.1 VAE**: wird nur für einen GGUF- oder INT8-ConvRot-Build angezeigt, der nur den Transformer enthält und mit dem FLUX.1-VAE dekodiert. Ist eines installiert, wird es für Sie gewählt; ein FLUX.2-VAE passt nicht.
+- **Scale**: 1×, 2× oder 4×, Standard 4×. 1× behält die Größe und verbessert das Bild nur. Das Ergebnis hat genau die Quellgröße mal **Scale**, ohne Rundung.
+- **Creativity**: 0 bis 8 in ganzen Schritten, Standard 4. Bei 0 bleibt das Ergebnis der Quelle am nächsten; bei 8 erfindet das Modell die meisten Details. Es ist nicht die Creativity von Refine: Es gibt keinen Prompt, dem sie Spielraum geben könnte.
+
+Dasselbe Bild, dieselbe **Scale** und dieselbe **Creativity** ergeben immer dasselbe Ergebnis, daher wird SR model unabhängig von **Iterations** nur einmal in die Warteschlange gestellt.
+
+Das Modell arbeitet in Kacheln, doch das Ergebnis muss sich weiterhin als Bild öffnen lassen: höchstens 89.478.485 Pixel, das größte Bild, das Pillow, die von Invoke verwendete Bildbibliothek, ohne Warnung öffnet. Eine quadratische Quelle mit 2.364 px passt bei 4× (9.456 × 9.456). Das Modell füllt eine Quellseite, die kürzer als eine Kachel ist (1024 px geteilt durch **Scale**, also 256 px bei 4×), zunächst auf eine Kachel auf, daher zählt eine sehr schmale Quelle mit ihrer aufgefüllten Größe. Wäre das Ergebnis zu groß, weist das Panel unter **Scale** darauf hin und Invoke bleibt deaktiviert: Wählen Sie eine kleinere Quelle oder eine niedrigere **Scale** über 1×.
+
+Wie bei Model only sind die Metadaten des Ergebnisses die Metadaten des Quellbildes plus SR-Modell, **Scale**, **Creativity** und, bei einem GGUF- oder INT8-ConvRot-Build, das FLUX.1-VAE. **Recall** darauf stellt wieder her, wie die Quelle erstellt wurde, nicht die SR-Einstellungen.
 
 ## Upscaling über das Bildmenü
 

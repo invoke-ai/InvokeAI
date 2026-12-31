@@ -1,7 +1,7 @@
 ---
 title: Upscaling
-description: Upscale पैनल या gallery के इमेज मेनू से, upscaler model के साथ इमेज को बड़ा करें, और वैकल्पिक रूप से main model के साथ नया detail जोड़ें।
-lastUpdated: 2026-10-26
+description: Upscale पैनल में upscaler model से इमेज को बड़ा करें, वैकल्पिक रूप से main model के detail pass के साथ, या super-resolution diffusion model से; या gallery के इमेज मेनू से केवल upscaler से।
+lastUpdated: 2026-12-02
 sidebar:
   order: 8
 ---
@@ -18,26 +18,31 @@ import PipelineStep from '@components/pipeline/PipelineStep.astro';
 import modelOnly from '../assets/upscale-model-only.webp';
 import refine from '../assets/upscale-refine.webp';
 
-**Upscale** पैनल एक इमेज को बड़ा करता है। पहले एक upscaler model, जो Spandrel के माध्यम से चलता है (जैसे कोई Real-ESRGAN variant), उसे बड़ा करता है। **Refine** mode में इसके बाद एक main model परिणाम पर एक छोटा image-to-image pass चलाता है ताकि आपके prompt के अनुरूप detail जोड़ा जा सके।
+**Upscale** पैनल एक इमेज को बड़ा करता है। आमतौर पर पहले एक upscaler model, जो Spandrel के माध्यम से चलता है (जैसे कोई Real-ESRGAN variant), उसे बड़ा करता है; **Refine** mode में इसके बाद एक main model परिणाम पर एक छोटा image-to-image pass चलाता है ताकि आपके prompt के अनुरूप detail जोड़ा जा सके। **SR model** mode में इसके बजाय एक super-resolution diffusion model, Kandinsky ImageSR, उसे अकेले बड़ा करता है।
 
-पैनल को बाएँ region से खोलें, जहाँ यह Compose और Edit layouts में Generate के पीछे और Video layout में Video के पीछे रहता है। Gallery की किसी इमेज को खोले बिना upscale करने के लिए, इमेज मेनू का उपयोग करें ([Upscaling from the image menu](#upscaling-from-the-image-menu) देखें)।
+पैनल को बाएँ region से खोलें, जहाँ यह Compose और Edit layouts में Generate के पीछे और Video layout में Video के पीछे रहता है। Gallery की किसी इमेज को पैनल खोले बिना केवल upscaler से upscale करने के लिए, इमेज मेनू का उपयोग करें ([Upscaling from the image menu](#upscaling-from-the-image-menu) देखें); SR model केवल पैनल से चलता है।
 
 <Pipeline label="Upscale कैसे चलता है">
   <PipelineStep title="Source image" />
-  <PipelineStep title="Upscaler model" description="Spandrel के माध्यम से चलता है" />
   <PipelineBranch>
-    <PipelineLane label="Model only" />
+    <PipelineLane label="Model only">
+      <PipelineStep title="Upscaler model" description="Spandrel के माध्यम से चलता है" />
+    </PipelineLane>
     <PipelineLane label="Refine">
+      <PipelineStep title="Upscaler model" description="Spandrel के माध्यम से चलता है" />
       <PipelineStep title="Sharpen करना" />
       <PipelineStep title="Detail pass" description="Main model और prompt" />
+    </PipelineLane>
+    <PipelineLane label="SR model">
+      <PipelineStep title="Super-resolution model" description="Kandinsky ImageSR" />
     </PipelineLane>
   </PipelineBranch>
   <PipelineStep title="परिणाम" />
 </Pipeline>
 
-जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, या किसी model को ज़रूरी Tile या Union ControlNet), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Model Manager में उस प्रकार के लिए filter किया गया Add Models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
+जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, किसी model को ज़रूरी Tile या Union ControlNet, Kandinsky ImageSR model, या जिसे वह चाहिए वह FLUX.1 VAE), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Model Manager में उस प्रकार के लिए filter किया गया Add Models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
 
-## Refine या Model only
+## Refine, Model only या SR model
 
 पैनल के ऊपर **Mode** switch चुनता है कि इमेज कैसे upscale होगी।
 
@@ -48,9 +53,12 @@ import refine from '../assets/upscale-refine.webp';
   <Card title="Model only" icon="rocket">
     केवल upscaler: कोई main model, prompt या detail pass नहीं। तेज़ और source के प्रति वफ़ादार। **Iterations** चाहे जो कहे, हमेशा एक बार queue होता है, क्योंकि upscaler हर बार वही इमेज देता है।
   </Card>
+  <Card title="SR model" icon="seti:image">
+    केवल एक super-resolution diffusion model, फ़िलहाल Kandinsky ImageSR 2.0: कोई main model, prompt या seed नहीं। एक ही step में अपना detail जोड़ता है और यह भी एक ही बार queue होता है, क्योंकि यह हर बार वही इमेज देता है। [SR model](#sr-model) देखें।
+  </Card>
 </CardGrid>
 
-Modes बदलने पर आपकी Refine सेटिंग्स बनी रहती हैं, इसलिए वापस स्विच करने पर वे लौट आती हैं। Model only को वह model capability list नहीं चाहिए जो Refine लोड करता है, इसलिए यह तब भी काम करता है जब वह list लोड हो रही हो या लोड न हो सकी हो।
+Modes बदलने पर दूसरे modes की सेटिंग्स बनी रहती हैं, इसलिए वापस स्विच करने पर वे लौट आती हैं। Model only और SR model को वह model capability list नहीं चाहिए जो Refine लोड करता है, इसलिए ये तब भी काम करते हैं जब वह list लोड हो रही हो या लोड न हो सकी हो।
 
 <ImageCompare label="Model only और Refine परिणामों की तुलना">
   <CompareImage slot="before" src={modelOnly} alt="Model only: शाम के समय बर्फ़ से ढके गाँव में लाल scarf पहनी एक illustrated लड़की, केवल upscaler द्वारा बड़ी की गई। उसकी आँखें और उसके बगल की lantern धुंधली और फैली हुई हैं।" label="Model only" />
@@ -61,7 +69,7 @@ Modes बदलने पर आपकी Refine सेटिंग्स बन
 ## Upscale पैनल
 
 <UpscalePanelSketch label="Preview के बगल में Refine mode में Upscale पैनल का sketch: Mode switch, source इमेज के साथ Source and treatment सेक्शन, size preview, Spandrel model, Scale, treatment presets, Creativity और Structure, और collapsed Detail guidance, Generation और Advanced सेक्शन। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
-  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** या **Model only**। Model only, **Scale** के नीचे सब कुछ छिपा देता है।</Callout>
+  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine**, **Model only** या **SR model**। Model only, **Scale** के नीचे सब कुछ छिपा देता है; SR model इसके बजाय अपने खुद के fields दिखाता है ([SR model](#sr-model) देखें)।</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Source image">Gallery से इमेज चुनें, उसे drag करके लाएँ, या अपलोड करें।</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Size preview">Input size, **Scale**, output size और output area। Model only, upscaler का **Native scale** भी जोड़ता है। 50 megapixels से output को **Large output** के रूप में चिह्नित किया जाता है: इसमें काफ़ी अधिक समय लगता है और अधिक VRAM चाहिए।</Callout>
   <Callout x={46.72} y={49.82} labelSide="right" label="Spandrel model">Upscaler। अपनी इमेज के अनुकूल एक चुनें: photography, illustration या linework।</Callout>
@@ -149,7 +157,7 @@ Refine **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Kr
 "Model चुनने पर सेट होने" वाली value model की default सेटिंग है, जिसे आप Model Manager में बदल सकते हैं। FLUX.2 से किसी दूसरे परिवार पर स्विच करने पर **Steps** वापस 30 पर सेट हो जाते हैं।
 
 :::note[Output size]
-FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image और MOSS-Image को ऐसे sizes चाहिए जो 16 के गुणज हों। जब बड़ी की गई इमेज ऐसी न हो, तो पैनल detail pass से पहले उसे थोड़ा छोटा करके निकटतम फ़िट होने वाले size पर लाता है: 2040 px, 2032 px बन जाता है। अन्य परिवार, और Model only, 8 के गुणज तक नीचे round करते हैं।
+FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image और MOSS-Image को ऐसे sizes चाहिए जो 16 के गुणज हों। जब बड़ी की गई इमेज ऐसी न हो, तो पैनल detail pass से पहले उसे थोड़ा छोटा करके निकटतम फ़िट होने वाले size पर लाता है: 2040 px, 2032 px बन जाता है। अन्य परिवार, और Model only, 8 के गुणज तक नीचे round करते हैं। SR model ठीक source size गुणा **Scale** देता है।
 :::
 
 ## हर परिवार के लिए Creativity
@@ -212,6 +220,21 @@ Upscalers इंस्टॉल होने पर अपना native scale �
 </Steps>
 
 केवल वही users re-identify कर सकते हैं जो models का प्रबंधन करते हैं; दूसरों से administrator से संपर्क करने को कहा जाता है।
+
+## SR model
+
+**SR model** source इमेज पर Kandinsky ImageSR 2.0 चलाता है, जो super-resolution के लिए प्रशिक्षित एक diffusion model है। यह इमेज को एक ही diffusion step में बड़ा करता है और main model, prompt या seed के बिना अपना बारीक detail जोड़ता है। इसे Add Models से इंस्टॉल करें, Diffusers फ़ोल्डर के रूप में या इसके transformer के GGUF या INT8 ConvRot build के रूप में।
+
+- **SR model**: Kandinsky ImageSR model। Diffusers फ़ोल्डर अपने VAE से decode करता है।
+- **FLUX.1 VAE**: केवल GGUF या INT8 ConvRot build के लिए दिखता है, जिसमें सिर्फ़ transformer होता है और जो FLUX.1 VAE से decode करता है। यदि कोई इंस्टॉल है तो वह आपके लिए चुन लिया जाता है; FLUX.2 VAE फ़िट नहीं होता।
+- **Scale**: 1×, 2× या 4×, default 4×। 1× size वही रखता है और इमेज को केवल बेहतर बनाता है। परिणाम ठीक source size गुणा **Scale** होता है, बिना किसी rounding के।
+- **Creativity**: 0 से 8, पूर्ण steps में, default 4। 0 पर परिणाम source के सबसे करीब रहता है; 8 पर model सबसे ज़्यादा detail गढ़ता है। यह Refine की Creativity नहीं है: यहाँ कोई prompt नहीं है जिसे वह गुंजाइश दे।
+
+वही इमेज, **Scale** और **Creativity** हमेशा वही परिणाम देते हैं, इसलिए **Iterations** चाहे जो कहे, SR model एक ही बार queue होता है।
+
+Model tiles में काम करता है, लेकिन परिणाम फिर भी एक इमेज के रूप में खुलना चाहिए: अधिकतम 89,478,485 pixels, यानी Invoke जिस इमेज लाइब्रेरी Pillow का उपयोग करता है वह बिना चेतावनी के सबसे बड़ी इमेज खोलती है। 2,364 px की वर्गाकार source 4× पर फ़िट होती है (9,456 × 9,456)। Model पहले एक tile से छोटी source side को (1024 px को **Scale** से भाग देने पर, यानी 4× पर 256 px) एक tile तक pad करता है, इसलिए बहुत संकरी source अपने padded size पर गिनी जाती है। जब परिणाम बहुत बड़ा होगा, तो पैनल **Scale** के नीचे यह बताता है और Invoke disabled रहता है: छोटी source चुनें, या 1× से ऊपर कम **Scale** चुनें।
+
+Model only की तरह, परिणाम का metadata source इमेज का metadata और साथ में SR model, **Scale**, **Creativity** और, GGUF या INT8 ConvRot build के लिए, FLUX.1 VAE होता है। उस पर **Recall** यह restore करता है कि source कैसे बनी थी, SR सेटिंग्स नहीं।
 
 ## इमेज मेनू से upscale करना
 

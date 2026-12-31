@@ -82,6 +82,8 @@ export const FEATURE_HINTS = {
   seedVariance: {},
   seedVarianceRandomize: {},
   seedVarianceStrength: {},
+  srCreativity: {},
+  srModel: {},
   stepRange: { href: 'https://support.invoke.ai/support/solutions/articles/151000178148' },
   steps: {},
   structure: {},
