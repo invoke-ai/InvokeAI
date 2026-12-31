@@ -103543,6 +103543,9 @@
                     "$ref": "#/components/schemas/Qwen35Encoder_Checkpoint_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/Qwen35Encoder_GGUF_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/Qwen3Encoder_Qwen3Encoder_Config"
                   },
                   {
