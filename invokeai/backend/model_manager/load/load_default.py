@@ -642,19 +642,32 @@ class ModelLoader(ModelLoaderBase):
             return tokenizer.estimates(include_host=include_host)
         size_fs = self.get_size_fs(config, model_path, submodel_type)
         host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type) if include_host else None
-        if include_host and size_fs and host_bytes_needed is None and MappedSafetensors.applies():
-            reader = self._safetensors_readers.get(submodel_type)
-            if reader == "mmap" or (
-                reader == "auto"
-                and model_path.suffix.lower() == ".safetensors"
-                and safetensors_backend(model_path) == "mmap"
-            ):
-                # A selected subset (e.g. Anima) can retain a view of the entire mapped file.
-                file_bytes = model_path.stat().st_size if reader == "auto" else size_fs
-                return size_fs, MappedSafetensors.for_load(
-                    file_bytes, layerwise_storage=self._fp8_storage_asked_for(config, submodel_type)
-                )
+        # The mapped-read demand is reported without `include_host`: every Windows device needs it for the commit
+        # check, while the loader-specific integer peaks above bind only where host admission applies.
+        if size_fs and host_bytes_needed is None:
+            host_bytes_needed = self._mapped_safetensors_demand(config, model_path, submodel_type, size_fs)
         return size_fs, host_bytes_needed
+
+    def _mapped_safetensors_demand(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType], size_fs: int
+    ) -> MappedSafetensors | None:
+        """The Windows demand of reading this file through safetensors' mmap, per `_safetensors_readers`."""
+        if not MappedSafetensors.applies():
+            return None
+        reader = self._safetensors_readers.get(submodel_type)
+        if reader == "mmap" or (
+            reader == "auto"
+            and model_path.suffix.lower() == ".safetensors"
+            and safetensors_backend(model_path) == "mmap"
+        ):
+            # A selected subset (e.g. Anima) can retain a view of the entire mapped file.
+            file_bytes = model_path.stat().st_size if reader == "auto" else size_fs
+            return MappedSafetensors.for_load(
+                file_bytes,
+                layerwise_storage=self._decision(config, submodel_type).layerwise_storage,
+                file_name=model_path.name,
+            )
+        return None
 
     def _tokenizer_sizing(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
