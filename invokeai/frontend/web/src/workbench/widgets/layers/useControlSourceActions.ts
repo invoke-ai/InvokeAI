@@ -60,7 +60,7 @@ export const useControlIntentReporter = (): ((result: ControlLayerIntentResult) 
   return useCallback((result: ControlLayerIntentResult) => report(getControlIntentNotice(result)), [report]);
 };
 
-/** Each ends in one Properties intent; an action outlives the panel and lands on the layer by id. */
+/** Each ends in one control layer intent; an action outlives the panel and lands on the layer by id. */
 export const useControlSourceActions = ({
   applyIntent,
   engine,

@@ -711,7 +711,7 @@ describe('CanvasWidgetView control layer overlay', () => {
 
     await expect.element(hint()).toBeVisible();
     await expect
-      .element(hint().getByText('Drag one onto Add as control layer, or pick one in Properties', { exact: true }))
+      .element(hint().getByText('Drag one onto Add as control layer, or pick one in the Layer pane', { exact: true }))
       .toBeVisible();
 
     await act(() => harness.engine!.tools.setTool('brush'));

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import html
 import io
 import pathlib
 import shutil
@@ -1093,7 +1094,7 @@ def install_hugging_face_model(
                     <div class="message-box">
                         <h2 class="{title_class}">{heading}</h2>
                         {message}
-                        <p class="repo-id">Repo ID: {repo_id}</p>
+                        <p class="repo-id">Repo ID: {html.escape(repo_id)}</p>
                     </div>
                 </div>
             </body>

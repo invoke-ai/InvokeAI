@@ -160,6 +160,11 @@ def test_mapped_transformer_reserves_private_storage_for_layerwise_fp8(monkeypat
     patch_integrated_cuda(monkeypatch, platform="win32")
     loader = object.__new__(loader_type)
     monkeypatch.setattr(loader, "get_size_fs", lambda *_: 18 * GB)
+    monkeypatch.setattr(
+        loader,
+        "_decision",
+        lambda config, *_: SimpleNamespace(layerwise_storage=config.default_settings.fp8_storage is True),
+    )
 
     def estimate(fp8_storage, include_host=True):
         config = config_type.model_construct(
@@ -169,7 +174,8 @@ def test_mapped_transformer_reserves_private_storage_for_layerwise_fp8(monkeypat
 
     assert estimate(False) == (18 * GB, MappedSafetensors(18 * GB, GB))
     assert estimate(True) == (18 * GB, MappedSafetensors(18 * GB, 18 * GB))
-    assert estimate(False, include_host=False) == (18 * GB, None)
+    # The mapped read is reported without host admission too: every Windows device needs it for the commit check.
+    assert estimate(False, include_host=False) == (18 * GB, MappedSafetensors(18 * GB, GB))
 
 
 def test_transformer_does_not_reopen_the_file_while_its_weights_are_mapped(monkeypatch, tmp_path):
@@ -654,13 +660,14 @@ def test_the_tokenizer_comes_from_the_same_folder(monkeypatch, tmp_path) -> None
 
 @pytest.fixture
 def gemma4_tokenizer_folder(tmp_path: Path) -> Path:
-    """A folder that trips the Mistral-regex heuristic the released Gemma-4 encoder trips.
+    """A folder that draws transformers' Mistral-regex advice, as the released Gemma-4 encoder does on 5.10.
 
-    Real transformers, no weights: the release's ``model_type`` and no ``transformers_version`` so
-    the heuristic cannot short-circuit, and a vocabulary over 100k with a
-    pre-tokenizer, which is what gates that heuristic at all. Written here rather than mocked so the
-    warnings are the ones transformers actually emits: a reworded message or a renamed kwarg has to
-    fail a test instead of silently returning the advice.
+    Real transformers, no weights: no ``transformers_version``, so the heuristic cannot rule the folder
+    out by version; a vocabulary over 100k with a pre-tokenizer, which is what gates the heuristic at
+    all; and a Mistral ``model_type``, because transformers 5.24 skips a versionless local folder of
+    any other type, the release's ``gemma4_unified_text`` included. Written here rather than mocked so
+    the warnings are the ones transformers actually emits: a reworded message or a renamed kwarg has
+    to fail a test instead of silently returning the advice.
     """
     from tokenizers import Tokenizer, models, pre_tokenizers
 
@@ -673,7 +680,7 @@ def gemma4_tokenizer_folder(tmp_path: Path) -> Path:
         json.dumps({"tokenizer_class": "PreTrainedTokenizerFast", "unk_token": "t0"})
     )
     (root / "config.json").write_text(
-        json.dumps({"model_type": "gemma4_unified_text", "architectures": ["Gemma4UnifiedForCausalLM"]})
+        json.dumps({"model_type": "mistral3", "architectures": ["Mistral3ForConditionalGeneration"]})
     )
     return root
 

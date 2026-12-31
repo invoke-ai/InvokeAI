@@ -19,6 +19,7 @@ that embedded tokenizer directly; otherwise we fall back to fetching the
 tokenizer from ``black-forest-labs/FLUX.2-dev`` via HuggingFace.
 """
 
+import math
 import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -52,11 +53,12 @@ from invokeai.backend.model_manager.load.model_cache.memory_manager import HostM
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    TensorlessAdapter,
     calc_tokenizer_size_by_fs,
     iter_tokenizer_assets,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -584,7 +586,7 @@ def _drop_quantization_metadata(sd: dict[str, Any], logger, target_dtype: torch.
     return sd
 
 
-class _TekkenRawTextAdapter:
+class _TekkenRawTextAdapter(TensorlessAdapter):
     """Expose a HuggingFace-tokenizer-like ``__call__`` over a ``mistral_common``
     Tekkenizer.
 
@@ -733,11 +735,12 @@ def _extract_tekken_bytes(model_path: Path) -> Optional[bytes]:
         if suffix == ".safetensors":
             from safetensors import safe_open
 
-            with safe_open(str(model_path), framework="pt") as f:
-                if (
-                    "tekken_model" in f.keys()
-                    and f.get_slice("tekken_model").get_dtype() in _TEKKEN_SAFETENSORS_BYTE_DTYPES
-                ):
+            # Only a file whose header lists the blob is opened.
+            entry = read_safetensors_header(model_path).get("tekken_model")
+            if entry is not None and entry["dtype"] in _TEKKEN_SAFETENSORS_BYTE_DTYPES:
+                # pread: the one small blob, without mapping the whole encoder file, which no commit check covers
+                # for a tokenizer.
+                with safe_open(str(model_path), framework="pt", device="cpu", backend="pread") as f:
                     return f.get_tensor("tekken_model").cpu().numpy().tobytes()
         elif suffix == ".gguf":
             import gguf
@@ -763,18 +766,10 @@ def _embedded_tekken_size(model_path: Path) -> int:
     suffix = model_path.suffix.lower()
     try:
         if suffix == ".safetensors":
-            from safetensors import safe_open
-
-            with safe_open(str(model_path), framework="pt") as f:
-                if "tekken_model" not in f.keys():
-                    return 0
-                tensor = f.get_slice("tekken_model")
-                if tensor.get_dtype() not in _TEKKEN_SAFETENSORS_BYTE_DTYPES:
-                    return 0
-                size = 1
-                for dimension in tensor.get_shape():
-                    size *= dimension
-                return size
+            entry = read_safetensors_header(model_path).get("tekken_model")
+            if entry is None or entry["dtype"] not in _TEKKEN_SAFETENSORS_BYTE_DTYPES:
+                return 0
+            return math.prod(entry["shape"])
         elif suffix == ".gguf":
             import gguf
 
