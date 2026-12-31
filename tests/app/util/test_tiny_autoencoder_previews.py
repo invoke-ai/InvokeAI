@@ -267,6 +267,43 @@ def test_tae_frame_is_full_resolution_and_reports_the_linear_display_size() -> N
     assert image.mode == "RGB"
 
 
+@pytest.mark.parametrize(
+    ("height", "width", "expected"),
+    [
+        (64, 96, (96, 64)),
+        (512, 512, (512, 512)),
+        (1024, 1024, (512, 512)),
+        (512, 768, (512, 341)),
+        (768, 512, (341, 512)),
+    ],
+)
+def test_sensenova_preview_caps_resolution_but_preserves_display_size(height, width, expected):
+    rgb = torch.tensor([1.0, 0.0, -1.0]).view(1, 3, 1, 1)
+    sample = rgb.expand(1, 3, height, width).clone()
+
+    image, display_size = render_linear_preview(BaseModelType.SenseNova, sample)
+
+    assert image.size == expected
+    assert display_size == (width, height)
+    assert image.mode == "RGB"
+    assert image.getpixel((0, 0)) == (255, 127, 0)
+    assert torch.equal(sample, rgb.expand_as(sample))
+
+
+def test_sensenova_preview_averages_pixels_when_downsampling():
+    sample = torch.zeros(1, 3, 32, 1024)
+    sample[:, 0, :, ::2] = 1.0
+    sample[:, 0, :, 1::2] = -1.0
+    original = sample.clone()
+
+    image, display_size = render_linear_preview(BaseModelType.SenseNova, sample)
+
+    assert image.size == (512, 16)
+    assert display_size == (1024, 32)
+    assert image.getpixel((0, 0)) == (127, 127, 127)
+    assert torch.equal(sample, original)
+
+
 def test_capped_tae_frame_still_reports_the_full_generation_size() -> None:
     decoder = _decoder()
     decoder.max_preview_edge = 96

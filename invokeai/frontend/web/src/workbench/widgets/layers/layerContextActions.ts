@@ -60,6 +60,7 @@ import {
   ScanSearchIcon,
   SlidersVerticalIcon,
   SplineIcon,
+  SquareDashedIcon,
   SunMediumIcon,
   UngroupIcon,
   WavesIcon,
@@ -110,13 +111,14 @@ export type LayerContextActionId =
   | 'filter'
   | 'select-object'
   | 'remove-background'
+  | 'select-pixels'
   | 'run-workflow'
-  | 'use-as-control-layer'
   | 'intersect'
   | 'cutout'
   | 'cutaway'
   | 'exclude'
   | 'copy-to-raster'
+  | 'copy-to-control'
   | 'copy-to-inpaint-mask'
   | 'copy-to-regional-guidance'
   | 'rasterize'
@@ -186,6 +188,7 @@ export interface LayerContextActionEffects {
   openRename(): void;
   openRunWorkflow(): void;
   startSelectObject(layerId: string, inputType?: 'automatic'): void;
+  selectPixels(): Promise<void>;
   startFilter(layerId: string): void;
   transform(): void;
   fitToBbox(): void;
@@ -447,8 +450,16 @@ const isAnyTargetFrozen = (context: LayerContextActionState): boolean => {
     return !!entry && (entry.node.isLocked || entry.ancestorsLocked);
   });
 };
-const hasReadablePixels = (context: LayerContextActionState): boolean =>
-  context.hasEngine && context.hasSupportedContent && !context.operationLocked;
+const hasReadablePixels = (
+  context: Pick<LayerContextActionState, 'hasEngine' | 'hasSupportedContent' | 'operationLocked'>
+): boolean => context.hasEngine && context.hasSupportedContent && !context.operationLocked;
+const SELECT_PIXELS_LAYER_TYPES = ['raster', 'control', 'inpaint_mask', 'regional_guidance'] as const;
+const isSelectPixelsLayerType = (type: LayerType): boolean =>
+  (SELECT_PIXELS_LAYER_TYPES as readonly LayerType[]).includes(type);
+/** Reading pixels changes nothing, so locked and hidden layers qualify; the menu and the thumbnail both ask this. */
+export const canSelectLayerPixels = (
+  context: Pick<LayerContextActionState, 'hasEngine' | 'hasSupportedContent' | 'layer' | 'operationLocked'>
+): boolean => isSelectPixelsLayerType(context.layer.type) && hasReadablePixels(context);
 const hasMutablePixels = (context: LayerContextActionState): boolean =>
   isLayerMutable(context) && hasReadablePixels(context);
 const hasTransformablePixels = (context: LayerContextActionState): boolean =>
@@ -715,6 +726,20 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     supportedLayerTypes: RASTER_ONLY,
   },
   {
+    defaultLabel: 'Select pixels',
+    descriptionKey: 'widgets.layers.actions.selectPixelsDescription',
+    handler: ({ effects }) => effects.selectPixels(),
+    hint: 'mod+click',
+    icon: SquareDashedIcon,
+    id: 'select-pixels',
+    isEnabled: canSelectLayerPixels,
+    isVisible: alwaysVisible,
+    labelKey: 'widgets.layers.actions.selectPixels',
+    order: 40.5,
+    section: 'primary',
+    supportedLayerTypes: SELECT_PIXELS_LAYER_TYPES,
+  },
+  {
     defaultLabel: 'Select object',
     handler: ({ effects, layer }) => effects.startSelectObject(layer.id),
     icon: ScanSearchIcon,
@@ -749,19 +774,6 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     order: 42,
     section: 'primary',
     supportedLayerTypes: RASTER_AND_CONTROL,
-  },
-  {
-    // Copies the pixels into a new control layer, whose Properties then ask what it should control.
-    defaultLabel: 'Use as control layer',
-    handler: ({ effects }) => effects.copyTo('control'),
-    icon: SlidersHorizontalIcon,
-    id: 'use-as-control-layer',
-    isEnabled: hasReadablePixels,
-    isVisible: (context) => isPixelBackedLayer(context.layer),
-    labelKey: 'widgets.layers.actions.useAsControlLayer',
-    order: 43,
-    section: 'primary',
-    supportedLayerTypes: RASTER_ONLY,
   },
   {
     defaultLabel: 'Toggle transparency effect',
@@ -986,6 +998,20 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     section: 'operations',
     submenu: 'copy-to',
     supportedLayerTypes: ['control', 'inpaint_mask', 'regional_guidance'],
+  },
+  {
+    // The new control layer's settings then ask what it should control.
+    defaultLabel: 'Copy to control layer',
+    handler: ({ effects }) => effects.copyTo('control'),
+    icon: CopyIcon,
+    id: 'copy-to-control',
+    isEnabled: hasReadablePixels,
+    isVisible: (context) => isPixelBackedLayer(context.layer),
+    labelKey: 'widgets.layers.actions.copyToControlLayer',
+    order: 22,
+    section: 'operations',
+    submenu: 'copy-to',
+    supportedLayerTypes: RASTER_ONLY,
   },
   {
     defaultLabel: 'Copy to inpaint mask',

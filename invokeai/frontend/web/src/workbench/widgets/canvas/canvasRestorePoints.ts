@@ -8,6 +8,12 @@ import type {
 } from '@workbench/canvas-engine/api';
 import type { WorkbenchQueueItem as QueueItem } from '@workbench/queueHistoryContracts';
 
+import {
+  getDefaultGenerateSettings,
+  isArchitectureDescribed,
+  isGenerateModelConfig,
+  isModelIdentifierConfig,
+} from '@features/generation/settings';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { createNewCanvasState } from '@workbench/canvasMigration';
 import { isCancellableQueueItem } from '@workbench/canvasStagingView';
@@ -64,19 +70,39 @@ const crossPaintBarrier = async (engine: RestorePointEngine): Promise<boolean> =
   }
 };
 
+/** A cleared canvas's size: the selected model's default, as Generate's Reset size gives it; null without a model. */
+export const getClearedCanvasSize = (
+  generateValues: Record<string, unknown>,
+  modelsByKey: ReadonlyMap<string, unknown>
+): Pick<CanvasDocumentContractV3, 'height' | 'width'> | null => {
+  const stored = generateValues.model;
+  if (!isModelIdentifierConfig(stored)) {
+    return null;
+  }
+  // The catalog's record carries defaults edited in the Model Manager; one missing from it stays chosen, as in Generate.
+  const live = modelsByKey.get(stored.key);
+  const model = isGenerateModelConfig(live) ? live : stored;
+  if (!isGenerateModelConfig(model) || !isArchitectureDescribed(model)) {
+    return null;
+  }
+  const { height, width } = getDefaultGenerateSettings(model);
+  return { height, width };
+};
+
 export interface ClearCanvasRequest {
   readonly ports: RestorePointPorts;
   readonly name: string;
-  /** The size source and queue items to stop, read after strokes save; null when the project closed. */
+  /** The canvas now, the new one's size (its frame fills it) and queue items to stop, read after strokes save. */
   readonly readTarget: () => {
-    readonly document: Pick<CanvasDocumentContractV3, 'height' | 'width'>;
+    readonly document: Pick<CanvasDocumentContractV3, 'bbox' | 'height' | 'width'>;
+    readonly size: Pick<CanvasDocumentContractV3, 'height' | 'width'>;
     readonly stop: readonly string[];
   } | null;
   readonly cancelQueueItem: (queueItemId: string) => void;
 }
 
 export type ClearCanvasOutcome =
-  /** `restorePointId` is null for a blank canvas, which had nothing to keep; `stopped` counts the items stopped. */
+  /** `restorePointId` is null for a blank canvas the clear left its size and frame; `stopped` counts items stopped. */
   | { status: 'cleared'; restorePointId: string | null; stopped: number }
   /** The latest strokes could not be saved, so clearing would lose them; nothing changed. */
   | { status: 'unsaved' }
@@ -85,7 +111,25 @@ export type ClearCanvasOutcome =
   /** The project or its canvas closed before the canvas could be cleared. */
   | { status: 'gone' };
 
-/** Clears the canvas behind a restore point; a blank canvas has nothing to keep. */
+/** Whether a Clear canvas keeps a restore point: unless the canvas is blank and keeps its size and frame. */
+export const clearKeepsRestorePoint = (
+  isBlank: boolean,
+  document: Pick<CanvasDocumentContractV3, 'bbox' | 'height' | 'width'>,
+  size: Pick<CanvasDocumentContractV3, 'height' | 'width'>
+): boolean => {
+  const { bbox } = document;
+  // The new canvas's frame fills it from the origin.
+  const changesGeometry =
+    document.width !== size.width ||
+    document.height !== size.height ||
+    bbox.x !== 0 ||
+    bbox.y !== 0 ||
+    bbox.width !== size.width ||
+    bbox.height !== size.height;
+  return !isBlank || changesGeometry;
+};
+
+/** Clears the canvas behind a restore point; a blank canvas keeping its size and frame has nothing to keep. */
 export const clearCanvasWithRestorePoint = async (request: ClearCanvasRequest): Promise<ClearCanvasOutcome> => {
   const engine = request.ports.engine();
   if (!engine) {
@@ -99,16 +143,16 @@ export const clearCanvasWithRestorePoint = async (request: ClearCanvasRequest): 
   if (!target) {
     return { status: 'gone' };
   }
-  const isBlank = request.ports.isBlank();
-  const restorePointId = isBlank ? null : saveRestorePoint(request.ports, 'clear-canvas', request.name);
-  if (!isBlank && restorePointId === null) {
+  const keeps = clearKeepsRestorePoint(request.ports.isBlank(), target.document, target.size);
+  const restorePointId = keeps ? saveRestorePoint(request.ports, 'clear-canvas', request.name) : null;
+  if (keeps && restorePointId === null) {
     return { status: 'gone' };
   }
   for (const queueItemId of target.stop) {
     request.cancelQueueItem(queueItemId);
   }
   const replaced = engine.document.replaceDocument(
-    createNewCanvasState(target.document.width, target.document.height).document
+    createNewCanvasState(target.size.width, target.size.height).document
   );
   if (!replaced) {
     if (restorePointId) {

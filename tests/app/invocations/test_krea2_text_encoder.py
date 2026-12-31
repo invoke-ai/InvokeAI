@@ -60,8 +60,10 @@ def _identifier(key: str, model_type: ModelType, base: BaseModelType = BaseModel
     return ModelIdentifierField(key=key, hash=f"hash-{key}", name=key, base=base, type=model_type)
 
 
-def _invocation() -> Krea2TextEncoderInvocation:
-    encoder = _identifier("encoder", ModelType.Qwen3VLEncoder)
+def _invocation(encoder_base: BaseModelType = BaseModelType.Any) -> Krea2TextEncoderInvocation:
+    # A Krea-2 base names the encoder bundled in a Krea-2 pipeline; Any names a standalone Qwen3-VL encoder.
+    model_type = ModelType.Main if encoder_base is BaseModelType.Krea2 else ModelType.Qwen3VLEncoder
+    encoder = _identifier("encoder", model_type, encoder_base)
     lora = _identifier("lora", ModelType.LoRA, BaseModelType.Krea2)
     field = Qwen3VLEncoderField(
         tokenizer=encoder.model_copy(update={"submodel_type": SubModelType.Tokenizer}),
@@ -90,7 +92,8 @@ class _LoRAInfo:
 
 
 def _context(lora_model, lora_infos: list | None = None) -> SimpleNamespace:
-    def load(identifier):
+    def load(identifier, *, model_family=None):
+        assert model_family is (BaseModelType.Krea2 if identifier.submodel_type is SubModelType.TextEncoder else None)
         if identifier.key == "lora":
             info = _LoRAInfo(lora_model)
             if lora_infos is not None:
@@ -138,6 +141,37 @@ def test_encode_applies_qwen3_vl_lora_and_returns_selected_hidden_layers(monkeyp
     with captured["patches"][0][2]:
         assert lora_infos[0].pin_depth == 1
     assert lora_infos[0].pin_depth == 0
+
+
+@pytest.mark.parametrize("encoder_base", [BaseModelType.Krea2, BaseModelType.Any])
+def test_encode_asks_the_loaders_dtype_policy_for_its_encoder(monkeypatch, encoder_base) -> None:
+    """Bundled and standalone encoders use Krea-2's policy for loading, LoRA and dequantization."""
+    device_policy = "invokeai.app.invocations.text_encoder.krea2_text_encoder.TorchDevice"
+    monkeypatch.setattr(f"{device_policy}.choose_float16_on_pre_ampere_dtype", lambda _device=None: torch.float16)
+    monkeypatch.setattr(f"{device_policy}.choose_bfloat16_safe_dtype", lambda _device=None: torch.bfloat16)
+    patch_dtypes: list[torch.dtype] = []
+    dequant_dtypes: list[torch.dtype] = []
+
+    def apply_patches(**kwargs):
+        patch_dtypes.append(kwargs["dtype"])
+        list(kwargs["patches"])
+        return nullcontext()
+
+    def dequant_bytes(_model, dtype):
+        dequant_dtypes.append(dtype)
+        return 0
+
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.krea2_text_encoder.LayerPatcher.apply_smart_model_patches", apply_patches
+    )
+    monkeypatch.setattr(
+        "invokeai.app.invocations.text_encoder.krea2_text_encoder.peak_dequant_transient_bytes", dequant_bytes
+    )
+
+    _invocation(encoder_base)._encode(_context(ModelPatchRaw(layers={})))
+
+    assert patch_dtypes == [torch.float16]
+    assert dequant_dtypes == [torch.float16]
 
 
 def test_encode_rejects_a_loaded_non_patch_lora(monkeypatch) -> None:
@@ -216,7 +250,7 @@ def test_encode_preserves_suffix_for_a_prompt_that_overflows_truncation(monkeypa
         def __exit__(self, *_args):
             return None
 
-    def load(identifier):
+    def load(identifier, *, model_family=None):
         if identifier.submodel_type is SubModelType.Tokenizer:
             return _TruncatingTokenizerInfo()
         return _CapturingEncoderInfo()
@@ -319,7 +353,7 @@ def test_encode_uses_reference_fixed_length_layout_and_position_ids(monkeypatch)
     )
     invocation = Krea2TextEncoderInvocation.model_construct(prompt="short prompt", qwen3_vl_encoder=field)
 
-    def load(identifier):
+    def load(identifier, *, model_family=None):
         if identifier.submodel_type is SubModelType.Tokenizer:
             return _ReferenceLayoutTokenizerInfo()
         return _ReferenceLayoutEncoderInfo()
@@ -455,8 +489,14 @@ def _edit_context(
     loaded without a submodel type is the standalone mmproj tower of a GGUF encoder."""
     from PIL import Image
 
-    def load(identifier):
+    def load(identifier, *, model_family=None):
         loaded.append(identifier)
+        expected_family = (
+            BaseModelType.Krea2
+            if identifier.submodel_type in (None, SubModelType.TextEncoder, SubModelType.VisionEncoder)
+            else None
+        )
+        assert model_family is expected_family
         if refuse_vision_weights and identifier.submodel_type is SubModelType.VisionEncoder:
             raise ValueError("The Qwen3-VL encoder 'encoder' has no vision weights")
         name = identifier.submodel_type.value if identifier.submodel_type is not None else "vision_tower_model"

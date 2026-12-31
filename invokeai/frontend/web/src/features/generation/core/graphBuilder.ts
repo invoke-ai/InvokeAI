@@ -5,7 +5,13 @@ import type {
   GenerationProjectSettings,
 } from '@features/generation/core/contracts';
 
-import type { GenerateLora, GenerateModelConfig, GenerateSettings, MainModelConfig } from './types';
+import type {
+  GenerateLora,
+  GenerateModelConfig,
+  GenerateReferenceImage,
+  GenerateSettings,
+  MainModelConfig,
+} from './types';
 
 import { coerceSchedulerForGraph } from './baseGenerationPolicies';
 import { isLoraCompatibleWithModel } from './settings';
@@ -150,6 +156,12 @@ export const toMetadataLora = (
   ...(hasDistinctWanLowNoiseWeight(lora, model) ? { low_noise_weight: lora.lowNoiseWeight } : {}),
 });
 
+/** A reference image as `ref_images` records it: its model by identifier, as for every other recorded model. */
+export const toMetadataReferenceImage = (referenceImage: GenerateReferenceImage) =>
+  'model' in referenceImage.config && referenceImage.config.model
+    ? { ...referenceImage, config: { ...referenceImage.config, model: toModelIdentifier(referenceImage.config.model) } }
+    : referenceImage;
+
 /**
  * The LoRAs a graph loads, as metadata records them. Read from the graph rather than the settings, so a record names
  * only concepts that reached inference; a family whose graph has no LoRA loader loads none.
@@ -284,6 +296,16 @@ export const RECORDED_COMPONENT_FIELDS: Readonly<Record<string, Readonly<Record<
   },
 };
 
+/** Every metadata key a component model is recorded under. */
+export const RECORDED_COMPONENT_KEYS: ReadonlySet<string> = new Set([
+  ...Object.values(RECORDED_COMPONENT_FIELDS).flatMap((fields) => Object.values(fields).flat()),
+  // Canvas records its inpaint adapter from the adapter node, not from a loader.
+  'anima_inpaint_adapter',
+  // Wan records from before `metadata_version` name these two components differently.
+  'transformer_low_noise',
+  'wan_t5_encoder',
+]);
+
 /**
  * The component models a graph loads, under the metadata keys recall reads. Read from the graph rather than the
  * settings, so a record names only what reached a loader; a loader field without a value records nothing.
@@ -296,8 +318,10 @@ export const getRecordedComponents = (graph: BackendGraphContract): Record<strin
       const value = node[field];
 
       if (value !== undefined && value !== null) {
+        // The backend stores undeclared keys as sent, so a full config would leak its local path into the image.
+        const identifier = toModelIdentifier(value as Parameters<typeof toModelIdentifier>[0]);
         for (const key of keys) {
-          components[key] = value;
+          components[key] = identifier;
         }
       }
     }
@@ -346,7 +370,7 @@ export const addMetadata = (
     ...getRecordedComponents(graph),
     ...getRecordedVaePrecision(graph),
     ...(loadedLoras.length ? { loras: loadedLoras } : {}),
-    ...(model.base === 'sdxl' ? {} : { clip_skip: settings.clipSkip }),
+    ...(model.base === 'sdxl' || Object.hasOwn(extras, 'clip_skip') ? {} : { clip_skip: settings.clipSkip }),
   });
 
   addEdge(graph, graph.nodes.seed, 'value', metadata, 'seed');

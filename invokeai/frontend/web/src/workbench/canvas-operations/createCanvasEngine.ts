@@ -2,6 +2,7 @@ import type {
   CanvasEngineImplementation as CoreCanvasEngineImplementation,
   CanvasEngineOptions as CoreCanvasEngineOptions,
 } from '@workbench/canvas-engine/engine';
+import type { ToolId } from '@workbench/canvas-engine/types';
 import type { GenerationCompositeHost } from '@workbench/canvas-operations/generationComposite';
 import type { BackendGraphContract } from '@workbench/graphContracts';
 
@@ -39,7 +40,7 @@ export interface CanvasEngineOptions extends Omit<
   getMainModelBase?: () => string | null;
   /** The account's Select Object auto-update preference; the widget layer injects the settings read. */
   readSelectObjectAutoUpdate?: () => boolean;
-  /** Where the account keeps brush, eraser, shape and text options; the engine starts from them and saves changes. */
+  /** Where the account keeps brush, eraser, color picker, shape and text options; the engine starts from them. */
   toolMemory?: CanvasToolMemoryPort;
   selectObjectDeps?: {
     uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ height: number; imageName: string; width: number }>;
@@ -337,9 +338,17 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     );
   };
   const unsubscribeSamInteraction = stores.samSession.subscribe(syncSamInteraction);
-  const unsubscribeToolChanges = host.subscribeToolChanges(({ from, temporary, to }) => {
-    if (from === 'sam' && to !== 'sam' && !temporary && selectObjectCoordinator.isActive()) {
+  const pickedToolListeners = new Set<() => void>();
+  let pickedTool: ToolId = core.stores.activeTool.get();
+  const unsubscribeToolChanges = host.subscribeToolChanges(({ cause, from, to }) => {
+    if (from === 'sam' && to !== 'sam' && cause !== 'hold' && selectObjectCoordinator.isActive()) {
       selectObjectCoordinator.cancel();
+    }
+    if (cause === 'pick' || (cause === 'operation' && to !== pickedTool)) {
+      pickedTool = to;
+      for (const listener of pickedToolListeners) {
+        listener();
+      }
     }
   });
   host.setSamInputHandler((input) => selectObjectCoordinator.update({ input }));
@@ -394,6 +403,11 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     subscribeControlDetectionStatus: controlDetection.subscribeStatus,
     subscribeFilterSession: stores.filterSession.subscribe,
     subscribeOperation: controller.subscribe,
+    getPickedTool: () => pickedTool,
+    subscribePickedTool: (listener) => {
+      pickedToolListeners.add(listener);
+      return () => pickedToolListeners.delete(listener);
+    },
     subscribeSamSession: stores.samSession.subscribe,
     updateFilterOperation: filterCoordinator.updateDraft,
     updateSelectObjectSession: selectObjectCoordinator.update,
@@ -436,6 +450,7 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     host.setSamInputHandler(null);
     host.setEscapeHandler(null);
     unsubscribeToolChanges();
+    pickedToolListeners.clear();
     unsubscribeSamInteraction();
     unsubscribeEditingLock();
     unsubscribeControlReconcile();

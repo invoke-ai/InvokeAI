@@ -1,6 +1,8 @@
 import type { CanvasDocumentContractV3, Rect, StructuralCommitResult } from '@workbench/canvas-engine/api';
 import type { CanvasGallerySaveRegion } from '@workbench/canvas-operations/api';
 
+import { zoomMenuOptions } from './zoomOptions';
+
 /** Use the header's structural engine subset to keep command tests React-free. */
 export interface CanvasHeaderCommandEngine {
   readonly layers: {
@@ -10,6 +12,7 @@ export interface CanvasHeaderCommandEngine {
     fitToView(): void;
     getViewport(): {
       getViewportSize(): { width: number; height: number };
+      getZoom(): number;
       zoomAtPoint(newZoom: number, screenAnchor: { x: number; y: number }): void;
     };
   };
@@ -36,6 +39,21 @@ export const zoomAtViewportCentre = (engine: CanvasHeaderCommandEngine, value: n
   const viewport = engine.viewport.getViewport();
   const size = viewport.getViewportSize();
   viewport.zoomAtPoint(value, { x: size.width / 2, y: size.height / 2 });
+};
+
+const ZOOM_STEPS = zoomMenuOptions().map((option) => option.value);
+const toPercent = (zoom: number): number => Math.round(zoom * 100);
+
+/** Steps to the neighbouring zoom-menu level, compared as the menu labels them; inert past either end. */
+const stepZoom = (engine: CanvasHeaderCommandEngine, direction: 1 | -1): void => {
+  const current = toPercent(engine.viewport.getViewport().getZoom());
+  const next =
+    direction > 0
+      ? ZOOM_STEPS.find((step) => toPercent(step) > current)
+      : ZOOM_STEPS.filter((step) => toPercent(step) < current).at(-1);
+  if (next !== undefined) {
+    zoomAtViewportCentre(engine, next);
+  }
 };
 
 /** Commit one undoable bbox change; optionally refit afterward. Null bounds are a no-op. */
@@ -68,6 +86,10 @@ export const CANVAS_HEADER_HOTKEYS = [
   ['canvas.setZoomTo200Percent', 'widgets.canvas.commands.zoomTo200', ['mod+2']],
   ['canvas.setZoomTo400Percent', 'widgets.canvas.commands.zoomTo400', ['mod+3']],
   ['canvas.setZoomTo800Percent', 'widgets.canvas.commands.zoomTo800', ['mod+4']],
+  // Shift+= is the `+` key on US-style layouts.
+  ['canvas.zoomIn', 'widgets.canvas.commands.zoomIn', ['=', 'shift+=']],
+  ['canvas.zoomOut', 'widgets.canvas.commands.zoomOut', ['-']],
+  ['canvas.fitToView', 'widgets.canvas.controls.fitToView', ['mod+0']],
 ] as const satisfies readonly (readonly [id: string, titleKey: string, defaultKeys: readonly string[]])[];
 
 /** The zoom preset commands and the scale each sets about the viewport centre. */
@@ -83,6 +105,10 @@ export const executeCanvasHeaderCommand = (commandId: string, ctx: CanvasHeaderC
   const zoomPreset = ZOOM_PRESET_COMMANDS[commandId];
   if (zoomPreset !== undefined) {
     zoomAtViewportCentre(ctx.engine, zoomPreset);
+  } else if (commandId === 'canvas.zoomIn' || commandId === 'canvas.zoomOut') {
+    stepZoom(ctx.engine, commandId === 'canvas.zoomIn' ? 1 : -1);
+  } else if (commandId === 'canvas.fitToView') {
+    ctx.engine.viewport.fitToView();
   } else if (commandId === 'canvas.fitBboxToLayers') {
     applyFitBbox(ctx, ctx.fitLayersRect(), true);
   } else if (commandId === 'canvas.fitBboxToMasks') {

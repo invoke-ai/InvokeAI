@@ -23,6 +23,7 @@ describe('SUPPORTED_GENERATE_BASES', () => {
       'anima',
       'moss-image',
       'minimax-h3-image',
+      'sensenova',
     ]);
   });
 

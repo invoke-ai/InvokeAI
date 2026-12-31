@@ -124,6 +124,7 @@ const makeEffects = (): LayerContextActionEffects => ({
   reorder: vi.fn(),
   setColorLabel: vi.fn(),
   saveToBoard: vi.fn(() => Promise.resolve()),
+  selectPixels: vi.fn(() => Promise.resolve()),
   toggleLock: vi.fn(),
   toggleQuickSwitchBookmark: vi.fn(),
   toggleVisibility: vi.fn(),
@@ -210,7 +211,7 @@ describe('layer context action registry', () => {
     getLayerContextActionDefinition('add-clarity').handler(context);
     getLayerContextActionDefinition('filter').handler(context);
     getLayerContextActionDefinition('intersect').handler(context);
-    getLayerContextActionDefinition('use-as-control-layer').handler(context);
+    getLayerContextActionDefinition('copy-to-control').handler(context);
     getLayerContextActionDefinition('convert-to-control').handler(context);
     getLayerContextActionDefinition('regional-auto-negative').handler(context);
 
@@ -305,13 +306,14 @@ describe('getLayerContextActions', () => {
       'filter',
       'select-object',
       'remove-background',
+      'select-pixels',
       'run-workflow',
-      'use-as-control-layer',
       'intersect',
       'cutout',
       'cutaway',
       'exclude',
       'copy-to-raster',
+      'copy-to-control',
       'copy-to-inpaint-mask',
       'copy-to-regional-guidance',
       'rasterize',
@@ -381,6 +383,7 @@ describe('getLayerContextActions', () => {
       expect(byId(actions, id).isDisabled, id).toBe(true);
     }
     expect(byId(actions, 'toggle-lock').isDisabled).toBe(false);
+    expect(byId(actions, 'select-pixels').isDisabled).toBe(false);
 
     const lockedControl = { ...nonEmptyControlLayer, isLocked: true };
     const controlActions = getLayerContextActions(makeState(lockedControl));
@@ -461,7 +464,7 @@ describe('getLayerContextActions', () => {
 
     expect(idsFor(paint)).toEqual(
       expect.arrayContaining([
-        'use-as-control-layer',
+        'copy-to-control',
         'copy-to-inpaint-mask',
         'copy-to-regional-guidance',
         'convert-to-control',
@@ -470,7 +473,7 @@ describe('getLayerContextActions', () => {
       ])
     );
     expect(idsFor(text)).not.toContain('convert-to-control');
-    expect(idsFor(text)).not.toContain('use-as-control-layer');
+    expect(idsFor(text)).not.toContain('copy-to-control');
     expect(idsFor(text)).not.toContain('copy-to-inpaint-mask');
   });
 
@@ -540,7 +543,7 @@ describe('getLayerContextActions', () => {
 });
 
 describe('open-properties', () => {
-  it('offers Layer properties on every layer type and opens the Properties pane through its effect', () => {
+  it('offers Layer properties on every layer type and opens the Layer pane through its effect', () => {
     for (const type of ['raster', 'control', 'inpaint_mask', 'regional_guidance'] as const) {
       const action = byId(getLayerContextActions(makeState(makeLayer(type))), 'open-properties');
       expect(action.isDisabled, type).toBe(false);

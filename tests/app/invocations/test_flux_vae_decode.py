@@ -30,6 +30,7 @@ def _loaded_vae(shift_factor: float | None, scaling_factor: float = 0.3611) -> M
     vae_info = MagicMock()
     vae_info.model = vae
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
 
     @contextmanager
     def _on_device(working_memory=None):

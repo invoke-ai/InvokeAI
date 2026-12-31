@@ -74,7 +74,7 @@ Qwen Image को तीन components की ज़रूरत होती �
 - **GGUF** (`unsloth/Qwen-Image-2512-GGUF` और `unsloth/Qwen-Image-Edit-2511-GGUF` से): फ़ाइल में
   केवल transformer होता है। GGUF starter models dependencies के रूप में **Qwen Image VAE** (~250 MB) और
   **Qwen2.5-VL Encoder (fp8 scaled)** (~9.4 GB) इंस्टॉल करते हैं, इसलिए आपको कभी पूरी pipeline की ज़रूरत नहीं पड़ती।
-- **Single-file `.safetensors`** checkpoints (bf16/fp16, और ComfyUI-style plain fp8, fp8-scaled या nvfp4
+- **Single-file `.safetensors`** checkpoints (bf16/fp16, और ComfyUI-style plain fp8, fp8-scaled या [nvfp4](/users-guide/models/model-format-support/#main-models)
   builds) path या URL से इंस्टॉल किए जा सकते हैं; GGUF की तरह, उन्हें standalone VAE और encoder चाहिए। दो fp8
   starter models (`Comfy-Org/Qwen-Image` और `Comfy-Org/Qwen-Image-Edit` से) dependencies के रूप में वही VAE और
   encoder इंस्टॉल करते हैं। इंस्टॉल के समय उनके लिए FP8 Storage चालू हो जाता है, इसलिए लोड होने पर हर एक लगभग 20.5 GB
@@ -106,6 +106,11 @@ model को इनमें से किसी की ज़रूरत न�
 Single-file और GGUF इंस्टॉल के लिए, Edit variant को फ़ाइल के एक marker tensor से पहचाना जाता है, या
 उन converters के लिए जो marker नहीं लिखते, फ़ाइल नाम में "edit" शब्द से। Converted Edit checkpoint इंस्टॉल करते समय
 प्रकाशित फ़ाइल नाम ही रखें।
+
+यही marker Edit 2511 को पुराने 2508 और 2509 से अलग करता है, जो reference image को अलग तरह से condition करते हैं।
+बिना marker वाली 2511 फ़ाइल (कई fp8 और Lightning exports) को उसके फ़ाइल नाम या model नाम में `2511` से पहचाना जाता है।
+जिस Edit model में इनमें से कुछ भी नहीं होता, वह 2508/2509 के रूप में चलता है और log में एक पंक्ति लिखकर यह बताता है;
+2511 model का नाम बदलकर उसमें `2511` जोड़ें।
 :::
 
 ## जनरेशन सेटिंग्स
@@ -123,13 +128,16 @@ Scheduler का कोई विकल्प नहीं है — Qwen Image
 इमेज जितनी बड़ी होती है, Qwen Image अपने उतने ज़्यादा steps high noise पर रखता है, लगभग 1448×1448
 (2.1 megapixels) के क्षेत्रफल तक। बड़ी इमेज वही schedule रखती हैं। इस सीमा के बिना, strength
 0.5 पर एक image-to-image pass, 2048×2048 इमेज पर 77% noise पर और 4096×4096 इमेज पर 95%, यानी लगभग शुद्ध noise, पर शुरू होगा, इसलिए वह
-इमेज को refine करने के बजाय उसे बदल देगा। किसी दूसरे schedule से sample करने के लिए, workflow editor में
-**Denoise - Qwen Image** node पर **Shift** सेट करें (Generate और Canvas इसे नहीं भेजते)। इस node पर
+इमेज को refine करने के बजाय उसे बदल देगा। किसी दूसरे schedule से sample करने के लिए, Generate पैनल के Render सेक्शन में
+**Shift** override चालू करें, जिसे Generate और Canvas भेजते हैं, या workflow editor में **Denoise - Qwen Image**
+node पर **Shift** सेट करें। Upscale का detail pass इसे नहीं भेजता।
 Shift, exponential shift e^mu है, mu नहीं जैसा Krea-2 पर है: लगभग 3.72,
 2048×2048 पर असीमित schedule को दोहराता है, और बड़ी इमेज को बड़े मान चाहिए, 4096×4096 पर लगभग 44।
 :::
 
 **Negative prompt** का उपयोग केवल तब होता है जब CFG Scale 1 से ज़्यादा हो; CFG 1 पर इसे अनदेखा किया जाता है।
+
+**Normalize CFG** workflow editor में **Denoise - Qwen Image** node का एक विकल्प है; Generate और Canvas में इसके लिए कोई सेटिंग नहीं है, इसलिए वे कभी normalize नहीं करते। यह डिफ़ॉल्ट रूप से बंद रहता है। चालू होने पर हर guided token को conditional prediction के norm पर rescale किया जाता है, जैसा diffusers की Qwen Image pipeline में होता है; इससे ऊँचा CFG Scale prediction को फुलाता नहीं। Rescale केवल उन steps में चलता है जिनका CFG Scale 1 से ज़्यादा है और जिनमें negative prompt जुड़ा है; ऐसी CFG Scale list में, जिसका कम से कम एक scale 1 से ज़्यादा हो, scale 1 या उससे कम वाले steps पर guidance तो चलती है, पर rescale नहीं होता। नतीजा दोहराने के लिए image में embedded workflow लोड करें: वह सेटिंग सहेजता है, जबकि Generate में parameters recall करने से वह बहाल नहीं होती।
 
 ## Lightning LoRAs (4 और 8 steps)
 
@@ -185,7 +193,7 @@ layer में सीखा गया `scalar` लागू किया जा
 Kohya layout (`lora_unet_transformer_blocks_`) में, LoHA फ़ाइलें और factorized matrices वाली LoKR फ़ाइलें
 (`lokr_w1_a`, `lokr_w2_a`) भी इसी शर्त पर पहचानी जाती हैं, जबकि LoRAs और पूरी matrices वाली LoKR फ़ाइलें
 (`lokr_w1`, `lokr_w2`) पहले की तरह पहचानी जाती हैं। जिस LoHA या LoKR में DoRA magnitudes
-(`dora_scale`) भी होते हैं, वह उनके बिना, एक सामान्य LoHA या LoKR के रूप में लागू होता है, इसलिए वह trainer के samples से अलग दिख सकता है।
+(`dora_scale`) भी होते हैं, वह उन्हें लागू करता है, DoRA वाले ही weight formats पर।
 Raw PEFT adapter की strength
 उसकी `adapter_config.json` में सेट होती है, जिसे पढ़ा नहीं जाता, इसलिए `r` से अलग `lora_alpha` के साथ, या
 rsLoRA के साथ train किया गया adapter अलग strength पर लागू होता है।
@@ -241,7 +249,7 @@ Decoder Qwen-Image (2K to 4K)* decoders (बाद वाले के int8 buil
 | ------------------------------------------- | ------------------------------------------------------------------- |
 | **Main Model - Qwen Image**                 | Transformer, VAE और Qwen VL encoder (या एक component source) लोड करता है |
 | **Prompt - Qwen Image**                     | Prompt और कोई भी reference इमेज encode करता है                         |
-| **Denoise - Qwen Image**                    | Sampling चलाता है; reference latents, img2img latents, masks और एक ControlNet स्वीकार करता है |
+| **Denoise - Qwen Image**                    | Sampling चलाता है, वैकल्पिक CFG normalization के साथ; reference latents, img2img latents, masks और एक ControlNet स्वीकार करता है |
 | **Qwen Image ControlNet**                   | किसी भी ControlNet Union को कॉन्फ़िगर करता है: control इमेज और/या mask के साथ inpaint इमेज (केवल Fun), scale, step range |
 | **Image to Latents - Qwen Image**           | VAE encode                                                          |
 | **Latents to Image - Qwen Image**           | VAE decode                                                          |
