@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from typing import Any, Literal, get_args
 
 import torch
+from diffusers import MiniMaxH3Transformer3DModel
 from PIL import Image
 from tqdm import tqdm
 
@@ -68,7 +69,6 @@ from invokeai.backend.minimax_h3.sampling import (
     validate_num_frames,
 )
 from invokeai.backend.minimax_h3.taehv_decoder import TAEH3_PREVIEW_MODEL_URL, TAEH3Decoder
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Transformer3DModel
 from invokeai.backend.minimax_h3.transformer_minimax_h3_pruned import MiniMaxH3PrunedTransformer3DModel
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_MiniMaxH3_Config
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
@@ -501,7 +501,6 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
 
         estimated_working_memory = estimate_dit_working_memory(
             state.layout.sequence_length,
-            has_padding_rows=bool((state.layout.token_tags < 0).any()),
             num_loras=len(self.transformer.loras),
         )
         transformer_config = context.models.get_config(self.transformer.transformer)

@@ -17,5 +17,7 @@ export const createEraserTool = (): Tool =>
     opacity: (ctx) => ctx.stores.eraserOptions.get().opacity,
     pressureOpacity: () => false,
     size: (ctx) => ctx.stores.eraserOptions.get().size,
+    setSizeAndHardness: (ctx, values) => ctx.stores.eraserOptions.set({ ...ctx.stores.eraserOptions.get(), ...values }),
+    streamline: (ctx) => ctx.stores.eraserOptions.get().smoothing,
     thinning: (ctx) => (ctx.stores.eraserOptions.get().pressureAffectsWidth ? PRESSURE_THINNING : 0),
   });

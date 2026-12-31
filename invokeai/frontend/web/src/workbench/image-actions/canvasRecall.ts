@@ -12,6 +12,7 @@ import {
   getRegionalGuidanceSupport,
   isControlKindSupportedForBase,
   getControlValidationReason,
+  toModelIdentifier,
 } from '@features/generation/graph';
 import { createItemId } from '@platform/browser/randomUuid';
 import { assertAccountScopeCurrent, isAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';
@@ -512,7 +513,7 @@ export const prepareCanvasRecall = async ({
             return false;
           }
           if (resolved) {
-            ref.config.model = resolved;
+            ref.config.model = toModelIdentifier(resolved);
           }
           if (ref.config.image) {
             ref.config.image.imageUrl = galleryImageUrls.full(ref.config.image.imageName);
