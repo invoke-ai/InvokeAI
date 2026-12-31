@@ -84,6 +84,20 @@ but differs from the profile, eligible projections use protected PyTorch `scaled
   `triton==3.8.0`. Windows x64 requires driver `621.47` and `triton-windows==3.8.0.post29`. See the
   [exact builds and benchmark results](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark).
 
+For a single square image on desktop RTX 50-series, the joint blocks in Z-Image Turbo combine image and caption
+tokens. Count caption tokens in the text encoder's output, including any prompt-template tokens. This count
+can differ from the word count. The transformer pads the caption to a multiple of 32.
+
+| NVFP4 weights | Image size | Caption tokens before transformer padding | Joint projection rows |
+| --- | --- | ---: | ---: |
+| Calibrated | 1024×1024 | 97–128 | 4,224 |
+| Converted from BF16, dynamic scales | 1024×1024 | 481–512 | 4,608 |
+| Converted from BF16, dynamic scales | 2048×2048 | 481–512 | 16,896 |
+
+Of the six desktop profiles, only the dynamic 2048×2048 image refiner group uses image rows alone (16,384)
+and can match at any caption length. Batches and other resolutions can change the projection shape.
+Eligible projections without an exact profile use protected PyTorch `scaled_mm`.
+
 On both ARM64 stacks, the image groups cover Krea-2 K/V and gate/up in the main blocks, and Z-Image Q/K/V and
 feed-forward input projections in joint blocks and image refiners. Z-Image context refiners use separate
 projections, as does the 1024×1024 image refiner feed-forward pair on N1X.
@@ -140,9 +154,10 @@ successful GPU test alone confirms native execution or a speedup. See
 **Z-Image Turbo on Linux x86_64, RTX 5080.** With real checkpoint weights and synthetic conditioning,
 the six profiles matched protected PyTorch outputs and peak warm GPU memory with zero fallbacks.
 The measured warm denoising time fell 6.98% for calibrated NVFP4 at 1024×1024, 3.06% for BF16 converted to
-NVFP4 at 1024×1024, and 1.87% for the converted groups at 2048×2048 by the median paired ratio. Support
-for the rest of the desktop family is inferred from SM 12.0 and two-seed synthetic projection tests on Linux
-RTX 5080 and Linux and Windows RTX 5090. The checkpoint timings apply to the tested Linux RTX 5080 workloads.
+NVFP4 at 1024×1024, and 1.87% for the converted groups at 2048×2048 by the median paired ratio. Support for
+additional desktop GPU and software combinations is inferred from SM 12.0 and two-seed synthetic projection
+tests on Linux RTX 5080 and Linux and Windows RTX 5090. The checkpoint timings apply to the tested Linux RTX
+5080 workloads.
 [Desktop RTX 50 benchmark results](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark)
 
 **LTX-2.5 Dev on ARM64 Spark systems.** The table shows denoising times at a fixed seed and 30 steps. The BF16 values are earlier same-device controls. The converted NVFP4 native values are means of two warm runs. The 9-frame clip is 512x320 and the 33-frame clip is 768x512. Loading, conversion, encoding and decoding are excluded.

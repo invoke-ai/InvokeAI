@@ -2,6 +2,7 @@
 
 from functools import wraps
 from importlib.util import module_from_spec, spec_from_file_location
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -18,7 +19,9 @@ from diffusers.models.transformers.transformer_z_image import (
     ZImageTransformer2DModel,
     ZImageTransformerBlock,
 )
+from torch._subclasses.fake_tensor import FakeTensorMode
 
+from invokeai.app.services.config import config_default
 from invokeai.backend.krea2 import nvfp4_projections as krea2_projections
 from invokeai.backend.krea2.attention import Krea2MemoryEfficientAttnProcessor, Krea2RegionalPromptingState
 from invokeai.backend.krea2.reference_edit import Krea2ReferenceKVCache, Krea2ReferenceKVMode
@@ -26,7 +29,8 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
     apply_custom_layers_to_model,
 )
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
-from invokeai.backend.quantization import nvfp4, nvfp4_matmul
+from invokeai.backend.quantization import nvfp4, nvfp4_matmul, nvfp4_tuning
+from invokeai.backend.quantization.model_projection_grouping import image_group_is_profiled
 from invokeai.backend.qwen_image import nvfp4_projections as qwen_image_projections
 from invokeai.backend.z_image import nvfp4_projections as z_image_projections
 from tests.fixtures.quantized_payloads import nvfp4_signed_tensors
@@ -71,6 +75,42 @@ def dispatch(monkeypatch):
     monkeypatch.setattr(nvfp4, "nvfp4_native_linear", single)
     monkeypatch.setattr(nvfp4_matmul, "try_nvfp4_projections", group)
     return events
+
+
+@torch.no_grad()
+def test_image_group_preflight_skips_profile_and_device_lookup_when_compute_is_off(monkeypatch):
+    config = config_default.InvokeAIAppConfig(nvfp4_compute=False)
+    monkeypatch.setattr(config_default, "get_config", lambda: config)
+    monkeypatch.setattr(nvfp4_matmul, "_nvfp4_compute_override", None)
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized CUDA"))
+    ff = FeedForward(128, 128)
+    _pack(ff, "w1", "w3")
+    modules = (ff.w1, ff.w3)
+    with FakeTensorMode():
+        x = torch.empty((1, 5, 128), device="cuda:0", dtype=torch.bfloat16)
+
+    shape = nvfp4_tuning.ProjectionShape(5, 128, 128, 5, False, False)
+    stage = ("group", (shape, shape), ())
+    fingerprint = nvfp4_tuning._GB10_STACK
+    monkeypatch.setattr(nvfp4_tuning, "_PROFILES", {"group": {fingerprint: {stage: ((32, 64, 64, 4, 2),) * 2}}})
+    device_lookup = Mock(return_value=fingerprint)
+    profile_check = Mock(wraps=nvfp4_matmul.has_nvfp4_image_group_profile)
+    monkeypatch.setattr(nvfp4_tuning, "_device_fingerprint", device_lookup)
+    monkeypatch.setattr(nvfp4_matmul, "has_nvfp4_image_group_profile", profile_check)
+
+    assert not image_group_is_profiled(x, modules)
+    profile_check.assert_not_called()
+    device_lookup.assert_not_called()
+
+    config.nvfp4_compute = True
+    assert image_group_is_profiled(x, modules)
+    profile_check.assert_called_once()
+    device_lookup.assert_called_once_with(x.device)
+
+    config.nvfp4_compute = False
+    assert not image_group_is_profiled(x, modules)
+    profile_check.assert_called_once()
+    device_lookup.assert_called_once_with(x.device)
 
 
 @torch.no_grad()

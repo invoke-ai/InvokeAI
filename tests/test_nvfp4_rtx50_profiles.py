@@ -201,6 +201,19 @@ def test_stack_mismatches_do_not_launch_a_probe(hardware, monkeypatch):
     assert len(stack.probes) == 1
 
 
+@pytest.mark.parametrize("mismatch", ["torch-commit", "layout-revision", "triton-version"])
+def test_release_table_is_built_only_for_qualified_software(hardware, monkeypatch, mismatch):
+    _, _, stack = hardware
+    assert tuning._release_profiles().keys() == {"single", "group"}
+    owner, name, value = {
+        "torch-commit": (torch.version, "git_version", "other-commit"),
+        "layout-revision": (tuning, "_LAYOUT_REVISION", 2),
+        "triton-version": (stack, "triton", "3.8.1"),
+    }[mismatch]
+    monkeypatch.setattr(owner, name, value)
+    assert tuning._release_profiles() == {}
+
+
 def test_cpu_unsupported_torch_and_disabled_compute_refuse_before_cuda(hardware, monkeypatch):
     device, _, _ = hardware
     _install_release_profiles(monkeypatch)
@@ -298,6 +311,24 @@ def test_benchmark_refuses_missing_release_stage_before_probe(hardware, monkeypa
     assert stack.probes == []
 
 
+def test_rtx50_benchmark_refuses_gb10_even_with_all_six_shipped_stages(hardware, monkeypatch):
+    device, gpu, stack = hardware
+    gpu.name, gpu.minor = "NVIDIA GB10", 1
+    stack.machine, stack.driver = "aarch64", "580.178.04"
+    _install_release_profiles(monkeypatch)
+
+    context = caps._capability_key_for(device, torch.bfloat16)
+    assert tuning.stack_fingerprint(context) == tuning._GB10_STACK
+    assert caps.static_refusal_reason(device) is None
+    assert len(nvfp4_rtx50_profiles.STAGES) == 6
+    for kind, shapes, order in nvfp4_rtx50_profiles.STAGES.values():
+        assert tuning.select_triton_tiles(context, kind, shapes, order=order) is not None
+
+    with pytest.raises(RuntimeError, match="Expected a supported desktop RTX 50 release stack.*NVIDIA GB10"):
+        nvfp4_rtx50_profiles.require_stack(device)
+    assert stack.probes == []
+
+
 def test_image_group_preflight_requires_exact_shape_and_stack(hardware, monkeypatch):
     device, gpu, stack = hardware
     _install_release_profiles(monkeypatch)
@@ -326,8 +357,17 @@ def test_image_group_preflight_requires_exact_shape_and_stack(hardware, monkeypa
     assert stack.probes == []
 
 
-def test_recoverable_triton_launch_and_unqualified_driver_use_protected_pytorch(hardware, monkeypatch):
+@pytest.mark.parametrize("system", ["Linux", "Windows"])
+def test_recoverable_triton_launch_and_unqualified_driver_use_protected_pytorch(hardware, monkeypatch, system):
     device, _, stack = hardware
+    if system == "Windows":
+        stack.system = system
+        stack.machine, stack.driver = "AMD64", "621.47"
+        stack.distribution, stack.triton = "triton-windows", "3.8.0.post29"
+        newer_driver, retry_driver = "621.48", "621.47"
+    else:
+        newer_driver, retry_driver = "620.85.03", "620.85.02"
+    initial_driver = stack.driver
     _install_release_profiles(monkeypatch)
     x = torch.empty((16896, 3840), dtype=torch.bfloat16, device=device)
     weight = torch.empty((10240, 1920), dtype=torch.uint8, device=device)
@@ -374,14 +414,17 @@ def test_recoverable_triton_launch_and_unqualified_driver_use_protected_pytorch(
     assert health.matmul_health.fallback_counts()["triton_unsupported_variant"] == 1
 
     calls.clear()
-    stack.driver = "620.85.03"
+    stack.driver = newer_driver
     caps._device_identity.cache_clear()
     assert project() is expected
     assert calls == ["protected_pytorch"]
-    assert [context.driver for context in stack.probes] == ["620.70.06", "620.85.03"]
+    assert [context.driver for context in stack.probes] == [initial_driver, newer_driver]
 
     calls.clear()
-    stack.driver = "620.85.02"
+    stack.driver = retry_driver
     caps._device_identity.cache_clear()
     assert project() is expected
-    assert calls == ["triton", "synchronize", "protected_pytorch"]
+    # Returning to the same stack retains its unsupported variant verdict.
+    assert calls == (
+        ["protected_pytorch"] if retry_driver == initial_driver else ["triton", "synchronize", "protected_pytorch"]
+    )

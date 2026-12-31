@@ -65,10 +65,10 @@ def image_group_is_profiled(
     calibrated = getattr(first, "input_scale", None) is not None
     return (
         (allow_calibrated or not calibrated)
+        and nvfp4_matmul.is_nvfp4_compute_enabled()
         and nvfp4_matmul.has_nvfp4_image_group_profile(
             x, first.out_features, len(modules), calibrated=calibrated, bias=bias
         )
-        and nvfp4_matmul.is_nvfp4_compute_enabled()
         and all((getattr(module, "input_scale", None) is not None) == calibrated for module in modules[1:])
     )
 

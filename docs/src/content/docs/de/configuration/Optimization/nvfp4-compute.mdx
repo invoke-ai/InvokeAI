@@ -87,6 +87,22 @@ verwenden geeignete Projektionen den abgesicherten PyTorch-Pfad `scaled_mm`.
   oder `620.85.02` und `triton==3.8.0` erforderlich. Unter Windows x64 sind es Treiber `621.47` und
   `triton-windows==3.8.0.post29`. Siehe [genaue Builds und Benchmark-Ergebnisse](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark).
 
+Bei einem einzelnen quadratischen Bild auf einer Desktop-GPU der RTX-50-Serie verarbeiten die gemeinsamen
+Blöcke von Z-Image Turbo Bild- und Text-Tokens zusammen. Zähle die Text-Tokens in der Ausgabe des Text-Encoders,
+einschließlich etwaiger Tokens aus der Prompt-Vorlage. Die Wortzahl kann davon abweichen. Der Transformer füllt
+die Textsequenz auf ein Vielfaches von 32 auf.
+
+| NVFP4-Gewichte | Bildgröße | Text-Tokens vor dem Auffüllen | Zeilen der gemeinsamen Projektionen |
+| --- | --- | ---: | ---: |
+| Kalibriert | 1024×1024 | 97–128 | 4.224 |
+| Aus BF16 konvertiert, dynamische Skalen | 1024×1024 | 481–512 | 4.608 |
+| Aus BF16 konvertiert, dynamische Skalen | 2048×2048 | 481–512 | 16.896 |
+
+Von den sechs Desktop-Profilen verwendet nur die Gruppe im Bild-Refiner bei 2048×2048 mit dynamischen Skalen
+ausschließlich Bildzeilen (16.384). Sie kann bei jeder Textlänge passen. Batches und andere Auflösungen können
+die Projektionsform ändern. Geeignete Projektionen ohne exakt passendes Profil verwenden den abgesicherten
+PyTorch-Pfad `scaled_mm`.
+
 Auf beiden ARM64-Systemen gruppiert InvokeAI bei Krea-2 die K/V- und Gate/Up-Projektionen in den Hauptblöcken.
 Bei Z-Image gruppiert es die Q/K/V- und die Feedforward-Eingangsprojektionen in den gemeinsamen Blöcken
 und den Bild-Refinern. Die Kontext-Refiner von Z-Image verwenden getrennte Projektionen. Das gilt auf dem
@@ -145,9 +161,9 @@ Konditionierung lieferten die sechs Profile dieselben Ausgaben und denselben GPU
 Aufwärmen wie der abgesicherte PyTorch-Pfad. Es trat kein Rückfall auf den Ersatzpfad auf. Der Median der
 paarweise verglichenen Denoising-Zeiten sank um 6,98 % für kalibriertes NVFP4 bei 1024×1024, um 3,06 % nach
 Konvertierung von BF16 zu NVFP4 bei 1024×1024 und um 1,87 % für die konvertierten Gruppen bei 2048×2048.
-Die Unterstützung der übrigen Desktop-Modelle stützt sich auf SM 12.0 und synthetische Projektionstests
-mit zwei Seeds auf der RTX 5080 unter Linux und der RTX 5090 unter Linux und Windows. Die Checkpoint-Zeiten
-gelten für die geprüften Workloads mit der RTX 5080 unter Linux.
+Die Unterstützung weiterer Kombinationen aus Desktop-GPU und Software stützt sich auf SM 12.0 und
+synthetische Projektionstests mit zwei Seeds auf der RTX 5080 unter Linux und der RTX 5090 unter Linux
+und Windows. Die Checkpoint-Zeiten gelten für die geprüften Workloads mit der RTX 5080 unter Linux.
 [Benchmark-Ergebnisse der Desktop-RTX-50-Serie](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark)
 
 **LTX-2.5 Dev auf ARM64-Spark-Systemen.** Die Tabelle zeigt die Denoising-Zeiten mit festem Seed und 30 Schritten. Die BF16-Werte sind frühere Kontrollen auf demselben Gerät. Die nativen NVFP4-Werte nach Konvertierung sind Mittelwerte aus zwei warmen Läufen. Der Clip mit 9 Frames hat 512x320, der mit 33 Frames 768x512. Laden, Konvertierung, Kodierung und Dekodierung sind nicht enthalten.

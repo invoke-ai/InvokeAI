@@ -410,14 +410,11 @@ def _uses_native_packing(context: _CapabilityKey, stage: Stage, tiles: tuple[Til
 
 def has_image_group_stage(device: torch.device, projections: tuple[ProjectionShape, ...]) -> bool:
     """Check group shape and static device identity before live NVFP4 admission."""
-    if (by_stack := _PROFILES.get("group")) is None:
-        return False
     stage = ("group", projections, ())
-    if _PROFILES is _RELEASE_PROFILES:
-        # Release stacks for the current build share one stage dictionary.
-        profile = next(iter(by_stack.values()), None)
-        return bool(profile and stage in profile and _device_fingerprint(device) in by_stack)
-    return any(profile.get(stage) and stack == _device_fingerprint(device) for stack, profile in by_stack.items())
+    if not has_triton_stage(stage):
+        return False
+    fingerprint = _device_fingerprint(device)
+    return fingerprint is not None and stage in _PROFILES["group"].get(fingerprint, {})
 
 
 def has_calibrated_qwen_group() -> bool:

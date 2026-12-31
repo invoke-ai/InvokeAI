@@ -344,6 +344,46 @@ def test_biased_calibrated_qwen_group_matches_the_exact_profile(monkeypatch, gb1
     assert not matmul.has_nvfp4_image_group_profile(x, 3072, 3, calibrated=True, bias=False)
 
 
+def test_image_group_preflight_matches_the_stage_on_each_release_stack(
+    monkeypatch, gb10_build, uncached_device_fingerprint
+):
+    first = tuning.ProjectionShape(4608, 3840, 3840, 2960, False, False)
+    second = first._replace(rows=4096)
+    tile = (_SQUARE_TILE,) * 3
+    fingerprint = tuning._GB10_STACK
+    other_driver = "580.178.05"
+    profiles = {
+        "group": {
+            fingerprint._replace(driver=other_driver): {
+                ("group", (first,) * 3, ()): tile,
+                ("group", (second,) * 3, (2, 0, 1)): tile,
+            },
+            fingerprint: {
+                ("group", (first,) * 3, (2, 0, 1)): tile,
+                ("group", (second,) * 3, ()): tile,
+            },
+        },
+    }
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    with FakeTensorMode():
+        first_x = torch.empty((first.rows, first.k), device="cuda:0", dtype=torch.bfloat16)
+        second_x = torch.empty((second.rows, second.k), device="cuda:0", dtype=torch.bfloat16)
+        absent_x = torch.empty((first.rows + 1, first.k), device="cuda:0", dtype=torch.bfloat16)
+
+    with monkeypatch.context() as absent:
+        absent.setattr(tuning, "_device_identity", lambda _: pytest.fail("read device identity for an absent stage"))
+        assert not matmul.has_nvfp4_image_group_profile(absent_x, first.n, 3)
+
+    for driver in (fingerprint.driver, other_driver):
+        tuning._device_fingerprint.cache_clear()
+        monkeypatch.setattr(
+            tuning, "_device_identity", lambda _, driver=driver: (gb10_build.identity, gb10_build.capability, driver)
+        )
+        assert matmul.has_nvfp4_image_group_profile(first_x, first.n, 3) is (driver == other_driver)
+        assert matmul.has_nvfp4_image_group_profile(second_x, second.n, 3) is (driver == fingerprint.driver)
+
+
 def test_image_group_declines_bias_calibration_other_order_and_missing_triton(
     monkeypatch, gb10_build, uncached_device_fingerprint
 ):

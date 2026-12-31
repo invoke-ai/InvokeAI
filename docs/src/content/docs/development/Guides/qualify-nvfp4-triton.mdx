@@ -11,7 +11,7 @@ synthetic weights and BF16 inputs.
 
 ## Check activation packing on CPU
 
-Use the existing locked Linux environment with the `test` and `cuda` extras, including Triton. Run this
+Use the existing locked Linux environment with the `test` and `cuda` extras and `triton==3.8.0`. Run this
 from the repository root in a fresh pytest process to isolate interpreter mode. No GPU is required.
 The `linux-cpu` CI job runs the same check in a dedicated step with the locked CUDA wheels.
 
@@ -25,7 +25,8 @@ products. The grouped calibrated cases also check mismatches between scales one 
 positive and negative zero.
 
 The software packing cases compare packed bytes and the swizzled scale grid with the eager PyTorch
-reference, including irregular shapes that require padding.
+reference. They cover rounding ties and calibrated E4M3 scale saturation at 448. They check that
+tail stores leave bytes beyond the output untouched and that the packer skips writes after a failed guard.
 
 The native packing case observes both halves of each pair immediately before the inline GPU conversion.
 It uses zero blocks with global scale `g` immediately below, at, and above `2^-141`.
@@ -198,8 +199,10 @@ counts bitwise mismatches for each control. Look for `rechecked_profile` for syn
 candidates. Qualification runs offline, and generation uses the release profile table.
 
 Keep the run date, InvokeAI revision and OS version alongside both JSON reports. The files record the GPU,
-driver and software builds. Compare different RTX 50-series models on the same OS and builds, and validate
-any shared choice on desktop GPUs held out from tuning. Qualify Windows and Linux separately.
+driver and software builds. Compare different RTX 50-series models on the same OS and builds. For new
+shared profiles, validate the choice on desktop GPUs held out from tuning and qualify Windows and Linux
+separately. The [six shipped Z-Image Turbo profiles](#rtx-50-series-z-image-checkpoint-benchmark) are a
+limited exception to the held-out hardware requirement.
 
 ### Targeted RTX 50-series sweep
 
@@ -240,12 +243,16 @@ timing checks on two synthetic seeds on all three stacks below.
 | RTX 5090 | Linux x86-64 | `620.85.02` | `triton==3.8.0` | [Linux 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8172262243) |
 | RTX 5090 | Windows x64 | `621.47` | `triton-windows==3.8.0.post29` | [Windows 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8187751429) |
 
-The common SM 12.0 instruction set and the same six passing plans across the tested GPUs and builds
-support extrapolating these plans to the [listed desktop GeForce RTX 50-series cards](/configuration/optimization/nvfp4-compute/#native-eligibility).
-The benchmark and release selector require one of the exact platform, driver and Triton combinations
-above, CUDA 13.0, PyTorch `2.14.1+cu130` at commit `5c4886908584029761b579af026dcfb627c84070`,
-and NVFP4 layout revision 1. The exact stage checks, first-use validation and protected PyTorch fallback
-still apply. Performance across the rest of the family is unmeasured.
+The three rows represent three of the 27 supported GPU model and software combinations. The common
+SM 12.0 instruction set and the same six passing plans across these combinations support extrapolating
+the plans to the remaining 24 combinations. Of those, 21 cover seven desktop models with no measurements
+and three cover measured models on a different OS or driver. Real-checkpoint timings for these plans apply
+only to the Linux RTX 5080 workloads measured below.
+
+The benchmark and release selector require a [listed desktop GeForce RTX 50-series model](/configuration/optimization/nvfp4-compute/#native-eligibility),
+one of the three exact OS, driver and Triton stacks in the table, CUDA 13.0, PyTorch `2.14.1+cu130` at commit
+`5c4886908584029761b579af026dcfb627c84070`, and NVFP4 layout revision 1. Exact stage checks, first-use
+validation and protected PyTorch fallback still apply.
 
 From the repository root, use the existing locked InvokeAI CUDA environment with exactly one NVIDIA GPU
 visible to CUDA and close other GPU workloads. Supply a local single-file `.safetensors` checkpoint from a

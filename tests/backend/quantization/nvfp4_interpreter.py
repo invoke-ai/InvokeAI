@@ -1,6 +1,9 @@
 """Run explicitly in a fresh pytest process with TRITON_INTERPRET=1 and CUDA_VISIBLE_DEVICES=''."""
 
+import sys
 from collections.abc import Iterator
+from importlib.metadata import version
+from math import prod
 from types import ModuleType
 
 import numpy as np
@@ -12,6 +15,9 @@ import triton.language as tl
 
 @pytest.fixture(scope="module", autouse=True)
 def kernels() -> Iterator[ModuleType]:
+    package, required = ("triton-windows", "3.8.0.post29") if sys.platform == "win32" else ("triton", "3.8.0")
+    installed = version(package)
+    assert installed == required, f"NVFP4 interpreter tests require locked {package}=={required}, found {installed}"
     assert triton.knobs.runtime.interpret, "Set TRITON_INTERPRET=1 before starting pytest"
     assert not torch.cuda.is_initialized()
 
@@ -50,7 +56,8 @@ _FP32_TINY = torch.finfo(torch.float32).tiny
         pytest.param((0.0, 0.0), None, 1.0, _FP32_TINY, 0, id="dynamic-zero-clamp"),
         pytest.param((float("nan"), float("nan")), None, 1.0, _FP32_TINY, 1, id="dynamic-nan"),
         pytest.param((-float("inf"), 1.0), None, 0.5, float("inf"), 1 | 4, id="dynamic-infinity"),
-        pytest.param((0.0, float("inf")), 1.0, 1.0, 1.0, 8, id="calibrated-nonfinite-source"),
+        pytest.param((0.0, float("inf")), 1.0, 1.0, 1.0, 8, id="calibrated-nonfinite-maximum"),
+        pytest.param((-float("inf"), 1.0), 1.0, 1.0, 1.0, 8, id="calibrated-nonfinite-minimum"),
         pytest.param((0.0, 1.0), float("nan"), 1.0, float("nan"), 1 | 4, id="calibrated-nan-scale"),
         pytest.param((0.0, 1.0), float("inf"), 1.0, float("inf"), 1 | 4, id="calibrated-infinite-scale"),
         pytest.param((0.0, 1.0), -1.0, 1.0, -1.0, 1, id="calibrated-negative-scale"),
@@ -135,12 +142,12 @@ def test_group_guard_checks_each_live_scale_and_factor(
 @pytest.mark.parametrize(
     ("shape", "scale"),
     [
-        pytest.param((17, 320), 1.0, id="calibrated-column-tail-and-ties"),
+        pytest.param((17, 320), 1.0, id="calibrated-tail-ties-and-saturation"),
         pytest.param((129, 64), None, id="dynamic-second-grid-tile"),
     ],
 )
 def test_software_activation_packer_matches_eager_bytes(
-    kernels: ModuleType, shape: tuple[int, int], scale: float | None
+    kernels: ModuleType, monkeypatch: pytest.MonkeyPatch, shape: tuple[int, int], scale: float | None
 ) -> None:
     from invokeai.backend.quantization.nvfp4_matmul import _pack_activation as eager_pack
 
@@ -156,13 +163,39 @@ def test_software_activation_packer_matches_eager_bytes(
     x[0, 16:48] = 0
     x[0, 16] = 6.375
     x[0, 32] = 7.125
+    if scale is not None:
+        x[0, 48] = 3000.0  # Even after BF16 rounding, peak / (6 * g) exceeds 448.
     input_scale = None if scale is None else torch.tensor(scale, dtype=torch.float32, device="cpu")
     factor = torch.tensor(1.0, dtype=torch.float32, device="cpu")
     expected_packed, expected_grid, expected_g = eager_pack(x, input_scale)
 
     g, status = _scalar_guard(kernels, torch.aminmax(x), factor, input_scale)
     assert status.item() == 0
+
+    # Back output views with enough storage for every launched row and block, even with missing store masks.
+    grid_rows, blocks = expected_grid.shape
+    launched_blocks = triton.cdiv(blocks, 16) * 16
+    capacities = {
+        expected_packed.shape: grid_rows * launched_blocks * 8,
+        expected_grid.shape: grid_rows * launched_blocks,
+    }
+    canaries: dict[tuple[int, int], torch.Tensor] = {}
+
+    def allocate_with_canary(shape: tuple[int, int], **kwargs) -> torch.Tensor:
+        elements = prod(shape)
+        storage = torch.empty((capacities[shape],), **kwargs).fill_(254)
+        canaries[shape] = storage[elements:]
+        return storage[:elements].view(shape)
+
+    torch_with_canary = ModuleType(torch.__name__)
+    vars(torch_with_canary).update(vars(torch), empty=allocate_with_canary)
+    monkeypatch.setattr(kernels, "torch", torch_with_canary)
     packed, grid = kernels._pack_activation(x, g, status, native_conversion=False)
+
+    assert (canaries[expected_packed.shape] == 254).all(), "packed store wrote past the output"
+    assert (canaries[expected_grid.shape] == 254).all(), "grid store wrote past the output"
+    if scale is not None:
+        assert grid[0, 3].item() == 126  # Row 0, block 3 in the first swizzle tile.
 
     torch.testing.assert_close(g, expected_g, rtol=0, atol=0)
     torch.testing.assert_close(packed, expected_packed, rtol=0, atol=0)
