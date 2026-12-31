@@ -200,7 +200,6 @@ const adapter: GalleryUiAdapter = {
     setPageInfo: noop,
     setSearchTerm: noop,
     setStarredOnly: noop,
-    setSemanticSearchMode: noop,
     setSemanticSearchText: noop,
     commitSemanticSearch: noop,
     clearSearch: noop,
