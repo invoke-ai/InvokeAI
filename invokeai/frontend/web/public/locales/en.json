@@ -5276,6 +5276,8 @@
         "outputs": "Outputs",
         "template": "Template"
       },
+      "compareOutputs": "Compare with previous",
+      "compareOutputsUnavailable": "Could not load both images for comparison.",
       "invalidVisualGroup": "Skipped an invalid or duplicate visual group.",
       "latestOutput": "Latest output",
       "library": "Workflow library",

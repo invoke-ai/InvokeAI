@@ -7,6 +7,8 @@ import type {
 import type { ChangeEvent } from 'react';
 
 import { Box, Flex, HStack, Image, Stack, Text, Textarea } from '@chakra-ui/react';
+import { galleryImages } from '@features/gallery';
+import { claimGalleryNavigationSequence, isGalleryNavigationCurrent } from '@features/gallery/contracts';
 import { FindInGalleryThumbnailButton } from '@features/gallery/mediaSlot';
 import { useGalleryItemContextMenu } from '@features/gallery/react';
 import { galleryImageUrls } from '@features/gallery/utility';
@@ -25,8 +27,9 @@ import {
   getWorkflowBatchGroupId,
   isWorkflowBatchNodeType,
 } from '@features/workflow/utility';
+import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { Button, JsonPreview, Scrollable, Tabs } from '@platform/ui';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 type InspectorTab = 'details' | 'outputs' | 'data' | 'template';
@@ -163,6 +166,50 @@ const OutputImage = ({ imageName }: { imageName: string }) => {
   );
 };
 
+const CompareOutputs = ({ current, previous }: { current: string; previous: string }) => {
+  const { t } = useTranslation();
+  const { compareImages, nodeExecution, notifications, project } = useWorkflowUi();
+  const [loading, setLoading] = useState(false);
+  const onCompare = useCallback(async () => {
+    const { signal } = captureAccountScope();
+    const { id, activeWorkflowId } = project.getSnapshot();
+    const nodeId = workflowSelectionStore.getSnapshot().selectedNodeIds[0];
+    if (!nodeId) {
+      return;
+    }
+    const execution = nodeExecution.get(nodeId);
+    const sequence = claimGalleryNavigationSequence();
+    setLoading(true);
+    try {
+      const [image, reference] = await galleryImages.resolveMany([current, previous], signal).catch(() => []);
+      const snapshot = project.getSnapshot();
+      if (
+        signal.aborted ||
+        !isGalleryNavigationCurrent(sequence) ||
+        workflowSelectionStore.getSnapshot().selectedNodeIds[0] !== nodeId ||
+        nodeExecution.get(nodeId) !== execution ||
+        snapshot.id !== id ||
+        snapshot.activeWorkflowId !== activeWorkflowId
+      ) {
+        return;
+      }
+      if (!image || !reference) {
+        notifications.error(t('widgets.workflow.compareOutputsUnavailable'));
+        return;
+      }
+      compareImages(image, reference);
+    } finally {
+      setLoading(false);
+    }
+  }, [compareImages, current, nodeExecution, notifications, previous, project, t]);
+
+  return (
+    <Button loading={loading} size="sm" variant="outline" onClick={onCompare}>
+      {t('widgets.workflow.compareOutputs')}
+    </Button>
+  );
+};
+
 const OutputsTab = ({ nodeId, template }: { nodeId: string; template: InvocationTemplate | undefined }) => {
   const { t } = useTranslation();
   const execution = useWorkflowNodeExecutionState(nodeId);
@@ -204,7 +251,12 @@ const OutputsTab = ({ nodeId, template }: { nodeId: string; template: Invocation
         }
       />
       {execution.status === 'completed' && execution.outputImageName ? (
-        <OutputImage imageName={execution.outputImageName} />
+        <>
+          <OutputImage imageName={execution.outputImageName} />
+          {execution.previousOutputImageName ? (
+            <CompareOutputs current={execution.outputImageName} previous={execution.previousOutputImageName} />
+          ) : null}
+        </>
       ) : null}
       {hasResult ? (
         <>
