@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from diffusers import AutoencoderKLMiniMaxH3, AutoencoderKLMiniMaxH3Audio
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import (
@@ -28,8 +29,6 @@ from invokeai.app.invocations.vae.wan_latents_to_video import _write_video_frame
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.video_encoding import make_mp4_writer, write_stereo_wav
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import AutoencoderKLMiniMaxH3
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3_audio import AutoencoderKLMiniMaxH3Audio
 from invokeai.backend.minimax_h3.packing import (
     MINIMAX_H3_FPS,
     MINIMAX_H3_PIXEL_MEAN,
@@ -46,6 +45,18 @@ def _iter_decoded_frames(decoded: torch.Tensor) -> Iterator[np.ndarray]:
     for index in range(decoded.shape[1]):
         frame = decoded[:, index].clamp(0, 1).permute(1, 2, 0).cpu().float()
         yield (255.0 * frame).round().clamp(0, 255).byte().numpy()
+
+
+def _decode_under_autocast(vae: AutoencoderKLMiniMaxH3, latents: torch.Tensor, device_type: str) -> torch.Tensor:
+    """Upstream's verified decode recipe: float16 autocast over the fp32 weights."""
+    # Autocast makes `proj_in` emit fp16, and the decoder would round its register tokens to match. A float32 output
+    # keeps them, and the residual stream, in full precision.
+    keep_float32 = vae.decoder.proj_in.register_forward_hook(lambda _module, _args, output: output.float())
+    # cache_enabled=False: autocast's weight-cast cache would otherwise pin fp16 copies of the whole fp32 decoder
+    # (~4.5 GiB) for the full decode — a cost the working-memory estimate does not budget, which on ROCm is a hard
+    # hipBLAS failure when partial loading has packed VRAM to the reservation. Per-op recasts are transient.
+    with keep_float32, torch.autocast(device_type=device_type, dtype=torch.float16, cache_enabled=False):
+        return vae.decode(latents, return_dict=False)[0]
 
 
 def decode_video_latents(
@@ -108,16 +119,10 @@ def decode_video_latents(
             latents = latents * latents_std + latents_mean
 
             if device.type == "cuda":
-                # Upstream's verified decode recipe: float16 autocast over the fp32-pinned weights.
                 # ROCm devices also report as "cuda" and take this path: fp32 decode there falls
                 # back to math-backend attention (AOTriton's fused SDPA kernels are fp16/bf16 only),
                 # making the ViT decoder many times slower than the same decode under autocast.
-                # cache_enabled=False: autocast's weight-cast cache would otherwise pin fp16 copies
-                # of the whole fp32 decoder (~4.5 GiB) for the full decode — a cost the working-
-                # memory estimate does not budget, which on ROCm is a hard hipBLAS failure when
-                # partial loading has packed VRAM to the reservation. Per-op recasts are transient.
-                with torch.autocast(device_type="cuda", dtype=torch.float16, cache_enabled=False):
-                    decoded = vae.decode(latents, return_dict=False)[0]
+                decoded = _decode_under_autocast(vae, latents, "cuda")
             else:
                 # MPS/CPU: fp16 autocast is unverified there; decode in the weights' dtype.
                 decoded = vae.decode(latents, return_dict=False)[0]

@@ -263,7 +263,7 @@ def _judge_ideogram4(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     refusal = ideogram4_lora_refusal(p.state_dict)
     if refusal is not None:
         return LoRARefusal(f"Ideogram 4 LoRA cannot be applied: {refusal}", final=True)
-    return BaseModelType.Ideogram4
+    return _peft_scale_refusal(p.metadata, "Ideogram 4") or BaseModelType.Ideogram4
 
 
 def _judge_sd3(p: LoRAProbe) -> BaseModelType | LoRARefusal:
@@ -475,8 +475,8 @@ def _convert_flux(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "Model
         #
         # We assume the same for LyCORIS models in diffusers key format.
         return lora_model_from_flux_diffusers_state_dict(state_dict=state_dict, alpha=None)
-    if load.format is not ModelFormat.LyCORIS:
-        raise ValueError(f"LoRA model is in unsupported FLUX format: {load.format}")
+    # A single file and a Diffusers folder's weights file hold the same layouts, so the keys choose the conversion
+    # for both.
     if is_state_dict_likely_in_flux_diffusers_format(state_dict=state_dict):
         if is_state_dict_flux2_diffusers_format(state_dict=state_dict):
             # Flux2 Klein native diffusers naming (to_qkv_mlp_proj, ff.linear_in, etc.)
@@ -541,7 +541,8 @@ def _convert_ideogram4(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "
         lora_model_from_ideogram4_state_dict,
     )
 
-    return lora_model_from_ideogram4_state_dict(state_dict=state_dict)
+    # The header holds a diffusers file's PEFT config, which sets its scale.
+    return lora_model_from_ideogram4_state_dict(state_dict=state_dict, metadata=load.read_metadata())
 
 
 def _convert_sd3(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":
