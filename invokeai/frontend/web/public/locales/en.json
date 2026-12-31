@@ -1648,7 +1648,7 @@
     "installFp8Storage": "FP8 storage",
     "installFp8StorageTooltip": "Store the weights in FP8 to roughly halve VRAM use. Applied only where the model's loader supports it — a checkpoint that already stores FP8 weights gets it automatically, and models it cannot help (GGUF, NF4 and SDNQ among them) are left alone.",
     "installInPlace": "Install in place",
-    "installInPlaceLockedTooltip": "Models in the Invoke models folder are always installed in place.",
+    "installInPlaceLocked": "Always on: files stay where they are, because this is inside the Invoke models folder {{path}}.",
     "installJobSummary_one": "{{count}} job · no active installs",
     "installJobSummary_other": "{{count}} jobs · no active installs",
     "installJobs": "Install jobs",
@@ -3911,6 +3911,7 @@
       "concepts": "Concepts",
       "advanced": "Advanced",
       "bundledVae": "Bundled VAE",
+      "cfgRescale": "CFG rescale",
       "cfgScale": "CFG scale",
       "clipSkip": "CLIP skip",
       "controlNetChanged": "Tile ControlNet changed to {{name}}.",
@@ -7741,6 +7742,11 @@
       }
     },
     "items": [
+      "Security fixes in 7.0.2 for installing models from Hugging Face links and from untrusted model folders.",
+      "Fixed in 7.0.2: Windows crashes when loading or installing large models while memory is low.",
+      "Fixed in 7.0.2: more FLUX LoRAs install and load, and Hugging Face \"Files and versions\" links install the right model.",
+      "Fixed in 7.0.2: CFG rescale is back for SDXL, and samplers such as Heun and DPM++ SDE follow per-step CFG and adapter weights.",
+      "New Canvas tools in 7.0.2: brush smoothing, Select pixels, and separate Layer and Tool panes.",
       "Generation settings presets.",
       "For-loop workflows.",
       "Search galleries by content or image similarity.",

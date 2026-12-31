@@ -1,20 +1,18 @@
 """Block AdaLN modulation in the packed sequence's dtype, for the full (non-pruned) MiniMax H3 transformer.
 
-The vendored forward casts its input to the projection's ``weight.dtype`` and returns the modulation in it. Comfy-Org's
-full int8 releases store every block's AdaLN projection as int8, 13 GB of their 34: accelerators have no kernel
-for an int8 input, and the CPU computes garbage. Stored dense in another float dtype than the stream, the
-modulation promotes every block's activations, and with them the dequantized weights of the quantized linears,
-to fp32. The vendored module has to stay as upstream has it, so its forward is replaced from here rather than
-edited, as the pruned model's curve modulation is.
+diffusers' forward casts its input to the projection's parameter dtype and returns the modulation in it. Comfy-Org's
+full int8 releases store every block's AdaLN projection as int8, 13 GB of their 34, and the dtype diffusers reads off
+such a layer is the float32 of its scales. Like a dense projection stored in another float dtype than the stream, it
+then promotes every block's activations, and with them the dequantized weights of the quantized linears, to fp32.
 """
 
 import torch
-from torch import nn
-
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import (
+from diffusers.models.transformers.transformer_minimax_h3 import (
     MiniMaxH3AdaLayerNormModulation,
     MiniMaxH3Transformer3DModel,
 )
+from torch import nn
+
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 
 
@@ -28,8 +26,8 @@ class MiniMaxH3StreamAdaLayerNormModulation(nn.Module):
         self.stream_dtype = stream_dtype
 
     def forward(self, temb: torch.Tensor) -> tuple[torch.Tensor, ...]:
-        # As upstream, except that a packed projection computes in the stream's dtype rather than its int8, and a
-        # dense one at its own precision with the modulation then cast to the stream's.
+        # As upstream, except that a packed projection computes in the stream's dtype, and a dense one at
+        # its own precision with the modulation then cast to the stream's.
         packed = isinstance(self.linear, DequantizingLinear)
         temb = self.linear(nn.functional.silu(temb).to(self.stream_dtype if packed else self.linear.weight.dtype))
         return temb.to(self.stream_dtype).view(-1, 6 * self.hidden_size).chunk(6, dim=-1)

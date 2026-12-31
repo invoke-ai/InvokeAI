@@ -60,6 +60,14 @@ _TOKENIZER_FILENAMES = {
 }
 
 
+class TensorlessAdapter:
+    """Marks a tokenizer wrapper that is no `PreTrainedTokenizerBase` and, like one, holds no tensors."""
+
+
+# Types that hold no tensors: `calc_model_size_by_data` records next to nothing for them.
+TENSORLESS_MODEL_TYPES = (SchedulerMixin, PreTrainedTokenizerBase, ProcessorMixin, TensorlessAdapter)
+
+
 def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
     """Get size of a model in memory in bytes."""
     # TODO(ryand): We should create a CacheableModel interface for all models, and move the size calculations down to
@@ -110,6 +118,8 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
     elif isinstance(model, PreTrainedTokenizerBase):
         # Catch-all for other tokenizer types (e.g., Qwen2Tokenizer, Qwen3Tokenizer).
         # Tokenizers are small relative to models, so returning 0 is acceptable.
+        return 0
+    elif isinstance(model, TensorlessAdapter):
         return 0
     elif isinstance(model, ProcessorMixin):
         # Multimodal processors (e.g. Qwen3VLProcessor, loaded as the MiniMax H3 Processor
