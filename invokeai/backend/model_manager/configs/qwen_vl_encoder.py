@@ -89,7 +89,7 @@ class QwenVLEncoder_Diffusers_Config(Config_Base):
         try:
             with open(config_path, "r", encoding="utf-8") as f:
                 cfg = json.load(f)
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, json.JSONDecodeError, RecursionError) as e:
             raise NotAMatchError(f"could not read text_encoder/config.json: {e}") from e
 
         class_name = cfg.get("_class_name")

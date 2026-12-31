@@ -202,7 +202,7 @@ at the folder root, such as a download of `Qwen/Qwen3-4B`) installs as a Text LL
 of its size: 0.6B for Anima, 4B for Z-Image and FLUX.2 Klein 4B, 8B for FLUX.2 Klein 9B. Quantized folders (a
 `quantization_config` in `config.json`, or SDNQ) and other sizes get no encoder role. Roles are recorded at install or
 Re-identify, so a folder installed earlier gets the role when re-identified. A folder holding only the text encoder (no
-tokenizer at its root) still installs as a Qwen3 encoder.
+tokenizer at its root) still installs as a Qwen3 encoder and then uses the Qwen3 tokenizer that comes with InvokeAI.
 
 The role depends only on architecture and size, so any Qwen3 fine-tune of that size (chat, abliterated, distilled) is
 offered too, and conditioning follows its weights. Anima's own encoder is Qwen3-0.6B Base (`qwen_3_06b_base`); a
@@ -280,6 +280,33 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   built-in preview decoder), `taehv1_5` and the "super" TAEHV decoders. They install as unknown models.
 - A Diffusers `AutoencoderTiny` folder (for example the `madebyollin/taesdxl` repository as a whole) installs as a
   VAE and is not used for previews. Install the single file instead.
+
+## Upscalers
+
+| Upscaler | Diffusers | Single file (bf16) | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | – | ✓ | ✓ | R |
+
+- Kandinsky ImageSR runs in the **Kandinsky ImageSR Upscale** workflow node. The Diffusers folder brings its own
+  FLUX.1 VAE; the GGUF and INT8 builds hold only the transformer and need a FLUX.1 VAE connected to the node. The
+  transformer runs in bf16 whatever `precision` is set to, since its baked tables only run that way.
+- The single files are recognized by the transformer config they embed (`kandinsky-imagesr.transformer_config`; a
+  GGUF also declares `general.architecture` `kandinsky-imagesr`) and must hold exactly the transformer it describes. A
+  GGUF of that architecture whose config is missing or invalid, or a file whose config or tensors do not fit, is
+  refused (**R**). A safetensors file without the embedded config is not recognized.
+- **int8** means the published INT8 ConvRot build (`int8_tensorwise`); other quantization markers, int4 included, are
+  refused (**R**). **GGUF** block quantizations are accepted when InvokeAI can decode
+  them (Q4_0 to Q8_0 and Q2_K to Q6_K, for example); Q8_1, Q8_K and Q1_0, which it cannot decode, are refused
+  (**R**), and so are ComfyUI-GGUF's `Q8_CR` and `Q4_CR`.
+- Only the baked releases load: a transformer whose config is not baked (`baked_visual_modulation` false or absent)
+  is refused (**R**), and so is a TorchAO-quantized one, with a message naming the quantization.
+- Tensors must be stored as FP16, BF16 or FP32, apart from the INT8 build's int8 weights with their markers and the
+  GGUF's block quantizations that can be decoded. Anything else, FP64, FP8 and plain integers included, is refused (**R**), in the
+  Diffusers folder's VAE too. The check runs again when the model is loaded.
+  That VAE must be unquantized safetensors weights that match its config exactly, with no tensor missing or extra, and
+  its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups`, block types and latent space (`latent_channels`,
+  `scaling_factor`, `shift_factor`), with three input and three output channels, and it must downsample by 8x; `.bin` weights are refused (**R**). A
+  pipeline folder without its `vae` folder is refused as incomplete (**R**).
 
 ## LoRAs and adapters
 
