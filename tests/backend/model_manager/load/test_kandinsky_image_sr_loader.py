@@ -16,7 +16,7 @@ from gguf.quants import quantize
 from safetensors.torch import load_file, save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
-from invokeai.backend.kandinsky_image_sr.checkpoint import keeps_float32
+from invokeai.backend.kandinsky_image_sr.checkpoint import TRANSFORMER_CONFIG_KEY, keeps_float32
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
 from invokeai.backend.model_manager import model_on_disk
 from invokeai.backend.model_manager.configs import kandinsky_image_sr as config_module
@@ -37,8 +37,10 @@ from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
+    INT8_MARKER,
     QUANTIZED_FLOAT32_WEIGHT,
     TINY_CONFIG,
+    embedded_config,
     int8_state_dict,
     load_transformer,
     mark_layer,
@@ -670,6 +672,73 @@ def test_an_int8_layout_that_changed_after_install_is_refused_on_a_cold_load(tmp
         lambda: write_int8(path, {**tensors, f"{QUERY}.weight_scale": torch.ones(2, 2)}),
         r"has a \(2, 2\) scale for a \(64, 64\) weight",
     )
+
+
+def _header_hint(layer: str, hint: object, config: dict = TINY_CONFIG) -> dict[str, str]:
+    """An INT8 file's metadata whose `_quantization_metadata` entry for `layer` carries `hint`."""
+    entry = {"format": "int8_tensorwise", "full_precision_matrix_mult": hint}
+    return {
+        TRANSFORMER_CONFIG_KEY: embedded_config(config),
+        "_quantization_metadata": json.dumps({"format_version": "1.0", "layers": {layer: entry}}),
+    }
+
+
+@pytest.mark.parametrize("hint", ["true", None], ids=["string", "null"])
+@pytest.mark.parametrize("location", ["marker", "header"])
+def test_a_malformed_full_precision_hint_is_refused_before_any_weight_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, location: str, hint: object
+) -> None:
+    tensors = int8_state_dict()
+    path = tmp_path / "tiny.safetensors"
+    write_int8(path, tensors)
+    config = _install(path)
+    if location == "marker":
+        mark_layer(tensors, QUERY, {**INT8_MARKER, "full_precision_matrix_mult": hint})
+        write_int8(path, tensors)
+    else:
+        write_int8(path, tensors, metadata=_header_hint(QUERY, hint))
+    message = f"Layer '{re.escape(QUERY)}': full_precision_matrix_mult must be a boolean"
+    reads = record_reads(monkeypatch)
+
+    with pytest.raises(ValueError, match=message) as refused:
+        _single_file_loader(KandinskyImageSRCheckpointLoader)(config)
+
+    assert reads.events == []
+    assert "no longer matches what was installed" in str(refused.value)
+    result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), {"hash": "blake3:test"}, allow_unknown=True)
+    assert result.config is None
+    assert [bool(re.search(message, str(e))) for e in result.invalid_matches] == [True]
+
+
+def _layers_kept_off_native_int8(tmp_path: Path, marker: bool, header_layer: str, header: bool) -> list[str]:
+    """The int8 layers of a loaded file that native INT8 compute must leave alone, with `QUERY`'s marker hinted as
+    `marker` and the header's entry for `header_layer` as `header`."""
+    # Wide enough for the released rotation groups of 256, the only ones the int8 kernels cover.
+    config = {**TINY_CONFIG, "model_dim": 256, "ff_dim": 256}
+    released = {**INT8_MARKER, "convrot_groupsize": 256}
+    tensors = int8_state_dict(config, released)
+    mark_layer(tensors, QUERY, {**released, "full_precision_matrix_mult": marker})
+    path = tmp_path / "hinted.safetensors"
+    write_int8(path, tensors, metadata=_header_hint(header_layer, header, config))
+
+    model = load_transformer(path)
+
+    int8 = {name: module for name, module in model.named_modules() if isinstance(module, Int8ConvrotLinear)}
+    assert len(int8) == len(quantizable_weights(config))
+    return [name for name, module in int8.items() if not module.int8_matmul_eligible]
+
+
+@pytest.mark.parametrize("header", [False, True], ids=["header false", "header true"])
+@pytest.mark.parametrize("marker", [False, True], ids=["marker false", "marker true"])
+def test_a_full_precision_hint_in_the_marker_or_the_header_keeps_a_layer_off_native_int8(
+    tmp_path: Path, marker: bool, header: bool
+) -> None:
+    assert _layers_kept_off_native_int8(tmp_path, marker, QUERY, header) == ([QUERY] if marker or header else [])
+
+
+@pytest.mark.parametrize("prefix", ["model.diffusion_model.", "diffusion_model."])
+def test_a_header_hint_counts_under_a_checkpoint_prefix_the_tensors_do_not_carry(tmp_path: Path, prefix: str) -> None:
+    assert _layers_kept_off_native_int8(tmp_path, False, f"{prefix}{QUERY}", True) == [QUERY]
 
 
 @pytest.mark.parametrize("write", [write_int8, write_pipeline], ids=["int8 file", "diffusers folder"])

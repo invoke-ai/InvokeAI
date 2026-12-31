@@ -53,11 +53,13 @@ from invokeai.backend.model_manager.model_on_disk import (
     read_shard_index_weight_map,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
-from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX
+from invokeai.backend.quantization.fp8_scaled import COMFY_QUANT_SUFFIX, parse_quantization_metadata
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.utils import has_ggml_decoder
 from invokeai.backend.quantization.int8_convrot import (
     accepted_convrot_formats,
+    full_precision_matmul_hint,
+    int8_precision_hints,
 )
 
 PIPELINE_CLASS_NAME = "KandinskyImageSRPipeline"
@@ -310,7 +312,8 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
     raises the `OSError` reading it raised."""
     gguf_file = mod.path.suffix.lower() == ".gguf"
     tensors = mod.header_state_dict()
-    config = transformer_config_from_metadata(_file_metadata(mod))
+    metadata = _file_metadata(mod)
+    config = transformer_config_from_metadata(metadata)
     expected = expected_state_dict_shapes(config, tensors.keys())
     # Each int8 layer of a safetensors file carries its scale and marker beside the weight the model has.
     layers = {
@@ -344,11 +347,15 @@ def raise_for_unloadable_transformer_file(mod: ModelOnDisk) -> dict[str, Any]:
         )
     except InvalidMatchError as e:
         raise ValueError(str(e)) from None
+    # A `full_precision_matrix_mult` that is not a boolean, in the header or in a marker, is refused here: the loader
+    # would raise for it only after reading the weights.
+    int8_precision_hints(parse_quantization_metadata(metadata))
     # The marked layers the int8 linears cannot be built from (a scale that is not per tensor or per row, a rotation
     # that does not fit the layer's width) would otherwise install and fail at load.
     for layer in sorted(layers):
         weight, scale = tensors[f"{layer}.weight"], tensors[f"{layer}{_WEIGHT_SCALE_SUFFIX}"]
         check_marked_layer(layer, markers.get(layer, {}), weight, scale)
+        full_precision_matmul_hint(layer, markers.get(layer, {}))
     return config
 
 
