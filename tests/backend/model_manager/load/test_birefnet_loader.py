@@ -1,5 +1,6 @@
 """Loading a BiRefNet: strictly, from the weights' own backbone, in the dtype the device computes in."""
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,9 +10,14 @@ import torch
 from invokeai.backend.birefnet.checkpoint import build_birefnet
 from invokeai.backend.birefnet.frozen_batch_norm import FrozenBatchNorm2d
 from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
+from invokeai.backend.model_manager.load.model_cache import memory_manager
+from invokeai.backend.model_manager.load.model_loaders import birefnet
 from invokeai.backend.model_manager.load.model_loaders.birefnet import BiRefNetLoader
+from invokeai.backend.model_manager.taxonomy import ModelRepoVariant
+from invokeai.backend.util import devices
 from tests.backend.birefnet.checkpoint_fixtures import tiny_backbone, write_folder_config, write_real  # noqa: F401
 from tests.backend.birefnet.seeded_weights import seeded_tensor
+from tests.backend.model_manager.load.test_loader_makes_room_before_reading import cold_loader  # noqa: F401
 
 
 def _loader(device: str = "cpu", dtype: torch.dtype = torch.float16) -> BiRefNetLoader:
@@ -218,3 +224,82 @@ def test_a_position_index_stored_as_floats_is_refused(tmp_path: Path, tiny_backb
 
     with pytest.raises(ValueError, match="not as integers"):
         _loader()._load_model(_config(path))
+
+
+def _install(tmp_path: Path, spec, layout: str) -> tuple:
+    """An install in `layout`: its record and the weights file the loader reads."""
+    fields = {}
+    if layout == "file":
+        weights = model_path = tmp_path / "birefnet.safetensors"
+        config_class = BiRefNet_Checkpoint_Config
+    else:
+        model_path, config_class = tmp_path / "BiRefNet", BiRefNet_Diffusers_Config
+        write_folder_config(model_path)
+        weights = model_path / ("model.8bit.safetensors" if layout == "folder-8bit-name" else "model.safetensors")
+    if layout == "folder-nested-fp16":
+        # Identification looks for ".fp16" in subfolders too, so the record of such a folder says fp16.
+        (model_path / "old").mkdir()
+        (model_path / "old" / "model.fp16.safetensors").write_bytes(b"leftover")
+        fields["repo_variant"] = ModelRepoVariant.FP16
+    write_real(weights, spec, torch.float16)
+    return config_class.model_construct(key="key", name="model", path=str(model_path), **fields), weights
+
+
+@pytest.mark.parametrize("layout", ["file", "folder", "folder-8bit-name", "folder-nested-fp16"])
+def test_the_size_asked_for_is_that_of_the_weights_file_read(
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    layout: str,
+) -> None:
+    config, weights = _install(tmp_path, tiny_backbone, layout)
+
+    assert _loader().get_size_fs(config, Path(config.path)) == weights.stat().st_size
+
+
+@pytest.mark.parametrize("names", [[], ["a.safetensors", "b.safetensors"]], ids=["none", "two"])
+def test_a_folder_without_exactly_one_weights_file_fails_to_load_saying_so(
+    cold_loader,  # noqa: F811
+    tmp_path: Path,
+    names: list[str],
+) -> None:
+    write_folder_config(tmp_path / "BiRefNet")
+    for name in names:
+        (tmp_path / "BiRefNet" / name).write_bytes(b"weights")
+    config = BiRefNet_Diffusers_Config.model_construct(key="key", name="model", path=str(tmp_path / "BiRefNet"))
+
+    with pytest.raises(ValueError, match=f"exactly one .safetensors file; .* has {len(names)}"):
+        cold_loader(BiRefNetLoader, 2**30).load_model(config)
+
+
+# "model.8bit.safetensors": a name the size of a folder leaves out unless the record says 8bit.
+@pytest.mark.parametrize("layout", ["file", "folder", "folder-8bit-name"])
+def test_windows_without_commit_headroom_refuses_the_load_before_the_weights_are_read(
+    cold_loader,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    tiny_backbone,  # noqa: F811
+    layout: str,
+) -> None:
+    config, weights = _install(tmp_path, tiny_backbone, layout)
+    size = weights.stat().st_size
+    loader = cold_loader(BiRefNetLoader, 4 * size)
+    # A Windows machine without integrated CUDA, where the commit probe guards the mapped read.
+    monkeypatch.setattr(loader.ram_cache.memory_manager, "host_admission_applies", lambda: False)
+    simulated_sys = SimpleNamespace(platform="win32", maxsize=sys.maxsize)
+    monkeypatch.setattr(devices, "sys", simulated_sys)
+    monkeypatch.setattr(memory_manager, "sys", simulated_sys)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    headroom = [int(1.5 * size)]
+    monkeypatch.setattr(devices, "_windows_commit_available", lambda: headroom[0])
+    monkeypatch.setattr(devices, "windows_can_commit", lambda nbytes: nbytes <= headroom[0])
+    reads: list[Path] = []
+    real_load_file = birefnet.load_file
+    monkeypatch.setattr(birefnet, "load_file", lambda path, **kw: reads.append(path) or real_load_file(path, **kw))
+
+    with pytest.raises(torch.OutOfMemoryError, match="Windows cannot provide enough virtual memory"):
+        loader.load_model(config)
+    assert reads == []
+
+    headroom[0] = 4 * size
+    loader.load_model(config)
+    assert reads == [weights]
