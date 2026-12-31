@@ -128,9 +128,9 @@ const waitForPreview = async () => {
   throw new Error(`Vite preview did not become ready at ${origin}.`);
 };
 
-const waitForSemanticMark = async (page, mark) => {
+const waitForSemanticMark = async (page, mark, timeout = 20_000) => {
   await page.waitForFunction((markName) => performance.getEntriesByName(markName, 'mark').length > 0, mark, {
-    timeout: 20_000,
+    timeout,
   });
   return page.evaluate((markName) => {
     const entries = performance.getEntriesByName(markName, 'mark');
@@ -319,14 +319,101 @@ const getTiming = (page) =>
     };
   });
 
-const runSample = async (browser, fixture, sample) => {
-  const reset = await fetch(`${backendOrigin}/__reset?profile=${encodeURIComponent(fixture.stateProfile)}`, {
+const resetMockBackend = async (stateProfile) => {
+  const reset = await fetch(`${backendOrigin}/__reset?profile=${encodeURIComponent(stateProfile)}`, {
     method: 'POST',
   });
   if (!reset.ok) {
-    throw new Error(`Mock backend reset failed for profile ${fixture.stateProfile}: ${await reset.text()}`);
+    throw new Error(`Mock backend reset failed for profile ${stateProfile}: ${await reset.text()}`);
   }
-  const profile = await reset.json();
+  return reset.json();
+};
+
+/** After idle preparation, a first visit to a layout must only reveal what is already rendered. */
+const checkPreparedSwitches = async (browser, { maxScriptBytes, path, presets, preparedMark, stateProfile }) => {
+  await resetMockBackend(stateProfile);
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const failures = [];
+  const switches = [];
+  try {
+    const diagnostics = await observeBrowserDiagnostics(page);
+    const resourceCollector = createResourceCollector(page);
+    const requestedScripts = [];
+    page.on('request', (request) => {
+      if (request.resourceType() === 'script') {
+        requestedScripts.push(new URL(request.url()).pathname);
+      }
+    });
+    await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' });
+    // A contended runner grants idle time late.
+    const preparedMs = await waitForSemanticMark(page, preparedMark, 60_000);
+    const scriptBytes = (await resourceCollector.settle())
+      .filter(({ kind }) => kind === 'script')
+      .reduce((total, { rawBytes }) => total + rawBytes, 0);
+    if (scriptBytes > maxScriptBytes) {
+      failures.push(`Layout preparation loaded ${scriptBytes} script bytes (budget ${maxScriptBytes}).`);
+    }
+    await waitForEmptyProjectInbox(page);
+    await page.evaluate(() => {
+      window.__loadingSurfaces = new Set();
+      // Every commit, not every frame: a surface too brief to paint here would paint on a slower machine.
+      new MutationObserver(() => {
+        for (const surface of document.querySelectorAll('[data-widget-loading]')) {
+          if (surface.checkVisibility()) {
+            window.__loadingSurfaces.add(surface.getAttribute('aria-label'));
+          }
+        }
+      }).observe(document.body, { attributes: true, childList: true, subtree: true });
+    });
+
+    for (const { preset, readyMark } of presets) {
+      requestedScripts.length = 0;
+      await page.evaluate((markName) => {
+        window.__renderedWidgets = new Set(document.querySelectorAll('[data-hotkey-widget-instance-id]:not(:empty)'));
+        performance.clearMarks(markName);
+        document.addEventListener('pointerdown', () => performance.mark('invokeai:interaction:prepared-switch'), {
+          capture: true,
+          once: true,
+        });
+      }, readyMark);
+      await page.getByRole('tab', { exact: true, name: preset }).click();
+      const readyAt = await waitForSemanticMark(page, readyMark);
+      await settleMainThread(page);
+      const { builtWidgets, loadingSurfaces, pressedAt } = await page.evaluate(() => {
+        const observed = [...window.__loadingSurfaces];
+        window.__loadingSurfaces.clear();
+        return {
+          builtWidgets: [...document.querySelectorAll('[data-hotkey-widget-instance-id]')]
+            .filter((widget) => widget.checkVisibility() && !window.__renderedWidgets.has(widget))
+            .map((widget) => widget.dataset.hotkeyWidgetInstanceId),
+          loadingSurfaces: observed,
+          pressedAt: performance.getEntriesByName('invokeai:interaction:prepared-switch', 'mark').at(-1).startTime,
+        };
+      });
+      switches.push({ preset, switchMs: Math.round(readyAt - pressedAt) });
+      if (requestedScripts.length > 0) {
+        failures.push(`First switch to ${preset} requested ${requestedScripts.join(', ')} after layout preparation.`);
+      }
+      if (builtWidgets.length > 0) {
+        failures.push(`First switch to ${preset} built widgets that were not prepared: ${builtWidgets.join(', ')}.`);
+      }
+      if (loadingSurfaces.length > 0) {
+        failures.push(`First switch to ${preset} showed a loading surface: ${loadingSurfaces.join(', ')}.`);
+      }
+    }
+    await diagnostics.assertHealthy();
+    return { failures, preparedMs: Math.round(preparedMs), scriptBytes, switches };
+  } catch (error) {
+    await page.screenshot({ path: resolve(dirname(artifactPath), 'prepared-switches-failure.png') }).catch(() => {});
+    return { failures: [...failures, `Prepared switches: ${String(error)}`], switches };
+  } finally {
+    await context.close();
+  }
+};
+
+const runSample = async (browser, fixture, sample) => {
+  const profile = await resetMockBackend(fixture.stateProfile);
   if (profile.profile !== fixture.stateProfile) {
     throw new Error(`Mock backend selected ${String(profile.profile)} instead of requested ${fixture.stateProfile}.`);
   }
@@ -350,6 +437,10 @@ const runSample = async (browser, fixture, sample) => {
   const diagnostics = await observeBrowserDiagnostics(page);
   try {
     await page.addInitScript(() => {
+      // Budgets measure what a route needs: hold idle work without a deadline, the preparation of other layouts.
+      const { requestIdleCallback } = window;
+      window.requestIdleCallback = (callback, options) =>
+        options?.timeout === undefined ? 0 : requestIdleCallback(callback, options);
       window.__architectureLongTasks = [];
       new PerformanceObserver((list) => {
         window.__architectureLongTasks.push(...list.getEntries().map((entry) => entry.duration));
@@ -725,6 +816,8 @@ try {
     `${JSON.stringify(createBrowserReference(routeReports), null, 2)}\n`
   );
 
+  const preparedSwitches = await checkPreparedSwitches(browser, fixtures.preparedSwitches);
+
   const referenceName = referenceLabel ? `base-branch reference ${referenceLabel}` : 'base-branch reference';
   let reference = null;
   let referenceReason = null;
@@ -753,6 +846,7 @@ try {
         }
       : null,
     mode,
+    preparedSwitches,
     routes: routeReports,
     sampling: sampleConfig,
     schemaVersion: 2,
@@ -820,7 +914,7 @@ try {
         `Routes absent from the reference use the committed baseline: ${uncoveredRoutes.join(', ')}.\n`
       );
     }
-    const failures = [];
+    const failures = [...preparedSwitches.failures];
     for (const route of routeReports) {
       const expected = expectedRoutes.find(
         (candidate) => candidate.id === route.id && candidate.stateProfile === route.stateProfile
@@ -861,6 +955,7 @@ try {
       {
         artifactPath,
         mode,
+        preparedSwitches,
         routes: routeReports.map((route) => ({
           activatedResources: route.activatedResources,
           id: route.id,
