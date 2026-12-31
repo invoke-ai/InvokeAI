@@ -607,6 +607,120 @@ def test_cli_requires_cuda_before_creating_a_report(monkeypatch, capsys, tmp_pat
     assert not output.exists()
 
 
+def test_cli_rejects_existing_report_before_cuda(monkeypatch, capsys, tmp_path):
+    output = tmp_path / "report.json"
+    output.write_text("existing report\n", encoding="utf-8")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started CUDA admission"))
+
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--output={output}"])
+
+    assert stopped.value.code == 2
+    assert "--output must name a new file" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "existing report\n"
+
+
+def test_cli_preserves_report_created_during_benchmark(monkeypatch, capsys, tmp_path, admitted_cuda):
+    output = tmp_path / "report.json"
+
+    def case_record(*args, **kwargs):
+        output.write_text("concurrent report\n", encoding="utf-8")
+        return {"stages": [{"timings": True}]}
+
+    monkeypatch.setattr(bench, "_case_record", case_record)
+
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--output={output}"])
+
+    assert stopped.value.code == 2
+    assert "could not write --output report" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "concurrent report\n"
+
+
+@pytest.mark.parametrize("content", [None, "invalid JSON"], ids=["missing", "invalid-json"])
+def test_cli_reports_unreadable_recheck_before_cuda(monkeypatch, capsys, tmp_path, content):
+    report = tmp_path / "previous.json"
+    if content is not None:
+        report.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started CUDA admission"))
+
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--recheck={report}", "--seed=1"])
+
+    assert stopped.value.code == 2
+    assert f"could not read --recheck report {report}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "--recheck report must be a JSON object"),
+        ([], "--recheck report must be a JSON object"),
+        ({"seed": 0}, "the previous report's cases must be a nonempty JSON object"),
+        ({"seed": 0, "cases": []}, "the previous report's cases must be a nonempty JSON object"),
+        ({"seed": 0, "cases": {}}, "the previous report's cases must be a nonempty JSON object"),
+        ({"seed": 1}, "--recheck requires a different --seed"),
+    ],
+    ids=["null", "array", "missing-cases", "array-cases", "empty-cases", "same-seed"],
+)
+def test_cli_rejects_invalid_recheck_structure_before_cuda(monkeypatch, capsys, tmp_path, content, message):
+    report = tmp_path / "previous.json"
+    report.write_text(json.dumps(content), encoding="utf-8")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started CUDA admission"))
+
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--recheck={report}", "--seed=1"])
+
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda report: report["cases"].update(smoke={}), "stage smoke does not match the previous report"),
+        (lambda report: report["cases"].update(smoke=None), "stage smoke does not match the previous report"),
+        (lambda report: report["cases"]["smoke"].update(stage=[]), "stage smoke does not match the previous report"),
+        (lambda report: report["cases"]["smoke"].pop("stages"), "stages for smoke must be a JSON array of objects"),
+        (lambda report: report["cases"]["smoke"].update(stages={}), "stages for smoke must be a JSON array of objects"),
+        (
+            lambda report: report["cases"]["smoke"].update(stages=[None]),
+            "stages for smoke must be a JSON array of objects",
+        ),
+        (lambda report: report.pop("stack"), "stack must be a JSON object with the fingerprint fields"),
+        (lambda report: report.update(stack=[]), "stack must be a JSON object with the fingerprint fields"),
+        (lambda report: report["stack"].pop("gpu"), "stack must be a JSON object with the fingerprint fields"),
+    ],
+    ids=[
+        "empty-case",
+        "null-case",
+        "different-stage",
+        "missing-stages",
+        "object-stages",
+        "null-stage-row",
+        "missing-stack",
+        "array-stack",
+        "incomplete-stack",
+    ],
+)
+def test_cli_rejects_incomplete_recheck_records_before_cuda(monkeypatch, capsys, tmp_path, change, message):
+    report = {
+        "seed": 0,
+        "stack": bench.tuning._GB10_STACK._asdict(),
+        "cases": {"smoke": {"stage": bench._cases()["smoke"], "stages": []}},
+    }
+    change(report)
+    path = tmp_path / "previous.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("started CUDA admission"))
+
+    with pytest.raises(SystemExit) as stopped:
+        bench.main([f"--recheck={path}", "--seed=1"])
+
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("payload", "message"),
     [
@@ -660,6 +774,98 @@ def test_trace_rejects_invalid_or_unbounded_metadata_before_cuda(monkeypatch, tm
         bench.main()
     assert stopped.value.code == 2
     assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("candidate", "wins", "qualified"),
+    [
+        ([90, 91, 92, 93, 94, 110], 5, True),
+        ([90, 91, 92, 93, 110, 110], 4, False),
+        ([98, 98, 98, 98, 98, 98], 6, False),
+    ],
+)
+def test_stage_needs_both_paired_speedup_and_five_wins(candidate, wins, qualified):
+    _, actual_wins, actual_qualified = bench._paired_result([100] * 6, candidate)
+    assert (actual_wins, actual_qualified) == (wins, qualified)
+    with pytest.raises(ValueError, match="six complete"):
+        bench._paired_result([100] * 5, candidate[:5])
+
+
+def test_pairs_reverse_order_and_use_profiles_only_for_candidate(monkeypatch):
+    observed = []
+    profile = {"single": {}}
+    monkeypatch.setattr(bench.tuning, "_PROFILES", {})
+
+    def measure(fn, fixtures, iterations, device):
+        fn()
+        return bench._Timing(100.0, 1, 2, 3, 4)
+
+    def reference():
+        assert not bench.tuning.has_triton_profiles("single")
+        observed.append("reference")
+
+    def candidate():
+        assert bench.tuning.has_triton_profiles("single")
+        observed.append("candidate")
+
+    monkeypatch.setattr(bench, "_time", measure)
+    result = bench._pairs(
+        reference, candidate, (None, None), SimpleNamespace(iterations=4), None, candidate_profile=profile
+    )
+    assert observed == ["reference", "candidate", "candidate", "reference"] * 3
+    assert result["calls_per_arm"] == 48
+    assert not bench.tuning.has_triton_profiles("single")
+
+
+def test_first_fixture_sweep_waits_for_existing_and_queued_work(monkeypatch):
+    clock = 0
+    queued = 100
+
+    def synchronize(device):
+        nonlocal clock, queued
+        clock += queued
+        queued = 0
+
+    def run(fixture):
+        nonlocal clock, queued
+        clock += 5
+        queued += 10
+        return (fixture,)
+
+    monkeypatch.setattr(torch.cuda, "synchronize", synchronize)
+    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock)
+    outputs, seconds = bench._first_fixture_sweep(run, (1, 2), torch.device("cuda"))
+    assert outputs == ((1,), (2,))
+    assert seconds == 30
+
+
+@pytest.mark.parametrize("seed", ["-1", str(2**64)])
+def test_cli_rejects_seeds_outside_the_unsigned_range(capsys, seed):
+    with pytest.raises(SystemExit) as error:
+        bench.main(["--list", "--seed", seed])
+    assert error.value.code == 2
+    assert "--seed must be an unsigned 64-bit integer" in capsys.readouterr().err
+
+
+def test_recheck_rejects_negative_alias_for_maximum_unsigned_seed(capsys, tmp_path):
+    report = tmp_path / "legacy.json"
+    report.write_text('{"seed": -1}', encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        bench.main(["--seed", str(2**64 - 1), "--recheck", str(report)])
+    assert error.value.code == 2
+    assert "previous report's seed must be an unsigned 64-bit integer" in capsys.readouterr().err
+
+
+def test_joint_image_presets_match_projection_shapes_observed_in_forward():
+    cases = bench._cases()
+    workloads = [("krea2-1024-joint-text512-attention-kv", 4608, 1536, 6144)]
+    for px, rows in ((1024, 4608), (2048, 16896)):
+        for label, n, k in (("attention", 3840, 3840), ("ff-in", 10240, 3840), ("ff-out", 3840, 10240)):
+            workloads.append((f"z-image-{px}-joint-text512-{label}", rows, n, k))
+
+    for label, rows, n, k in workloads:
+        activation = torch.empty((1, rows, k), device="meta", dtype=torch.bfloat16)
+        assert cases[label] == ("single", bench.matmul._triton_projection_shapes(activation, n, (False,)), ())
 
 
 class _Unsupported(RuntimeError):

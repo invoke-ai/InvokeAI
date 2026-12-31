@@ -1,4 +1,9 @@
-"""Temporary desktop RTX 50 profiles for Z-Image validation with real weights."""
+"""Temporary desktop RTX 50 profiles for Z-Image validation with real weights.
+
+Remove this override once every candidate on each screened stack has a release tuning entry
+or a recorded rejection from checkpoint validation. Benchmark shipped profiles through the
+release selector.
+"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager

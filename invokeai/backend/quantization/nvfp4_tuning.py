@@ -3,12 +3,16 @@
 import functools
 import platform
 from importlib.metadata import PackageNotFoundError, version
+from threading import Lock
 from typing import Literal, NamedTuple
 
 import torch
 
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey, _device_identity
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
+from invokeai.backend.util.logging import InvokeAILogger
+
+logger = InvokeAILogger.get_logger(__name__)
 
 Tile = tuple[int, int, int, int, int]  # M, N, K, warps, stages
 StageKind = Literal["single", "group", "cross"]
@@ -301,6 +305,8 @@ def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tu
 
 _RELEASE_PROFILES = _release_profiles()
 _PROFILES = _RELEASE_PROFILES
+_logged_unmatched_release_stacks: set[StackFingerprint] = set()
+_unmatched_release_stacks_lock = Lock()
 
 # Both screening seeds and paired model forwards qualified these guarded native packing variants.
 _GB10_NATIVE_PACK_PROFILES: dict[Stage, tuple[Tile, ...]] = (
@@ -351,7 +357,28 @@ def has_calibrated_qwen_group() -> bool:
 def has_triton_profiles(stage: StageKind, *, context: _CapabilityKey | None = None) -> bool:
     if (by_stack := _PROFILES.get(stage)) is None:
         return False
-    return context is None or stack_fingerprint(context) in by_stack
+    if context is None:
+        return True
+    fingerprint = stack_fingerprint(context)
+    if fingerprint in by_stack:
+        return True
+    if fingerprint is not None and _PROFILES is _RELEASE_PROFILES:
+        _log_unmatched_release_stack(fingerprint)
+    return False
+
+
+def _log_unmatched_release_stack(fingerprint: StackFingerprint) -> None:
+    with _unmatched_release_stacks_lock:
+        if fingerprint in _logged_unmatched_release_stacks or any(
+            fingerprint in by_stack for by_stack in _RELEASE_PROFILES.values()
+        ):
+            return
+        _logged_unmatched_release_stacks.add(fingerprint)
+    logger.info(
+        f"No shipped NVFP4 Triton profile matches {fingerprint.gpu} with compute capability "
+        f"{fingerprint.capability} and driver {fingerprint.driver}. "
+        "Profiles require an exact stack match. Eligible NVFP4 projections use protected PyTorch."
+    )
 
 
 @functools.lru_cache(maxsize=32)

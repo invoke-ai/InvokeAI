@@ -463,6 +463,24 @@ def test_first_use_scalar_false_zero_replays_real_eager_guard_before_multiply(ru
     assert [entry[0] for entry in runtime.trace[2:]] == ["protected_multiply"] * 3
 
 
+def test_first_use_calibrated_single_rejects_a_dynamic_scale(runtime, monkeypatch):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    layer = _layer(1, input_scale=torch.tensor(0.125))
+    kernels = mm._load_fused_activation_kernels()
+    guard = kernels.global_scale_and_check_device
+
+    def uncalibrated_guard(minimum, maximum, factor, _input_scale):
+        return guard(minimum, maximum, factor, None)
+
+    monkeypatch.setattr(kernels, "global_scale_and_check_device", uncalibrated_guard)
+
+    assert (layer(x) == 15).all()
+    assert not runtime.native_pack_requests
+    assert not runtime.outputs
+    assert mm._fused_pack_health.is_retired(x.device)
+    assert not runtime.strategy._health.is_retired(x.device)
+
+
 def test_reference_group_retirement_during_warm_cross_discards_the_stage(runtime, monkeypatch):
     x = torch.ones((5, 64), dtype=torch.bfloat16)
     modules = (_layer(1), _layer(2), _layer(3))
@@ -687,6 +705,47 @@ def test_unprofiled_patched_or_strided_single_uses_protected_execution(runtime, 
     monkeypatch.setattr(mm.tuning, "has_triton_profiles", lambda *_: False)
     assert (layer(x[:, ::2].contiguous()) == 15).all()
     assert runtime.trace == [("reference",)] * 3
+
+
+def test_reference_scope_uses_protected_pytorch_for_profiled_single(runtime, monkeypatch):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    layer = _layer(1)
+    monkeypatch.setattr(mm, "_launch_scaled_mm", runtime.real_reference)
+
+    def protected_multiply(packed, grid, g, weight, weight_grid, factor, bias, dtype):
+        runtime.trace.append(("protected_multiply",))
+        return bias.expand(len(packed), -1).clone()
+
+    monkeypatch.setattr(mm, "_scaled_mm", protected_multiply)
+    assert (layer(x) == 1).all()
+    deferred_launches = len(runtime.outputs)
+    assert deferred_launches > 0
+    runtime.trace.clear()
+
+    with mm.use_nvfp4_reference_strategy():
+        assert (layer(x) == 1).all()
+        assert ("protected_multiply",) in runtime.trace
+        assert len(runtime.outputs) == deferred_launches
+
+    assert (layer(x) == 1).all()
+    assert len(runtime.outputs) > deferred_launches
+
+
+def test_profiled_single_declines_when_weight_is_on_another_device(runtime):
+    x = torch.ones((5, 64), dtype=torch.bfloat16)
+    layer = _layer(1)
+    assert (layer(x) == 1).all()
+    weight = layer.weight
+    deferred_launches = len(runtime.outputs)
+    assert deferred_launches > 0
+
+    layer.weight = weight.to(device="meta")
+    assert (layer(x) == 15).all()
+    assert len(runtime.outputs) == deferred_launches
+
+    layer.weight = weight
+    assert (layer(x) == 1).all()
+    assert len(runtime.outputs) > deferred_launches
 
 
 def test_unrelated_single_profile_skips_deferred_layout_and_second_admission(runtime, monkeypatch):

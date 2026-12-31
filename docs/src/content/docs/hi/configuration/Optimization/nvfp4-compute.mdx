@@ -1,7 +1,7 @@
 ---
 title: NVFP4 गणना
 description: योग्य हार्डवेयर पर समर्थित NVFP4 layers को native FP4 matrix multiplication से चलाएँ।
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-31
 sidebar:
   order: 8
 ---
@@ -40,7 +40,8 @@ Native compute अलग setting है और केवल Blackwell capability
 
 ## Native execution की पात्रता
 
-InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है। इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) और नीचे दी गई platform stack चाहिए।
+InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है।
+इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) चाहिए।
 
 WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्तेमाल करता है। NVML Windows host का driver बताता है,
 इसलिए native NVFP4 के लिए WSL2 पर अलग से जाँच ज़रूरी है।
@@ -52,7 +53,10 @@ WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्�
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-OS, CPU, PyTorch और CUDA builds तालिका से मेल खाने चाहिए। InvokeAI runtime पर driver का न्यूनतम version जाँचता है। Driver version missing, malformed या इससे पुराना हो तो decoded weights इस्तेमाल होते हैं।
+तालिका में PyTorch के सुरक्षित native `scaled_mm` पथ की शर्तें दी गई हैं। InvokeAI रनटाइम पर जाँचता है कि OS,
+CPU architecture, PyTorch और CUDA तालिका से मेल खाते हैं और ड्राइवर का वर्शन दिए गए न्यूनतम वर्शन के बराबर
+या उससे नया है। ड्राइवर का वर्शन पुराना हो, उपलब्ध न हो या उसका फ़ॉर्मैट अमान्य हो, तो InvokeAI decoded weights
+इस्तेमाल करता है।
 
 Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम पर सीधे परीक्षण किए। x86_64 पर समुदाय ने SM 12.0 वाले दो कार्ड जाँचे।
 [Linux पर RTX 5080 के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) में अस्थायी qualification profile इस्तेमाल हुई।
@@ -63,9 +67,10 @@ Z-Image Turbo ने native NVFP4 और fused activation packing का इस�
 इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
 और जाँचे गए सॉफ़्टवेयर संयोजनों से लगाया गया है। सभी नए ड्राइवरों को सीधे नहीं जाँचा गया है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
 
-`nvfp4_compute: true` होने पर InvokeAI नीचे दिए गए दोनों सिस्टम पर जाँचे गए projection shapes के लिए अपने-आप
-Triton multiplication चुनता है। प्रोजेक्शन का वास्तविक आकार, डिवाइस और सॉफ़्टवेयर बिल्ड प्रोफ़ाइल से पूरी तरह
-मेल खाने चाहिए।
+`nvfp4_compute: true` होने पर InvokeAI अपने-आप Triton multiplication चुनता है, यदि प्रोजेक्शन का आकार और डिवाइस
+व सॉफ़्टवेयर की पूरी कॉन्फ़िगरेशन रिलीज़ में शामिल प्रोफ़ाइल से मेल खाते हों। इसमें ड्राइवर का ठीक वही वर्शन,
+PyTorch बिल्ड और कमिट, CUDA वर्शन और Triton डिस्ट्रिब्यूशन व वर्शन शामिल हैं। नीचे दिए गए किसी भी सिस्टम पर
+ड्राइवर प्रोफ़ाइल में दिए गए वर्शन से नया हो, तो योग्य प्रोजेक्शन PyTorch का सुरक्षित `scaled_mm` पथ इस्तेमाल करते हैं।
 
 - **NVIDIA GB10 (SM 12.1) के साथ Linux aarch64।** ड्राइवर 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
   और Triton 3.8.0। इन 44 प्रोफ़ाइल में LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, Qwen-Image के तीन कैलिब्रेट

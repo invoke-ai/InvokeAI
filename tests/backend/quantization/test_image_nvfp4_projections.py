@@ -7,7 +7,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 from diffusers.models.attention_dispatch import AttentionBackendName
-from diffusers.models.transformers.transformer_krea2 import Krea2TransformerBlock
+from diffusers.models.transformers.transformer_krea2 import Krea2AttnProcessor, Krea2TransformerBlock
 from diffusers.models.transformers.transformer_qwenimage import (
     QwenDoubleStreamAttnProcessor2_0,
     QwenImageTransformer2DModel,
@@ -281,6 +281,39 @@ def test_krea2_groups_only_kv_and_main_gate_up_with_identical_output(dispatch, p
     assert dispatch == reference + attention + gate_up + [(ff.down, False)]
 
 
+@torch.no_grad()
+def test_krea2_grouped_stock_processor_forwards_late_plugin_keyword(dispatch, monkeypatch):
+    model = Krea2TransformerBlock(256, 256, 2, 1, 1e-5)
+    attn = model.attn
+    _pack(attn, "to_k", "to_v")
+    model.eval()
+    x = torch.randn(1, 5, 256)
+    mask = torch.ones(5, 5, dtype=torch.bool).tril()
+    stock_call = Krea2AttnProcessor.__call__
+    expected = attn(x, attention_mask=mask)
+    expected_unmasked = attn(x)
+    projections = (attn.to_k, attn.to_v)
+    singles = [(module, False) for module in projections]
+    assert dispatch == singles * 2
+    krea2_projections.install_nvfp4_projections(model)
+    dispatch.clear()
+    assert torch.equal(attn(x, mask), expected)
+    assert dispatch == [projections]
+
+    def plugin(self, attn, hidden_states, attention_mask=None, image_rotary_emb=None, *, plugin_scale=1.0):
+        return stock_call(self, attn, hidden_states, attention_mask, image_rotary_emb) * plugin_scale
+
+    dispatch.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(Krea2AttnProcessor, "__call__", plugin)
+        assert torch.equal(attn(x, attention_mask=mask, plugin_scale=0.7), expected * 0.7)
+        assert torch.equal(attn(x), expected_unmasked)
+    assert dispatch == singles * 2
+    dispatch.clear()
+    assert torch.equal(attn(x, mask), expected)
+    assert dispatch == [projections]
+
+
 @pytest.mark.parametrize("replay", [False, True], ids=["decline", "replay"])
 @torch.no_grad()
 def test_krea2_refused_groups_call_individual_projections_in_order(dispatch, monkeypatch, replay):
@@ -435,6 +468,31 @@ def test_qwen_image_groups_biased_calibrated_image_projections_with_stock_mask_a
     with attn.to_k.register_forward_hook(lambda *_args: observed.append(True)):
         check(forward())
     assert observed == [True] and dispatch == original_calls
+    check_group()
+
+    global_calls = []
+    with torch.nn.modules.module.register_module_forward_hook(lambda module, *_args: global_calls.append(module)):
+        check(forward())
+    assert [module for module in global_calls if module in image] == list(image)
+    assert dispatch == original_calls
+    check_group()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(attn.to_k, "training", True)
+        check(forward())
+    assert dispatch == original_calls
+    check_group()
+
+    compiled_calls = []
+
+    def compiled(*args, **kwargs):
+        compiled_calls.append(True)
+        return attn.to_k._call_impl(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(attn.to_k, "_compiled_call_impl", compiled)
+        check(forward())
+    assert compiled_calls == [True] and dispatch == original_calls
     check_group()
 
     adapter = LoRALayer(torch.ones(128, 1), None, torch.ones(1, 128), None, None)

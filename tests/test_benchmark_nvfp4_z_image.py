@@ -116,15 +116,17 @@ def test_1024_selects_profiles_for_checkpoint_format(calibrated, tokens, cases):
 
 
 @pytest.mark.parametrize("visible", [0, 2])
-def test_cli_rejects_missing_or_multiple_gpus_before_loading(monkeypatch, tmp_path, visible):
+def test_cli_rejects_missing_or_multiple_gpus_before_loading(monkeypatch, capsys, tmp_path, visible):
     checkpoint = tmp_path / "checkpoint.safetensors"
     checkpoint.touch()
     output = tmp_path / "report.json"
     monkeypatch.setattr(torch.cuda, "device_count", lambda: visible)
     monkeypatch.setattr(benchmark, "require_stack", lambda device: pytest.fail("stack probe ran"))
     monkeypatch.setattr(benchmark, "resident_transformer", lambda *args, **kwargs: pytest.fail("model loaded"))
-    with pytest.raises(RuntimeError, match="exactly one visible"):
+    with pytest.raises(SystemExit) as stopped:
         benchmark.main(["--checkpoint", str(checkpoint), "--output", str(output)])
+    assert stopped.value.code == 2
+    assert "exactly one visible NVIDIA CUDA device" in capsys.readouterr().err
     assert not output.exists()
 
 

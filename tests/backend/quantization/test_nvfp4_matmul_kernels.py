@@ -543,8 +543,8 @@ def test_native_packer_matches_eager_at_both_conversion_boundaries() -> None:
 
 @pytest.mark.parametrize(
     "scale,weight_factor",
-    [(2.0**-149, 2.0**24), (2.0**-126, 2.0), (torch.finfo(torch.float32).max, 0.25)],
-    ids=["effective-scale-rounds-to-zero", "quotient-overflows", "quotient-underflows"],
+    [(2.0**-149, 2.0**24), (2.0**-141, 2.0**15), (2.0**-126, 2.0), (torch.finfo(torch.float32).max, 0.25)],
+    ids=["effective-scale-rounds-to-zero", "effective-scale-zero-tie", "quotient-overflows", "quotient-underflows"],
 )
 def test_native_packer_matches_software_for_all_finite_bf16_values(scale: float, weight_factor: float) -> None:
     _require_sm12x()

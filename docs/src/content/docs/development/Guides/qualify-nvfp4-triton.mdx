@@ -1,7 +1,7 @@
 ---
 title: Qualify Triton NVFP4
 description: Compare the experimental Triton native NVFP4 strategy with the protected PyTorch strategy.
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 ---
 
 Run qualification from the repository root on the exact Blackwell device and software stack you want to
@@ -55,8 +55,9 @@ live scale guard and identical prepacked Triton multiply. Each reads the status 
 before or after the multiply.
 
 The report separates compilation or cache lookup, the first synchronized production sweep for each arm
-and repeated warm timings. Prepacked validation can compile kernels before the first production sweep.
-The report labels which caches were already warm. Its preparation timings break out activation extrema,
+and repeated warm timings. The protected arm runs its first sweep before prepacked Triton preflight.
+The candidate runs its first sweep after preflight, which can warm compiler caches.
+Preparation timings break out activation extrema,
 scale checks and packing, including immediate and combined status reads. Warm sweep counts record actual
 status reads, scale checks, packs and multiplies. Compare allocated and reserved memory alongside warm
 timings. Use `--recheck` in a separate command to retest from a saved report.
@@ -66,8 +67,11 @@ uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-smoke.json --
   --fixtures 2 --iterations 2 --top 1 --output nvfp4-rechecked.json
 ```
 
-Repeat the custom shape arguments when rechecking a custom case. To run both passes in one command,
-use `--recheck-seed` with a seed distinct from `--seed` and supply `--output`.
+For a single pass, including a separate recheck, `--output` must name a new file in an existing directory.
+Omit `--output` to write the report to standard output. Pass an existing JSON report from the same device
+and software stack to `--recheck`, choose a different seed, and repeat the custom shape arguments for a
+custom case. To run both passes in one command, use `--recheck-seed` with a seed distinct from `--seed`
+and supply `--output`.
 
 ## Screen shared activation packing
 
@@ -212,10 +216,10 @@ Triton builds, and NVFP4 layout revision. All three stacks used SM 12.0, PyTorch
 | RTX 5090 | Linux x86-64 | `620.85.02` | `3.8.0` | [Linux 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8172262243) |
 | RTX 5090 | Windows x64 | `621.47` | `triton-windows==3.8.0.post29` | [Windows 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8187751429) |
 
-From the repository root, use the existing locked InvokeAI CUDA environment. Make one GPU visible and
-close other GPU workloads. Supply a local single-file `.safetensors` checkpoint from a Z-Image Turbo
-release and an unused report path in an existing directory. Check the checkpoint's source because Z-Image
-Base shares Turbo's tensor geometry.
+From the repository root, use the existing locked InvokeAI CUDA environment with exactly one NVIDIA GPU
+visible to CUDA and close other GPU workloads. Supply a local single-file `.safetensors` checkpoint from a
+Z-Image Turbo release and an unused report path in an existing directory. Check the checkpoint's source
+because Z-Image Base shares Turbo's tensor geometry.
 
 ```sh
 uv run --no-sync python -m scripts.benchmark_nvfp4_z_image --checkpoint "/path/to/z-image-turbo.safetensors" --output z-image-1024.json
@@ -593,12 +597,16 @@ the model loading order in fresh workers. Compare counts of grouped calls and ac
 traces to check whether dispatch changed.
 
 Check default-off and decoded runs separately. Test unsupported shapes, streamed weights, adapters,
-hooks and custom processors through the original module calls. A shareable group uses resident, unmodified
-NVFP4 projections with compatible layouts and the same input. A calibrated group also needs an exact profile
-and live scale equality. Check equal and unequal scales and mixed calibration modes. Verify that the group
-can run again after the equal scales are restored. Keep first-use validation and check all input values
-and scales, including tail rows. Invalid data stops execution. Unsafe FP32 scale products use the decoded
-path for the affected input, and the next valid input can still use native multiplication.
+hooks and custom processors through the original module calls. For Krea-2, override the attention processor
+after loading the model and verify that the normal attention call forwards the keywords the override accepts.
+A shareable group uses resident, unmodified NVFP4 projections with compatible layouts and the same input.
+A calibrated group also needs an exact profile and live scale equality. Check equal and unequal scales and
+mixed calibration modes. Verify that the group can run again after the equal scales are restored.
+
+Check all input values and scales, including tail rows. On first use, verify the deferred Triton scale
+verdict against an independent FP32 calculation, including dynamic scales at the scale product boundary.
+Invalid data stops execution. Unsafe FP32 scale products use the decoded path for the affected input, and
+the next valid input can still use native multiplication.
 
 Inject recoverable failures in the first, middle and final chunks. For grouped Triton execution, verify that
 provisional outputs are discarded and the original projections replay once in order through the protected

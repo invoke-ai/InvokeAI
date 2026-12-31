@@ -1175,7 +1175,7 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         help="sweep both seeds and save a companion -rechecked.json report (requires --output)",
     )
-    parser.add_argument("--output", type=Path, help="save JSON here; default is stdout")
+    parser.add_argument("--output", type=Path, help="save JSON to a new file; default is stdout")
     args = parser.parse_args(argv)
     if not 0 <= args.seed <= _MAX_SEED:
         parser.error("--seed must be an unsigned 64-bit integer")
@@ -1221,19 +1221,31 @@ def main(argv: list[str] | None = None) -> None:
             print(name, json.dumps(stage))
         return
 
+    if sweep_paths is None and args.output is not None:
+        if args.output.exists() or args.output.is_symlink() or not args.output.parent.is_dir():
+            parser.error(f"--output must name a new file in an existing directory: {args.output}")
     if args.no_bias and not (args.single or args.group or args.cross):
         parser.error("--no-bias requires a custom projection stage")
     if args.calibrated and args.single is None and args.group is None:
         parser.error("--calibrated requires --single or --group")
     if args.perturbed and args.cross is None:
         parser.error("--perturbed requires --cross")
-    previous = json.loads(args.recheck.read_text(encoding="utf-8")) if args.recheck else None
-    if previous is not None:
+    previous = None
+    if args.recheck is not None:
+        try:
+            previous = json.loads(args.recheck.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            parser.error(f"could not read --recheck report {args.recheck}: {error}")
+        if not isinstance(previous, dict):
+            parser.error("--recheck report must be a JSON object")
         previous_seed = previous.get("seed")
         if type(previous_seed) is not int or not 0 <= previous_seed <= _MAX_SEED:
             parser.error("the previous report's seed must be an unsigned 64-bit integer")
         if args.seed == previous_seed:
             parser.error("--recheck requires a different --seed")
+        previous_cases = previous.get("cases")
+        if not isinstance(previous_cases, dict) or not previous_cases:
+            parser.error("the previous report's cases must be a nonempty JSON object")
     requested = (
         {
             label: stage
@@ -1285,8 +1297,15 @@ def main(argv: list[str] | None = None) -> None:
                     parser.error("repeat the custom shape arguments when rechecking a custom stage")
     if previous is not None:
         for label, stage in requested.items():
-            if label not in previous["cases"] or not _json_equivalent(stage, previous["cases"][label]["stage"]):
+            previous_case = previous["cases"].get(label)
+            if not isinstance(previous_case, dict) or not _json_equivalent(stage, previous_case.get("stage")):
                 parser.error(f"stage {label} does not match the previous report")
+            previous_stages = previous_case.get("stages")
+            if not isinstance(previous_stages, list) or not all(isinstance(row, dict) for row in previous_stages):
+                parser.error(f"the previous report's stages for {label} must be a JSON array of objects")
+        previous_stack = previous.get("stack")
+        if not isinstance(previous_stack, dict) or previous_stack.keys() != set(tuning.StackFingerprint._fields):
+            parser.error("the previous report's stack must be a JSON object with the fingerprint fields")
 
     if sweep_paths is not None:
         try:
@@ -1335,7 +1354,11 @@ def main(argv: list[str] | None = None) -> None:
     report, timed = _run_pass(requested, fingerprint, args, device, previous)
     rendered = json.dumps(report, indent=2, allow_nan=False)
     if args.output:
-        args.output.write_text(rendered + "\n", encoding="utf-8")
+        try:
+            with args.output.open("x", encoding="utf-8") as stream:
+                stream.write(rendered + "\n")
+        except OSError as error:
+            parser.error(f"could not write --output report {args.output}: {error}")
     else:
         print(rendered)
     if not timed:

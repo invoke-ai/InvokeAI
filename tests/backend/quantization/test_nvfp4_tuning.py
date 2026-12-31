@@ -1,6 +1,6 @@
-import sys
-from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from threading import Event
 
 import pytest
 import torch
@@ -10,7 +10,6 @@ from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
-from invokeai.backend.quantization.nvfp4_matmul import _triton_projection_shapes
 from scripts import benchmark_nvfp4 as bench
 
 _NATIVE_PACK_CASES = (
@@ -75,6 +74,7 @@ def profiled_stack(monkeypatch):
     monkeypatch.setattr(torch.version, "git_version", "torch-commit")
     monkeypatch.setattr(tuning, "version", lambda name: {"triton": "3.8.0"}[name])
     tuning.stack_fingerprint.cache_clear()
+    monkeypatch.setattr(tuning, "_logged_unmatched_release_stacks", set())
     context = _CapabilityKey(
         "2.14.1+cu130",
         torch.device("cuda:0"),
@@ -174,6 +174,52 @@ def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, gb1
     assert tuning.select_triton_tiles(replace(context, driver="580.178.05"), "single", (joint_attention,)) is None
     monkeypatch.setattr(tuning, "version", lambda name: "3.8.1")
     assert not tuning._release_profiles()
+
+
+def test_shipped_profile_mismatch_logs_once_per_live_stack(monkeypatch, caplog, gb10_build):
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    caplog.set_level("INFO", logger=tuning.__name__)
+    joint_attention = tuning.ProjectionShape(4608, 3840, 3840, 2960, False, False)
+
+    assert tuning.has_triton_profiles("single", context=gb10_build)
+    assert tuning.select_triton_tiles(gb10_build, "single", (joint_attention,)) == ((128, 128, 128, 4, 2),)
+    assert tuning.select_triton_tiles(gb10_build, "single", (joint_attention._replace(rows=4609),)) is None
+    assert not caplog.records
+
+    newer_driver = replace(gb10_build, driver="580.180.01")
+    assert tuning.stack_fingerprint(newer_driver).driver == "580.180.01"
+    with monkeypatch.context() as screening:
+        screening.setattr(tuning, "_PROFILES", profiles.copy())
+        assert not tuning.has_triton_profiles("single", context=newer_driver)
+    assert not caplog.records
+
+    same_stack = replace(newer_driver, identity=("NVIDIA GB10", "second-device-uuid"))
+    logging_started = Event()
+    resume_logging = Event()
+    log_info = tuning.logger.info
+
+    def pause_first_notice(message):
+        log_info(message)
+        if not logging_started.is_set():
+            logging_started.set()
+            assert resume_logging.wait(timeout=10)
+
+    monkeypatch.setattr(tuning.logger, "info", pause_first_notice)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(tuning.has_triton_profiles, "single", context=newer_driver)
+        try:
+            assert logging_started.wait(timeout=10)
+            assert not tuning.has_triton_profiles("group", context=same_stack)
+        finally:
+            resume_logging.set()
+        assert not first.result(timeout=10)
+
+    assert tuning.select_triton_tiles(newer_driver, "single", (joint_attention,)) is None
+    assert len(caplog.records) == 1
+    assert "580.180.01" in caplog.records[0].message
+    assert "protected PyTorch" in caplog.records[0].message
 
 
 @pytest.mark.parametrize(("shape", "tiles"), _QWEN_SINGLE_PROFILES)
@@ -285,6 +331,17 @@ def test_image_group_profiles_admit_only_the_exact_group_on_their_stack(
     tuning._device_fingerprint.cache_clear()
     monkeypatch.setattr(tuning, "_PROFILES", {"group": {other_stack: group}})
     assert not matmul.has_nvfp4_image_group_profile(x, 3840, count)
+
+
+def test_biased_calibrated_qwen_group_matches_the_exact_profile(monkeypatch, gb10_build, uncached_device_fingerprint):
+    monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
+    context = gb10_build
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: (context.identity, context.capability, context.driver))
+    with FakeTensorMode():
+        x = torch.empty((1, 4096, 3072), device="cuda:0", dtype=torch.bfloat16)
+
+    assert matmul.has_nvfp4_image_group_profile(x, 3072, 3, calibrated=True, bias=True)
+    assert not matmul.has_nvfp4_image_group_profile(x, 3072, 3, calibrated=True, bias=False)
 
 
 def test_image_group_declines_bias_calibration_other_order_and_missing_triton(
@@ -494,98 +551,6 @@ def test_other_platforms_keep_fused_bias_rounding(monkeypatch, profiled_stack):
     monkeypatch.setattr(tuning, "_N1X_BIAS_ROUNDING", tuning._n1x_bias_rounding())
     assert tuning.separate_bias_rounding(112, 2048, 2048) is False
     assert tuning.separate_bias_rounding(34, 2048, 2048) is False
-
-
-@pytest.mark.parametrize(
-    ("candidate", "wins", "qualified"),
-    [
-        ([90, 91, 92, 93, 94, 110], 5, True),
-        ([90, 91, 92, 93, 110, 110], 4, False),
-        ([98, 98, 98, 98, 98, 98], 6, False),
-    ],
-)
-def test_stage_needs_both_paired_speedup_and_five_wins(candidate, wins, qualified):
-    _, actual_wins, actual_qualified = bench._paired_result([100] * 6, candidate)
-    assert (actual_wins, actual_qualified) == (wins, qualified)
-    with pytest.raises(ValueError, match="six complete"):
-        bench._paired_result([100] * 5, candidate[:5])
-
-
-def test_pairs_reverse_order_and_use_profiles_only_for_candidate(monkeypatch):
-    observed = []
-    profile = {"single": {}}
-    monkeypatch.setattr(tuning, "_PROFILES", {})
-
-    def measure(fn, fixtures, iterations, device):
-        fn()
-        return bench._Timing(100.0, 1, 2, 3, 4)
-
-    def reference():
-        assert not tuning.has_triton_profiles("single")
-        observed.append("reference")
-
-    def candidate():
-        assert tuning.has_triton_profiles("single")
-        observed.append("candidate")
-
-    monkeypatch.setattr(bench, "_time", measure)
-    result = bench._pairs(reference, candidate, (None, None), Namespace(iterations=4), None, candidate_profile=profile)
-    assert observed == ["reference", "candidate", "candidate", "reference"] * 3
-    assert result["calls_per_arm"] == 48
-    assert not tuning.has_triton_profiles("single")
-
-
-def test_first_fixture_sweep_waits_for_existing_and_queued_work(monkeypatch):
-    clock = 0
-    queued = 100
-
-    def synchronize(device):
-        nonlocal clock, queued
-        clock += queued
-        queued = 0
-
-    def run(fixture):
-        nonlocal clock, queued
-        clock += 5
-        queued += 10
-        return (fixture,)
-
-    monkeypatch.setattr(torch.cuda, "synchronize", synchronize)
-    monkeypatch.setattr(bench.time, "perf_counter", lambda: clock)
-    outputs, seconds = bench._first_fixture_sweep(run, (1, 2), torch.device("cuda"))
-    assert outputs == ((1,), (2,))
-    assert seconds == 30
-
-
-@pytest.mark.parametrize("seed", ["-1", str(2**64)])
-def test_cli_rejects_seeds_outside_the_unsigned_range(monkeypatch, capsys, seed):
-    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", "--list", "--seed", seed])
-    with pytest.raises(SystemExit) as error:
-        bench.main()
-    assert error.value.code == 2
-    assert "--seed must be an unsigned 64-bit integer" in capsys.readouterr().err
-
-
-def test_recheck_rejects_negative_alias_for_maximum_unsigned_seed(monkeypatch, capsys, tmp_path):
-    report = tmp_path / "legacy.json"
-    report.write_text('{"seed": -1}', encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["benchmark_nvfp4", "--seed", str(2**64 - 1), "--recheck", str(report)])
-    with pytest.raises(SystemExit) as error:
-        bench.main()
-    assert error.value.code == 2
-    assert "previous report's seed must be an unsigned 64-bit integer" in capsys.readouterr().err
-
-
-def test_joint_image_presets_match_projection_shapes_observed_in_forward():
-    cases = bench._cases()
-    workloads = [("krea2-1024-joint-text512-attention-kv", 4608, 1536, 6144)]
-    for px, rows in ((1024, 4608), (2048, 16896)):
-        for label, n, k in (("attention", 3840, 3840), ("ff-in", 10240, 3840), ("ff-out", 3840, 10240)):
-            workloads.append((f"z-image-{px}-joint-text512-{label}", rows, n, k))
-
-    for label, rows, n, k in workloads:
-        activation = torch.empty((1, rows, k), device="meta", dtype=torch.bfloat16)
-        assert cases[label] == ("single", _triton_projection_shapes(activation, n, (False,)), ())
 
 
 @pytest.mark.slow

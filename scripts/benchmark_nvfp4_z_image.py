@@ -222,7 +222,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.output.exists() or args.output.is_symlink() or not args.output.parent.is_dir():
         parser.error("--output must name a new file in an existing directory")
     if torch.cuda.device_count() != 1:
-        raise RuntimeError("Z-Image NVFP4 validation requires exactly one visible NVIDIA CUDA device")
+        parser.error("Z-Image NVFP4 validation requires exactly one visible NVIDIA CUDA device")
 
     device = torch.device("cuda:0")
     with torch.inference_mode(), torch.cuda.device(device), patch.object(nvfp4_matmul, "_nvfp4_compute_override", True):

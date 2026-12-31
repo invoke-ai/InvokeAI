@@ -12,6 +12,7 @@ from diffusers.models.transformers.transformer_krea2 import (
 from invokeai.backend.quantization import nvfp4_matmul
 from invokeai.backend.quantization.model_projection_grouping import (
     GroupedAttentionProjections,
+    LiveAttentionProcessorCall,
     image_group_is_profiled,
     is_biasless_nvfp4,
     module_allows_grouping,
@@ -35,13 +36,7 @@ def kv_projections(attn: Krea2Attention, x: torch.Tensor) -> Krea2Attention | Gr
 
 
 class _NVFP4Krea2AttnProcessor(Krea2AttnProcessor):
-    def __call__(
-        self,
-        attn: Krea2Attention,
-        hidden_states: torch.Tensor,
-        attention_mask: torch.Tensor | None = None,
-        image_rotary_emb: tuple[torch.Tensor, torch.Tensor] | None = None,
-    ) -> torch.Tensor:
+    def __call__(self, attn: Krea2Attention, hidden_states: torch.Tensor, *args, **kwargs) -> torch.Tensor:
         if (
             type(self) is _NVFP4Krea2AttnProcessor
             and type(self).__call__ is _NVFP4_PROCESSOR_CALL
@@ -50,7 +45,9 @@ class _NVFP4Krea2AttnProcessor(Krea2AttnProcessor):
             and attn.processor is self
         ):
             attn = kv_projections(attn, hidden_states)
-        return super().__call__(attn, hidden_states, attention_mask, image_rotary_emb)
+        return super().__call__(attn, hidden_states, *args, **kwargs)
+
+    __call__ = LiveAttentionProcessorCall(Krea2AttnProcessor, _PROCESSOR_CALL, __call__)
 
 
 _NVFP4_PROCESSOR_CALL = _NVFP4Krea2AttnProcessor.__call__

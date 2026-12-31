@@ -1,7 +1,7 @@
 ---
 title: Cómputo NVFP4
 description: Ejecuta capas NVFP4 compatibles con multiplicación matricial FP4 nativa cuando haya hardware cualificado.
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-31
 sidebar:
   order: 8
 ---
@@ -40,7 +40,8 @@ con el mismo prompt, semilla, resolución y adapters que sueles usar, y conserva
 
 ## Requisitos para la ejecución nativa
 
-InvokeAI intenta la multiplicación nativa solo con inferencia BF16 en el flujo CUDA predeterminado y una sola GPU visible. Se requiere Blackwell con capacidad de cómputo SM 12.x (actualmente SM 12.0 y 12.1) y una plataforma de esta tabla.
+InvokeAI intenta la multiplicación nativa solo con inferencia BF16 en el flujo CUDA predeterminado y una sola
+GPU visible. Se requiere Blackwell con capacidad de cómputo SM 12.x (actualmente SM 12.0 y 12.1).
 
 En WSL2, InvokeAI usa pesos NVFP4 decodificados para la inferencia. NVML informa del controlador del host de Windows,
 por lo que WSL2 requiere una validación específica para el cálculo nativo NVFP4.
@@ -52,7 +53,10 @@ por lo que WSL2 requiere una validación específica para el cálculo nativo NVF
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-Las compilaciones de sistema operativo, CPU, PyTorch y CUDA deben coincidir con la tabla. InvokeAI comprueba en tiempo de ejecución que el controlador alcance la versión mínima indicada. Si falta, es incorrecta o es anterior, se usan pesos decodificados.
+La tabla indica los requisitos de la ruta nativa protegida `scaled_mm` de PyTorch. En tiempo de ejecución,
+InvokeAI comprueba que el sistema operativo, la arquitectura de CPU, PyTorch y CUDA coincidan con la tabla y que el
+controlador alcance o supere la versión mínima indicada. InvokeAI usa pesos decodificados si la versión del
+controlador es anterior, falta o tiene un formato inválido.
 
 Invoke probó directamente sistemas Spark con Linux y Windows ARM64. En x86_64, la comunidad probó dos tarjetas con SM 12.0.
 La [prueba de la RTX 5080 en Linux](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) usó un perfil de calificación temporal.
@@ -63,9 +67,11 @@ Z-Image Turbo usó NVFP4 nativo y empaquetado fusionado de activaciones.
 La compatibilidad con otras GPU que cumplen los requisitos se infiere de la [tabla de arquitecturas de NVIDIA](https://developer.nvidia.com/cuda/gpus)
 y las combinaciones de software probadas. No se han probado directamente todos los controladores más recientes. SM 10.x y 11.x, otras combinaciones de software, disposiciones no compatibles o capas que superen el límite de memoria de validación usan pesos decodificados. También se usan pesos decodificados cuando hay más de una GPU visible. La marca `full_precision_matrix_mult` mantiene esa capa en la ruta decodificada, incluso con `fp8_compute_full_precision_hints: false`.
 
-Con `nvfp4_compute: true`, InvokeAI usa automáticamente la multiplicación con Triton para las dimensiones de
-proyección validadas en dos configuraciones probadas. Las dimensiones reales de la proyección, el dispositivo
-y las compilaciones de software deben coincidir exactamente con el perfil.
+Con `nvfp4_compute: true`, InvokeAI usa automáticamente la multiplicación con Triton cuando las dimensiones de la
+proyección y la configuración completa del dispositivo y del software coinciden con un perfil incluido en la versión.
+Esto incluye la versión exacta del controlador, la compilación y el commit de PyTorch, la versión de CUDA y
+la distribución y versión de Triton. Si el controlador de uno de los siguientes sistemas es más reciente que
+el especificado en el perfil, las proyecciones aptas usan la ruta protegida `scaled_mm` de PyTorch.
 
 - **Linux aarch64 con NVIDIA GB10 (SM 12.1).** Controlador 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
   y Triton 3.8.0. Los 44 perfiles cubren LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, tres firmas calibradas de
