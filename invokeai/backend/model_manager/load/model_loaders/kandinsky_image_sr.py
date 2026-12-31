@@ -45,8 +45,10 @@ from invokeai.backend.quantization.fp8_scaled import (
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
     load_safetensors_checkpoint,
+    parse_quantization_metadata,
     safetensors_backend,
     split_fp8_scaled_layers,
+    strip_layer_path_prefix,
     warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
@@ -56,6 +58,7 @@ from invokeai.backend.quantization.int8_convrot import (
     dequantize_convrot_weight,
     extract_int8_convrot_markers,
     install_int8_convrot_layers,
+    int8_precision_hints,
 )
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.util.devices import TorchDevice
@@ -183,9 +186,16 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             # Only the table layout bakes the output modulation.
             return self._load_table_layout(config, model_path, model_config)
         source_tensors_mapped = safetensors_backend(model_path) == "mmap"
-        sd = load_safetensors_checkpoint(model_path)
+        metadata: dict[str, str] = {}
+        sd = load_safetensors_checkpoint(model_path, metadata_out=metadata)
         model = build_empty_transformer(model_config, sd.keys())
-        markers = extract_int8_convrot_markers(sd)
+        # A layer is marked by its `comfy_quant` marker only; the header can add that it needs full precision. The
+        # header names layers in its producer's scheme, which may carry a checkpoint prefix the tensors do not.
+        markers = extract_int8_convrot_markers(
+            sd,
+            header_layers=strip_layer_path_prefix(int8_precision_hints(parse_quantization_metadata(metadata))),
+            allow_header_only=False,
+        )
         # `install_int8_convrot_layers` casts every dense tensor to bf16; these keep their float32. That includes a
         # marked layer of those modules (the published build leaves them dense, a repack may not): decoded to float32
         # here, since the install would widen it to bf16.
