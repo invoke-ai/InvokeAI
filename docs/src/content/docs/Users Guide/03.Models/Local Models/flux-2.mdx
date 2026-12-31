@@ -233,6 +233,10 @@ FP8 storage). For packed modules and GGUF or SDNQ tensor subclasses, the fused Q
 warning and the adapter's other supported layers still apply. Use ordinary floating-point Q/K/V weights
 to apply the fused input-axis group.
 
+In the workflow editor, **Apply Regional LoRA - Flux2 Klein** applies a LoRA inside a mask only. Give the region a
+prompt with the same mask, or the LoRA hardly acts. Regional LoRAs cannot be combined with reference images, and
+there is no regional node for FLUX.2 [dev].
+
 ## PiD super-resolution decode
 
 FLUX.2 Klein latents can be decoded with a PiD decoder for a 4× super-resolved image. Install *PiD Decoder

@@ -78,7 +78,12 @@ def _filters(node_type: str, name: str, extra: Mapping[str, Any]) -> dict[str, l
     if name in ("model", "lora", "loras"):
         if node_type in ("flux2_dev_model_loader", "flux2_dev_lora_loader", "flux2_dev_lora_collection_loader"):
             filters["variant"] = [Flux2VariantType.Dev]
-        elif node_type in ("flux2_klein_model_loader", "flux2_klein_lora_loader", "flux2_klein_lora_collection_loader"):
+        elif node_type in (
+            "flux2_klein_model_loader",
+            "flux2_klein_lora_loader",
+            "flux2_klein_lora_collection_loader",
+            "flux2_klein_regional_lora_loader",
+        ):
             filters["variant"] = list(KLEIN_TO_QWEN3_VARIANT)
     return filters
 

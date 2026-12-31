@@ -188,3 +188,17 @@ def test_hidden_missing_wan_components_are_reported_without_exposing_saved_keys(
     submission._assert_no_submission(services)
     submission._call_submit(parameters={"loader::model": {"key": "folder"}})
     assert submission._queued_graph(services).nodes["loader"].model.key == "folder"
+
+
+@pytest.mark.parametrize("loader", ["flux2_klein_lora_loader", "flux2_klein_regional_lora_loader"])
+def test_klein_lora_loaders_offer_klein_variants_only(services: InvocationServices, loader: str) -> None:
+    workflow = submission._submission_workflow(
+        nodes=[submission._workflow_node("loader", loader, {})],
+        exposed_fields=[{"nodeId": "loader", "fieldName": "lora"}],
+    )
+    record = submission._save_workflow(services, workflow)
+
+    description = describe_workflow(submission._ctx("submission-owner"), record.workflow_id)
+
+    variants = description["parameters"][0]["model_filters"]["variant"]
+    assert "klein_4b" in variants and "dev" not in variants

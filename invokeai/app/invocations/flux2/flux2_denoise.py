@@ -6,7 +6,7 @@ Run denoising process with a FLUX.2 transformer model: Klein (Qwen3 conditioning
 import copy
 from contextlib import ExitStack
 from functools import partial
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Optional, Sequence, Tuple
 
 import torch
 import torch.nn.functional as F
@@ -34,7 +34,12 @@ from invokeai.app.invocations.metadata import (
     serialize_adapter_metadata,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import TransformerField, VAEField
+from invokeai.app.invocations.model import (
+    LoRAField,
+    TransformerField,
+    VAEField,
+    active_regional_loras,
+)
 from invokeai.app.invocations.vae.flux2_vae_encode import Flux2VaeEncodeInvocation
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux.sampling_utils import clip_timestep_schedule_fractional
@@ -47,6 +52,7 @@ from invokeai.backend.flux2.denoise_working_memory import (
 from invokeai.backend.flux2.extensions.regional_prompting_extension import Flux2RegionalPromptingExtension
 from invokeai.backend.flux2.latent_norm import bn_denormalize, bn_normalize, load_vae_bn_stats
 from invokeai.backend.flux2.ref_image_extension import Flux2RefImageExtension
+from invokeai.backend.flux2.regional_lora import flux2_token_kind
 from invokeai.backend.flux2.sampling_utils import (
     compute_empirical_mu,
     generate_img_ids_flux2,
@@ -69,13 +75,14 @@ from invokeai.backend.patches.lora_conversions.flux_bfl_peft_lora_conversion_uti
 )
 from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import SequenceRegionalLoRAs
 from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.stable_diffusion.diffusers_pipeline import (
     PipelineIntermediateState,
     image_resized_to_grid_as_tensor,
 )
-from invokeai.backend.stable_diffusion.diffusion.conditioning_data import FLUXConditioningInfo
+from invokeai.backend.stable_diffusion.diffusion.conditioning_data import FLUXConditioningInfo, Range
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.sage_attention import sage_attention_scope
 from invokeai.backend.working_memory import probe
@@ -88,7 +95,7 @@ FLUX2_MAX_HIDDEN_SIZE = 6144
     title="FLUX2 Denoise",
     tags=["image", "flux", "flux2", "klein", "denoise"],
     category="latents",
-    version="1.8.0",
+    version="1.8.1",
     classification=Classification.Prototype,
 )
 class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -278,6 +285,8 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
         )
 
     def _run_diffusion(self, context: InvocationContext) -> torch.Tensor:
+        self._validate_regional_lora_combination()
+
         inference_dtype = torch.bfloat16
         device = TorchDevice.choose_torch_device()
 
@@ -479,11 +488,34 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
                 context, bn_mean, bn_std, image_seq_len=image_seq_len, ref_image_seq_len=ref_image_seq_len
             ).to(device=device, dtype=inference_dtype)
 
+        regional_lora_fields = active_regional_loras(self.transformer.regional_loras)
+        regional_loras: SequenceRegionalLoRAs | None = None
+        before_forward: Callable[[bool], None] | None = None
+        if regional_lora_fields:
+            regional_loras = SequenceRegionalLoRAs(
+                [lora.mask.tensor_name for lora in regional_lora_fields],
+                context.tensors.load,
+                grid_size=(packed_h, packed_w),
+                token_kind=flux2_token_kind,
+            )
+            pos_text_weights = regional_loras.text_weights(
+                [None if field.mask is None else field.mask.tensor_name for field in pos_cond_fields],
+                regional_extension.regional_text_conditioning.embedding_ranges,
+            )
+            neg_text_weights: list[torch.Tensor] = []
+            if neg_txt is not None:
+                # The negative pass runs without regional attention, so its prompt counts as global.
+                neg_text_weights = regional_loras.text_weights([None], [Range(start=0, end=neg_txt.shape[1])])
+
+            def before_forward(is_negative: bool) -> None:
+                regional_loras.set_pass(neg_text_weights if is_negative else pos_text_weights)
+
         with ExitStack() as exit_stack:
             transformer_info = context.models.load(self.transformer.transformer)
             # Cold adapter loads can take the global model-load write lock. Finish them before
             # moving the transformer and before the patcher takes the read lock.
             lora_patches = self._materialize_lora_patches(context, exit_stack)
+            regional_patches = self._materialize_lora_patches(context, exit_stack, regional_lora_fields)
             text_seq_len = max(txt.shape[1], neg_txt.shape[1] if neg_txt is not None else 0)
 
             # Ask the model cache to keep free what the transformer forward needs. Without it the cache keeps only
@@ -506,10 +538,10 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
                 # broadcasts the two, so `x` is the only thing that knows how many samples actually go through the
                 # transformer. Reference latents are repeated to match it (`ensure_batch_size` below).
                 batch_size=x.shape[0],
-                lora_count=len(lora_patches),
+                lora_count=len(lora_patches) + len(regional_patches),
                 dora_patch_bytes=flux2_dora_patch_bytes(
                     transformer_info.model,
-                    lora_patches,
+                    [*lora_patches, *regional_patches],
                     dtype=inference_dtype,
                     rows=(image_seq_len + ref_image_seq_len + text_seq_len) * x.shape[0],
                 ),
@@ -558,6 +590,20 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
             # `ModelFormat.Checkpoint` like any other single file, but its `Int8ConvrotLinear`
             # weights are int8 buffers that an in-place patch cannot touch.
             model_is_quantized = requires_sidecar_patching(transformer, config.format)
+
+            if regional_loras is not None:
+                # After the other LoRAs: a module that already has a sidecar would not merge them into its weights.
+                lora_patches = lora_patches + [
+                    (
+                        regional_loras.mask_patch(
+                            index, patch, prefix=FLUX_LORA_TRANSFORMER_PREFIX, name=lora.lora.name
+                        ),
+                        weight,
+                    )
+                    for index, (lora, (patch, weight)) in enumerate(
+                        zip(regional_lora_fields, regional_patches, strict=True)
+                    )
+                ]
 
             # Apply LoRA models to the transformer
             exit_stack.enter_context(
@@ -617,6 +663,7 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
                     # XOR keeps the step noise decorrelated from the initial noise (as in ERNIE-Image).
                     generator=torch.Generator(device="cpu").manual_seed(self.seed ^ 0xFFFFFFFF),
                     before_step=control_gate,
+                    before_forward=before_forward,
                 )
 
         # Apply BN denormalization if BN stats are available
@@ -777,8 +824,13 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
             out.append(Flux2TextConditioning(txt_embeddings=info.t5_embeds, mask=mask_processed))
         return out
 
+    def _validate_regional_lora_combination(self) -> None:
+        # Regional attention is dropped with reference images, and region LoRAs rely on it.
+        if active_regional_loras(self.transformer.regional_loras) and self.kontext_conditioning:
+            raise ValueError("FLUX.2 regional LoRAs cannot be combined with reference images. Disconnect one.")
+
     def _materialize_lora_patches(
-        self, context: InvocationContext, stack: ExitStack
+        self, context: InvocationContext, stack: ExitStack, loras: Sequence[LoRAField] | None = None
     ) -> list[tuple[ModelPatchRaw, float]]:
         """Load and RAM-pin the LoRAs through patch restoration and transformer unlock.
 
@@ -787,7 +839,7 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
         with BFL naming (e.g. when a Klein 4B LoRA is misidentified as FLUX.1).
         """
         patches = []
-        for lora in self.transformer.loras:
+        for lora in self.transformer.loras if loras is None else loras:
             adapter = stack.enter_context(context.models.load(lora.lora).model_in_ram())
             assert isinstance(adapter, ModelPatchRaw)
             converted = convert_bfl_lora_patch_to_diffusers(adapter)
