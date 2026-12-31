@@ -10,10 +10,16 @@ from invokeai.app.invocations.vae.z_image_image_to_latents import ZImageImageToL
 from invokeai.app.invocations.vae.z_image_latents_to_image import ZImageLatentsToImageInvocation
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_tiling_scope import DEFAULT_TILE_SAMPLE_MIN_SIZE, MIN_TILE_SAMPLE_SIZE
-from invokeai.backend.util.vae_working_memory import VAE_FLUX_SPEC, estimate_vae_working_memory_flux
+from invokeai.backend.util.vae_working_memory import (
+    VAE_FLUX_SPEC,
+    VAE_PRETILE_VRAM_FRACTION,
+    estimate_vae_working_memory_flux,
+)
 from invokeai.backend.working_memory import spec as spec_module
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.platform import Platform
+
+PRETILE = "invokeai.backend.util.vae_working_memory.should_pretile_vae_decode"
 
 
 def _flux_reservation(*args, **kwargs) -> int:
@@ -253,6 +259,7 @@ def _build_decode_mocks(vae, latents: torch.Tensor, decoded: torch.Tensor, force
     vae_info = MagicMock()
     vae_info.model = vae
     vae_info.compute_device = torch.device("cpu")
+    vae_info.untiled_pass_limit_bytes.return_value = None  # a CPU VAE has no device limit
     cm = MagicMock()
     cm.__enter__ = MagicMock(return_value=(None, vae))
     cm.__exit__ = MagicMock(return_value=None)
@@ -291,7 +298,7 @@ class TestTilingIsWired:
 
     def test_the_node_field_reaches_the_tiled_path(self, flux_shaped_vae):
         vae = flux_shaped_vae()
-        _, context, state = _build_decode_mocks(vae, torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512))
+        _, context, state = _build_decode_mocks(vae, torch.zeros(1, 16, 66, 98), torch.zeros(1, 3, 528, 784))
         _build_invocation(tiled=True).invoke(context)
         assert state[0]["use_tiling"] is True
         assert state[0]["tile_sample_min_size"] == DEFAULT_TILE_SAMPLE_MIN_SIZE
@@ -314,7 +321,7 @@ class TestTilingIsWired:
         """The config switch a small-VRAM user actually has; the node field is not the only way in."""
         vae = flux_shaped_vae()
         _, context, state = _build_decode_mocks(
-            vae, torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512), force_tiled_decode=True
+            vae, torch.zeros(1, 16, 66, 98), torch.zeros(1, 3, 528, 784), force_tiled_decode=True
         )
         _build_invocation().invoke(context)
         assert state[0]["use_tiling"] is True
@@ -344,23 +351,109 @@ class TestTilingIsWired:
             flux_shaped_vae(), torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512)
         )
         context.config.get.return_value.auto_tiled_decode = auto
+        vae_info.untiled_pass_limit_bytes.return_value = 10 * 2**30
+        vae_info.pass_limit_after_lock_bytes.return_value = None
         untiled, tiled = fixed_working_memory(20 * 2**30), fixed_working_memory(2 * 2**30)
-        with (
-            patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate,
-            patch(f"{module}.should_pretile_vae_decode", return_value=True) as pretile,
-        ):
+        with patch(f"{module}.estimate_vae_working_memory_flux", side_effect=[untiled, tiled]) as estimate:
             _build_invocation().invoke(context)
 
         if auto:
-            pretile.assert_called_once_with(vae_info.compute_device, 20 * 2**30)
+            vae_info.untiled_pass_limit_bytes.assert_called_once_with(
+                untiled.reservation_bytes, VAE_PRETILE_VRAM_FRACTION
+            )
             assert estimate.call_args.kwargs["tile_size"] == 0
             vae_info.model_on_device.assert_called_once_with(working_memory=tiled)
             assert state[0]["use_tiling"] is True
         else:
-            pretile.assert_not_called()
             assert estimate.call_count == 1
             vae_info.model_on_device.assert_called_once_with(working_memory=untiled)
             assert state[0]["use_tiling"] is False
+
+    @pytest.mark.parametrize(
+        ("after_lock_gib", "tile_sample_min_size"),
+        [(7, 384), (4, DEFAULT_TILE_SAMPLE_MIN_SIZE)],
+        ids=["the-saved-field-first", "the-default-size"],
+    )
+    def test_a_decode_the_lock_left_less_room_for_than_it_needs_runs_in_the_tiles_the_plan_picks_at_that_limit(
+        self, after_lock_gib, tile_sample_min_size, flux_shaped_vae, fixed_working_memory
+    ):
+        """One pass fits the room the plan counted (25 GiB for 20), and the lock reserves it. After the lock the pass
+        runs as the plan would have chosen at that room: in the saved field's tiles (6 GiB) where they fit, else in the
+        default size (2 GiB). Where it still fits, or there is no reading, it stays: see the plan's unit tests."""
+        module = "invokeai.app.invocations.vae.z_image_latents_to_image"
+        vae_info, context, tiling_state = _build_decode_mocks(
+            flux_shaped_vae(), torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512)
+        )
+        context.config.get.return_value.auto_tiled_decode = True
+        vae_info.untiled_pass_limit_bytes.return_value = 25 * 2**30
+        vae_info.pass_limit_after_lock_bytes.return_value = after_lock_gib * 2**30
+        estimates = {size: fixed_working_memory(gib * 2**30) for size, gib in {None: 20, 384: 6, 0: 2}.items()}
+        with patch(f"{module}.estimate_vae_working_memory_flux", side_effect=lambda **kw: estimates[kw["tile_size"]]):
+            _build_invocation(tile_size=384).invoke(context)
+
+        vae_info.pass_limit_after_lock_bytes.assert_called_once_with(VAE_PRETILE_VRAM_FRACTION)
+        vae_info.model_on_device.assert_called_once_with(working_memory=estimates[None])
+        assert tiling_state[0]["use_tiling"] is True
+        assert tiling_state[0]["tile_sample_min_size"] == tile_sample_min_size
+
+    def test_a_saved_tile_size_that_covers_the_frame_does_not_stop_the_up_front_tiling(self, flux_shaped_vae):
+        """`tiled` off, a saved field of 1024 and a 1024x1024 image: tiles of that size are the whole frame, one pass
+        that reserves the same. The auto-tiled decode runs at the default tile size instead and reserves less."""
+        vae = flux_shaped_vae()
+        latents = torch.zeros(1, 16, 128, 128)
+        vae_info, context, state = _build_decode_mocks(vae, latents, torch.zeros(1, 3, 1024, 1024))
+        context.config.get.return_value.auto_tiled_decode = True
+        with patch(PRETILE, return_value=True):
+            _build_invocation(tile_size=1024).invoke(context)
+
+        def reservation(tile_size):
+            return estimate_vae_working_memory_flux(
+                operation="decode", image_tensor=latents, vae=vae, tile_size=tile_size, device=torch.device("cpu")
+            )
+
+        assert state[0]["use_tiling"] is True
+        assert state[0]["tile_sample_min_size"] == DEFAULT_TILE_SAMPLE_MIN_SIZE
+        vae_info.model_on_device.assert_called_once_with(working_memory=reservation(0))
+        assert reservation(0).reservation_bytes < reservation(None).reservation_bytes
+
+    @pytest.mark.parametrize("tiled", [False, True], ids=["saved-field", "requested"])
+    def test_an_oom_in_a_pass_whose_tile_covers_the_frame_is_retried_tiled(
+        self, flux_shaped_vae, fail_first_decode, tiled
+    ):
+        """1024px tiles on a 528x784 image are one pass. It stays one where the up-front check refused it, as 512px
+        tiles reserve more (4.61 GiB against 3.50); its out-of-memory error is still retried in them."""
+        vae = flux_shaped_vae()
+        latents = torch.zeros(1, 16, 66, 98)
+        vae_info, context, state = _build_decode_mocks(vae, latents, torch.zeros(1, 3, 528, 784))
+        context.config.get.return_value.auto_tiled_decode = True
+        fail_first_decode(vae)
+        with patch(PRETILE, return_value=True):
+            _build_invocation(tiled=tiled, tile_size=1024).invoke(context)
+
+        untiled = estimate_vae_working_memory_flux(
+            operation="decode", image_tensor=latents, vae=vae, tile_size=None, device=torch.device("cpu")
+        )
+        vae_info.model_on_device.assert_called_once_with(working_memory=untiled)
+        assert [call["use_tiling"] for call in state] == [False, True]
+        assert state[1]["tile_sample_min_size"] == DEFAULT_TILE_SAMPLE_MIN_SIZE
+
+    def test_an_oom_in_up_front_tiles_of_a_saved_size_is_retried_in_default_tiles(
+        self, flux_shaped_vae, fail_first_decode
+    ):
+        """`tiled` is off, so nobody asked for the 768px tiles the up-front check took from the field: an out-of-memory
+        error in them is not final while 512px tiles need less."""
+        vae = flux_shaped_vae()
+        latents = torch.zeros(1, 16, 128, 128)
+        _, context, state = _build_decode_mocks(vae, latents, torch.zeros(1, 3, 1024, 1024))
+        context.config.get.return_value.auto_tiled_decode = True
+        fail_first_decode(vae)
+        with patch(PRETILE, return_value=True):
+            _build_invocation(tile_size=768).invoke(context)
+
+        assert [(call["use_tiling"], call["tile_sample_min_size"]) for call in state] == [
+            (True, 768),
+            (True, DEFAULT_TILE_SAMPLE_MIN_SIZE),
+        ]
 
     def test_requested_tiling_skips_the_untiled_estimate(self, flux_shaped_vae, fixed_working_memory):
         module = "invokeai.app.invocations.vae.z_image_latents_to_image"
@@ -369,7 +462,7 @@ class TestTilingIsWired:
             patch(
                 f"{module}.estimate_vae_working_memory_flux", return_value=fixed_working_memory(2 * 2**30)
             ) as estimate,
-            patch(f"{module}.should_pretile_vae_decode") as pretile,
+            patch(PRETILE) as pretile,
         ):
             _build_invocation(tiled=True).invoke(context)
         assert estimate.call_count == 1
@@ -397,21 +490,11 @@ class TestOomFallback:
             RuntimeError("Native API failed. Native API returns: UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY"),
         ],
     )
-    def test_an_untiled_oom_retries_once_tiled(self, flux_shaped_vae, oom_error):
+    def test_an_untiled_oom_retries_once_tiled(self, flux_shaped_vae, fail_first_decode, oom_error):
         vae = flux_shaped_vae()
         decoded = torch.zeros(1, 3, 512, 512)
         _, context, state = _build_decode_mocks(vae, torch.zeros(1, 16, 64, 64), decoded)
-        calls = {"n": 0}
-        record = vae.decode.side_effect
-
-        def fail_then_succeed(latents_arg, return_dict=True):
-            calls["n"] += 1
-            result = record(latents_arg, return_dict=return_dict)
-            if calls["n"] == 1:
-                raise oom_error
-            return result
-
-        vae.decode = MagicMock(side_effect=fail_then_succeed)
+        fail_first_decode(vae, oom_error)
 
         result = _build_invocation().invoke(context)
 
@@ -436,7 +519,7 @@ class TestOomFallback:
 
     def test_an_oom_while_already_tiled_reraises(self, flux_shaped_vae):
         vae = flux_shaped_vae()
-        _, context, state = _build_decode_mocks(vae, torch.zeros(1, 16, 64, 64), torch.zeros(1, 3, 512, 512))
+        _, context, state = _build_decode_mocks(vae, torch.zeros(1, 16, 66, 98), torch.zeros(1, 3, 528, 784))
         record = vae.decode.side_effect
 
         def record_then_fail(latents_arg, return_dict=True):

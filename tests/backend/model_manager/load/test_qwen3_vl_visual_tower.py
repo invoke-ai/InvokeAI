@@ -325,6 +325,7 @@ def test_the_folder_loader_drops_the_tower(tmp_path: Path) -> None:
     )
 
     loader = object.__new__(Qwen3VLEncoderLoader)
+    loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
 
     model = loader._load_model(config, SubModelType.TextEncoder)

@@ -3,7 +3,7 @@
 The decomposition replaces MIOpen's Im3d2Col conv3d fallback on RDNA3 (~48x
 slower than the decomposed path, measured on the Wan VAE's identical failure
 mode). These tests pin that the decomposed forward is numerically equivalent to
-the stock vendored forward on CPU — including the reflect spatial padding and
+diffusers' stock forward on CPU — including the reflect spatial padding and
 causal temporal padding — so the ROCm-gated class patch can never change
 results, only speed.
 """
@@ -12,9 +12,9 @@ import random
 
 import pytest
 import torch
+from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
 
 import invokeai.backend.minimax_h3.rocm_causal_conv3d as mod
-from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
 from invokeai.backend.minimax_h3.rocm_causal_conv3d import (
     _decomposed_conv3d,
     _decomposed_forward,
@@ -104,25 +104,27 @@ def test_patch_applies_on_every_hip_version(monkeypatch) -> None:
     Non-HIP builds are never patched; INVOKEAI_ROCM_CONV3D=native opts out."""
     import invokeai.backend.minimax_h3.rocm_causal_conv3d as mod
 
-    calls: list[bool] = []
-    monkeypatch.setattr(mod, "_patch_minimax_h3_causal_conv3d", lambda: calls.append(True))
+    # Stub both: a real patch outlives this test, and later stock comparisons would compare it with itself.
+    calls: list[str] = []
+    monkeypatch.setattr(mod, "_patch_minimax_h3_causal_conv3d", lambda: calls.append("video"))
+    monkeypatch.setattr(mod, "_patch_minimax_h3_image_causal_conv3d", lambda: calls.append("image"))
 
     monkeypatch.setattr(torch.version, "hip", "7.2.53211")
     mod.patch_minimax_h3_causal_conv3d_for_rocm()
-    assert calls == [True], "must decompose on HIP 7.2+"
+    assert calls == ["video", "image"], "must decompose on HIP 7.2+"
 
     monkeypatch.setattr(torch.version, "hip", "7.1.25424")
     mod.patch_minimax_h3_causal_conv3d_for_rocm()
-    assert calls == [True, True], "must decompose on HIP < 7.2"
+    assert calls == ["video", "image"] * 2, "must decompose on HIP < 7.2"
 
     monkeypatch.setattr(torch.version, "hip", None)
     mod.patch_minimax_h3_causal_conv3d_for_rocm()
-    assert calls == [True, True], "CUDA/CPU builds are never patched"
+    assert calls == ["video", "image"] * 2, "CUDA/CPU builds are never patched"
 
     monkeypatch.setattr(torch.version, "hip", "7.2.53211")
     monkeypatch.setattr(mod, "_MODE", "native")
     mod.patch_minimax_h3_causal_conv3d_for_rocm()
-    assert calls == [True, True], "INVOKEAI_ROCM_CONV3D=native leaves the stock forward in place"
+    assert calls == ["video", "image"] * 2, "INVOKEAI_ROCM_CONV3D=native leaves the stock forward in place"
 
 
 needs_rocm = pytest.mark.skipif(torch.version.hip is None or not torch.cuda.is_available(), reason="needs a ROCm GPU")

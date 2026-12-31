@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from pathlib import Path
@@ -9,12 +10,15 @@ from PIL import Image
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
+from invokeai.app.services.model_records import DuplicateModelException
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalModelCapabilities,
     ExternalModelPanelSchema,
 )
 from invokeai.backend.model_manager.configs.textual_inversion import TI_File_SD1_Config
+from invokeai.backend.model_manager.metadata import HuggingFaceMetadataFetch, UnknownMetadataException
 from invokeai.backend.model_manager.taxonomy import ModelSourceType, ModelType
 
 
@@ -466,7 +470,7 @@ async def test_update_model_record_runs_sync_work_off_the_event_loop(monkeypatch
         service_threads.append(threading.get_ident())
         return updated
 
-    def prepare(config: Any, _deps: Any) -> Any:
+    def prepare(config: Any, _deps: Any, _weight_storage_api: int) -> Any:
         service_threads.append(threading.get_ident())
         return config
 
@@ -495,12 +499,33 @@ def model_record_routes(monkeypatch: Any, mm2_model_manager: Any, mm2_app_config
     services.model_images = DummyModelImages()
     services.configuration = mm2_app_config
     services.logger = logging.getLogger("test.model_manager_router")
+    services.invocation_cache = MemoryInvocationCache(max_cache_size=0)
     invoker = DummyInvoker(services)
     # The load service reads the record it compares a change against through the invoker.
     mm2_model_manager.load.start(invoker)
     monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(invoker))
     return mm2_model_manager
+
+
+def _add_zimage_storage_record(store: Any, key: str, default_settings: Any) -> Any:
+    from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_Config
+    from invokeai.backend.model_manager.taxonomy import ZImageVariantType
+
+    path = f"/tmp/{key}.safetensors"
+    return store.add_model(
+        Main_Checkpoint_ZImage_Config(
+            key=key,
+            path=path,
+            name="Z-Image",
+            variant=ZImageVariantType.Turbo,
+            hash=f"{key}-hash",
+            file_size=1,
+            source=path,
+            source_type=ModelSourceType.Path,
+            default_settings=default_settings,
+        )
+    )
 
 
 def test_update_model_record_answers_with_the_service_outcome(client: TestClient, model_record_routes: Any) -> None:
@@ -543,6 +568,570 @@ def test_update_model_record_sets_keeps_and_clears_source_links(client: TestClie
     assert model_record_routes.store.get_model(key).source_urls == []
 
 
+@pytest.mark.parametrize(
+    ("stored_choice", "stored_legacy_switch", "projected_legacy_switch"),
+    [
+        ("dense", None, None),
+        ("fp8_invokeai", None, True),
+        ("nvfp4", None, None),
+        (None, True, True),
+    ],
+)
+def test_model_record_reads_project_storage_by_client_api(
+    client: TestClient,
+    model_record_routes: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_choice: str | None,
+    stored_legacy_switch: bool | None,
+    projected_legacy_switch: bool | None,
+) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    key = "weight-storage-projection"
+    settings_args: dict[str, Any] = {"fp8_storage": stored_legacy_switch}
+    if stored_choice is not None:
+        settings_args["weight_storage"] = stored_choice
+    _add_zimage_storage_record(model_record_routes.store, key, MainModelDefaultSettings(**settings_args))
+    stored = model_record_routes.store.get_model(key)
+    monkeypatch.setattr(model_record_routes, "reidentify_model", lambda _key: stored)
+    options = ["default", "dense", "fp8_invokeai", "int8", "nvfp4"]
+
+    legacy = client.get(f"/api/v2/models/i/{key}")
+    api2 = client.get(f"/api/v2/models/i/{key}", params={"weight_storage_api": "2"})
+    listed = client.get("/api/v2/models/", params={"weight_storage_api": "2"})
+    legacy_listed = client.get("/api/v2/models/")
+    reidentified = client.post(f"/api/v2/models/i/{key}/reidentify", params={"weight_storage_api": "2"})
+
+    assert legacy.status_code == api2.status_code == listed.status_code == legacy_listed.status_code == 200
+    assert reidentified.status_code == 200
+    listed_model = next(model for model in listed.json()["models"] if model["key"] == key)
+    assert "weight_storage" not in legacy.json()["default_settings"]
+    assert "weight_storage_options" not in legacy.json()
+    assert legacy.json()["default_settings"]["fp8_storage"] is projected_legacy_switch
+    assert all("weight_storage_options" not in model for model in legacy_listed.json()["models"])
+    assert api2.json()["default_settings"].get("weight_storage") == stored_choice
+    assert api2.json()["default_settings"]["fp8_storage"] is projected_legacy_switch
+    assert api2.json()["weight_storage_options"] == options
+    assert listed_model["default_settings"].get("weight_storage") == stored_choice
+    assert listed_model["weight_storage_options"] == options
+    assert reidentified.json()["default_settings"].get("weight_storage") == stored_choice
+    assert reidentified.json()["weight_storage_options"] == options
+    assert model_record_routes.store.get_model(key).default_settings.weight_storage == stored_choice
+
+
+def test_install_jobs_project_both_record_views_by_client_api(
+    client: TestClient, model_record_routes: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.app.services.model_install.model_install_common import LocalModelSource, ModelInstallJob
+    from invokeai.app.services.model_records import ModelRecordChanges
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    key = "weight-storage-job"
+    stored = _add_zimage_storage_record(
+        model_record_routes.store, key, MainModelDefaultSettings(weight_storage="fp8_invokeai")
+    )
+    path = Path("/tmp/route-projection.safetensors")
+    job = ModelInstallJob(
+        id=1,
+        source=LocalModelSource(path=path),
+        local_path=path,
+        config_in=ModelRecordChanges(default_settings=MainModelDefaultSettings(weight_storage="fp8_invokeai")),
+        config_out=stored,
+    )
+    with monkeypatch.context() as patcher:
+        patcher.setattr(model_record_routes.install, "list_jobs", lambda: [job])
+        legacy = client.get("/api/v2/models/install")
+        api2 = client.get("/api/v2/models/install", params={"weight_storage_api": "2"})
+
+    assert legacy.status_code == api2.status_code == 200
+    assert "weight_storage" not in legacy.json()[0]["config_in"]["default_settings"]
+    assert "weight_storage" not in legacy.json()[0]["config_out"]["default_settings"]
+    assert "weight_storage_options" not in legacy.json()[0]["config_out"]
+    assert api2.json()[0]["config_in"]["default_settings"]["weight_storage"] == "fp8_invokeai"
+    assert api2.json()[0]["config_out"]["default_settings"]["weight_storage"] == "fp8_invokeai"
+    assert api2.json()[0]["config_out"]["weight_storage_options"] == [
+        "default",
+        "dense",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    ]
+    assert job.config_out.default_settings.weight_storage == "fp8_invokeai"
+
+
+def test_legacy_install_routes_hide_quantized_copy_jobs_but_api2_keeps_them(
+    client: TestClient, model_record_routes: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.app.services.model_install.model_install_common import LocalModelSource, ModelInstallJob
+    from invokeai.app.services.model_records import ModelRecordChanges
+
+    path = Path("/tmp/quantized-copy-original.safetensors")
+    copy_job = ModelInstallJob(
+        id=0,
+        operation="quantized_copy",
+        source=LocalModelSource(path=path),
+        source_model_key="source-key",
+        local_path=path,
+        config_in=ModelRecordChanges(name="Quantized copy"),
+    )
+    ordinary_job = ModelInstallJob(
+        id=1,
+        source=LocalModelSource(path=Path("/tmp/ordinary-model.safetensors")),
+        local_path=Path("/tmp/ordinary-model.safetensors"),
+        config_in=ModelRecordChanges(name="Ordinary install"),
+    )
+    jobs = [copy_job, ordinary_job]
+    with monkeypatch.context() as patcher:
+        patcher.setattr(model_record_routes.install, "list_jobs", lambda: jobs)
+        patcher.setattr(model_record_routes.install, "get_job_by_id", lambda job_id: jobs[job_id])
+
+        legacy_list = client.get("/api/v2/models/install")
+        api2_list = client.get("/api/v2/models/install", params={"weight_storage_api": "2"})
+        legacy_detail = client.get("/api/v2/models/install/0")
+        api2_detail = client.get("/api/v2/models/install/0", params={"weight_storage_api": "2"})
+
+    assert legacy_list.status_code == api2_list.status_code == api2_detail.status_code == 200
+    assert [job["id"] for job in legacy_list.json()] == [1]
+    assert [job["id"] for job in api2_list.json()] == [0, 1]
+    assert legacy_detail.status_code == 404
+    assert api2_detail.json()["operation"] == "quantized_copy"
+
+
+@pytest.mark.parametrize("stored_choice", ["dense", "fp8_invokeai"])
+def test_model_record_patch_echoes_preserve_hidden_storage_in_all_dialects(
+    client: TestClient, model_record_routes: Any, stored_choice: str
+) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    key = "weight-storage-echo"
+    _add_zimage_storage_record(
+        model_record_routes.store,
+        key,
+        MainModelDefaultSettings(
+            steps=20,
+            width=512,
+            height=512,
+            components={"t5_encoder": "encoder-key"},
+            weight_storage=stored_choice,
+        ),
+    )
+
+    for api, projected_choice in ((0, None), (2, stored_choice)):
+        params = {} if api == 0 else {"weight_storage_api": str(api)}
+        read = client.get(f"/api/v2/models/i/{key}", params=params)
+        body = read.json()["default_settings"]
+        body["steps"] = 25 + api
+        patched = client.patch(f"/api/v2/models/i/{key}", params=params, json={"default_settings": body})
+
+        assert read.status_code == patched.status_code == 200
+        settings = patched.json()["default_settings"]
+        assert settings["steps"] == 25 + api
+        assert settings.get("weight_storage") == projected_choice
+        stored_settings = model_record_routes.store.get_model(key).default_settings
+        assert stored_settings.weight_storage == stored_choice
+        assert stored_settings.steps == 25 + api
+
+
+def test_api2_explicit_selector_reset_clears_storage_fields(client: TestClient, model_record_routes: Any) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    key = "weight-storage-reset"
+    _add_zimage_storage_record(
+        model_record_routes.store,
+        key,
+        MainModelDefaultSettings(fp8_storage=True, weight_storage="fp8_invokeai"),
+    )
+
+    response = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2",
+        json={"default_settings": {"weight_storage": None}},
+    )
+
+    assert response.status_code == 200
+    assert "weight_storage" not in response.json()["default_settings"]
+    assert response.json()["default_settings"]["fp8_storage"] is None
+    stored_settings = model_record_routes.store.get_model(key).default_settings
+    assert stored_settings.weight_storage is None
+    assert stored_settings.fp8_storage is None
+
+
+def test_the_unreleased_fp8_scaled_name_is_accepted_as_fp8_invokeai(
+    client: TestClient, model_record_routes: Any
+) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+
+    key = "weight-storage-renamed"
+    _add_zimage_storage_record(model_record_routes.store, key, MainModelDefaultSettings())
+
+    response = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2", json={"default_settings": {"weight_storage": "fp8_scaled"}}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["default_settings"]["weight_storage"] == "fp8_invokeai"
+    assert model_record_routes.store.get_model(key).default_settings.weight_storage == "fp8_invokeai"
+
+
+def test_weight_storage_api_query_accepts_only_2_and_capabilities_follow_dialect(
+    client: TestClient, model_record_routes: Any
+) -> None:
+    from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+
+    for version in (0, 1, 3, "not-a-version"):
+        assert (
+            client.get("/api/v2/models/fp8_storage_support", params={"weight_storage_api": version}).status_code == 422
+        )
+
+    legacy = client.get("/api/v2/models/fp8_storage_support")
+    api2 = client.get("/api/v2/models/fp8_storage_support", params={"weight_storage_api": "2"})
+    assert legacy.status_code == api2.status_code == 200
+    assert all("weight_storage" not in row for row in legacy.json())
+
+    key = (BaseModelType.ZImage.value, ModelType.Main.value, ModelFormat.Checkpoint.value)
+    api2_row = next(row for row in api2.json() if (row["base"], row["type"], row["format"]) == key)
+    assert api2_row["weight_storage"] == ["default", "dense", "fp8_invokeai", "int8", "nvfp4"]
+    ltx_checkpoint = (BaseModelType.LTX2.value, ModelType.Main.value, ModelFormat.Checkpoint.value)
+    ltx_folder = (BaseModelType.LTX2.value, ModelType.Main.value, ModelFormat.Diffusers.value)
+    for key in (ltx_checkpoint, ltx_folder):
+        row = next(row for row in api2.json() if (row["base"], row["type"], row["format"]) == key)
+        assert row["weight_storage"] == ["default", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+
+
+def test_api2_rejects_storage_choices_unavailable_for_the_model(client: TestClient, model_record_routes: Any) -> None:
+    key = "test_config_2"
+    legacy_api = client.patch(
+        f"/api/v2/models/i/{key}",
+        json={"default_settings": {"weight_storage": "dense"}},
+    )
+    patch = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2",
+        json={"default_settings": {"weight_storage": "dense"}},
+    )
+    patch_with_bulk_policy = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2&weight_storage_if_supported=true",
+        json={"default_settings": {"weight_storage": "dense"}},
+    )
+    install_request = {
+        "base": "sd-1",
+        "type": "main",
+        "format": "checkpoint",
+        "default_settings": {"weight_storage": "dense"},
+    }
+    install = client.post(
+        "/api/v2/models/install?source=%2Ftmp%2Fnot-a-real-model&weight_storage_api=2", json=install_request
+    )
+    legacy_install = client.post("/api/v2/models/install?source=%2Ftmp%2Fnot-a-real-model", json=install_request)
+
+    assert legacy_api.status_code == 409
+    assert patch.status_code == patch_with_bulk_policy.status_code == 409
+    assert "dense" in legacy_api.json()["detail"]
+    assert "Supported choices" in patch.json()["detail"]
+    assert model_record_routes.store.get_model(key).default_settings is None
+    assert install.status_code == legacy_install.status_code == 409
+    assert "Supported choices" in install.json()["detail"]
+    assert "Supported choices" in legacy_install.json()["detail"]
+
+
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4"])
+@pytest.mark.parametrize(
+    "generation,components_only,components,eligible",
+    [
+        ("2.5", False, {"transformer": "model.safetensors"}, True),
+        ("2.5", True, {"transformer": "model.safetensors"}, False),
+        ("2.5", False, {"video_vae": "vae.safetensors"}, False),
+        ("2.3", False, {"transformer": "model.safetensors"}, False),
+    ],
+)
+def test_ltx2_folder_nvfp4_update_requires_a_2_5_transformer(
+    client: TestClient,
+    model_record_routes: Any,
+    generation: str,
+    components_only: bool,
+    components: dict[str, str],
+    eligible: bool,
+    storage: str,
+) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+    from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Config
+    from invokeai.backend.model_manager.taxonomy import LTX2VariantType, ModelFormat
+
+    record = Main_Diffusers_LTX2_Config(
+        source="local-source",
+        source_type=ModelSourceType.Path,
+        path="/tmp/ltx",
+        file_size=1,
+        name="LTX",
+        hash="ltx-hash",
+        variant=LTX2VariantType.Dev,
+        generation=generation,
+        components_only=components_only,
+        components=components,
+        default_settings=MainModelDefaultSettings(fp8_storage=True),
+    )
+    store = model_record_routes.store
+    store.add_model(record)
+    url = f"/api/v2/models/i/{record.key}?weight_storage_api=2"
+    response = client.patch(url, json={"default_settings": {"weight_storage": storage}})
+    if eligible:
+        assert response.status_code == 200
+        assert response.json()["default_settings"]["weight_storage"] == storage
+        incompatible = client.patch(url, json={"format": ModelFormat.GGUFQuantized.value})
+        assert incompatible.status_code == 409
+        assert f"Weight storage choice '{storage}' is unavailable" in incompatible.json()["detail"]
+        assert store.get_model(record.key).format is ModelFormat.Diffusers
+        compatible = client.patch(f"/api/v2/models/i/{record.key}", json={"format": ModelFormat.Checkpoint.value})
+        assert compatible.status_code == 200
+        assert "weight_storage" not in compatible.json()["default_settings"]
+        assert store.get_model(record.key).default_settings == MainModelDefaultSettings(weight_storage=storage)
+        changed_base = client.patch(f"/api/v2/models/i/{record.key}", json={"base": "flux", "variant": "dev"})
+        assert changed_base.status_code == 409
+        assert f"Weight storage choice '{storage}' is unavailable" in changed_base.json()["detail"]
+        unchanged = store.get_model(record.key)
+        assert unchanged.base is record.base
+        assert unchanged.format is ModelFormat.Checkpoint
+        assert unchanged.default_settings == MainModelDefaultSettings(weight_storage=storage)
+    else:
+        assert response.status_code == 409
+        assert f"Weight storage choice '{storage}' is unavailable" in response.json()["detail"]
+        assert store.get_model(record.key).default_settings == record.default_settings
+
+
+def test_api2_storage_write_uses_the_final_loader_identity(client: TestClient, model_record_routes: Any) -> None:
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+    from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_Config
+    from invokeai.backend.model_manager.taxonomy import ModelFormat, ZImageVariantType
+
+    key = "zimage-format-change"
+    model_record_routes.store.add_model(
+        Main_Checkpoint_ZImage_Config(
+            key=key,
+            path="/tmp/zimage.safetensors",
+            name="Z-Image",
+            variant=ZImageVariantType.Turbo,
+            hash="zimage-hash",
+            file_size=1,
+            source="zimage.safetensors",
+            source_type=ModelSourceType.Path,
+            default_settings=MainModelDefaultSettings(weight_storage="default"),
+        )
+    )
+
+    response = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2",
+        json={
+            "base": "z-image",
+            "format": ModelFormat.GGUFQuantized.value,
+            "default_settings": {"weight_storage": "dense"},
+        },
+    )
+
+    assert response.status_code == 409
+    assert "z-image/main/gguf_quantized" in response.json()["detail"]
+    assert "Supported choices are: default" in response.json()["detail"]
+    unchanged = model_record_routes.store.get_model(key)
+    assert unchanged.format is ModelFormat.Checkpoint
+    assert unchanged.default_settings.weight_storage == "default"
+
+
+def test_api2_storage_write_still_rejects_unsupported_controlnet_selector(
+    client: TestClient, model_record_routes: Any
+) -> None:
+    from invokeai.backend.model_manager.configs.controlnet import (
+        ControlAdapterDefaultSettings,
+        ControlNet_Checkpoint_SD1_Config,
+    )
+
+    key = "sd1-controlnet"
+    model_record_routes.store.add_model(
+        ControlNet_Checkpoint_SD1_Config(
+            key=key,
+            path="/tmp/controlnet.safetensors",
+            name="SD 1 ControlNet",
+            hash="controlnet-hash",
+            file_size=1,
+            source="controlnet.safetensors",
+            source_type=ModelSourceType.Path,
+            default_settings=ControlAdapterDefaultSettings(preprocessor=None),
+        )
+    )
+
+    response = client.patch(
+        f"/api/v2/models/i/{key}?weight_storage_api=2",
+        json={"default_settings": {"weight_storage": "dense"}},
+    )
+
+    assert response.status_code == 409
+    unchanged = model_record_routes.store.get_model(key)
+    assert isinstance(unchanged.default_settings, ControlAdapterDefaultSettings)
+    assert not hasattr(unchanged.default_settings, "weight_storage")
+
+
+@pytest.mark.parametrize(
+    ("api_version", "default_settings", "expected_choice", "selector_stays_explicit"),
+    [
+        pytest.param(None, {"fp8_storage": True}, "fp8", False, id="legacy-switch"),
+        pytest.param("2", {"weight_storage": None, "fp8_storage": True}, "default", True, id="explicit-reset"),
+    ],
+)
+def test_install_probe_preserves_legacy_fp8_and_explicit_reset(
+    client: TestClient,
+    model_record_routes: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    api_version: str | None,
+    default_settings: dict[str, Any],
+    expected_choice: str,
+    selector_stays_explicit: bool,
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from invokeai.app.services.model_install.model_install_common import LocalModelSource, ModelInstallJob
+    from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings, resolve_weight_storage
+
+    checkpoint = tmp_path / "z_image.safetensors"
+    save_file({"cap_embedder.0.weight": torch.ones(1, dtype=torch.float8_e4m3fn)}, str(checkpoint))
+    seen_configs: list[Any] = []
+    installer = model_record_routes.install
+
+    def probe_and_register(*, source: str, config: Any, **_kwargs: Any) -> ModelInstallJob:
+        seen_configs.append(config)
+        key = installer.register_path(Path(source), config)
+        installed = installer.record_store.get_model(key)
+        path = Path(source)
+        return ModelInstallJob(
+            id=1,
+            source=LocalModelSource(path=path),
+            local_path=path,
+            config_in=config,
+            config_out=installed,
+        )
+
+    monkeypatch.setattr(installer, "heuristic_import", probe_and_register)
+    params: dict[str, str] = {"source": checkpoint.as_posix()}
+    if api_version is not None:
+        params["weight_storage_api"] = api_version
+    response = client.post("/api/v2/models/install", params=params, json={"default_settings": default_settings})
+
+    assert response.status_code == 201
+    assert len(seen_configs) == 1
+    seen_settings = seen_configs[0].default_settings
+    assert isinstance(seen_settings, MainModelDefaultSettings)
+    assert ("weight_storage" in seen_settings.model_fields_set) is selector_stays_explicit
+
+    installed_key = response.json()["config_out"]["key"]
+    installed = installer.record_store.get_model(installed_key)
+    assert installed.base.value == "z-image"
+    assert installed.default_settings is not None
+    assert resolve_weight_storage(installed.default_settings) == expected_choice
+    if expected_choice == "fp8":
+        assert installed.default_settings.weight_storage is None
+        assert installed.default_settings.fp8_storage is True
+    else:
+        assert installed.default_settings.weight_storage is None
+        assert installed.default_settings.fp8_storage is None
+
+
+@pytest.mark.parametrize("api_version", [None, "2"])
+@pytest.mark.parametrize("storage", ["fp8_invokeai", "int8", "nvfp4", "dense"])
+def test_install_checks_an_explicit_storage_choice_against_the_identified_record_for_every_api_version(
+    client: TestClient,
+    model_record_routes: Any,
+    tmp_path: Path,
+    storage: str,
+    api_version: str | None,
+) -> None:
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.taxonomy import BaseModelType
+    from tests.backend.model_manager.load.ltx2_transformer_fixture import tiny_transformer_checkpoint
+
+    checkpoint = tmp_path / f"ltx-2.5-22b-{api_version}-{storage}.safetensors"
+    save_file({key: tensor.bfloat16() for key, tensor in tiny_transformer_checkpoint().items()}, checkpoint)
+    installer = model_record_routes.install
+    store = model_record_routes.store
+    original_model_count = len(store.all_models())
+    params = {"source": checkpoint.as_posix(), "inplace": "true"}
+    if api_version is not None:
+        params["weight_storage_api"] = api_version
+
+    response = client.post(
+        "/api/v2/models/install", params=params, json={"default_settings": {"weight_storage": storage}}
+    )
+
+    assert response.status_code == 201
+    job = installer.get_job_by_id(response.json()["id"])
+    installer.wait_for_job(job, timeout=10)
+    if storage == "dense":
+        assert job.errored
+        assert "Weight storage choice 'dense' is unavailable" in (job.error or "")
+        assert len(store.all_models()) == original_model_count
+        return
+    assert job.complete
+    assert job.config_out is not None
+    assert job.config_out.base is BaseModelType.LTX2
+    stored = store.get_model(job.config_out.key)
+    assert stored.default_settings is not None
+    assert stored.default_settings.weight_storage == storage
+    assert stored.default_settings.fp8_storage is None
+
+
+def test_bulk_install_skips_an_unsupported_storage_preference_after_identification(
+    client: TestClient, model_record_routes: Any, tmp_path: Path
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    checkpoint = tmp_path / "sd1_vae.safetensors"
+    save_file(
+        {
+            "encoder.conv_in.weight": torch.zeros(8, 3, 3, 3),
+            "decoder.conv_in.weight": torch.zeros(8, 4, 3, 3),
+        },
+        checkpoint,
+    )
+
+    response = client.post(
+        "/api/v2/models/install",
+        params={
+            "source": checkpoint.as_posix(),
+            "inplace": "true",
+            "weight_storage_api": "2",
+            "weight_storage_if_supported": "true",
+        },
+        json={
+            "name": "Bulk VAE",
+            "default_settings": {"weight_storage": "nvfp4", "fp8_storage": True},
+            "description": "Retained during storage preference handling",
+        },
+    )
+
+    assert response.status_code == 201
+    job = model_record_routes.install.get_job_by_id(response.json()["id"])
+    model_record_routes.install.wait_for_job(job, timeout=10)
+
+    assert job.complete
+    assert job.weight_storage_if_supported
+    assert job.skipped_weight_storage == "nvfp4"
+    assert job.config_in.default_settings is not None
+    assert job.config_in.default_settings.weight_storage == "nvfp4"
+    assert job.config_out is not None
+    assert job.config_out.type.value == "vae"
+    assert job.config_out.name == "Bulk VAE"
+    assert job.config_out.description == "Retained during storage preference handling"
+
+
+def test_bulk_storage_preference_requires_api_v2(client: TestClient, model_record_routes: Any) -> None:
+    response = client.post(
+        "/api/v2/models/install",
+        params={"source": "/tmp/not-a-model.safetensors", "weight_storage_if_supported": "true"},
+        json={"default_settings": {"weight_storage": "nvfp4"}},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "weight_storage_if_supported requires weight_storage_api=2"
+
+
 def test_reidentify_model_answers_with_the_service_outcome(
     client: TestClient, model_record_routes: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -560,6 +1149,153 @@ def test_reidentify_model_answers_with_the_service_outcome(
 
     assert unusable.status_code == 400
     assert unknown.status_code == 404
+
+
+def _write_sd1_main_record(model_record_routes: Any, mm2_app_config: Any, key: str, base: Any) -> None:
+    """A stored SD-1 main record whose file is a checkpoint of `base`."""
+    import torch
+    from safetensors.torch import save_file
+
+    from invokeai.backend.model_manager.configs.main import Main_Checkpoint_SD1_Config
+
+    prefix, width = {
+        "sd-1": ("model.diffusion_model.input_blocks.2.1.transformer_blocks.0.attn2", 768),
+        "sdxl": ("model.diffusion_model.input_blocks.4.1.transformer_blocks.0.attn2", 2048),
+    }[base]
+    save_file(
+        {
+            f"{prefix}.to_k.weight": torch.zeros(1, width),
+            "model.diffusion_model.input_blocks.0.0.weight": torch.zeros(1, 4, 1, 1),
+        },
+        mm2_app_config.models_path / f"{key}.safetensors",
+    )
+    model_record_routes.store.add_model(
+        Main_Checkpoint_SD1_Config(
+            key=key,
+            path=f"{key}.safetensors",
+            name=key,
+            hash="hash",
+            file_size=1,
+            source="local-source",
+            source_type=ModelSourceType.Path,
+            prediction_type="epsilon",
+            variant="normal",
+        )
+    )
+
+
+def test_get_model_identification_previews_without_writing(
+    client: TestClient, model_record_routes: Any, mm2_app_config: Any
+) -> None:
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "wrong-base", "sdxl")
+    stored = model_record_routes.store.get_model("wrong-base")
+
+    preview = client.get("/api/v2/models/i/wrong-base/identification")
+    unknown = client.get("/api/v2/models/i/no-such-model/identification")
+
+    assert preview.status_code == 200
+    body = preview.json()
+    assert (body["changed"], body["refusal"]) == (True, None)
+    assert (body["proposed"]["base"], body["proposed"]["key"], body["proposed"]["name"]) == (
+        "sdxl",
+        "wrong-base",
+        "wrong-base",
+    )
+    assert model_record_routes.store.get_model("wrong-base") == stored
+    assert unknown.status_code == 404
+
+    # What the preview named is what reidentify then stores.
+    applied = client.post("/api/v2/models/i/wrong-base/reidentify")
+    assert applied.status_code == 200
+    assert applied.json()["base"] == body["proposed"]["base"]
+
+
+@pytest.mark.parametrize("params", [{}, {"weight_storage_api": "2"}], ids=["legacy", "api2"])
+def test_identification_previews_project_storage_like_reidentify(
+    client: TestClient, model_record_routes: Any, mm2_app_config: Any, params: dict[str, str]
+) -> None:
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "fp8-model", "sdxl")
+    url = "/api/v2/models/i/fp8-model"
+    saved = client.patch(f"{url}?weight_storage_api=2", json={"default_settings": {"weight_storage": "fp8"}})
+    assert saved.status_code == 200
+
+    single = client.get(f"{url}/identification", params=params)
+    bulk = client.post("/api/v2/models/i/bulk_identification", params=params, json={"keys": ["fp8-model"]})
+    assert single.status_code == bulk.status_code == 200
+    assert bulk.json()["results"][0]["preview"] == single.json()
+    proposed = single.json()["proposed"]
+    assert proposed["default_settings"]["fp8_storage"] is True
+    if params:
+        assert proposed["default_settings"]["weight_storage"] == "fp8"
+        assert proposed["weight_storage_options"] == ["default", "fp8"]
+    else:
+        assert "weight_storage" not in proposed["default_settings"]
+        assert "weight_storage_options" not in proposed
+
+    applied = client.post(f"{url}/reidentify", params=params)
+    assert applied.status_code == 200
+    assert applied.json()["default_settings"] == proposed["default_settings"]
+    assert applied.json().get("weight_storage_options") == proposed.get("weight_storage_options")
+
+
+def test_get_model_identification_is_not_blocked_by_a_running_operation_on_the_key(
+    client: TestClient, model_record_routes: Any, mm2_app_config: Any
+) -> None:
+    from invokeai.app.api.routers.model_manager import _claim_model_key
+
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "busy-key", "sd-1")
+    with _claim_model_key("busy-key"):
+        assert client.post("/api/v2/models/i/busy-key/reidentify").status_code == 409
+        assert client.get("/api/v2/models/i/busy-key/identification").status_code == 200
+
+
+def test_get_model_identification_of_missing_files_is_a_400(
+    client: TestClient, model_record_routes: Any, mm2_app_config: Any
+) -> None:
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "gone", "sd-1")
+    (mm2_app_config.models_path / "gone.safetensors").unlink()
+
+    assert client.get("/api/v2/models/i/gone/identification").status_code == 400
+
+
+def test_bulk_model_identification_reports_per_key_and_deduplicates(
+    client: TestClient, model_record_routes: Any, mm2_app_config: Any
+) -> None:
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "wrong-base", "sdxl")
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "fine", "sd-1")
+    _write_sd1_main_record(model_record_routes, mm2_app_config, "gone", "sd-1")
+    (mm2_app_config.models_path / "gone.safetensors").unlink()
+
+    response = client.post(
+        "/api/v2/models/i/bulk_identification",
+        json={"keys": ["wrong-base", "no-such-model", "fine", "wrong-base", "gone"]},
+    )
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert [r["key"] for r in results] == ["wrong-base", "no-such-model", "fine", "gone"]
+    by_key = {r["key"]: r for r in results}
+    assert by_key["wrong-base"]["preview"]["changed"] is True
+    assert by_key["wrong-base"]["error"] is None
+    assert by_key["fine"]["preview"]["changed"] is False
+    assert by_key["no-such-model"]["preview"] is None and by_key["no-such-model"]["error"]
+    assert by_key["gone"]["preview"] is None and by_key["gone"]["error"]
+
+
+def test_bulk_model_identification_bounds_the_request(client: TestClient, model_record_routes: Any) -> None:
+    from invokeai.app.api.routers._limits import MAX_MODEL_IDENTIFICATION_BATCH_SIZE
+
+    at_limit = client.post(
+        "/api/v2/models/i/bulk_identification",
+        json={"keys": [f"k{i}" for i in range(MAX_MODEL_IDENTIFICATION_BATCH_SIZE)]},
+    )
+    over_limit = client.post(
+        "/api/v2/models/i/bulk_identification",
+        json={"keys": [f"k{i}" for i in range(MAX_MODEL_IDENTIFICATION_BATCH_SIZE + 1)]},
+    )
+
+    assert at_limit.status_code == 200
+    assert over_limit.status_code == 422
 
 
 def test_convert_model_rejects_a_second_conversion_while_one_is_running() -> None:
@@ -755,6 +1491,25 @@ def test_convert_model_retains_recovery_source_and_restores_model_name(monkeypat
     assert recovery_path.is_dir()
     assert (recovery_path / "original" / "weights.safetensors").read_text() == "converted"
     assert model_config.name == "Original Model"
+
+
+def test_hugging_face_install_page_shows_the_source_as_text(
+    monkeypatch: Any, client: TestClient, mm2_app_config: Any
+) -> None:
+    services = type("Services", (), {"configuration": mm2_app_config})()
+    monkeypatch.setattr(
+        "invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(DummyInvoker(services))
+    )
+
+    def unknown_repo(*_args: Any, **_kwargs: Any) -> None:
+        raise UnknownMetadataException()
+
+    monkeypatch.setattr(HuggingFaceMetadataFetch, "from_id", unknown_repo)
+
+    response = client.get("/api/v2/models/install/huggingface", params={"source": "org/repo::<b>&"})
+
+    assert response.status_code == 400
+    assert "Repo ID: org/repo::&lt;b&gt;&amp;</p>" in response.text
 
 
 def test_cancel_model_install_does_not_map_unrelated_value_error_to_conflict(monkeypatch: Any) -> None:
@@ -1035,7 +1790,7 @@ def test_conversion_cleans_scratch_after_success_and_ordinary_failure(
         logger=MagicMock(),
     )
     monkeypatch.setattr(model_manager_router, "ApiDependencies", MockApiDependencies(DummyInvoker(services)))
-    monkeypatch.setattr(model_manager_router, "prepare_model_config_for_response", lambda config, _deps: config)
+    monkeypatch.setattr(model_manager_router, "prepare_model_config_for_response", lambda config, _deps, *_args: config)
 
     if install_fails:
         with pytest.raises(HTTPException) as exc_info:
@@ -1122,7 +1877,7 @@ def test_delete_is_refused_while_the_same_model_is_being_converted() -> None:
     release_conversion = threading.Event()
     installer = MagicMock()
 
-    def blocking_conversion(key: str, user_id: str) -> object:
+    def blocking_conversion(key: str, user_id: str, weight_storage_api: int = 0) -> object:
         conversion_running.set()
         assert release_conversion.wait(timeout=30)
         return MagicMock()
@@ -1166,7 +1921,7 @@ def test_bulk_delete_reports_a_busy_key_instead_of_racing_it() -> None:
     release_conversion = threading.Event()
     installer = MagicMock()
 
-    def blocking_conversion(key: str, user_id: str) -> object:
+    def blocking_conversion(key: str, user_id: str, weight_storage_api: int = 0) -> object:
         conversion_running.set()
         assert release_conversion.wait(timeout=30)
         return MagicMock()
@@ -1211,7 +1966,7 @@ def conversion_in_flight():
         running = threading.Event()
         release = threading.Event()
 
-        def blocking_conversion(key: str, user_id: str) -> object:
+        def blocking_conversion(key: str, user_id: str, weight_storage_api: int = 0) -> object:
             running.set()
             assert release.wait(timeout=30)
             return MagicMock()
@@ -1547,7 +2302,11 @@ async def test_record_writes_run_while_holding_the_claim() -> None:
 
     with (
         patch.object(model_manager, "ApiDependencies") as deps,
-        patch.object(model_manager, "prepare_model_config_for_response", lambda config, _deps: config),
+        patch.object(
+            model_manager,
+            "prepare_model_config_for_response",
+            lambda config, _deps, _weight_storage_api: config,
+        ),
     ):
         deps.invoker.services.model_manager.update_model_record.side_effect = record("update")
         deps.invoker.services.model_manager.reidentify_model.side_effect = record("reidentify")
@@ -1737,3 +2496,256 @@ def test_the_orphan_routes_scan_with_the_model_records(
     assert deleted.status_code == 200, deleted.text
     assert deleted.json() == {"deleted": ["unregistered"], "errors": {}}
     assert (models_path / "registered").exists() and not (models_path / "unregistered").exists()
+
+
+@pytest.fixture
+def quantized_copy_api(
+    enable_multiuser: Any, mock_invoker: Any, admin_token: str, user1_token: str, client: TestClient
+):
+    from unittest.mock import MagicMock
+
+    installer = MagicMock()
+    mock_invoker.services.model_manager.install = installer
+    return client, installer, {"admin": admin_token, "user": user1_token}
+
+
+def _quantized_copy_job() -> Any:
+    from invokeai.app.services.model_install.model_install_common import LocalModelSource, ModelInstallJob
+    from invokeai.app.services.model_records import ModelRecordChanges
+
+    source = LocalModelSource(path="/models/original.safetensors")
+    return ModelInstallJob(
+        id=0,
+        source=source,
+        local_path=Path(source.path),
+        config_in=ModelRecordChanges(name="Quantized copy"),
+        operation="quantized_copy",
+        stage="waiting",
+        progress=0,
+        source_model_key="source-key",
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("get", "/api/v2/models/i/source-key/quantized-copy/options", None),
+        ("post", "/api/v2/models/i/source-key/quantized-copy", {"name": "Copy", "weight_storage": "int8"}),
+    ],
+)
+def test_quantized_copy_routes_require_admin(
+    method: str, path: str, body: dict[str, str] | None, quantized_copy_api: Any
+) -> None:
+    client, installer, tokens = quantized_copy_api
+    request = getattr(client, method)
+    if body is None:
+        response = request(path, headers={"Authorization": f"Bearer {tokens['user']}"})
+    else:
+        response = request(path, json=body, headers={"Authorization": f"Bearer {tokens['user']}"})
+    assert response.status_code == 403
+    installer.quantized_copy_options.assert_not_called()
+    installer.save_quantized_copy.assert_not_called()
+
+
+def test_quantized_copy_routes_require_authentication(quantized_copy_api: Any) -> None:
+    client, installer, _ = quantized_copy_api
+    options = client.get("/api/v2/models/i/source-key/quantized-copy/options")
+    copy = client.post("/api/v2/models/i/source-key/quantized-copy", json={"name": "Copy", "weight_storage": "int8"})
+    assert options.status_code == 401
+    assert copy.status_code == 401
+    installer.quantized_copy_options.assert_not_called()
+    installer.save_quantized_copy.assert_not_called()
+
+
+def test_quantized_copy_options_returns_exactly_the_supported_choices(quantized_copy_api: Any) -> None:
+    client, installer, tokens = quantized_copy_api
+    installer.quantized_copy_options.return_value = {
+        "fp8_invokeai": None,
+        "int8": "The checkpoint contains mixed-precision weights.",
+        "nvfp4": None,
+    }
+
+    response = client.get(
+        "/api/v2/models/i/source-key/quantized-copy/options", headers={"Authorization": f"Bearer {tokens['admin']}"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "choices": [
+            {"weight_storage": "fp8_invokeai", "available": True, "reason": None},
+            {
+                "weight_storage": "int8",
+                "available": False,
+                "reason": "The checkpoint contains mixed-precision weights.",
+            },
+            {"weight_storage": "nvfp4", "available": True, "reason": None},
+        ]
+    }
+    installer.quantized_copy_options.assert_called_once_with("source-key")
+
+
+def test_quantized_copy_options_returns_reasons_for_unsupported_models(quantized_copy_api: Any) -> None:
+    from invokeai.app.services.model_install.model_install_common import InvalidModelConfigException
+
+    client, installer, tokens = quantized_copy_api
+    installer.quantized_copy_options.side_effect = InvalidModelConfigException(
+        "Only installed checkpoints can be copied."
+    )
+
+    response = client.get(
+        "/api/v2/models/i/source-key/quantized-copy/options", headers={"Authorization": f"Bearer {tokens['admin']}"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "choices": [
+            {
+                "weight_storage": storage,
+                "available": False,
+                "reason": "Only installed checkpoints can be copied.",
+            }
+            for storage in ("fp8_invokeai", "int8", "nvfp4")
+        ]
+    }
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_quantized_copy_rejects_invalid_saved_records_without_echoing_their_values(
+    method: str,
+    client: TestClient,
+    admin_token: str,
+    mock_invoker: Any,
+    mock_sqlite_database: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import torch
+
+    from invokeai.app.services.model_install.model_install_default import ModelInstallService
+    from invokeai.app.services.model_records.model_records_sql import ModelRecordServiceSQL
+
+    logger = logging.getLogger(__name__)
+    service = ModelInstallService(
+        app_config=mock_invoker.services.configuration,
+        record_store=ModelRecordServiceSQL(mock_sqlite_database, logger),
+        download_queue=mock_invoker.services.download_queue,
+    )
+    monkeypatch.setattr(service, "_quantized_copy_execution_device", lambda: torch.device("cpu"))
+    mock_invoker.services.model_manager.install = service
+    record = TI_File_SD1_Config(
+        key="source-key",
+        path="models/embedding.safetensors",
+        name="Source embedding",
+        hash="abc123",
+        file_size=18,
+        source="models/embedding.safetensors",
+        source_type=ModelSourceType.Path,
+    ).model_dump(mode="json")
+    record["description"] = {"private": "hidden-record-value"}
+    mock_sqlite_database.queries.models.insert("source-key", json.dumps(record))
+    url = "/api/v2/models/i/source-key/quantized-copy"
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    reason = "The saved model configuration is invalid."
+
+    if method == "GET":
+        response = client.get(f"{url}/options", headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "choices": [
+                {"weight_storage": storage, "available": False, "reason": reason}
+                for storage in ("fp8_invokeai", "int8", "nvfp4")
+            ]
+        }
+    else:
+        monkeypatch.setattr(service, "_wait_for_restore_complete", lambda: None)
+        response = client.post(url, json={"name": "Copy", "weight_storage": "int8"}, headers=headers)
+        assert response.status_code == 400
+        assert response.json() == {"detail": reason}
+
+
+def test_quantized_copy_options_returns_retryable_conflict_when_model_construction_is_busy(
+    quantized_copy_api: Any,
+) -> None:
+    from invokeai.app.services.model_operations import ModelOperationConflictError
+
+    client, installer, tokens = quantized_copy_api
+    installer.quantized_copy_options.side_effect = ModelOperationConflictError(
+        "Model construction is busy. Wait for it to finish and retry the options request."
+    )
+
+    response = client.get(
+        "/api/v2/models/i/source-key/quantized-copy/options", headers={"Authorization": f"Bearer {tokens['admin']}"}
+    )
+
+    assert response.status_code == 409
+    assert "Wait for it to finish" in response.json()["detail"]
+    installer.quantized_copy_options.assert_called_once_with("source-key")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "Copy", "weight_storage": "fp8"},
+        {"name": "", "weight_storage": "int8"},
+    ],
+)
+def test_quantized_copy_rejects_invalid_requests_before_queueing(body: dict[str, str], quantized_copy_api: Any) -> None:
+    client, installer, tokens = quantized_copy_api
+    response = client.post(
+        "/api/v2/models/i/source-key/quantized-copy",
+        json=body,
+        headers={"Authorization": f"Bearer {tokens['admin']}"},
+    )
+
+    assert response.status_code == 422
+    installer.save_quantized_copy.assert_not_called()
+
+
+def test_quantized_copy_queues_job_zero_and_preserves_copy_operation_fields(quantized_copy_api: Any) -> None:
+    client, installer, tokens = quantized_copy_api
+    job = _quantized_copy_job()
+    installer.save_quantized_copy.return_value = job
+
+    response = client.post(
+        "/api/v2/models/i/source-key/quantized-copy",
+        json={"name": "Quantized copy", "weight_storage": "fp8_invokeai"},
+        headers={"Authorization": f"Bearer {tokens['admin']}"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["id"] == 0
+    assert response.json()["operation"] == "quantized_copy"
+    assert response.json()["stage"] == "waiting"
+    assert response.json()["progress"] == 0
+    assert response.json()["source_model_key"] == "source-key"
+    installer.save_quantized_copy.assert_called_once_with("source-key", "Quantized copy", "fp8_invokeai")
+
+
+@pytest.mark.parametrize("error", [DuplicateModelException("name already exists"), FileExistsError("path exists")])
+def test_quantized_copy_reports_collisions(error: Exception, quantized_copy_api: Any) -> None:
+    client, installer, tokens = quantized_copy_api
+    installer.save_quantized_copy.side_effect = error
+
+    response = client.post(
+        "/api/v2/models/i/source-key/quantized-copy",
+        json={"name": "Copy", "weight_storage": "int8"},
+        headers={"Authorization": f"Bearer {tokens['admin']}"},
+    )
+
+    assert response.status_code == 409
+
+
+def test_quantized_copy_job_status_and_cancellation_accept_job_id_zero(quantized_copy_api: Any) -> None:
+    client, installer, tokens = quantized_copy_api
+    job = _quantized_copy_job()
+    installer.get_job_by_id.return_value = job
+
+    status_response = client.get(
+        "/api/v2/models/install/0?weight_storage_api=2", headers={"Authorization": f"Bearer {tokens['admin']}"}
+    )
+    cancel_response = client.delete("/api/v2/models/install/0", headers={"Authorization": f"Bearer {tokens['admin']}"})
+
+    assert status_response.status_code == 200
+    assert status_response.json()["operation"] == "quantized_copy"
+    assert cancel_response.status_code == 201
+    installer.get_job_by_id.assert_called_with(0)
+    installer.cancel_job.assert_called_once_with(job)

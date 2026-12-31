@@ -134,7 +134,7 @@ const createHarness = (
     getToolContext: () => ctx,
     handleEscape: opts.handleEscape,
     hasFocus: opts.hasFocus,
-    hasTool: (id) => registered.has(id),
+    getTool: (id) => (registered.has(id) ? tool : undefined),
     isReplaying: () => opts.replaying?.() ?? false,
     maybeCommitModalSession: opts.maybeCommitModalSession,
     onGestureChange: (active) => gestureChanges.push(active),
@@ -533,6 +533,52 @@ describe('pointer pipeline: Alt eyedropper hold', () => {
     const space = makeKeyEvent({ code: 'Space', target: SURFACE_TARGET });
     h.pipeline.onKeyUp(space);
     expect(space.preventDefault).not.toHaveBeenCalled();
+  });
+
+  const adjustHarness = (handleEscape = vi.fn()) => {
+    const h = createHarness({ handleEscape, tools: ['view', 'brush', 'colorPicker'] });
+    const drags: string[] = [];
+    h.tool.beginAdjustDrag = (_ctx, start) => {
+      drags.push(`begin ${start.screenPoint.x}`);
+      return { end: (keep) => drags.push(`end ${keep}`), move: (input) => drags.push(`move ${input.screenPoint.x}`) };
+    };
+    h.pipeline.onPointerEnter();
+    return { ...h, drags };
+  };
+  const altRight = (clientX: number, buttons = 2) => makePointerEvent({ altKey: true, button: 2, buttons, clientX });
+
+  it('hands an Alt+right-drag to the tool under the picker, opens no menu for it, and Escape takes it back', () => {
+    const handleEscape = vi.fn();
+    const h = adjustHarness(handleEscape);
+    h.pipeline.onKeyDown(altDown());
+    h.pipeline.onPointerDown(altRight(10));
+    h.pipeline.onPointerMove(altRight(30));
+    h.pipeline.onPointerUp(altRight(30, 0));
+    expect(h.drags).toEqual(['begin 10', 'move 30', 'end true']);
+    expect(h.tool.downs).toHaveLength(0);
+    expect(h.setTool.mock.calls.map(([id]) => id)).toEqual(['colorPicker', 'brush', 'colorPicker']);
+    // Windows sends the menu event after the release.
+    expect(h.pipeline.claimContextMenu()).toBe(true);
+    expect(h.pipeline.claimContextMenu()).toBe(false);
+
+    h.pipeline.onPointerDown(altRight(10));
+    h.pipeline.onKeyDown(makeKeyEvent({ key: 'Escape', target: SURFACE_TARGET }));
+    expect(h.drags.slice(3)).toEqual(['begin 10', 'end false']);
+    expect(handleEscape).not.toHaveBeenCalled();
+    expect(h.pipeline.isGestureActive()).toBe(false);
+  });
+
+  it('leaves a plain right-click to the context menu and an Alt+left-click to the picker', () => {
+    const h = adjustHarness();
+    h.pipeline.onPointerDown(makePointerEvent({ button: 2, buttons: 2 }));
+    expect(h.pipeline.isGestureActive()).toBe(false);
+    expect(h.pipeline.claimContextMenu()).toBe(false);
+    h.pipeline.onPointerUp(makePointerEvent({ button: 2, buttons: 0 }));
+
+    h.pipeline.onKeyDown(altDown());
+    h.pipeline.onPointerDown(makePointerEvent({ altKey: true }));
+    expect(h.tool.downs).toHaveLength(1);
+    expect(h.drags).toEqual([]);
   });
 });
 

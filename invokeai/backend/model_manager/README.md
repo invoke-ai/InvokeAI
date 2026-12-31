@@ -74,7 +74,7 @@ Model loaders handle instantiating models from disk into memory.
 
 **Model Cache** (`load/model_cache/`):
 
-Each generation device has a `ModelCache` that tracks entries, lookups, first-use protection and locks. Each cache owns a `MemoryManager` (`load/model_cache/memory_manager.py`) that calculates capacity, decides which models to admit or evict, and plans residency and transfers. For RAM eviction the manager selects eligible entries in least-recently-used order. Device offload starts with smaller models. The cache removes entries and the cached model implementations move the tensors.
+Each generation device has a `ModelCache` that tracks entries, lookups, first-use protection and locks. Each cache owns a `MemoryManager` (`load/model_cache/memory_manager.py`) that calculates capacity, decides which models to admit or evict, and plans residency and transfers. For RAM eviction the manager selects eligible entries in least-recently-used order. Device offload takes models not used by the last four sessions (queue items) that ran on or borrowed the device first and then the rest, within both text encoders before other models and smaller before larger. The cache removes entries and the cached model implementations move the tensors.
 
 The application's device caches share one `RamBudget` and one `SharedCpuWeightsStore`, so shared CPU weights count once.
 

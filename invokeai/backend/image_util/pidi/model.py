@@ -5,276 +5,12 @@ Date: Feb 18, 2021
 
 import math
 
-import cv2
-import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
-def img2tensor(imgs, bgr2rgb=True, float32=True):
-    """Numpy array to tensor.
-
-    Args:
-        imgs (list[ndarray] | ndarray): Input images.
-        bgr2rgb (bool): Whether to change bgr to rgb.
-        float32 (bool): Whether to change to float32.
-
-    Returns:
-        list[tensor] | tensor: Tensor images. If returned results only have
-            one element, just return tensor.
-    """
-
-    def _totensor(img, bgr2rgb, float32):
-        if img.shape[2] == 3 and bgr2rgb:
-            if img.dtype == 'float64':
-                img = img.astype('float32')
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        img = torch.from_numpy(img.transpose(2, 0, 1))
-        if float32:
-            img = img.float()
-        return img
-
-    if isinstance(imgs, list):
-        return [_totensor(img, bgr2rgb, float32) for img in imgs]
-    else:
-        return _totensor(imgs, bgr2rgb, float32)
-
 nets = {
-    'baseline': {
-        'layer0':  'cv',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'cv',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'cv',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'cv',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'c-v15': {
-        'layer0':  'cd',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'cv',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'cv',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'cv',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'a-v15': {
-        'layer0':  'ad',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'cv',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'cv',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'cv',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'r-v15': {
-        'layer0':  'rd',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'cv',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'cv',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'cv',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'cvvv4': {
-        'layer0':  'cd',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'cd',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'cd',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'cd',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'avvv4': {
-        'layer0':  'ad',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'ad',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'ad',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'ad',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'rvvv4': {
-        'layer0':  'rd',
-        'layer1':  'cv',
-        'layer2':  'cv',
-        'layer3':  'cv',
-        'layer4':  'rd',
-        'layer5':  'cv',
-        'layer6':  'cv',
-        'layer7':  'cv',
-        'layer8':  'rd',
-        'layer9':  'cv',
-        'layer10': 'cv',
-        'layer11': 'cv',
-        'layer12': 'rd',
-        'layer13': 'cv',
-        'layer14': 'cv',
-        'layer15': 'cv',
-        },
-    'cccv4': {
-        'layer0':  'cd',
-        'layer1':  'cd',
-        'layer2':  'cd',
-        'layer3':  'cv',
-        'layer4':  'cd',
-        'layer5':  'cd',
-        'layer6':  'cd',
-        'layer7':  'cv',
-        'layer8':  'cd',
-        'layer9':  'cd',
-        'layer10': 'cd',
-        'layer11': 'cv',
-        'layer12': 'cd',
-        'layer13': 'cd',
-        'layer14': 'cd',
-        'layer15': 'cv',
-        },
-    'aaav4': {
-        'layer0':  'ad',
-        'layer1':  'ad',
-        'layer2':  'ad',
-        'layer3':  'cv',
-        'layer4':  'ad',
-        'layer5':  'ad',
-        'layer6':  'ad',
-        'layer7':  'cv',
-        'layer8':  'ad',
-        'layer9':  'ad',
-        'layer10': 'ad',
-        'layer11': 'cv',
-        'layer12': 'ad',
-        'layer13': 'ad',
-        'layer14': 'ad',
-        'layer15': 'cv',
-        },
-    'rrrv4': {
-        'layer0':  'rd',
-        'layer1':  'rd',
-        'layer2':  'rd',
-        'layer3':  'cv',
-        'layer4':  'rd',
-        'layer5':  'rd',
-        'layer6':  'rd',
-        'layer7':  'cv',
-        'layer8':  'rd',
-        'layer9':  'rd',
-        'layer10': 'rd',
-        'layer11': 'cv',
-        'layer12': 'rd',
-        'layer13': 'rd',
-        'layer14': 'rd',
-        'layer15': 'cv',
-        },
-    'c16': {
-        'layer0':  'cd',
-        'layer1':  'cd',
-        'layer2':  'cd',
-        'layer3':  'cd',
-        'layer4':  'cd',
-        'layer5':  'cd',
-        'layer6':  'cd',
-        'layer7':  'cd',
-        'layer8':  'cd',
-        'layer9':  'cd',
-        'layer10': 'cd',
-        'layer11': 'cd',
-        'layer12': 'cd',
-        'layer13': 'cd',
-        'layer14': 'cd',
-        'layer15': 'cd',
-        },
-    'a16': {
-        'layer0':  'ad',
-        'layer1':  'ad',
-        'layer2':  'ad',
-        'layer3':  'ad',
-        'layer4':  'ad',
-        'layer5':  'ad',
-        'layer6':  'ad',
-        'layer7':  'ad',
-        'layer8':  'ad',
-        'layer9':  'ad',
-        'layer10': 'ad',
-        'layer11': 'ad',
-        'layer12': 'ad',
-        'layer13': 'ad',
-        'layer14': 'ad',
-        'layer15': 'ad',
-        },
-    'r16': {
-        'layer0':  'rd',
-        'layer1':  'rd',
-        'layer2':  'rd',
-        'layer3':  'rd',
-        'layer4':  'rd',
-        'layer5':  'rd',
-        'layer6':  'rd',
-        'layer7':  'rd',
-        'layer8':  'rd',
-        'layer9':  'rd',
-        'layer10': 'rd',
-        'layer11': 'rd',
-        'layer12': 'rd',
-        'layer13': 'rd',
-        'layer14': 'rd',
-        'layer15': 'rd',
-        },
     'carv4': {
         'layer0':  'cd',
         'layer1':  'ad',
@@ -339,9 +75,6 @@ def createConvFunc(op_type):
             y = F.conv2d(x, buffer, bias, stride=stride, padding=padding, dilation=dilation, groups=groups)
             return y
         return func
-    else:
-        print('impossible to be here unless you force that')
-        return None
 
 class Conv2d(nn.Module):
     def __init__(self, pdc, in_channels, out_channels, kernel_size, stride=1, padding=0, dilation=1, groups=1, bias=False):
@@ -460,60 +193,16 @@ class PDCBlock(nn.Module):
         y = y + x
         return y
 
-class PDCBlock_converted(nn.Module):
-    """
-    CPDC, APDC can be converted to vanilla 3x3 convolution
-    RPDC can be converted to vanilla 5x5 convolution
-    """
-    def __init__(self, pdc, inplane, ouplane, stride=1):
-        super(PDCBlock_converted, self).__init__()
-        self.stride=stride
-
-        if self.stride > 1:
-            self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
-            self.shortcut = nn.Conv2d(inplane, ouplane, kernel_size=1, padding=0)
-        if pdc == 'rd':
-            self.conv1 = nn.Conv2d(inplane, inplane, kernel_size=5, padding=2, groups=inplane, bias=False)
-        else:
-            self.conv1 = nn.Conv2d(inplane, inplane, kernel_size=3, padding=1, groups=inplane, bias=False)
-        self.relu2 = nn.ReLU()
-        self.conv2 = nn.Conv2d(inplane, ouplane, kernel_size=1, padding=0, bias=False)
-
-    def forward(self, x):
-        if self.stride > 1:
-            x = self.pool(x)
-        y = self.conv1(x)
-        y = self.relu2(y)
-        y = self.conv2(y)
-        if self.stride > 1:
-            x = self.shortcut(x)
-        y = y + x
-        return y
-
 class PiDiNet(nn.Module):
-    def __init__(self, inplane, pdcs, dil=None, sa=False, convert=False):
+    def __init__(self, inplane, pdcs, dil):
         super(PiDiNet, self).__init__()
-        self.sa = sa
-        if dil is not None:
-            assert isinstance(dil, int), 'dil should be an int'
         self.dil = dil
 
         self.fuseplanes = []
 
         self.inplane = inplane
-        if convert:
-            if pdcs[0] == 'rd':
-                init_kernel_size = 5
-                init_padding = 2
-            else:
-                init_kernel_size = 3
-                init_padding = 1
-            self.init_block = nn.Conv2d(3, self.inplane,
-                    kernel_size=init_kernel_size, padding=init_padding, bias=False)
-            block_class = PDCBlock_converted
-        else:
-            self.init_block = Conv2d(pdcs[0], 3, self.inplane, kernel_size=3, padding=1)
-            block_class = PDCBlock
+        self.init_block = Conv2d(pdcs[0], 3, self.inplane, kernel_size=3, padding=1)
+        block_class = PDCBlock
 
         self.block1_1 = block_class(pdcs[1], self.inplane, self.inplane)
         self.block1_2 = block_class(pdcs[2], self.inplane, self.inplane)
@@ -543,46 +232,18 @@ class PiDiNet(nn.Module):
         self.fuseplanes.append(self.inplane) # 4C
 
         self.conv_reduces = nn.ModuleList()
-        if self.sa and self.dil is not None:
-            self.attentions = nn.ModuleList()
-            self.dilations = nn.ModuleList()
-            for i in range(4):
-                self.dilations.append(CDCM(self.fuseplanes[i], self.dil))
-                self.attentions.append(CSAM(self.dil))
-                self.conv_reduces.append(MapReduce(self.dil))
-        elif self.sa:
-            self.attentions = nn.ModuleList()
-            for i in range(4):
-                self.attentions.append(CSAM(self.fuseplanes[i]))
-                self.conv_reduces.append(MapReduce(self.fuseplanes[i]))
-        elif self.dil is not None:
-            self.dilations = nn.ModuleList()
-            for i in range(4):
-                self.dilations.append(CDCM(self.fuseplanes[i], self.dil))
-                self.conv_reduces.append(MapReduce(self.dil))
-        else:
-            for i in range(4):
-                self.conv_reduces.append(MapReduce(self.fuseplanes[i]))
+        self.attentions = nn.ModuleList()
+        self.dilations = nn.ModuleList()
+        for i in range(4):
+            self.dilations.append(CDCM(self.fuseplanes[i], self.dil))
+            self.attentions.append(CSAM(self.dil))
+            self.conv_reduces.append(MapReduce(self.dil))
 
         self.classifier = nn.Conv2d(4, 1, kernel_size=1) # has bias
         nn.init.constant_(self.classifier.weight, 0.25)
         nn.init.constant_(self.classifier.bias, 0)
 
         # print('initialization done')
-
-    def get_weights(self):
-        conv_weights = []
-        bn_weights = []
-        relu_weights = []
-        for pname, p in self.named_parameters():
-            if 'bn' in pname:
-                bn_weights.append(p)
-            elif 'relu' in pname:
-                relu_weights.append(p)
-            else:
-                conv_weights.append(p)
-
-        return conv_weights, bn_weights, relu_weights
 
     def forward(self, x):
         H, W = x.size()[2:]
@@ -609,17 +270,8 @@ class PiDiNet(nn.Module):
         x4 = self.block4_4(x4)
 
         x_fuses = []
-        if self.sa and self.dil is not None:
-            for i, xi in enumerate([x1, x2, x3, x4]):
-                x_fuses.append(self.attentions[i](self.dilations[i](xi)))
-        elif self.sa:
-            for i, xi in enumerate([x1, x2, x3, x4]):
-                x_fuses.append(self.attentions[i](xi))
-        elif self.dil is not None:
-            for i, xi in enumerate([x1, x2, x3, x4]):
-                x_fuses.append(self.dilations[i](xi))
-        else:
-            x_fuses = [x1, x2, x3, x4]
+        for i, xi in enumerate([x1, x2, x3, x4]):
+            x_fuses.append(self.attentions[i](self.dilations[i](xi)))
 
         e1 = self.conv_reduces[0](x_fuses[0])
         e1 = F.interpolate(e1, (H, W), mode="bilinear", align_corners=False)
@@ -660,19 +312,5 @@ def config_model(model):
 
 def pidinet():
     pdcs = config_model('carv4')
-    dil = 24 #if args.dil else None
-    return PiDiNet(60, pdcs, dil=dil, sa=True)
-
-
-if __name__ == '__main__':
-    model = pidinet()
-    ckp = torch.load('table5_pidinet.pth')['state_dict']
-    model.load_state_dict({k.replace('module.',''):v for k, v in ckp.items()})
-    im = cv2.imread('examples/test_my/cat_v4.png')
-    im = img2tensor(im).unsqueeze(0)/255.
-    res = model(im)[-1]
-    res = res>0.5
-    res = res.float()
-    res = (res[0,0].cpu().data.numpy()*255.).astype(np.uint8)
-    print(res.shape)
-    cv2.imwrite('edge.png', res)
+    dil = 24
+    return PiDiNet(60, pdcs, dil=dil)

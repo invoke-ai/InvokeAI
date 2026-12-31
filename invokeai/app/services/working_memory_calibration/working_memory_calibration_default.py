@@ -74,10 +74,12 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     WorkingMemoryCalibrationResetResult,
     WorkingMemoryCalibrationRunCreated,
     WorkingMemoryCalibrationRunSummary,
+    WorkingMemoryCalibrationSdDecode,
     WorkingMemoryCalibrationStatus,
     calibration_origin,
     calibration_run_id,
     graph_model_identifiers,
+    sd_decoders,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_fits import (
     HeldBack,
@@ -88,9 +90,13 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     user_fit_of,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_plan import (
+    DECODE_LINES,
     VaeDtypes,
     build_plan,
+    decode_budget,
     decode_lines_of,
+    fits_decode_budget,
+    is_sd_decode_vae,
 )
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_store import (
     CalibrationStore,
@@ -99,7 +105,15 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 from invokeai.app.util.misc import uuid_string
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.vae_working_memory import dtype_name, estimate_untiled_vae_decode
+from invokeai.backend.util.sd_vae_precision import overflowed_vae_tile_size, replaces_float16, sd_vae_run_dtype
+from invokeai.backend.util.vae_working_memory import (
+    SD_VAE_LARGEST_TILE_SIZE,
+    dtype_name,
+    estimate_tiled_sd_vae_decode,
+    estimate_untiled_vae_decode,
+    sd_vae_pass_tile,
+    sd_vae_snapped_tile_size,
+)
 from invokeai.backend.working_memory import fingerprint, user_fit
 from invokeai.backend.working_memory.counters import Backend, backend_for, driver_method, method_verified, read_counters
 from invokeai.backend.working_memory.fingerprint import DeviceClass, Environment
@@ -192,6 +206,10 @@ def _untiled_decode_reservation(estimator: str, height: int, width: int, dtype: 
     return estimate_untiled_vae_decode(estimator, height, width, dtype, device).reservation_bytes
 
 
+def _tiled_decode_reservation(height: int, width: int, tile_size: int, dtype: str, device: torch.device) -> int:
+    return estimate_tiled_sd_vae_decode(height, width, tile_size, dtype, device).reservation_bytes
+
+
 @dataclass(frozen=True)
 class DeviceMemory:
     """A calibration device's memory as the plan sizes for it, read now."""
@@ -215,6 +233,7 @@ def _vae_dtypes(device: torch.device) -> VaeDtypes:
     return VaeDtypes(
         standalone_flux=dtype_name(TorchDevice.dtype_avoiding_float16(TorchDevice.choose_torch_dtype(device), device)),
         z_image_pipeline=dtype_name(TorchDevice.choose_bfloat16_safe_dtype(device)),
+        sd_decode_dtype=lambda vae_key: dtype_name(sd_vae_run_dtype("decode", False, device, vae_key)),
     )
 
 
@@ -560,12 +579,14 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
         device_memory: Optional[Callable[[torch.device], DeviceMemory]] = None,
         vae_dtypes: Callable[[torch.device], VaeDtypes] = _vae_dtypes,
         is_model_missing: Callable[[AnyModelConfig, Path], bool] = is_model_missing,
+        tiled_decode_reservation: Callable[[int, int, int, str, torch.device], int] = _tiled_decode_reservation,
     ) -> None:
         self._store = store
         self._generation_devices = generation_devices
         self._device_class_for = device_class_for
         self._environment_for = environment_for
         self._untiled_decode_reservation = untiled_decode_reservation
+        self._tiled_decode_reservation = tiled_decode_reservation
         self._device_memory = device_memory or self._cache_memory
         self._vae_dtypes = vae_dtypes
         self._is_model_missing = is_model_missing
@@ -936,6 +957,7 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             env_id=env.id,
             attempt_id=request.attempt_id,
             attempt_steps=request.attempt_steps,
+            planned_decode=request.planned_decode,
             soft=env.soft,
             model_identity=run_identity,
             graph_models=graph_models,
@@ -1189,6 +1211,20 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
                 ),
             )
             return changed
+        if (stale := self._stale_planned_decode(run, queue_item, device)) is not None:
+            # The code makes the client stop the attempt and plan again, as for a changed model.
+            self._observe(
+                run_id,
+                queue_item.item_id,
+                ObservedItem(
+                    status="failed",
+                    error_message=stale,
+                    error_code=MODEL_CHANGED,
+                    retried_from_item_id=queue_item.retried_from_item_id,
+                    observed_at=_now(),
+                ),
+            )
+            return stale
         self._observe(
             run_id,
             queue_item.item_id,
@@ -1197,6 +1233,68 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             ),
         )
         return None
+
+    def _stale_planned_decode(
+        self, run: CalibrationRun, queue_item: SessionQueueItem, device: torch.device
+    ) -> Optional[str]:
+        """Why the SD decode nodes of the item's graph would not run on the GPU in the dtype their case was sized for, or
+        None.
+
+        A standalone VAE set to `cpu_only` since runs on the CPU, whose decode no window measures: its node's dtype
+        would be fp32 whatever the case asks, so both of its cases are refused.
+
+        A decode node whose VAE the graph does not say is refused in fp32 too: it may be a `cpu_only` one.
+
+        A case is sized for the dtype its VAE decodes in when it is planned (`WorkingMemoryCalibrationPlannedDecode`).
+        What runs is read from the graph: each `l2i` node decodes in what `_sd_decode_dtype` gives for it and the VAE
+        that feeds it, by the plan's own rule (`VaeDtypes.sd_decode_dtype`, which reads `sd_vae_run_dtype`). That
+        moves with the memo (a VAE caught overflowing in float16 since, which a calibration's own decode does too),
+        with `sd_vae_half_precision`, with the device, and with the VAE the graph decodes with (the default VAE may
+        have changed between the plan and the compiled graph). Queue items outlive a restart, so a run planned before
+        a switch to bfloat16 meets it here. A run that sent no `planned_decode`, which a client before it queued, has
+        no dtype to compare, and its graph is refused as stale: the budget it was sized for is not known."""
+        session = getattr(queue_item, "session", None)
+        decoders = sd_decoders(session.graph) if session is not None else []
+        planned = run.planned_decode
+        for decoder in decoders:
+            if decoder.fp32 is None or decoder.vae_key is None:
+                return (
+                    f"The graph's decode node {decoder.node_id} takes its precision or its VAE from a node or edge "
+                    "this calibration does not know, so the dtype it decodes in is not known. Plan the calibration "
+                    "again."
+                )
+            vae = self._services.model_manager.store.get_model(decoder.vae_key)
+            if (on_cpu := self._cpu_decode_refusal(decoder.vae_key, vae)) is not None:
+                return (
+                    f"The graph's decode node {decoder.node_id} cannot be measured: {on_cpu}. Plan the calibration "
+                    "again."
+                )
+            current = self._sd_decode_dtype(device, decoder.vae_key, decoder.fp32)
+            if planned is None:
+                return (
+                    f"This calibration was queued without the dtype its decode was sized for, and its graph decodes "
+                    f"in {current} (VAE {decoder.vae_key}). Plan the calibration again."
+                )
+            if current != planned.dtype:
+                return (
+                    f"This calibration sized its decode for {planned.dtype}, and its graph decodes with the VAE "
+                    f"{decoder.vae_key} in {current} (the default VAE changed, it overflowed in float16 since, or "
+                    "sd_vae_half_precision changed): its memory use differs from what the case was planned for. "
+                    "Plan the calibration again."
+                )
+        return None
+
+    @staticmethod
+    def _cpu_decode_refusal(vae_key: str, vae: AnyModelConfig) -> Optional[str]:
+        """Why a decode with the VAE `vae_key` cannot be measured where it runs on the CPU, or None."""
+        # The rule the loader reads: only a standalone VAE's config has `cpu_only`.
+        if getattr(vae, "cpu_only", None) is not True:
+            return None
+        return f"the VAE {vae_key} now runs on the CPU (cpu_only): a decode there measures no GPU memory"
+
+    def _sd_decode_dtype(self, device: torch.device, vae_key: str, fp32: bool) -> str:
+        """The dtype an SD1/SDXL decode with the VAE `vae_key` runs in on `device` now."""
+        return "fp32" if fp32 else self._vae_dtypes_on(device).sd_decode_dtype(vae_key)
 
     def _model_changed_since(self, run: CalibrationRun, queue_item: SessionQueueItem) -> Optional[str]:
         """Why the item would not measure the model its run was planned with, or None: the run's model is gone, or its
@@ -1825,6 +1923,44 @@ class WorkingMemoryCalibrationService(WorkingMemoryCalibrationServiceBase):
             capacity_bytes=capacity,
             working_memory_floor_bytes=floor,
             force_tiled_decode=self._services.configuration.force_tiled_decode,
+        )
+
+    def get_sd_decode(
+        self, vae_key: str, *, width: int, height: int, fp32: bool, tiled: bool, tile_size: int
+    ) -> WorkingMemoryCalibrationSdDecode:
+        # Raises UnknownModelException for an unknown key.
+        vae = self._services.model_manager.store.get_model(vae_key)
+        if not is_sd_decode_vae(vae):
+            raise CalibrationGraphError(
+                f"Model {vae_key} is no SD1/SDXL VAE or main model: no l2i node decodes with it."
+            )
+        if (on_cpu := self._cpu_decode_refusal(vae_key, vae)) is not None:
+            raise CalibrationGraphError(f"This decode cannot be measured: {on_cpu}.")
+        device = self._calibration_device()
+        dtype = self._sd_decode_dtype(device, vae_key, fp32)
+        # The pass the node runs: `l2i` tiles when asked or under the setting, and only past the tile.
+        tile = None
+        if tiled or self._services.configuration.force_tiled_decode:
+            if tile_size > 0:
+                requested = sd_vae_snapped_tile_size(tile_size)
+            else:
+                # Known once the VAE overflowed, which is when the caller holds a decode to the budget. Read after the
+                # dtype: the memo gains both at once.
+                requested = overflowed_vae_tile_size(vae_key) or SD_VAE_LARGEST_TILE_SIZE
+            tile = sd_vae_pass_tile(height, width, requested)
+        # Priced and budgeted as `get_plan` sizes its cases.
+        self._try_refresh_user_fits("before sizing an SD decode")
+        capacity, floor = self._decode_capacity(device, import_estimator_modules())
+        if tile is None:
+            estimator = DECODE_LINES[vae.base].estimator
+            reservation = self._untiled_decode_reservation(estimator, height, width, dtype, device)
+        else:
+            reservation = self._tiled_decode_reservation(height, width, tile, dtype, device)
+        budget = decode_budget(self._device_class(device), capacity)
+        return WorkingMemoryCalibrationSdDecode(
+            dtype=dtype,
+            float16_fallback=not fp32 and replaces_float16(dtype),
+            fits_budget=fits_decode_budget(reservation, budget, floor),
         )
 
     def _available_models(self) -> list[AnyModelConfig]:
