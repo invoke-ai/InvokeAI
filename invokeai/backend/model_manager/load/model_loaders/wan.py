@@ -55,6 +55,7 @@ from invokeai.backend.model_manager.util.llamacpp_t5 import (
     load_t5_tokenizer_from_gguf,
     make_feed_forward_gguf_safe,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     FP8_WEIGHT_DTYPES,
@@ -591,8 +592,8 @@ class WanCheckpointModel(ModelLoader):
     upstream key layout as well as the diffusers one, ComfyUI ``fp8_scaled`` weights (kept packed with their own scale
     when FP8 Storage or the fp8 matmul uses them, folded into the compute dtype otherwise), and plain
     ``float8_e4m3fn`` weights with no scales (cast the same way as any other non-bf16 dtype). ComfyUI
-    ``int8_tensorwise`` (convrot) builds keep their marked layers in int8 as ``Int8ConvrotLinear`` and dequantize
-    them per forward; layers the model reads outside a matmul (``condition_embedder``) are widened at load instead.
+    ``int8_tensorwise`` (convrot) builds keep their marked layers in int8 as ``Int8ConvrotLinear``, which decode per
+    forward unless ``int8_compute`` covers them; layers the model reads outside a matmul (``condition_embedder``) are widened at load instead.
     FP8 Storage leaves an int8 build as loaded.
 
     Like the GGUF loader, one file is one expert; A14B pairing happens at the
@@ -725,8 +726,15 @@ class WanCheckpointModel(ModelLoader):
                 for key in [k for k in sd if is_scale_metadata_key(k) and k.rsplit(".", 1)[0] not in quantized]:
                     del sd[key]
                 logger.info(
-                    f"Wan 2.2: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
-                    "(int8_tensorwise checkpoint, dequantized per forward)"
+                    packed_storage_line(
+                        "Wan 2.2",
+                        "int8",
+                        kept=len(quantized),
+                        marked=len(int8_markers),
+                        dtype=model_dtype,
+                        details=("int8_tensorwise checkpoint",),
+                        decoded_reason="protected module paths",
+                    )
                 )
                 fp8_layers: dict[str, Fp8ScaledLayer] = {}
                 scaled_paths: set[str] = set()

@@ -1,4 +1,4 @@
-import type { SystemStyleObject } from '@chakra-ui/react';
+import type { SystemStyleObject, TextProps } from '@chakra-ui/react';
 import type {
   LineDisplayState,
   WorkingMemoryCase,
@@ -15,6 +15,7 @@ import {
   lineDisplayState,
   orderContributors,
   splitLine,
+  uncoveredDecodeLines,
 } from '@features/models/core/workingMemory';
 import { formatBytes, formatCount } from '@platform/i18n/languages';
 import { IconButton } from '@platform/ui/Button';
@@ -368,6 +369,23 @@ export const LineMeasurements = ({
       ) : null}
     </Stack>
   );
+};
+
+/** Names the decode dtypes of the model a plan leaves unmeasured; nothing when it measures them all. */
+export const UncoveredDecodes = ({
+  color,
+  plan,
+}: {
+  color?: TextProps['color'];
+  plan: Pick<WorkingMemoryPlan, 'not_covered'>;
+}) => {
+  const { t } = useTranslation();
+  const lineLabel = useLineLabel();
+  const lines = uncoveredDecodeLines(plan);
+
+  return lines.length > 0 ? (
+    <Text color={color}>{t('models.workingMemory.decodeNotCovered', { lines: lines.map(lineLabel).join(', ') })}</Text>
+  ) : null;
 };
 
 /** Other installed models whose estimates the same lines price, so a calibration moves them too. */

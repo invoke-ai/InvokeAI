@@ -65,6 +65,7 @@ from tests.fixtures.working_memory_calibration import (
     calibration_service,
     fake_environment,
     measured_window,
+    sd_fp16,
 )
 
 MIB = 2**20
@@ -2656,7 +2657,9 @@ def test_a_whole_pass_line_stays_unpriced_once_the_decode_runs_in_another_dtype(
     """With the VAE now in fp32, no line the decode prices on shares the old bf16 line's dtype. It is still one of an
     estimator the decode no longer reads."""
     _install_flux2(monkeypatch)
-    service = started(tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32"))
+    service = started(
+        tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32", sd_decode_dtype=sd_fp16)
+    )
     run_id = _create(service, "flux2")
     service.record_windows(
         run_id,
@@ -2676,7 +2679,9 @@ def test_a_recalibration_in_another_dtype_leaves_the_old_dtypes_lines_historical
     whole pass and of the strips, are measurements of a dtype its decode no longer runs in: they stay listed, unusable
     with their reasons, and `decode_lines` names the dtype the decode runs in now."""
     _install_flux2(monkeypatch)
-    service = started(tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32"))
+    service = started(
+        tmp_path, vae_dtypes=VaeDtypes(standalone_flux="fp32", z_image_pipeline="fp32", sd_decode_dtype=sd_fp16)
+    )
     old = _create(service, "flux2")
     service.record_windows(
         old,

@@ -22,8 +22,9 @@ Generate panel header's ↺ menu to take over the new defaults.
 
 Both checkpoints are released under the **FLUX Kommunity License v1.0**: non-commercial use, or commercial use
 for companies below US$5M in annual revenue. The Black Forest Labs repositories are gated: accept the license on
-the model's HuggingFace page and add your HuggingFace token under **API Keys** in the Model Manager. The GGUF
-copies are not gated, but the same license applies.
+the model's HuggingFace page. Repository installs use a Hugging Face token under **API Keys** in the Model Manager.
+Comfy-Org's gated NVFP4 starter files use the matching `remote_api_tokens` rule shown below. The GGUF copies are not
+gated, but the same license applies.
 
 This is a summary, not legal advice. Read the full license on the model's HuggingFace page before using a model
 commercially.
@@ -35,7 +36,7 @@ commercially.
 | bf16 (Diffusers or single file) | ≈ 10.3 GiB   | reference quality                       |
 | int8 (starter model)        | ≈ 5.4 GiB        | stays int8 on every GPU                 |
 | fp8r (Black Forest Labs)    | ≈ 5.8 GiB        | with FP8 Storage (switched on at install) or `fp8_compute`; ≈ 10.3 GiB otherwise |
-| nvfp4 (starter model, or Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, decoded on every step |
+| nvfp4 (starter model, or Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, decoded on every step by default |
 | GGUF Q8_0 (starter model)   | ≈ 5.6 GiB        | close to bf16                           |
 | GGUF Q4_K_M (starter model) | ≈ 3.1 GiB        | lowest VRAM; fine detail differs from bf16 |
 
@@ -100,20 +101,33 @@ they are not filled in. A Diffusers model uses its bundled components unless you
 
 Comfy-Org's int8 and nvfp4 builds of both checkpoints are starter models. Black Forest Labs publishes an fp8 build
 (`fp8r`) and an nvfp4 build of each as well, in the `variants/` folder of its repositories. They are not starter models,
-because Klein's and Klein Base's files are both called `model.safetensors`. Install one by URL in the Model Manager,
-then rename it so the models can be told apart. The URLs are pinned to the revisions InvokeAI was checked against:
+because Klein's and Klein Base's files are both called `model.safetensors`. Rename the installed model so you can tell
+the two apart. The URLs are pinned to the revisions InvokeAI was checked against:
 the Klein file was loaded in full, the Klein Base file compared with it by its header.
 
 - Klein: `https://huggingface.co/black-forest-labs/flux-3-image-klein/resolve/337337621b8526e120f2275d250242f4a6bedd75/variants/fp8r/model.safetensors`
 - Klein Base: `https://huggingface.co/black-forest-labs/flux-3-image-klein-base/resolve/3f7fa5ee22ca1d5a5cc095ac7cc96e6a173b4c86/variants/fp8r/model.safetensors`
 
-Like every Black Forest Labs repository, these need your HuggingFace token. For nvfp4, prefer the Comfy-Org starter
-model to `variants/nvfp4/`: InvokeAI turns Black Forest Labs' file into exactly Comfy-Org's bytes while loading it, an
-extra pass over the weights on every load.
+Both files are gated. Sign in to Hugging Face, download the file you want, then install it from disk in the Model Manager.
+
+Comfy-Org's NVFP4 starter-list installs use a gated file URL. Add a matching `remote_api_tokens` rule to `invokeai.yaml`,
+then restart InvokeAI. The saved token under **API Keys** is for repository installs. This rule matches only HTTPS URLs
+from the Comfy-Org FLUX.3 repository.
+
+```yaml
+remote_api_tokens:
+  - url_regex: '^https://huggingface\.co/black-forest-labs/flux-3-image-klein-comfy/resolve/'
+    token: your_huggingface_token
+```
+
+For NVFP4, prefer the Comfy-Org starter model to `variants/nvfp4/`. InvokeAI turns Black Forest Labs' file into exactly
+Comfy-Org's bytes while loading it, an extra pass over the weights on every load.
 
 - **int8** keeps its quantized layers in int8 on every GPU and decodes them on every step. On an RTX 30-series or
   newer, [int8 Compute](/configuration/optimization/int8-compute/) multiplies them in int8 instead.
-- **nvfp4** keeps 33 of the 43 transformer blocks in 4 bits and decodes them on every step, on every GPU.
+- [**nvfp4**](/users-guide/models/model-format-support/#main-models) keeps 33 of the 43 transformer blocks in 4 bits
+  and decodes them on every step by default. [NVFP4 Compute](/configuration/optimization/nvfp4-compute/) can use native
+  FP4 matmuls when enabled and supported by the runtime.
 - **fp8r** stores fp8 weights with one scale per row. With [FP8 Storage](/configuration/optimization/fp8-storage/), which
   installing it switches on, or with `fp8_compute`, the weights stay fp8; otherwise they are expanded to bf16 as the
   model loads.

@@ -1,7 +1,7 @@
 ---
 title: Unterstützte Modellformate
 description: Welche Dateiformate und Quantisierungen InvokeAI für jede Modellfamilie, jeden Text-Encoder, jedes VAE und jeden Adapter lädt.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-19
 sidebar:
   order: 3
 ---
@@ -50,10 +50,13 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [Ideogram 4](/users-guide/models/local-models/ideogram4/) | ✓ | ✓ | ✓ | ✓ | R | R | ✓ | ✓ | ✗ | im Diffusers-Ordner |
 | [ERNIE-Image](/users-guide/models/local-models/ernie-image/) | ✓ | ✓ | L | L | L | L | ✗ | ✓ | ✗ | ✗ |
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | torchao-Build von unsloth ✓, andere R | ✓ | R | R | R | ✓ | ✗ | ✗ |
+| [SenseNova](/users-guide/models/local-models/sensenova/) | ✓ (nativer BF16-Ordner) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (nur 2.5) | offizielles Layout ✓, Diffusers-Layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
 | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
+
+SenseNova unterstützt nur den ursprünglichen, auf mehrere Dateien verteilten BF16-Checkpoint. FP8-, INT8-ConvRot- und GGUF-Modelle werden nicht unterstützt.
 
 - **int8** bezeichnet die `int8_convrot`-Builds (`int8_tensorwise`) von ComfyUI; auf NVIDIA-GPUs führt [int8 Compute](/configuration/optimization/int8-compute/)
   sie auf den int8-Tensor-Cores aus. **int4** bezeichnet deren gepackte 4-Bit-Gegenstücke, `convrot_w4a4` und
@@ -75,6 +78,13 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   Schicht als int8 ausweist, deren Gewicht aber in einem anderen Typ gespeichert ist, wird beim Laden des Modells
   abgelehnt, weil die übrig gebliebene int8-Skalierung das Gewicht verfälschen würde. Verwenden Sie einen anderen
   Build des Modells.
+- Eine **NVFP4**-Datei kann sich installieren lassen und trotzdem beim Laden scheitern, auch bei deaktivierter
+  nativer Berechnung. Jede Schicht benötigt einen positiven, endlichen FP32-Skalar `weight_scale_2` und endliche,
+  nichtnegative E4M3FN-Blockskalen (`weight_scale`). Die optionale Aktivierungsskala (`input_scale` oder `scale_input`)
+  muss ein positiver, endlicher Gleitkommaskalar sein. Sind beide Namen vorhanden, müssen die Werte übereinstimmen.
+  Meldet der Fehler ungültige Skalen oder widersprüchliche Formate einer Schicht, verwenden Sie einen intakten Checkpoint.
+- Bei **INT8 und NVFP4** muss `full_precision_matrix_mult` ein boolescher Wert sein. Ist er in der Schichtmarkierung
+  oder im Checkpoint-Header `true`, dekodiert InvokeAI diese Schicht auch bei aktivierter nativer Berechnung.
 - **GGUF** umfasst die llama.cpp-Typen (Q4_0 bis Q8_0, die K-Quants, BF16). Die Dateien `Q8_CR` (int8) und
   `Q4_CR` (int4) von ComfyUI-GGUF werden nur für Krea-2 geladen; für jedes andere Modell mit GGUF-Unterstützung schlägt die Installation fehl, ebenso
   wie für `Q4_CR`-Dateien der eingestellten W4A16-Art von ComfyUI-GGUF.
@@ -82,6 +92,7 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
   CLIP-G und ein VAE separat aus, auch wenn sie in der Datei enthalten sind.
 - **SD 3 GGUF** umfasst die reinen Transformer-Builds von city96 und die Konvertierungen von stable-diffusion.cpp, deren mitgeliefertes VAE
   nicht verwendet wird.
+- Bei **LTX-2.5** steht die NVFP4-Spalte für veröffentlichte Checkpoints. [Weight Storage](/configuration/optimization/fp8-storage/) konvertiert geeignete BF16-Transformerschichten der Dev- und Distilled-Modelle beim Laden in FP8 (scaled), INT8 oder NVFP4. Save quantized copy speichert einen unabhängigen Transformer als Einzeldatei und behält die Variante bei. Diese Konvertierungen gelten nicht für Ordner nur mit Komponenten oder GGUF-Dateien und unterstützen keine beliebigen FP8-Checkpoints von Drittanbietern.
 - LTX-2.0/2.3-Dateien, GGUF-Builds eingeschlossen, lassen sich nicht installieren und melden dies. Einzeldateien und GGUFs von Wan 2.1, Wan Animate, S2V, Fun-Control
   und VACE werden nicht als Wan 2.2 erkannt und als unbekannte Modelle installiert; ein Wan-2.1-Diffusers-Ordner
   wird nicht erkannt und ebenfalls nicht unterstützt.
@@ -188,7 +199,8 @@ im Stammverzeichnis des Ordners, etwa ein Download von `Qwen/Qwen3-4B`) wird als
 seiner Größe: 0.6B für Anima, 4B für Z-Image und FLUX.2 Klein 4B, 8B für FLUX.2 Klein 9B. Quantisierte Ordner (eine
 `quantization_config` in `config.json` oder SDNQ) und andere Größen erhalten keine Encoder-Rolle. Rollen werden bei der Installation oder bei
 Re-identify erfasst, daher erhält ein früher installierter Ordner die Rolle, wenn er neu identifiziert wird. Ein Ordner, der nur den Text-Encoder enthält (kein
-Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert.
+Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert und verwendet dann den
+Qwen3-Tokenizer, der mit InvokeAI ausgeliefert wird.
 
 Die Rolle hängt nur von Architektur und Größe ab, daher wird auch jeder Qwen3-Fine-Tune dieser Größe (Chat, abliterated, distilled)
 angeboten, und die Konditionierung folgt seinen Gewichten. Animas eigener Encoder ist Qwen3-0.6B Base (`qwen_3_06b_base`); ein
@@ -267,6 +279,7 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; auch CLIP-L/G; DoRA wird abgelehnt; auf Hauptmodellen in Diffusers, nativen safetensors und GGUF) | ✗ | |
 | Ideogram 4 | ✓ (Dateien von ai-toolkit/ComfyUI, kohya und diffusers sowie Diffusers-Ordner, auch LoKR; DoRA wird abgelehnt, LoHA wird nicht erkannt; die Header-Skalierung einer diffusers-Datei wird angewendet, Header mit `rank_pattern`/`alpha_pattern`, einem `peft_type` ungleich LoRA oder fehlerhaftem JSON werden abgelehnt) | ✗ | |
 | MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | |
+| SenseNova | ✗ | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
 FLUX.1 und FLUX.2 akzeptieren außerdem ComfyUI/OneTrainer-PEFT-LoRAs, deren Modulnamen mit `diffusion_model.` beginnen.
@@ -279,6 +292,14 @@ kohya-LoRAs für FLUX.1 und FLUX.2 (`lora_unet_…`) dürfen auch die Schichten 
 Timestep-, Text- und Guidance-Embedder, `norm_out` und das abschließende `proj_out` trainieren; diese Dateien benötigen außerdem Single-Block-Schichten.
 Eine kohya-Datei, die nur solche Schichten enthält, ohne Transformer-Block oder Text-Encoder-Schichten, wird nicht als FLUX erkannt,
 weil Qwen-Image und SD 3 einige davon gleich benennen. Bei FLUX.2 existiert der Guidance-Embedder nur in FLUX.2 [dev].
+
+FLUX.1-Diffusers/PEFT-LoRAs, die nur die Attention-Schichten trainieren, etwa die Standardziele des DreamBooth-Skripts von
+diffusers (`to_q`, `to_k`, `to_v`, `to_out.0`), werden als FLUX.1 erkannt. Eine LoRA, die nur einen Teil der Query-, Key- und
+Value-Projektionen eines Blocks trainiert (etwa `to_q` und `to_v`), wird angewendet; die nicht trainierten bleiben unverändert.
+Für die Erkennung muss die Query-Projektion im jeweils ersten Block trainiert sein: `to_q` oder `add_q_proj` im Double-Block 0
+und `to_q` im Single-Block 0. Eine LoRA ohne diese, etwa eine, die nur `to_k` und `to_v` trainiert, wird nicht identifiziert.
+Eine Datei, die einen Double-Block nach dem 19. oder einen Single-Block nach dem 38. benennt, wie es eine HunyuanVideo-LoRA kann
+(20 Double- und 40 Single-Blöcke), wird nicht als FLUX.1 erkannt.
 
 Das LyCORIS-Training von SimpleTuner schreibt seine Schichten mit den eigenen Modulnamen des Modells, abgeflacht hinter einem
 `lycoris_`-Präfix (zum Beispiel `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1`). Dateien in diesem Layout werden erkannt

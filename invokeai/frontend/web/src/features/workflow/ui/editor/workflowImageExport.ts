@@ -187,7 +187,11 @@ export const getWorkflowContentBounds = (
   let maxY = -Infinity;
 
   // The editor's measured nodes may be taller because of execution previews or textarea resize state.
-  flowElement.querySelectorAll<HTMLElement>('.react-flow__node').forEach((node) => {
+  const layoutElements = [
+    ...flowElement.querySelectorAll<HTMLElement>('.react-flow__node'),
+    ...flowElement.querySelectorAll<HTMLElement>('[data-workflow-visual-group]'),
+  ];
+  layoutElements.forEach((node) => {
     const rect = node.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return;

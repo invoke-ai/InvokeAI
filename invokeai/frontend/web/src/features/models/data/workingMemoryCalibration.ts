@@ -261,6 +261,7 @@ export const startCalibration = ({
           graph: compiled.graph,
           graphModels: compiled.models,
           idempotencyKey,
+          plannedDecode: step.case.planned_decode,
         },
         owner.signal
       );
