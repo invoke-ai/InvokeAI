@@ -9,8 +9,9 @@ reads the last hidden state.
 Anima-3.8B reads layers 7, 15, 23 and 31 of the 4B model. Its encoder checkpoint
 (`qwen35_4b.safetensors`) is not a stock export: it ships layer 31 without its MLP and replaces the
 LM head with a 2560->1024 projection Anima never reads. The connector was trained on what that file
-computes, so `forward` can run the deepest requested layer attention-only -- matching the file
-exactly, and making a stock checkpoint's layer-31 MLP irrelevant rather than wrong.
+computes, so `forward` can run the deepest requested layer attention-only. That does not make a stock
+checkpoint a substitute: layers 30 and 31 of Anima's file are fine-tuned, so a stock 4B's layer-31
+output differs. `is_stock_qwen3_5_4b` tells the two files apart.
 
 MOSS-Image reads the 9B model's last hidden state, after the final norm, as transformers'
 `Qwen3_5Model` returns it.

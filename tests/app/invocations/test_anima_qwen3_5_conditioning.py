@@ -9,6 +9,8 @@ from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import gguf
+import numpy as np
 import pytest
 import torch
 
@@ -17,7 +19,9 @@ from invokeai.app.invocations.fields import AnimaConditioningField
 from invokeai.app.invocations.text_encoder.anima_text_encoder import AnimaTextEncoderInvocation
 from invokeai.backend.anima.semantic_connector import QWEN35_LAYER_INDICES
 from invokeai.backend.model_manager.taxonomy import ModelFormat
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import AnimaConditioningInfo, ConditioningFieldData
+from tests.fixtures.quantized_payloads import random_q4_k
 
 
 class _Loaded:
@@ -25,9 +29,11 @@ class _Loaded:
         self.model = model
         self.compute_device = compute_device
         self.config = SimpleNamespace(format=ModelFormat.Checkpoint)
+        self.reservations: list[int | None] = []
 
     @contextmanager
     def model_on_device(self, working_mem_bytes=None):
+        self.reservations.append(working_mem_bytes)
         yield (None, self.model)
 
 
@@ -52,19 +58,38 @@ class _FakeQwen35Encoder(torch.nn.Module):
         return [torch.full((1, input_ids.shape[1], 8), float(i)) for i in layer_indices]
 
 
-def _encode_qwen3_5(monkeypatch, prompt: str) -> tuple[torch.Tensor, torch.Tensor, _FakeQwen35Encoder]:
+def _encode_qwen3_5(
+    monkeypatch, prompt: str, loaded: _Loaded | None = None
+) -> tuple[torch.Tensor, torch.Tensor, _FakeQwen35Encoder]:
     module = "invokeai.app.invocations.text_encoder.anima_text_encoder"
     monkeypatch.setattr(f"{module}.PreTrainedTokenizerBase", _FakeQwen35Tokenizer)
     # The node imports Qwen35Encoder when it runs, from its own module.
     monkeypatch.setattr("invokeai.backend.qwen3_5.qwen3_5_encoder.Qwen35Encoder", _FakeQwen35Encoder)
-    encoder = _FakeQwen35Encoder()
+    loaded = loaded or _Loaded(_FakeQwen35Encoder())
     context = MagicMock()
-    context.models.load.side_effect = [_Loaded(_FakeQwen35Tokenizer()), _Loaded(encoder)]
+    context.models.load.side_effect = [_Loaded(_FakeQwen35Tokenizer()), loaded]
     invocation = AnimaTextEncoderInvocation.model_construct(
         prompt=prompt, qwen3_5_encoder=SimpleNamespace(tokenizer=object(), text_encoder=object())
     )
     states, mask = invocation._encode_qwen3_5(context)
-    return states, mask, encoder
+    return states, mask, loaded.model
+
+
+def test_a_packed_encoder_reserves_the_memory_its_largest_layer_dequantizes_into(monkeypatch) -> None:
+    encoder = _FakeQwen35Encoder()
+    encoder.packed = torch.nn.Linear(256, 32, bias=False)
+    codes = torch.from_numpy(random_q4_k((32, 256), np.random.default_rng(0)))
+    encoder.packed.weight = torch.nn.Parameter(
+        GGMLTensor(codes, gguf.GGMLQuantizationType.Q4_K, torch.Size((32, 256)), torch.bfloat16), requires_grad=False
+    )
+    packed, dense = _Loaded(encoder), _Loaded(_FakeQwen35Encoder())
+
+    _encode_qwen3_5(monkeypatch, "1girl, Miku", packed)
+    _encode_qwen3_5(monkeypatch, "1girl, Miku", dense)
+
+    # At least the dequantized weight, in bfloat16.
+    assert len(packed.reservations) == 1 and packed.reservations[0] >= 32 * 256 * 2
+    assert dense.reservations == [0]
 
 
 def test_qwen3_5_is_read_at_the_trained_layers_with_an_attention_only_last_layer(monkeypatch) -> None:
