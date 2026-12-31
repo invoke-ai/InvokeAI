@@ -16,6 +16,8 @@ from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.schedulers.scheduling_utils import SchedulerMixin
 from transformers import CLIPTokenizer, PreTrainedTokenizerBase, ProcessorMixin, T5Tokenizer
 
+from invokeai.app.util.path_safety import is_contained_filename
+from invokeai.app.util.transfer.shard_index import validate_shard_index_weight_map
 from invokeai.backend.image_util.depth_anything.depth_anything_pipeline import DepthAnythingPipeline
 from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
 from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline import SegmentAnything2Pipeline
@@ -277,13 +279,8 @@ def _select_indexed_model_files(
 
     try:
         index_data = json.loads(raw)
+        weight_map = validate_shard_index_weight_map(index_file, index_data, is_contained_filename)
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, ValueError, TypeError):
-        return None
-
-    if not isinstance(index_data, dict):
-        return None
-    weight_map = index_data.get("weight_map")
-    if not isinstance(weight_map, dict) or not weight_map:
         return None
 
     model_files_by_name = {f.name: f for f in model_files}
