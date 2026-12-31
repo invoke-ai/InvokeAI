@@ -43,6 +43,7 @@ from tests.backend.model_manager.load.moss_image_fixtures import CONVROT_MARKER,
 from tests.backend.model_manager.load.state_dicts import moss_image_dit_keys, moss_image_vae_keys
 from tests.backend.model_manager.load.state_dicts.utils import write_shrunk_safetensors
 from tests.backend.moss_image.engram_fixtures import ARTISTS, engram_rows, vocab_json, write_engram_file
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.quantized_payloads import q8_cr_marker, quantize_convrot, write_gguf
 
 Keys = dict[str, tuple[list[int], str]]
@@ -611,6 +612,14 @@ def test_a_single_tensor_without_engram_metadata_is_still_an_sd_embedding(
     save_file({"weight": tensor}, str(path))
 
     assert _matches(_identify(path)) == [config]
+
+
+def test_a_lone_tensor_whose_artist_list_is_nested_too_deep_is_still_an_sd_embedding(tmp_path: Path) -> None:
+    """Such a file is no engram table, so the SD config keeps it. `json` raises RecursionError for the list."""
+    path = tmp_path / "embedding.safetensors"
+    save_file({"weight": engram_rows(1280, k=4)}, str(path), metadata={"vocab_json": JSON_NESTED_TOO_DEEP})
+
+    assert _matches(_identify(path)) == [TI_File_SDXL_Config]
 
 
 def _embedding_folder(root: Path, width: int) -> Path:

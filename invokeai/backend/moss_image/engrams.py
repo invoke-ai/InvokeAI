@@ -121,7 +121,7 @@ def parse_engram_vocab(vocab_json: str, what: str) -> tuple[list[str], dict[str,
     """
     try:
         document: Any = json.loads(vocab_json)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:  # bad JSON, or JSON nested past the interpreter's limit
         raise ValueError(f"{what}: its vocab_json is not valid JSON ({e}).") from e
     if not isinstance(document, dict) or not isinstance(document.get("artists"), list) or not document["artists"]:
         raise ValueError(f"{what}: its vocab_json has no list of artists.")

@@ -20,6 +20,7 @@ from invokeai.backend.moss_image.engrams import (
 )
 from invokeai.backend.raw_model import RawModel
 from tests.backend.moss_image.engram_fixtures import ARTISTS, DIM, engram_rows, vocab_json, write_engram_file
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.safetensors_files import (
     needs_mapping_that_shows_file_writes,
     record_reads,
@@ -294,6 +295,7 @@ class TestLoading:
             ("no_table", "has no engram table"),
             ("no_vocab", "no vocab_json"),
             ("bad_vocab", "not valid JSON"),
+            ("nested_vocab", "not valid JSON"),
             ("empty_vocab", "no list of artists"),
             ("two_dimensional", r"must be \[artists, tokens, dim\], not \[6, 4096\]"),
             ("row_mismatch", "has 5 rows for 6 artists"),
@@ -314,6 +316,8 @@ class TestLoading:
             meta = {}
         elif case == "bad_vocab":
             meta = {"vocab_json": "{not json"}
+        elif case == "nested_vocab":
+            meta = {"vocab_json": JSON_NESTED_TOO_DEEP}
         elif case == "empty_vocab":
             meta = {"vocab_json": "{}"}
         elif case == "two_dimensional":
