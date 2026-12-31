@@ -742,12 +742,14 @@ def test_an_int8_layout_that_changed_after_install_is_refused_on_a_cold_load(tmp
     )
 
 
-@pytest.mark.parametrize("write", [write_int8, write_pipeline], ids=["int8 file", "diffusers folder"])
+@pytest.mark.parametrize(
+    "write", [write_int8, write_table_layout, write_pipeline], ids=["int8 file", "fp8 file", "diffusers folder"]
+)
 def test_identification_opens_nothing_through_safetensors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: Callable
 ) -> None:
     """Opening a file through safetensors maps all of it, which fails where address space is short."""
-    path = tmp_path / "tiny.safetensors" if write is write_int8 else tmp_path
+    path = tmp_path if write is write_pipeline else tmp_path / "tiny.safetensors"
     write(path)
     # The modules that read the file while it is identified, and safetensors' own loader.
     reads = record_reads(
@@ -755,6 +757,7 @@ def test_identification_opens_nothing_through_safetensors(
         config_module.__name__,
         model_on_disk.__name__,
         "invokeai.backend.quantization.int8_convrot",
+        "invokeai.backend.quantization.fp8_scaled",
         "safetensors.torch",
     )
 
