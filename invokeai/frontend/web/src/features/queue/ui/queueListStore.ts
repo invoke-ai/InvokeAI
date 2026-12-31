@@ -34,9 +34,11 @@ export const useQueueList = (): QueueListState => {
   const base = useQuery(baseOptions).data;
   const list = useQuery(queueListOptions(queueBackend, scope, baseOptions));
   const listing = useMemo(() => (base ? getQueueListing(base, list.data) : null), [base, list.data]);
-  const pending = hasPendingQueueListRequest(list.data) || (list.data === undefined && base !== undefined);
+  const pending = hasPendingQueueListRequest(list.data);
+  // The first read goes on behind the read model's rows; only a page someone asked for shows as loading.
+  const incomplete = pending || (list.data === undefined && base !== undefined);
   const loadState: QueueListLoadState =
-    list.isError && list.fetchStatus === 'idle' && pending ? 'error' : pending ? 'loading' : 'idle';
+    list.isError && list.fetchStatus === 'idle' && incomplete ? 'error' : pending ? 'loading' : 'idle';
 
   return { extension: list.data, listing, loadState };
 };
@@ -54,6 +56,10 @@ export const loadMoreQueueRows = (
 export const showQueueRows = (client: QueryClient, scope: QueueQueryScope, filter: QueueFilterId, count: number) => {
   showQueueListRows(client, scope, filter, count).catch(() => undefined);
 };
+
+/** Reads the list again, so a decision about what it lacks is not made from rows kept while the widget was hidden. */
+export const refreshQueueList = (client: QueryClient, scope: QueueQueryScope): Promise<void> =>
+  client.refetchQueries({ exact: true, queryKey: queueKeys.list(scope) }, { cancelRefetch: false });
 
 /** The item as the widget lists it, read when needed rather than subscribed to. */
 export const findQueueListItem = (
