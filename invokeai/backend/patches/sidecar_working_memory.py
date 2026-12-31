@@ -22,10 +22,8 @@ from invokeai.backend.quantization.fp8_scaled import count_fp8_weights
 # layer's own. A full layer scales its diff into a new tensor; LoKR builds kron(w1, w2), then scales it; LoHA holds
 # its two products and theirs. DoRA holds its scaled delta, the updated weight and their difference, 4 in all; the
 # input-dim (LyCORIS) magnitude's column norm, over a transposed view, measured another third of a copy on CUDA
-# (gate_layer, bf16), so DoRA is priced at 5 before accounting for FP32 promotion. A LoKr or LoHa with a magnitude
-# is priced as DoRA: its sidecar peak measured on the CPU with a bf16 base at the same 8 weight copies as a low-rank
-# DoRA's, the product it forms taking the place of the low-rank one. A low-rank layer forms
-# none: it adds its output only.
+# (gate_layer, bf16), so DoRA is priced at 5 before accounting for FP32 promotion. This is also the fallback for
+# a wrapped or otherwise unpriced LoKr/LoHa with magnitude. A low-rank layer forms no weight: it adds its output only.
 _SIDECAR_WEIGHT_COPIES: dict[type[BaseLayerPatch], int] = {
     FullLayer: 2,
     LoKRLayer: 3,
@@ -51,7 +49,7 @@ def _elements(layer: BaseLayerPatch) -> int:
 
 
 def _priced_type(layer: BaseLayerPatch) -> type[BaseLayerPatch]:
-    """The type whose copy count prices `layer`: any weight-decomposed layer is priced as DoRA."""
+    """The type whose copy count prices `layer` on the general path."""
     return DoRALayer if isinstance(layer, WeightDecomposedLayer) else type(layer)
 
 
@@ -68,8 +66,39 @@ def _weight_copies(layer: BaseLayerPatch) -> int:
     return _SIDECAR_WEIGHT_COPIES[_priced_type(layer)]
 
 
-def _weight_workspace_bytes(layer: BaseLayerPatch, weight_elements: int, dtype: torch.dtype) -> tuple[int, int]:
+def _weight_workspace_bytes(
+    layer: BaseLayerPatch, weight_elements: int, bias_elements: int, dtype: torch.dtype
+) -> tuple[int, int]:
     """Dense update workspace in bytes and the residual's bytes per element."""
+    if isinstance(layer, FactorizedDoRALayer) and isinstance(layer.layer, (LoKRLayer, LoHALayer)):
+        factors = layer.layer
+        bias = factors.bias
+        matrices = [tensor for _, name, tensor in patch_tensors(factors) if name != "bias"]
+        if all(tensor.ndim == 2 and tensor.layout == torch.strided for tensor in matrices) and (
+            bias is None or bias.layout == torch.strided
+        ):
+            promoted = dtype in (torch.bfloat16, torch.float16)
+            itemsize = torch.float32.itemsize if promoted else dtype.itemsize
+            # DoKr scales the Kronecker product into a second matrix. Even if both operands are reconstructed,
+            # their sizes multiply to the weight's size, so their sum is at most one matrix plus one element.
+            # DoHa holds both factor products and their Hadamard product. Both use the update as the direction,
+            # then hold two matrices to subtract the base and scale the residual.
+            if isinstance(factors, LoKRLayer):
+                update_elements = 2 * weight_elements + int(factors.w1 is None and factors.w2 is None)
+            else:
+                update_elements = 3 * weight_elements
+            if not layer.magnitude_is_out_dim:
+                # Preserve the existing allowance for accelerator column norm scratch.
+                update_elements += weight_elements
+            norm_elements = 3 * layer.dora_scale.numel()  # Norm, clamped norm and scale ratio.
+            # The base bias may be cast. The aggregate and a preceding residual may hold biases, and the active
+            # patch can hold its bias update beside its scaled result.
+            residual_bias_elements = 2 * bias_elements + (2 * bias.numel() if bias is not None else 0)
+            promoted_elements = weight_elements + _elements(factors) if promoted else 0
+            workspace = (weight_elements + bias_elements) * dtype.itemsize
+            workspace += (update_elements + norm_elements + residual_bias_elements + promoted_elements) * itemsize
+            return workspace, itemsize
+
     copies = _weight_copies(layer)
     wrapped = isinstance(layer, SwappedHalvesLayerPatch)
     leaf = layer.layer if wrapped else layer
@@ -113,13 +142,15 @@ def sidecar_module_update_bytes(
     rank = 0
     weight_elements = 0
     dense = []
+    bias = getattr(module, "bias", None)
+    bias_elements = bias.numel() if bias is not None else 0
     for layer in layers:
         if isinstance(layer, LoRALayer):
             rank = max(rank, layer.down.shape[0])
         else:
             weight_elements = module.out_features * module.in_features
             try:
-                workspace = _weight_workspace_bytes(layer, weight_elements, dtype)
+                workspace = _weight_workspace_bytes(layer, weight_elements, bias_elements, dtype)
             except KeyError:
                 if unsupported_workspace is None:
                     raise

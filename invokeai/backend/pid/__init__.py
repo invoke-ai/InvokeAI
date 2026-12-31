@@ -3,7 +3,6 @@
 #
 # Vendored from https://github.com/nv-tlabs/PiD (Apache-2.0).
 # Original upstream lives at pid/. Files here have been re-rooted to
-# invokeai.backend.pid.* and the configs/, tokenizers/, _demo_*, from_*,
-# checkpointer/, trainer.py, visualize/ subtrees have been excluded.
+# invokeai.backend.pid.* and reduced to the networks the decoder needs.
 #
-# See THIRD_PARTY_LICENSES.md for the full attribution.
+# See LICENSE-PiD.txt for the full attribution and the list of local changes.

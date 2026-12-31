@@ -1,11 +1,11 @@
 ---
 title: Actualizar a v7
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-28
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 
-Actualizar una instalación existente a v7 es un paso sin vuelta atrás. Esta página explica qué cambia la actualización, dónde está la copia de seguridad de tu base de datos, cómo volver a una versión anterior y regresar a v7, y cómo probar v7 sin tocar tu instalación actual.
+La migración de la base de datos al pasar a v7 no tiene vuelta atrás. Esta página explica qué cambia la actualización, dónde está la copia de seguridad de tu base de datos, cómo volver a una versión anterior y regresar a v7, y cómo probar v7 sin tocar tu instalación actual.
 
 :::caution[Antes de reemplazar un contenedor de Docker]
 Un servicio de Compose de ROCm antiguo con un `INVOKEAI_ROOT` personalizado puede haber guardado tu base de datos y tus archivos en la capa escribible del contenedor, fuera de su volumen. Antes de ejecutar `docker compose up`, `docker compose down` o `./run.sh`, compara el directorio raíz que aparece en el registro de arranque del contenedor antiguo con sus montajes. Compose puede eliminar o recrear el único contenedor que contiene esos datos. Si el directorio raíz está fuera de los montajes, [recupéralo antes de reemplazar el contenedor](/configuration/docker/#recover-data-before-replacing-a-container).
@@ -34,14 +34,28 @@ Después de actualizar los archivos de Compose, los demás dispositivos ya no pu
 
 ## La actualización no tiene vuelta atrás
 
-La primera vez que v7 se inicia en una instalación existente, actualiza en el mismo lugar la base de datos de `<root>/databases/invokeai.db`. A partir de ese momento, las versiones anteriores no pueden usarla:
+La primera vez que v7 se inicia con un esquema de base de datos anterior, actualiza directamente `<root>/databases/invokeai.db`. Las versiones anteriores a la migración aplicada no pueden usar esa base de datos de forma segura:
 
-- v6.14 y posteriores, y las compilaciones anteriores de v7, se detienen al arrancar con un error que empieza por `Database contains unknown applied migration IDs`.
-- v6.13 y anteriores no reconocen la actualización. Se inician, registran `Database update needed`, escriben una copia de seguridad y registran `Database updated successfully`, aunque no han cambiado nada. Después funcionan sobre una base de datos para la que no fueron escritas, donde pueden comportarse mal o dañarla. Lo hacen en cada arranque, y cada una de esas copias de seguridad contiene la base de datos de v7, no una de v6.
+- v6.14 y las versiones posteriores de v6, así como las compilaciones de v7 anteriores a la migración, se detienen al arrancar con un error que comienza por `Database contains unknown applied migration IDs`.
+- v6.13 y las versiones anteriores no reconocen la actualización. Arrancan, registran `Database update needed`, guardan una copia de seguridad y registran `Database updated successfully`, aunque no han cambiado nada. Luego usan una base de datos para la que no se diseñaron y pueden funcionar mal o dañarla. Esto ocurre en cada arranque y todas esas copias contienen la base de datos de v7 en lugar de la de v6.
 
-Restaura una copia de seguridad antes de ejecutar cualquier versión anterior en esta instalación.
+Restaura una copia de seguridad compatible antes de volver a una versión anterior a la migración de la base de datos. La migración solo cambia la base de datos. Tus imágenes de `outputs/` y tus modelos se conservan.
 
-La actualización solo cambia la base de datos. Tus imágenes en `outputs/` y tus modelos se quedan como están.
+## Compatibilidad del almacenamiento de pesos y del cómputo dentro de v7
+
+El selector **Weight Storage** añade ajustes a los modelos sin una migración de la base de datos. v7.0.1 puede abrir una base de datos de esta versión, pero omite los registros de modelos que contienen `weight_storage`. Un registro puede guardar este campo aunque solo hayas desactivado el interruptor anterior **FP8 storage**.
+
+Para una base de datos SQLite, el código fuente incluye `scripts/export_model_records_for_downgrade.py`. Detén Invoke antes de ejecutarlo. El script copia la base de datos y sus archivos auxiliares, y se detiene si el origen cambia durante la copia. Deja intacto el origen, adapta los ajustes de los modelos en un directorio nuevo y elimina `nvfp4_compute` de la copia del YAML. Ejecuta primero el comando con `--dry-run` para revisar los cambios previstos. Luego omite esa opción para escribir la exportación y su informe. Las opciones de almacenamiento que no admite la versión de destino pasan a usar su comportamiento predeterminado, lo que puede cambiar el uso de memoria o el resultado.
+
+Usa la exportación solo con una versión que admita el esquema de la base de datos de origen. Para volver a una versión anterior a una migración de esquema, restaura la copia compatible como se indica arriba.
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
+**Checkpoints FP8 escalados publicados de Krea-2 y Z-Image.** Los registros existentes sin una elección explícita de `weight_storage` usan **Default** si `fp8_storage` está ausente, es `null` o es `false`. Si el dispositivo pasa la comprobación de almacenamiento FP8, **Default** ahora mantiene empaquetados los pesos y las escalas publicados aunque `fp8_compute` esté desactivado. Las versiones anteriores los expandían al cargar si ambos ajustes de FP8 estaban desactivados. Para conservar ese comportamiento de carga, elige **Weight Storage** → **Dense** en el Model Manager. Una elección explícita de `weight_storage` tiene prioridad. Si no hay ninguna, `fp8_storage: true` sigue solicitando la conversión FP8 heredada sin escala para los pesos densos aptos. Consulta [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
+
+**INT8 rotado con inferencia en FP16.** La [decodificación de pesos a FP16](/configuration/optimization/int8-compute/#what-stays-on-the-default-path) usa bloques de filas en FP32 para obtener pesos más precisos. El resultado puede cambiar con la misma semilla incluso con `int8_compute: false`.
 
 ## Copias de seguridad
 

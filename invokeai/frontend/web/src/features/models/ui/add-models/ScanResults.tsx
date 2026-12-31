@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
-import type { FoundModel } from '@features/models/core/types';
+import type { FoundModel, WeightStorage } from '@features/models/core/types';
 
 import { HStack, Icon, Stack, Text } from '@chakra-ui/react';
 import {
@@ -22,25 +22,31 @@ const pathOf = (result: FoundModel): string => result.path;
 
 export const ScanResults = ({
   fp8Storage,
+  weightStorage,
+  weightStorageOptions,
   inplace,
-  inplaceLocked,
+  inplaceLockedIn,
   onClear,
   onInstall,
   onInstallAll,
   onSetFp8Storage,
+  onSetWeightStorage,
   onSetInplace,
   pendingSources,
   scan,
 }: {
   fp8Storage: boolean;
+  weightStorage?: WeightStorage;
+  weightStorageOptions?: readonly string[] | null;
   inplace: boolean;
-  /** Every result is in the models folder, so each installs in place. */
-  inplaceLocked?: boolean;
+  /** The models folder every result is in, so each installs in place. */
+  inplaceLockedIn?: string | null;
   onClear: () => void;
   onInstall: (path: string) => void;
   /** Bulk path: the parent queues silently and emits one summary toast. */
   onInstallAll: (paths: string[]) => void;
   onSetFp8Storage: (fp8Storage: boolean) => void;
+  onSetWeightStorage?: (weightStorage: WeightStorage | undefined) => void;
   onSetInplace: (inplace: boolean) => void;
   pendingSources: ReadonlySet<string>;
   scan: { path: string; results: FoundModel[] };
@@ -86,8 +92,11 @@ export const ScanResults = ({
         extra={
           <InstallOptions
             fp8Storage={fp8Storage}
+            weightStorage={weightStorage}
+            weightStorageOptions={weightStorageOptions}
+            onSetWeightStorage={onSetWeightStorage}
             inplace={inplace}
-            inplaceLocked={inplaceLocked}
+            inplaceLockedIn={inplaceLockedIn}
             onSetFp8Storage={onSetFp8Storage}
             onSetInplace={onSetInplace}
           />

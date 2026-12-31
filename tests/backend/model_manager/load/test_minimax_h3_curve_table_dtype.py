@@ -226,7 +226,7 @@ def _forward_inputs() -> dict[str, Any]:
 def test_a_forward_with_an_int8_layer_matches_the_dense_one(
     tmp_path, pruned: bool, source_key: str, stream_dtype: torch.dtype
 ) -> None:
-    """The vendored forwards cast these layers' inputs to the weight's dtype, so a packed one computed in int8."""
+    """The forwards cast these layers' inputs to the layer's dtype, so a packed one computed in int8."""
     torch.manual_seed(0)
     sd = _tiny_remote_code_state_dict() if pruned else _tiny_full_state_dict()
     # Norms wider than the stack: the dtype to compute in must not be read from them.

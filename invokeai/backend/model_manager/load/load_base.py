@@ -69,6 +69,9 @@ class LoadedModelWithoutConfig:
     def __init__(self, cache_record: CacheRecord, cache: ModelCache, first_use_claim: Optional[FirstUseClaim] = None):
         self._cache_record = cache_record
         self._cache = cache
+        # What the allocator's pool held unused right after the trim of this handle's last `untiled_pass_limit_bytes`
+        # (None: it ran none); the handle's next lock takes it as its baseline (`_lock_paced`).
+        self._pool_unused_after_trim: int | None = None
         # The record must stay shielded from the eviction sweeps until this wrapper's first lock:
         # without that, a sweep racing the window — a peer's budget reconcile, another model's
         # make-room, or the cache's shutdown() — evicts the record out from under the wrapper,
@@ -179,10 +182,13 @@ class LoadedModelWithoutConfig:
         invocation's re-lock, once the interleaver unlocks.
 
         Every pass gets the lock's one `OffloadLedger`: what earlier passes offloaded while a busy device deferred its
-        release stays credited, and the lock runs at most one trim past a busy peer.
+        release stays credited, and the lock runs at most one trim past a busy peer. The ledger starts with the trim
+        baseline of this handle's tiling check (`untiled_pass_limit_bytes`), which only this lock takes: a second lock
+        of the handle, an out-of-memory retry's among them, starts without one.
         """
         stream_started_at = time.time()
-        offload_ledger = OffloadLedger()
+        offload_ledger = OffloadLedger(pool_unused_after_trim=self._pool_unused_after_trim)
+        self._pool_unused_after_trim = None
         # Keep existing cache implementations' call signatures when no special placement is requested.
         residency = {} if max_resident_bytes is None else {"max_resident_bytes": max_resident_bytes}
         owns_pin = False
@@ -511,6 +517,26 @@ class LoadedModelWithoutConfig:
             leave_free_bytes=leave_free_bytes,
             minimum_bytes=minimum_bytes,
         )
+
+    def untiled_pass_limit_bytes(self, pass_bytes: int, vram_fraction: float) -> int | None:
+        """The largest single pass of this model, in bytes, that its compute device takes without paging, or None where
+        it has no such limit (see `MemoryManager.untiled_pass_limit_bytes`). A pass above it is tiled up front: on
+        Windows an allocation that does not fit is paged instead of refused, so waiting for an out-of-memory error does
+        not work there. `pass_bytes` is what the pass in question needs: where it does not fit at once, the allocator
+        may be trimmed for the answer. `vram_fraction` is the share of the device a pass may take at most.
+
+        What the pool still holds unused after such a trim stays on this handle, as the baseline of its next lock
+        (`_lock_paced`): the cache keeps nothing, so another handle's lock between this check and the lock of this
+        request cannot take it, and a request that never locks leaves nothing behind."""
+        answer = self._cache.untiled_pass_limit_bytes(self._cache_record, pass_bytes, vram_fraction)
+        self._pool_unused_after_trim = answer.pool_unused_after_trim
+        return answer.limit_bytes
+
+    def pass_limit_after_lock_bytes(self, vram_fraction: float) -> int | None:
+        """The limit `untiled_pass_limit_bytes` gives, read again inside `model_on_device`: what the lock left of the
+        room that call counted (None: no reading). A node that sized its pass by that room checks its pass against this
+        one, and runs a smaller pass where the lock left less. Never trims or offloads."""
+        return self._cache.pass_limit_after_lock_bytes(self._cache_record, vram_fraction)
 
     @staticmethod
     def prepare_for_switch(outgoing: "LoadedModelWithoutConfig | None") -> None:

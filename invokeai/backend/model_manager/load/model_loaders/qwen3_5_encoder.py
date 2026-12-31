@@ -28,11 +28,15 @@ from invokeai.backend.model_manager.load.model_util import (
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TokenizerSizing,
 )
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_index
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
+    merge_layer_quantization_hints,
     parse_quantization_metadata,
     safetensors_backend,
+    strip_layer_path_prefix,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
@@ -90,8 +94,9 @@ def load_qwen3_5_text_encoder(
 
     Nothing else is read, so a multimodal export's vision tower, an LM head and a multi-token-prediction
     head never reach RAM. A ComfyUI `int8_tensorwise` or nvfp4 build keeps its marked Linears packed,
-    dequantizing per forward, and so does an fp8 build with `keep_fp8`; the embedding, which is not a
-    Linear, is widened on load.
+    decoding per forward unless `int8_compute` or `nvfp4_compute` covers them. An fp8 build with `keep_fp8`
+    keeps its Linears in fp8, always decoding per forward. The embedding, which is not a Linear, is widened
+    on load.
 
     Args:
         loader: The calling loader; the load reserves room in its RAM cache.
@@ -108,22 +113,29 @@ def load_qwen3_5_text_encoder(
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
     keys_by_file: dict[Path, list[str]] = {}
-    header_entries: dict[str, Any] = {}
+    metadata_by_file: list[dict[str, dict[str, object]]] = []
     for path in files:
-        with safe_open(path, framework="pt", device="cpu") as f:
-            keys_by_file[path] = list(f.keys())
-            header_entries.update(parse_quantization_metadata(f.metadata()))
+        # Opening a shard for names and quantization entries would map it without the Windows commit check.
+        header, metadata = read_safetensors_index(path)
+        keys_by_file[path] = list(header)
+        metadata_by_file.append(parse_quantization_metadata(metadata))
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:
         raise ValueError(f"{what} is not a Qwen3.5 language model checkpoint.")
     names = _encoder_names(all_keys, prefix, final_norm=final_norm)
-    # A header also names the layers of the parts that stay on disk.
-    header_layers = {
-        names[f"{path}.weight"].removesuffix(".weight"): entry
-        for path, entry in header_entries.items()
-        if f"{path}.weight" in names
-    }
+    encoder_paths = {name.removesuffix(".weight") for name in names.values() if name.endswith(".weight")}
+    header_layers: dict[str, dict[str, Any]] = {}
+    for entries in metadata_by_file:
+        # A header also names the layers of the parts that stay on disk.
+        relevant_entries = {
+            path: entry
+            for path, entry in entries.items()
+            if (path[len(prefix) :] if path.startswith(prefix) else path) in encoder_paths
+        }
+        for path, entry in strip_layer_path_prefix(relevant_entries, prefixes=(prefix,)).items():
+            # Merged, so a shard without a precision hint cannot clear the one another shard gives.
+            header_layers[path] = merge_layer_quantization_hints(path, header_layers.get(path, {}), entry)
 
     sd: dict[str, torch.Tensor] = {}
     mapped_storage_ids: set[int] = set()
@@ -175,8 +187,15 @@ def load_qwen3_5_text_encoder(
     )
     if installed.int8_marked:
         loader._logger.info(
-            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
-            "checkpoint, dequantized per forward); the embedding is widened on load."
+            packed_storage_line(
+                what,
+                "int8",
+                kept=len(installed.int8_layers),
+                marked=installed.int8_marked,
+                dtype=model_dtype,
+                details=("int8_tensorwise checkpoint", "the embedding is widened on load"),
+                decoded_reason="protected module paths",
+            )
         )
     if installed.nvfp4_marked:
         loader._logger.info(f"{what}: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed.")

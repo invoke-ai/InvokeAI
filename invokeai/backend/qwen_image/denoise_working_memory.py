@@ -53,7 +53,8 @@ The analytic terms:
   forward (`peak_fp8_cast_transient_bytes`); zero for every other build.
 - The LoRA patches, at their files' size, and the sidecar residual of the patch types that are no `LoRALayer` (LoKr,
   LoHa, DoRA, full layers) on layers patched as sidecars (`working_memory/sidecar_residual.py`, derived from the code
-  path, not measured). Any patch type on a resident dense layer is patched directly, once, before the loop. As in
+  path). DoRA uses the logical weight dimensions for the decoded base, promoted factors and residuals, and the
+  corresponding image, text or timestep row count for one sidecar output. As in
   Krea-2, the sidecar residual is summed with the streamed-layer and dequantization terms although they run one after
   the other, which over-reserves by up to one layer's copy and transient.
 """
@@ -190,6 +191,21 @@ def estimate_qwen_image_denoise_working_memory(
             "the transformer runs in a dtype it is not measured for."
         )
     tokens = image_seq_len + text_seq_len
+    # Edit 2511 embeds the current timestep and timestep zero for the image stream.
+    timestep_rows = 2 if getattr(transformer, "zero_cond_t", False) else 1
+
+    def sidecar_rows(path: str) -> int:
+        block_layer = path.split(".", 2)[-1] if path.startswith("transformer_blocks.") else ""
+        if block_layer == "img_mod.1" or path.startswith("time_text_embed.timestep_embedder."):
+            return timestep_rows
+        if block_layer == "txt_mod.1" or path == "norm_out.linear":
+            return 1
+        if path == "txt_in" or block_layer == "attn.to_add_out" or block_layer.startswith(("attn.add_", "txt_mlp.")):
+            return text_seq_len
+        if path in ("img_in", "proj_out") or block_layer.startswith(("attn.to_", "img_mlp.")):
+            return image_seq_len
+        return max(tokens, timestep_rows)
+
     features: dict[str, FeatureValue] = {
         "image_tokens": image_seq_len,
         "text_tokens": text_seq_len,
@@ -201,7 +217,7 @@ def estimate_qwen_image_denoise_working_memory(
         ),
         "control_hint_bytes": control_hint_bytes(control_model, image_seq_len, dtype.itemsize),
         "streamed_layer_bytes": 0 if weights_resident else largest_module_bytes(transformer),
-        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
+        "dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype, include_streamed_weights=False),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(transformer, dtype),
         "sidecar_residual_bytes": sidecar_residual_bytes(
             transformer,
@@ -209,6 +225,7 @@ def estimate_qwen_image_denoise_working_memory(
             QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX,
             dtype,
             weights_resident,
+            rows_for_path=sidecar_rows,
         ),
         "lora_bytes": sum(size for _, size in loras),
     }

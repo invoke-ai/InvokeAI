@@ -19,6 +19,7 @@ from unittest.mock import patch
 import gguf
 import pytest
 import torch
+from diffusers.models.transformers.transformer_krea2 import Krea2Transformer2DModel
 from torch.profiler import ProfilerActivity, profile
 
 from invokeai.backend.krea2 import denoise_working_memory
@@ -468,18 +469,120 @@ class TestSidecarResidual:
         assert torch.isfinite(output).all() and not torch.equal(output, base)
         assert output.nbytes <= peak <= reserved, f"CPU sidecar peak {peak:,} bytes, reserved {reserved:,} bytes"
 
-    @pytest.mark.parametrize("path", ["time_mod_proj", "text_fusion.layerwise_blocks.0.attn.to_q"])
-    def test_outer_dora_legacy_reservation_characterization(self, nvfp4_dora, path: str) -> None:
-        layer, dora = nvfp4_dora
-        text_fusion = torch.nn.Module()
-        text_fusion.layerwise_blocks = torch.nn.ModuleList([_attention_block(layer)])
-        model = _transformer(**({"time_mod_proj": layer} if path == "time_mod_proj" else {"text_fusion": text_fusion}))
-        features = _features(model, image=256, text=3072, loras=[_patch((path, dora))])
-
-        # The previous rule charges the NVFP4 dequantization transient and 6 bytes per packed element.
-        assert _terms(features)["sidecar_patch_residual"] == peak_dequant_transient_bytes(layer, torch.bfloat16) + (
-            layer.weight.numel() * 6
+    @pytest.mark.parametrize(
+        "path",
+        [
+            pytest.param("text_fusion.layerwise_blocks.0.attn.to_q", id="layerwise"),
+            pytest.param("text_fusion.projector", id="projector"),
+            pytest.param("text_fusion.refiner_blocks.0.ff.down", id="refiner"),
+        ],
+    )
+    @pytest.mark.parametrize(("text", "style_text"), [(7, 0), (3, 7)], ids=["target-caption", "longer-style-caption"])
+    def test_text_fusion_dora_reserves_the_actual_linear_output(self, path: str, text: int, style_text: int) -> None:
+        model = Krea2Transformer2DModel(
+            num_layers=0,
+            attention_head_dim=8,
+            num_attention_heads=1,
+            num_key_value_heads=1,
+            intermediate_size=16,
+            text_hidden_dim=8,
+            num_text_layers=3,
+            text_num_attention_heads=2,
+            text_num_key_value_heads=2,
+            text_intermediate_size=16,
+            num_layerwise_text_blocks=1,
+            num_refiner_text_blocks=1,
+            axes_dims_rope=(2, 2, 4),
         )
+        linear = model.get_submodule(path)
+        output_sizes = []
+        with (
+            torch.no_grad(),
+            linear.register_forward_hook(lambda _module, _args, output: output_sizes.append(output.nbytes)),
+        ):
+            model.text_fusion(torch.zeros(1, 7, 3, 8))
+
+        dora = DoRALayer(
+            up=torch.ones(linear.out_features, 2),
+            down=torch.ones(2, linear.in_features),
+            dora_scale=torch.ones(linear.out_features, 1),
+            alpha=None,
+            bias=None,
+            magnitude_is_out_dim=True,
+        )
+        features = _features(
+            model,
+            image=256,
+            text=text,
+            style_text_seq_len=style_text,
+            resident=False,
+            dtype=torch.float32,
+            loras=[_patch((path, dora))],
+        )
+
+        # Streamed weights, five FP32 workspace copies, and one output of the patched linear.
+        expected = module_bytes(linear) + 5 * linear.weight.nbytes + output_sizes[0]
+        assert _terms(features)["sidecar_patch_residual"] == expected
+
+    def test_outer_nvfp4_dora_reservation_covers_the_full_time_projection_shape(self) -> None:
+        out_features, in_features, rank = 36_864, 6_144, 4
+        with torch.device("meta"):
+            layer = NVFP4Linear(
+                torch.empty(out_features, in_features // 2, dtype=torch.uint8),
+                torch.empty(out_features, in_features // 16, dtype=torch.float8_e4m3fn),
+                torch.ones(1),
+                bias=torch.empty(out_features, dtype=torch.bfloat16),
+            )
+            dora = DoRALayer(
+                up=torch.empty(out_features, rank, dtype=torch.bfloat16),
+                down=torch.empty(rank, in_features, dtype=torch.bfloat16),
+                dora_scale=torch.empty(out_features, 1, dtype=torch.bfloat16),
+                alpha=None,
+                bias=None,
+                magnitude_is_out_dim=True,
+            )
+        model = _transformer(time_mod_proj=layer)
+        features = _features(model, image=5184, text=512, loras=[_patch(("time_mod_proj", dora))])
+
+        expected = out_features * in_features * (2 + 5 * 4) + rank * (out_features + in_features) * 4 + out_features * 2
+        assert _terms(features)["sidecar_patch_residual"] == expected
+
+    def test_outer_time_projection_dora_reservation_covers_a_real_cpu_patch(
+        self, nvfp4_dora, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        layer, dora = nvfp4_dora
+        model = _transformer(time_mod_proj=layer)
+        apply_custom_layers_to_model(model)
+        linear = model.time_mod_proj
+        features = _features(
+            model, image=0, text=1, resident=False, dtype=torch.float32, loras=[_patch(("time_mod_proj", dora))]
+        )
+        reserved = _terms(features)["sidecar_patch_residual"] - module_bytes(linear)
+        x = torch.ones(1, 1, 64)
+        with torch.no_grad():
+            base = linear(x)
+            base_output = base.clone()
+            monkeypatch.setattr(linear, "_autocast_forward", lambda _input: base_output)
+            with LayerPatcher.apply_smart_model_patches(
+                model,
+                [(ModelPatchRaw(layers={"lora_transformer-time_mod_proj": dora}), 1.0)],
+                KREA2_LORA_TRANSFORMER_PREFIX,
+                torch.float32,
+                force_sidecar_patching=True,
+            ):
+                with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as profiler:
+                    output = linear(x)
+
+        trace = tmp_path / "outer-sidecar.json"
+        profiler.export_chrome_trace(str(trace))
+        events = json.loads(trace.read_text(encoding="utf-8"))["traceEvents"]
+        cpu_memory = sorted(
+            (event for event in events if event.get("name") == "[memory]" and event["args"]["Device Type"] == 0),
+            key=lambda event: event["ts"],
+        )
+        peak = max(itertools.accumulate(event["args"]["Bytes"] for event in cpu_memory), default=0)
+        assert torch.isfinite(output).all() and not torch.equal(output, base)
+        assert output.nbytes <= peak <= reserved, f"CPU sidecar peak {peak:,} bytes, reserved {reserved:,} bytes"
 
     def test_a_plain_lora_layer_adds_no_residual(self) -> None:
         lora = LoRALayer(

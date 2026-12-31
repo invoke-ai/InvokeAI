@@ -21,7 +21,14 @@ from invokeai.backend.anima.control_net_lllite import (
     prepare_mask,
     target_cond_hw,
 )
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_dequantizing_linear import (
+    CustomInt8ConvrotLinear,
+)
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear, build_regular_hadamard
 
 # Opt-in test against the real adapter weights (anima-lllite-inpainting-v2.safetensors).
 _REAL_WEIGHTS_ENV_VAR = "ANIMA_LLLITE_WEIGHTS_PATH"
@@ -31,6 +38,7 @@ COND_DIM = 16
 COND_EMB_DIM = 8
 MLP_DIM = 8
 IN_DIM = 16
+CONVROT_GROUP_SIZE = 4
 N_BLOCKS = 2
 KINDS = ("self_attn_q_proj", "self_attn_k_proj", "self_attn_v_proj", "mlp_layer1")
 
@@ -127,6 +135,27 @@ def matching_cond_image() -> torch.Tensor:
 
 def plain_linear(linear: nn.Linear, x: torch.Tensor) -> torch.Tensor:
     return F.linear(x, linear.weight, linear.bias)
+
+
+def _linear_to_int8_convrot(linear: nn.Linear) -> Int8ConvrotLinear:
+    weight = linear.weight.detach().float()
+    out, in_ = weight.shape
+    h = build_regular_hadamard(CONVROT_GROUP_SIZE)
+    weight = (weight.view(out, in_ // CONVROT_GROUP_SIZE, CONVROT_GROUP_SIZE) @ h).view(out, in_)
+    scale = weight.abs().amax(dim=1, keepdim=True).clamp_min(1e-8) / 127.0
+    q = (weight / scale).round().clamp(-127, 127).to(torch.int8)
+    bias = linear.bias.detach() if linear.bias is not None else None
+    return Int8ConvrotLinear(q, scale, convrot=True, bias=bias, group_size=CONVROT_GROUP_SIZE)
+
+
+def install_int8_convrot_lllite_targets(transformer: FakeTransformer) -> None:
+    """Match Anima load: int8 convrot linears wrapped as CustomInt8ConvrotLinear."""
+    for block in transformer.blocks:
+        block.self_attn.q_proj = _linear_to_int8_convrot(block.self_attn.q_proj)
+        block.self_attn.k_proj = _linear_to_int8_convrot(block.self_attn.k_proj)
+        block.self_attn.v_proj = _linear_to_int8_convrot(block.self_attn.v_proj)
+        block.mlp.layer1 = _linear_to_int8_convrot(block.mlp.layer1)
+    apply_custom_layers_to_model(transformer)
 
 
 # ----------------------------------------------------------------------------
@@ -313,6 +342,32 @@ def test_apply_to_swaps_forward_and_restore_is_bit_exact() -> None:
 
     model.restore()
     assert torch.equal(q_proj(x), expected)
+
+
+def test_apply_to_binds_dequantizing_linear_and_restore_is_bit_exact() -> None:
+    model, transformer = make_model_and_transformer()
+    install_int8_convrot_lllite_targets(transformer)
+    q_proj = transformer.blocks[0].self_attn.q_proj
+    layer1 = transformer.blocks[0].mlp.layer1
+    assert isinstance(q_proj, CustomInt8ConvrotLinear)
+    assert isinstance(layer1, CustomInt8ConvrotLinear)
+
+    x3 = torch.randn(1, 4, IN_DIM, generator=torch.Generator().manual_seed(2))
+    x5 = torch.randn(1, 1, 2, 2, IN_DIM, generator=torch.Generator().manual_seed(11))
+    expected_q = q_proj(x3)
+    expected_mlp = layer1(x5)
+
+    model.apply_to(transformer)
+    model.set_multiplier(1.0)
+    model.set_cond_image(matching_cond_image())
+    assert not torch.equal(q_proj(x3), expected_q)
+    assert not torch.equal(layer1(x5), expected_mlp)
+
+    model.restore()
+    assert torch.equal(q_proj(x3), expected_q)
+    assert torch.equal(layer1(x5), expected_mlp)
+    assert "forward" not in q_proj.__dict__
+    assert "forward" not in layer1.__dict__
 
 
 def test_apply_to_is_idempotent() -> None:

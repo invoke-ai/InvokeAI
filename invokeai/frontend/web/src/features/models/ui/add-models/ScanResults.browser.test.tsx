@@ -13,7 +13,15 @@ import { userEvent } from 'vitest/browser';
 
 import { ScanResults } from './ScanResults';
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => {
+  const labels: Record<string, string> = {
+    'models.installInPlace': 'Install in place',
+    'models.installFp8Storage': 'Legacy FP8 storage',
+    'models.scanSummary': '1 file in /home/user/downloads · 1 not installed',
+    'models.weightStorageNoOverride': 'No override',
+  };
+  return { useTranslation: () => ({ t: (key: string) => labels[key] ?? key }) };
+});
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,6 +48,7 @@ const installedModel = {
 
 const noop = () => undefined;
 const NO_PENDING: ReadonlySet<string> = new Set<string>();
+const WEIGHT_STORAGE_OPTIONS = ['default', 'dense', 'nvfp4'];
 const SCAN = { path: '/home/user/downloads', results: [{ is_installed: false, path: SCANNED_PATH }] };
 // What a scan on Windows reports: OS-native separators.
 const WINDOWS_SCAN = {
@@ -54,16 +63,18 @@ const Harness = () => (
       inplace
       pendingSources={NO_PENDING}
       scan={SCAN}
+      weightStorageOptions={WEIGHT_STORAGE_OPTIONS}
       onClear={noop}
       onInstall={noop}
       onInstallAll={noop}
       onSetFp8Storage={noop}
       onSetInplace={noop}
+      onSetWeightStorage={noop}
     />
   </ChakraProvider>
 );
 
-describe('ScanResults install badge lifecycle', () => {
+describe('ScanResults install controls and badges', () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -83,6 +94,24 @@ describe('ScanResults install badge lifecycle', () => {
     await act(() => root.unmount());
     host.remove();
     accountLifecycle.invalidate();
+  });
+
+  it('keeps the install controls legible in a narrow scan header', () => {
+    host.style.width = '288px';
+    const labels = [...host.querySelectorAll('label')];
+    const headerRight = host.getBoundingClientRect().right;
+
+    for (const name of ['Install in place', 'Legacy FP8 storage']) {
+      const label = labels.find((element) => element.textContent === name)!;
+      const range = document.createRange();
+      range.selectNodeContents(label.querySelector('[data-part="label"]')!);
+      expect(range.getClientRects(), name).toHaveLength(1);
+      expect(range.getBoundingClientRect().right, name).toBeLessThanOrEqual(headerRight);
+    }
+    const storage = host.querySelector('[role="combobox"]')!;
+    const dismiss = host.querySelector('button[aria-label="models.dismissResults"]')!;
+    expect(storage.getBoundingClientRect().right).toBeLessThanOrEqual(headerRight);
+    expect(dismiss.getBoundingClientRect().right).toBeLessThanOrEqual(headerRight);
   });
 
   it('walks Install -> Installing -> Installed as the job progresses', async () => {

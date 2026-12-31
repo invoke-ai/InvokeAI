@@ -1,5 +1,4 @@
 import inspect
-import os
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
@@ -13,6 +12,7 @@ from diffusers.models.unets.unet_2d_condition import UNet2DConditionModel
 from diffusers.schedulers.scheduling_dpmsolver_multistep import DPMSolverMultistepScheduler
 from diffusers.schedulers.scheduling_dpmsolver_sde import DPMSolverSDEScheduler
 from diffusers.schedulers.scheduling_dpmsolver_singlestep import DPMSolverSinglestepScheduler
+from diffusers.schedulers.scheduling_pndm import PNDMScheduler
 from diffusers.schedulers.scheduling_tcd import TCDScheduler
 from diffusers.schedulers.scheduling_utils import SchedulerMixin as Scheduler
 from PIL import Image
@@ -50,12 +50,11 @@ from invokeai.backend.architectures import get_max_unet_downscale
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelVariantType
+from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.model_patcher import ModelPatcher
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.stable_diffusion import PipelineIntermediateState
-from invokeai.backend.stable_diffusion.denoise_context import DenoiseContext, DenoiseInputs
 from invokeai.backend.stable_diffusion.diffusers_pipeline import (
     ControlNetData,
     StableDiffusionGeneratorPipeline,
@@ -70,26 +69,13 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     TextConditioningData,
     TextConditioningRegions,
 )
-from invokeai.backend.stable_diffusion.diffusion.custom_atttention import CustomAttnProcessor2_0
-from invokeai.backend.stable_diffusion.diffusion_backend import StableDiffusionBackend
-from invokeai.backend.stable_diffusion.extension_callback_type import ExtensionCallbackType
-from invokeai.backend.stable_diffusion.extensions.controlnet import ControlNetExt
-from invokeai.backend.stable_diffusion.extensions.freeu import FreeUExt
-from invokeai.backend.stable_diffusion.extensions.hidiffusion import HiDiffusionExt
-from invokeai.backend.stable_diffusion.extensions.inpaint import InpaintExt
-from invokeai.backend.stable_diffusion.extensions.inpaint_model import InpaintModelExt
-from invokeai.backend.stable_diffusion.extensions.ip_adapter import IPAdapterExt
-from invokeai.backend.stable_diffusion.extensions.lora import LoRAExt
-from invokeai.backend.stable_diffusion.extensions.preview import PreviewExt
-from invokeai.backend.stable_diffusion.extensions.rescale_cfg import RescaleCFGExt
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
-from invokeai.backend.stable_diffusion.extensions.t2i_adapter import T2IAdapterExt
-from invokeai.backend.stable_diffusion.extensions_manager import ExtensionsManager
 from invokeai.backend.stable_diffusion.hidiffusion_utils import hidiffusion_patch
 from invokeai.backend.stable_diffusion.schedulers import SCHEDULER_MAP
 from invokeai.backend.stable_diffusion.schedulers.schedulers import SCHEDULER_NAME_VALUES
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import get_model_compute_dtype
+from invokeai.backend.util.fp16_accumulation import fp16_accumulation_scope
 from invokeai.backend.util.hotfixes import ControlNetModel
 from invokeai.backend.util.mask import to_standard_float_mask
 from invokeai.backend.util.sage_attention import sage_attention_scope
@@ -155,7 +141,7 @@ def get_scheduler(
     title="Denoise - SD1.5, SDXL",
     tags=["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="latents",
-    version="1.9.0",
+    version="1.9.1",
 )
 class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
     """Denoises noisy latents to decodable images"""
@@ -575,100 +561,6 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             or getattr(unet_config, "name", None)
         )
 
-    @staticmethod
-    def parse_controlnet_field(
-        exit_stack: ExitStack,
-        context: InvocationContext,
-        control_input: ControlField | list[ControlField] | None,
-        ext_manager: ExtensionsManager,
-    ) -> None:
-        # Normalize control_input to a list.
-        control_list: list[ControlField]
-        if isinstance(control_input, ControlField):
-            control_list = [control_input]
-        elif isinstance(control_input, list):
-            control_list = control_input
-        elif control_input is None:
-            control_list = []
-        else:
-            raise ValueError(f"Unexpected control_input type: {type(control_input)}")
-
-        for control_info in control_list:
-            model = exit_stack.enter_context(context.models.load(control_info.control_model))
-            ext_manager.add_extension(
-                ControlNetExt(
-                    model=model,
-                    image=context.images.get_pil(control_info.image.image_name),
-                    weight=control_info.control_weight,
-                    begin_step_percent=control_info.begin_step_percent,
-                    end_step_percent=control_info.end_step_percent,
-                    control_mode=control_info.control_mode,
-                    resize_mode=control_info.resize_mode,
-                )
-            )
-
-    @staticmethod
-    def parse_t2i_adapter_field(
-        exit_stack: ExitStack,
-        context: InvocationContext,
-        t2i_adapters: Optional[Union[T2IAdapterField, list[T2IAdapterField]]],
-        ext_manager: ExtensionsManager,
-        bgr_mode: bool = False,
-    ) -> None:
-        if t2i_adapters is None:
-            return
-
-        # Handle the possibility that t2i_adapters could be a list or a single T2IAdapterField.
-        if isinstance(t2i_adapters, T2IAdapterField):
-            t2i_adapters = [t2i_adapters]
-
-        for t2i_adapter_field in t2i_adapters:
-            image = context.images.get_pil(t2i_adapter_field.image.image_name)
-            if bgr_mode:  # SDXL t2i trained on cv2's BGR outputs, but PIL won't convert straight to BGR
-                r, g, b = image.split()
-                image = Image.merge("RGB", (b, g, r))
-            ext_manager.add_extension(
-                T2IAdapterExt(
-                    node_context=context,
-                    model_id=t2i_adapter_field.t2i_adapter_model,
-                    image=context.images.get_pil(t2i_adapter_field.image.image_name),
-                    weight=t2i_adapter_field.weight,
-                    begin_step_percent=t2i_adapter_field.begin_step_percent,
-                    end_step_percent=t2i_adapter_field.end_step_percent,
-                    resize_mode=t2i_adapter_field.resize_mode,
-                )
-            )
-
-    @staticmethod
-    def parse_ip_adapter_field(
-        exit_stack: ExitStack,
-        context: InvocationContext,
-        ip_adapters: Optional[Union[IPAdapterField, list[IPAdapterField]]],
-        ext_manager: ExtensionsManager,
-    ):
-        if ip_adapters is None:
-            return
-
-        # Handle the possibility that ip_adapters could be a list or a single IPAdapterField.
-        if isinstance(ip_adapters, IPAdapterField):
-            ip_adapters = [ip_adapters]
-
-        for ip_adapter_field in ip_adapters:
-            ext_manager.add_extension(
-                IPAdapterExt(
-                    node_context=context,
-                    model_id=ip_adapter_field.ip_adapter_model,
-                    image_encoder_id=ip_adapter_field.image_encoder_model,
-                    images=ip_adapter_field.image,
-                    weight=ip_adapter_field.weight,
-                    begin_step_percent=ip_adapter_field.begin_step_percent,
-                    end_step_percent=ip_adapter_field.end_step_percent,
-                    target_blocks=ip_adapter_field.target_blocks,
-                    method=ip_adapter_field.method,
-                    mask=ip_adapter_field.mask,
-                )
-            )
-
     def prep_ip_adapter_image_prompts(
         self,
         context: InvocationContext,
@@ -856,6 +748,19 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
 
         init_timestep = timesteps[t_start_idx : t_start_idx + 1]
         timesteps = timesteps[t_start_idx : t_start_idx + t_end_idx]
+        start_step_index = min(t_start_idx, full_timestep_count)
+
+        # PNDM without Runge-Kutta steps spends its first two calls on one step, which it counts itself rather than
+        # reading from the timestep, so its full list repeats the second timestep. A partial run starts past that
+        # repeat: put it back, or every later call runs one step ahead of the latents.
+        if isinstance(scheduler, PNDMScheduler) and scheduler.config.get("skip_prk_steps", False) and t_start_idx > 0:
+            sliced_count = len(timesteps)
+            if t_start_idx == 1 and len(timesteps) > 1:
+                timesteps = timesteps[1:]  # This run starts on the second copy of the full list's repeat.
+            if len(timesteps) > 1:
+                timesteps = torch.cat([timesteps[:2], timesteps[1:]])
+            # Keep the run at the same position relative to the end of the full list.
+            start_step_index += sliced_count - len(timesteps)
 
         scheduler_step_kwargs: Dict[str, Any] = {}
         scheduler_step_signature = inspect.signature(scheduler.step)
@@ -882,7 +787,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             init_timestep=init_timestep,
             scheduler_step_kwargs=scheduler_step_kwargs,
             full_timestep_count=full_timestep_count,
-            start_step_index=min(t_start_idx, full_timestep_count),
+            start_step_index=start_step_index,
         )
 
     def prep_inpaint_mask(
@@ -989,203 +894,19 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         return build_denoise_metadata(getattr(self, "metadata", None), updates)
 
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
+        # Outside `SilenceWarnings`, which resets the process-wide warning filters when it exits.
         self.validate_hidiffusion_ratio_order()
-        if os.environ.get("USE_MODULAR_DENOISE", False):
-            return self._new_invoke(context)
-        else:
-            return self._old_invoke(context)
+        return self._denoise(context)
 
     @torch.no_grad()
     @SilenceWarnings()  # This quenches the NSFW nag from diffusers.
-    def _new_invoke(self, context: InvocationContext) -> LatentsMetaOutput:
-        ext_manager = ExtensionsManager(is_canceled=context.util.is_canceled)
-
-        device = TorchDevice.choose_torch_device()
-        dtype = TorchDevice.choose_torch_dtype()
-
-        seed, noise, latents = self.prepare_noise_and_latents(context, self.noise, self.latents)
-        _, _, latent_height, latent_width = latents.shape
-
-        # get the unet's config so that we can pass the base to sd_step_callback()
-        unet_config = context.models.get_config(self.unet.unet.key)
-        hidiffusion_name_or_path = self._get_hidiffusion_name_or_path(unet_config)
-
-        conditioning_data = self.get_conditioning_data(
-            context=context,
-            positive_conditioning_field=self.positive_conditioning,
-            negative_conditioning_field=self.negative_conditioning,
-            cfg_scale=self.cfg_scale,
-            steps=self.steps,
-            latent_height=latent_height,
-            latent_width=latent_width,
-            device=device,
-            dtype=dtype,
-            # TODO: old backend, remove
-            cfg_rescale_multiplier=self.cfg_rescale_multiplier,
-        )
-
-        scheduler = get_scheduler(
-            context=context,
-            scheduler_info=self.unet.scheduler,
-            scheduler_name=self.scheduler,
-            seed=seed,
-            unet_config=unet_config,
-        )
-
-        scheduler_init = self.init_scheduler(
-            scheduler,
-            seed=seed,
-            device=device,
-            steps=self.steps,
-            denoising_start=self.denoising_start,
-            denoising_end=self.denoising_end,
-        )
-        timesteps = scheduler_init.timesteps
-        init_timestep = scheduler_init.init_timestep
-        scheduler_step_kwargs = scheduler_init.scheduler_step_kwargs
-
-        ### preview
-        def step_callback(state: PipelineIntermediateState) -> None:
-            context.util.sd_step_callback(state, unet_config.base)
-
-        ext_manager.add_extension(PreviewExt(step_callback))
-        if self.hidiffusion:
-            ext_manager.add_extension(
-                HiDiffusionExt(
-                    name_or_path=hidiffusion_name_or_path,
-                    apply_raunet=self.hidiffusion_raunet,
-                    apply_window_attn=self.hidiffusion_window_attn,
-                    has_controlnet=bool(self.control),
-                    has_t2i_adapter=bool(self.t2i_adapter),
-                    is_controlnet_text_to_image=bool(self.control) and self.latents is None,
-                    t1_ratio=None if self.hidiffusion_auto_ratios else self.hidiffusion_t1_ratio,
-                    t2_ratio=None if self.hidiffusion_auto_ratios else self.hidiffusion_t2_ratio,
-                    generator=torch.Generator(device="cpu").manual_seed(seed),
-                    is_inpainting_task=self.denoise_mask is not None,
-                    full_timestep_count=scheduler_init.full_timestep_count,
-                    start_step_index=scheduler_init.start_step_index,
-                )
-            )
-
-        ### cfg rescale
-        if self.cfg_rescale_multiplier > 0:
-            ext_manager.add_extension(RescaleCFGExt(self.cfg_rescale_multiplier))
-
-        ### freeu
-        if self.unet.freeu_config:
-            ext_manager.add_extension(FreeUExt(self.unet.freeu_config))
-
-        ### lora
-        if self.unet.loras:
-            for lora_field in self.unet.loras:
-                ext_manager.add_extension(
-                    LoRAExt(
-                        node_context=context,
-                        model_id=lora_field.lora,
-                        weight=lora_field.weight,
-                    )
-                )
-        ### seamless
-        if self.unet.seamless_axes:
-            ext_manager.add_extension(SeamlessExt(self.unet.seamless_axes))
-
-        ### inpaint
-        mask, masked_latents, is_gradient_mask = self.prep_inpaint_mask(context, latents)
-        # NOTE: We used to identify inpainting models by inspecting the shape of the loaded UNet model weights. Now we
-        # use the ModelVariantType config. During testing, there was a report of a user with models that had an
-        # incorrect ModelVariantType value. Re-installing the model fixed the issue. If this issue turns out to be
-        # prevalent, we will have to revisit how we initialize the inpainting extensions.
-        if unet_config.variant == ModelVariantType.Inpaint:
-            ext_manager.add_extension(InpaintModelExt(mask, masked_latents, is_gradient_mask))
-        elif mask is not None:
-            ext_manager.add_extension(InpaintExt(mask, is_gradient_mask))
-
-        # Initialize context for modular denoise
-        latents = latents.to(device=device, dtype=dtype)
-        if noise is not None:
-            noise = noise.to(device=device, dtype=dtype)
-
-        # context for loading additional models
-        with ExitStack() as exit_stack:
-            denoise_ctx = DenoiseContext(
-                dtype=dtype,
-                device=device,
-                exit_stack=exit_stack,
-                inputs=DenoiseInputs(
-                    orig_latents=latents,
-                    timesteps=timesteps,
-                    init_timestep=init_timestep,
-                    noise=noise,
-                    seed=seed,
-                    scheduler_step_kwargs=scheduler_step_kwargs,
-                    conditioning_data=conditioning_data,
-                    attention_processor_cls=CustomAttnProcessor2_0,
-                ),
-                unet=None,
-                scheduler=scheduler,
-            )
-
-            # later should be smth like:
-            # for extension_field in self.extensions:
-            #    ext = extension_field.to_extension(exit_stack, context, ext_manager)
-            #    ext_manager.add_extension(ext)
-            self.parse_controlnet_field(exit_stack, context, self.control, ext_manager)
-            # NOTE: this decides the BGR swap from the *UNet's* base, while run_t2i_adapters above
-            # decides it from each *adapter's* base. The two disagree for an SD1 adapter on an SDXL
-            # UNet. Left as-is deliberately: fixing it changes behaviour, and this refactor does
-            # not. The natural fix is to fold `bgr_input` into UNetDownscaleFacet so both paths read
-            # one declaration.
-            bgr_mode = self.unet.unet.base == BaseModelType.StableDiffusionXL
-            self.parse_t2i_adapter_field(exit_stack, context, self.t2i_adapter, ext_manager, bgr_mode)
-            self.parse_ip_adapter_field(exit_stack, context, self.ip_adapter, ext_manager)
-
-            # ext: t2i/ip adapter
-            ext_manager.run_callback(ExtensionCallbackType.SETUP, denoise_ctx)
-
-            with ExitStack() as unet_stack:
-                cached_weights, unet = unet_stack.enter_context(context.models.load(self.unet.unet).model_on_device())
-                unet._num_timesteps = timesteps.shape[0]
-                unet_stack.enter_context(
-                    ModelPatcher.patch_unet_attention_processor(unet, denoise_ctx.inputs.attention_processor_cls)
-                )
-                # ext: controlnet
-                unet_stack.enter_context(ext_manager.patch_extensions(denoise_ctx))
-                # ext: freeu, seamless, ip adapter, lora, hidiffusion
-                unet_stack.enter_context(ext_manager.patch_unet(unet, cached_weights))
-
-                sd_backend = StableDiffusionBackend(unet, scheduler)
-                denoise_ctx.unet = unet
-                # SageAttention is validated on SDXL only; SD1.5's head sizes never qualify, SD2 is unmeasured.
-                with (
-                    sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext()
-                ):
-                    result_latents = sd_backend.latents_from_embeddings(denoise_ctx, ext_manager)
-
-        # https://discuss.huggingface.co/t/memory-usage-by-later-pipeline-stages/23699
-        result_latents = result_latents.detach().to("cpu")
-        MemoryManager.reclaim_unused_memory(collect_cycles=False)
-
-        name = context.tensors.save(tensor=result_latents)
-        width = result_latents.shape[-1] * LATENT_SCALE_FACTOR
-        height = result_latents.shape[-2] * LATENT_SCALE_FACTOR
-        return LatentsMetaOutput.build(
-            latents_name=name,
-            latents=result_latents,
-            seed=None,
-            metadata=self._build_metadata(width, height, context),
-            width=width,
-            height=height,
-        )
-
-    @torch.no_grad()
-    @SilenceWarnings()  # This quenches the NSFW nag from diffusers.
-    def _old_invoke(self, context: InvocationContext) -> LatentsMetaOutput:
+    def _denoise(self, context: InvocationContext) -> LatentsMetaOutput:
         device = TorchDevice.choose_torch_device()
         seed, noise, latents = self.prepare_noise_and_latents(context, self.noise, self.latents)
 
         mask, masked_latents, gradient_mask = self.prep_inpaint_mask(context, latents)
         # At this point, the mask ranges from 0 (leave unchanged) to 1 (inpaint).
-        # We invert the mask here for compatibility with the old backend implementation.
+        # We invert the mask here because the pipeline expects 1 where the image stays unchanged.
         if mask is not None:
             mask = 1 - mask
 
@@ -1331,7 +1052,10 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             ):
                 # SageAttention is validated on SDXL only; SD1.5's head sizes never qualify, SD2 is unmeasured.
                 with (
-                    sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext()
+                    sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext(),
+                    fp16_accumulation_scope(
+                        context.config.get().fp16_accumulation, self.unet.unet.base, unet_dtype, device
+                    ),
                 ):
                     result_latents = pipeline.latents_from_embeddings(
                         latents=latents,

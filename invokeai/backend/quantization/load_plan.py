@@ -85,6 +85,7 @@ def reserve_for_load(
     extra_host_bytes: int = 0,
     folded_keys: Collection[str] = (),
     folded_output_bytes: int = 0,
+    dense: bool = False,
 ) -> int:
     """Ask for room for the state dict, the payloads it will install, and the scales it took out.
 
@@ -121,7 +122,7 @@ def reserve_for_load(
                 f"Cannot size {len(nvfp4_payloads)} nvfp4 payload(s) without the model they are "
                 "installed into; reserve after the model is built, or pass no payloads."
             )
-        nvfp4_bytes = predict_nvfp4_install_size(model, nvfp4_payloads, dtype, patterns)
+        nvfp4_bytes = predict_nvfp4_install_size(model, nvfp4_payloads, dtype, patterns, dense=dense)
 
     cast_state_dict = {key: tensor for key, tensor in state_dict.items() if key not in folded_keys}
     needed = (
@@ -287,6 +288,7 @@ def reserve_for_load(
             nvfp4_payloads,
             dtype,
             patterns,
+            dense=dense,
         )
         if model is not None
         else 0
@@ -322,7 +324,9 @@ def reserve_for_load(
         fold_peak,
         cast_phase_peak,
         cast_phase_delta + nvfp4_host_bytes,
+        cast_phase_delta + nvfp4_bytes + extra_host_bytes if dense else 0,
         extra_host_bytes,
+        cast_phase_delta + extra_host_bytes if dense else 0,
     )
     reserve_host_room(reserve, needed, host_bytes_needed)
     return needed

@@ -18,7 +18,6 @@ from invokeai.backend.model_manager.configs.factory import ModelClassificationRe
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_Config
-from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.starter_models import STARTER_MODELS
@@ -46,15 +45,7 @@ _LAYER = "model.language_model.layers.0.mlp.gate_proj"
 def _identify(
     path: Path, override_fields: dict[str, Any] | None = None, *, allow_unknown: bool = False
 ) -> ModelClassificationResult:
-    # Header-only fixtures cannot satisfy Spandrel's full tensor load.
-    def reject_spandrel(_mod) -> None:
-        raise NotAMatchError("not a Spandrel model")
-
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(Spandrel_Checkpoint_Config, "_load_spandrel_model", staticmethod(reject_spandrel))
-        return ModelConfigFactory.from_model_on_disk(
-            path, override_fields, hash_algo="random", allow_unknown=allow_unknown
-        )
+    return ModelConfigFactory.from_model_on_disk(path, override_fields, hash_algo="random", allow_unknown=allow_unknown)
 
 
 def _matches(result: ModelClassificationResult) -> list[str]:
