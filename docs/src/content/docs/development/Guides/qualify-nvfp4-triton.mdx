@@ -4,10 +4,26 @@ description: Compare the experimental Triton native NVFP4 strategy with the prot
 lastUpdated: 2026-12-31
 ---
 
-Run qualification from the repository root on the exact Blackwell device and software stack you want to
+Run GPU qualification from the repository root on the exact Blackwell device and software stack you want to
 test, with one visible GPU and no competing generation. See [NVFP4 native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility)
 for the required CUDA, PyTorch and driver builds. The projection benchmark uses resident, unpatched
 synthetic weights and BF16 inputs.
+
+## Check activation packing on CPU
+
+Use the existing locked Linux environment with the `test` and `cuda` extras, including Triton. Run this
+from the repository root in a fresh pytest process to isolate interpreter mode. No GPU is required.
+The `linux-cpu` CI job runs the same check in a dedicated step with the locked CUDA wheels.
+
+```sh
+CUDA_VISIBLE_DEVICES='' TRITON_INTERPRET=1 uv run --no-sync pytest -q tests/backend/quantization/nvfp4_interpreter.py
+```
+
+The test runs the production packing kernel and observes both halves of each pair immediately before the
+inline GPU conversion. It uses zero blocks with global scale `g` immediately below, at, and above `2^-141`.
+At the tie, the FP32 product `g * (1 / 512)` rounds to zero. Below and at the tie, the packer replaces the
+resulting NaNs with signed values of magnitude 6. Above the tie, zeros stay zero. The GPU tests verify PTX
+conversion and native device output.
 
 ## Run the two-seed sweep
 

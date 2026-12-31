@@ -298,6 +298,13 @@ jobs:
           assert m.version(name) == version, (name, m.version(name));
           print(torch.__version__, torchvision.__version__, 'triton ok')"
 
+      - name: run NVFP4 Triton interpreter pytest
+        if: ${{ matrix.platform == 'linux-cpu' && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        env:
+          TRITON_INTERPRET: '1'
+          CUDA_VISIBLE_DEVICES: ''
+        run: uv run --no-sync pytest -q tests/backend/quantization/nvfp4_interpreter.py
+
       - name: run CUDA wheel pytest
         if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
         # These runners exercise the CUDA wheels on CPU. Hardware tests use the slow marker.
