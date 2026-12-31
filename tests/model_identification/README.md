@@ -33,7 +33,7 @@ To see how this works, check out [`StrippedModelOnDisk`](./stripped_model_on_dis
 
 Certain models cannot be stripped because identification relies on inspecting the actual tensor data. We have to store the full model files for these test cases.
 
-> Currently, the only models that cannot be stripped are [`spandrel`](https://github.com/chaiNNer-org/spandrel/) image-to-image models. `spandrel` supports _many_ model architectures but doesn't provide a way to identify or assert support for a model by its state dict structure alone.
+> Currently, the only models that cannot be stripped are [`spandrel`](https://github.com/chaiNNer-org/spandrel/) image-to-image models. `spandrel` supports _many_ model architectures. Its detection reads the state dict's keys, which is enough to rule a file out but not to assert support: it can claim files it then fails to load.
 >
 > To positively identify these models, we must attempt to load the model using spandrel. If it loads successfully, we assume it is a supported model. Therefore, we cannot strip these models and must store the full model files in the test cases. We only store one such model to keep the test suite size manageable.
 >

@@ -5,12 +5,29 @@ import {
   getExternalImageFile,
   getImageCluster,
   parseGallerySemanticReference,
+  parseSemanticTokens,
   pruneImageClusterMembers,
   registerExternalImageFile,
   registerImageCluster,
   semanticReferenceFromDataTransfer,
   toGallerySemanticQuery,
 } from './semanticImageQuery';
+
+describe('parseSemanticTokens', () => {
+  it('keeps quoted words literal, combines descriptions and respects token boundaries', () => {
+    const search = parseSemanticTokens('notsemantic:cat SEMANTIC:dog semantic:"on a \\"date:today\\" sign" from:7d');
+    expect(search.query).toBe('dog on a "date:today" sign');
+    expect(search.searchTerm).toMatch(/^notsemantic:cat +from:7d$/);
+  });
+
+  it('keeps an unfinished description out of the metadata and date filters', () => {
+    expect(parseSemanticTokens('watercolor semantic:"a sign date:today')).toMatchObject({
+      query: 'a sign date:today',
+      searchTerm: 'watercolor',
+    });
+    expect(parseSemanticTokens('date:today semantic:""')).toMatchObject({ query: '', searchTerm: 'date:today' });
+  });
+});
 
 describe('external image registry', () => {
   it('holds a single slot: registering a new file evicts the previous one', () => {
