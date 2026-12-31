@@ -340,11 +340,15 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         """Bilinear-downscale the reference latent if it exceeds diffusers'
         VAE_IMAGE_SIZE budget.
 
-        Returns the latent unchanged if it's already within budget.
+        Returns the latent unchanged if it's already within budget, or above it only
+        because the sides were rounded to multiples of 32 pixels.
         """
         _, _, rh, rw = ref_latents.shape
         target_cells = cls._REF_TARGET_PIXEL_AREA // (cls._VAE_SCALE_FACTOR**2)
         if rh * rw <= target_cells:
+            return ref_latents
+        # 32 pixels are 4 cells, so rounding adds at most 2 cells to a side.
+        if rh % 4 == 0 and rw % 4 == 0 and (rh - 2) * (rw - 2) <= target_cells:
             return ref_latents
         aspect = rw / rh
         target_w_px = math.sqrt(cls._REF_TARGET_PIXEL_AREA * aspect)

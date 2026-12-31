@@ -128,6 +128,14 @@ class TestMaybeClampRefLatentSize:
         assert result.shape == (1, 16, 64, 64)
         assert result is ref
 
+    def test_size_rounded_above_budget_unchanged(self):
+        """An 1850x1000 image is encoded at 1408x768, which rounding puts 3% above 1024²."""
+        import torch
+
+        ref = torch.randn(1, 16, 96, 176)
+        result = QwenImageDenoiseInvocation._maybe_clamp_ref_latent_size(ref)
+        assert result is ref
+
     def test_native_resolution_landscape_clamped(self):
         """A native 1600x1200 image → 200x150 latents. Should clamp to the same
         dims diffusers produces (1184x896 pixels → 148x112 latents)."""
