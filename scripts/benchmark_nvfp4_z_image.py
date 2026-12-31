@@ -1,6 +1,6 @@
-"""Compare release PyTorch NVFP4 multiplication and scoped RTX 50 candidates on resident Z-Image-Turbo.
+"""Compare protected PyTorch NVFP4 and release Triton dispatch on resident Z-Image-Turbo.
 
-Run from the repository root with one visible GPU and the exact measured stack::
+Run from the repository root with one visible desktop RTX 50 GPU on a supported release stack::
 
     python -m scripts.benchmark_nvfp4_z_image --checkpoint PATH --output NEW.json
 
@@ -16,6 +16,7 @@ import json
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import nullcontext
 from math import ceil
 from pathlib import Path
 from statistics import median
@@ -23,10 +24,10 @@ from unittest.mock import patch
 
 import torch
 
-from invokeai.backend.quantization import nvfp4_matmul
+from invokeai.backend.quantization import nvfp4_matmul, nvfp4_tuning
 from invokeai.backend.quantization.nvfp4_health import matmul_health
-from invokeai.backend.quantization.nvfp4_tuning import ProjectionShape, StackFingerprint, Stage
-from scripts.nvfp4_rtx50_profiles import STAGES, candidate_profiles, require_stack
+from invokeai.backend.quantization.nvfp4_tuning import ProjectionShape, Stage
+from scripts.nvfp4_rtx50_profiles import STAGES, require_stack
 from scripts.nvfp4_z_image import DENOISE_STEPS, make_denoiser, resident_transformer
 from scripts.trace_nvfp4 import trace_nvfp4
 
@@ -150,15 +151,19 @@ def _validate_dispatch(report: dict, arm: str, expected: dict[str, int]) -> tupl
     }, logical
 
 
-def _compare(
-    forward: _Denoise, device: torch.device, stack: StackFingerprint, plans: dict[str, dict[str, int]], pairs: int
-) -> dict:
+def _compare(forward: _Denoise, device: torch.device, plans: dict[str, dict[str, int]], pairs: int) -> dict:
     reference = None
 
     def scope(arm):
         if arm == _BASELINE:
             return nvfp4_matmul.use_nvfp4_reference_strategy()
-        return candidate_profiles(stack, single_only=arm == _SINGLE)
+        if arm == _SINGLE:
+            return patch.object(
+                nvfp4_tuning,
+                "_PROFILES",
+                {stage: profiles for stage, profiles in nvfp4_tuning._PROFILES.items() if stage != "group"},
+            )
+        return nullcontext()
 
     def sample(arm, phase):
         nonlocal reference
@@ -232,7 +237,7 @@ def main(argv: list[str] | None = None) -> None:
             tokens, plans = _workload(args.size, calibrated, len(model.layers), len(model.noise_refiner))
             forward = make_denoiser(model, device, size=args.size, tokens=tokens, seed=args.seed)
             print(f"Benchmarking {args.size}x{args.size} with {tokens} synthetic caption tokens", flush=True)
-            report = _compare(forward, device, stack, plans, args.pairs)
+            report = _compare(forward, device, plans, args.pairs)
             del forward, model
 
     report.update(

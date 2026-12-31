@@ -1,4 +1,4 @@
-"""Desktop RTX 50 benchmark eligibility and selector routing without live CUDA."""
+"""Desktop RTX 50 release and benchmark dispatch without live CUDA."""
 
 import platform
 from importlib.metadata import PackageNotFoundError
@@ -11,7 +11,17 @@ from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_health as health
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
-from scripts import nvfp4_rtx50_profiles as candidates
+from scripts import nvfp4_rtx50_profiles
+
+_DESKTOP_MODELS = ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
+_STAGES = {
+    "z-image-2048-joint-text512-ff-in": (16896, 10240, 4128, False, 1, 3),
+    "z-image-1024-joint-text512-w1-w3": (4608, 10240, 4128, False, 2, 3),
+    "z-image-2048-joint-text512-w1-w3": (16896, 10240, 4128, False, 2, 3),
+    "z-image-2048-image-refiner-w1-w3": (16384, 10240, 4128, False, 2, 3),
+    "trace-001": (4224, 3840, 2960, True, 3, 2),
+    "trace-002": (4224, 10240, 4128, True, 2, 3),
+}
 
 
 class _CUDAProjectionTensor(torch.Tensor):
@@ -27,6 +37,7 @@ def hardware(monkeypatch):
     stack = SimpleNamespace(
         system="Linux",
         machine="x86_64",
+        release="6.8.0-generic",
         driver="620.70.06",
         distribution="triton",
         triton="3.8.0",
@@ -36,7 +47,7 @@ def hardware(monkeypatch):
     )
     monkeypatch.setattr(platform, "system", lambda: stack.system)
     monkeypatch.setattr(platform, "machine", lambda: stack.machine)
-    monkeypatch.setattr(platform, "release", lambda: "6.8.0-generic")
+    monkeypatch.setattr(platform, "release", lambda: stack.release)
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)
@@ -92,18 +103,29 @@ def hardware(monkeypatch):
         cache.cache_clear()
 
 
+def _install_release_profiles(monkeypatch):
+    profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", profiles)
+    return profiles
+
+
+@pytest.mark.parametrize("model", _DESKTOP_MODELS)
 @pytest.mark.parametrize(
-    ("name", "system", "machine", "driver", "distribution", "triton"),
+    ("system", "machine", "driver", "distribution", "triton"),
     [
-        ("RTX 5080", "Linux", "x86_64", "620.70.06", "triton", "3.8.0"),
-        ("RTX 5090", "Linux", "x86_64", "620.85.02", "triton", "3.8.0"),
-        ("RTX 5090", "Windows", "AMD64", "621.47", "triton-windows", "3.8.0.post29"),
+        ("Linux", "x86_64", "620.70.06", "triton", "3.8.0"),
+        ("Linux", "x86_64", "620.85.02", "triton", "3.8.0"),
+        ("Windows", "AMD64", "621.47", "triton-windows", "3.8.0.post29"),
+        ("Windows", "x86_64", "621.47", "triton-windows", "3.8.0.post29"),
     ],
-    ids=["linux-5080", "linux-5090", "windows-5090"],
+    ids=["linux-620.70.06", "linux-620.85.02", "windows-amd64", "windows-x86_64"],
 )
-def test_require_stack_runs_native_qualification(hardware, name, system, machine, driver, distribution, triton):
+def test_desktop_release_stack_requires_live_native_qualification(
+    hardware, monkeypatch, model, system, machine, driver, distribution, triton
+):
     device, gpu, stack = hardware
-    gpu.name = f"NVIDIA GeForce {name}"
+    gpu.name = f"NVIDIA GeForce RTX {model}"
     stack.system, stack.machine, stack.driver, stack.distribution, stack.triton = (
         system,
         machine,
@@ -112,7 +134,8 @@ def test_require_stack_runs_native_qualification(hardware, name, system, machine
         triton,
     )
 
-    admitted = candidates.require_stack(device)
+    profiles = _install_release_profiles(monkeypatch)
+    admitted = nvfp4_rtx50_profiles.require_stack(device)
     assert admitted == tuning.StackFingerprint(
         system,
         machine,
@@ -129,21 +152,28 @@ def test_require_stack_runs_native_qualification(hardware, name, system, machine
     (context,) = stack.probes
     assert context.device == device
     assert context.dtype is torch.bfloat16
-    prior_profiles = tuning._PROFILES
-    with candidates.candidate_profiles(admitted):
-        assert tuning.has_triton_profiles("group", context=context)
-    assert tuning._PROFILES is prior_profiles
+    assert tuning._PROFILES is profiles
+    assert tuning.has_triton_profiles("single", context=context)
+    assert tuning.has_triton_profiles("group", context=context)
+    assert not tuning.has_triton_profiles("cross", context=context)
 
 
 def test_stack_mismatches_do_not_launch_a_probe(hardware, monkeypatch):
     device, gpu, stack = hardware
+    _install_release_profiles(monkeypatch)
     for owner, name, value in (
         (stack, "count", 2),
         (stack, "stream", 1),
+        (stack, "driver", None),
+        (stack, "driver", "620.70.05"),
         (stack, "driver", "620.70.07"),
+        (stack, "driver", "620.85.03"),
+        (stack, "distribution", "triton-windows"),
         (stack, "triton", "3.8.1"),
         (stack, "triton", None),
-        (gpu, "name", "NVIDIA GeForce RTX 5070"),
+        (gpu, "name", "NVIDIA GeForce RTX 5080 Laptop GPU"),
+        (gpu, "name", "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"),
+        (gpu, "name", "NVIDIA GeForce RTX 5040"),
         (gpu, "minor", 1),
         (torch.version, "git_version", None),
         (torch.version, "git_version", "other-commit"),
@@ -154,95 +184,204 @@ def test_stack_mismatches_do_not_launch_a_probe(hardware, monkeypatch):
             scoped.setattr(torch, "empty", lambda *args, **kwargs: pytest.fail("allocated before exact stack check"))
             caps._device_identity.cache_clear()
             tuning.stack_fingerprint.cache_clear()
-            with pytest.raises(RuntimeError, match="exact screened desktop RTX 50 stack"):
-                candidates.require_stack(device)
+            with pytest.raises(RuntimeError, match="supported desktop RTX 50 release stack"):
+                nvfp4_rtx50_profiles.require_stack(device)
             assert stack.probes == []
 
     caps._device_identity.cache_clear()
     tuning.stack_fingerprint.cache_clear()
-    admitted = candidates.require_stack(device)
+    admitted = nvfp4_rtx50_profiles.require_stack(device)
     assert admitted.driver == "620.70.06"
 
     with monkeypatch.context() as scoped:
         scoped.setattr(stack, "stream", 1)
         with pytest.raises(RuntimeError, match="non-default stream"):
-            candidates.require_stack(device)
-    assert candidates.require_stack(device) == admitted
+            nvfp4_rtx50_profiles.require_stack(device)
+    assert nvfp4_rtx50_profiles.require_stack(device) == admitted
     assert len(stack.probes) == 1
 
 
 def test_cpu_unsupported_torch_and_disabled_compute_refuse_before_cuda(hardware, monkeypatch):
     device, _, _ = hardware
+    _install_release_profiles(monkeypatch)
     monkeypatch.setattr(
         torch.cuda, "is_available", lambda: pytest.fail("queried CUDA before the device or build check")
     )
     with pytest.raises(RuntimeError, match="Native NVFP4 is unavailable"):
-        candidates.require_stack(torch.device("cpu"))
+        nvfp4_rtx50_profiles.require_stack(torch.device("cpu"))
     monkeypatch.setattr(torch.version, "cuda", "12.8")
     with pytest.raises(RuntimeError, match="Native NVFP4 is unavailable"):
-        candidates.require_stack(device)
+        nvfp4_rtx50_profiles.require_stack(device)
     monkeypatch.setattr(matmul, "_nvfp4_compute_override", False)
     with pytest.raises(RuntimeError, match="Enable native NVFP4 compute"):
-        candidates.require_stack(device)
+        nvfp4_rtx50_profiles.require_stack(device)
+
+
+def test_wsl_has_no_release_table_and_refuses_before_cuda(hardware, monkeypatch):
+    device, _, stack = hardware
+    stack.release = "6.8.0-microsoft-standard-WSL2"
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA on an unsupported platform"))
+    assert _install_release_profiles(monkeypatch) == {}
+    with pytest.raises(RuntimeError, match="Native NVFP4 is unavailable"):
+        nvfp4_rtx50_profiles.require_stack(device)
+    assert stack.probes == []
 
 
 def test_matching_fingerprint_refuses_failed_native_probe(hardware, monkeypatch):
     device, _, _ = hardware
+    _install_release_profiles(monkeypatch)
 
     def rejected(_):
         raise caps._ProbeUnsupported("simulated scaled_mm refusal")
 
     monkeypatch.setattr(caps, "_probe_native_compute", rejected)
     with pytest.raises(RuntimeError, match="Native NVFP4 qualification failed"):
-        candidates.require_stack(device)
+        nvfp4_rtx50_profiles.require_stack(device)
 
 
-def test_candidate_scope_routes_only_screened_shapes_and_restores_after_failure(hardware):
+def test_release_admits_exact_six_software_packed_stages(hardware, monkeypatch):
     device, _, _ = hardware
-    prior_profiles = tuning._PROFILES
-    stack = candidates.require_stack(device)
-    context = caps._capability_key_for(device, torch.bfloat16)
-    shapes = {
-        "z-image-2048-joint-text512-ff-in": (16896, 10240, 4128, False, 1, 3),
-        "z-image-1024-joint-text512-w1-w3": (4608, 10240, 4128, False, 2, 3),
-        "z-image-2048-joint-text512-w1-w3": (16896, 10240, 4128, False, 2, 3),
-        "z-image-2048-image-refiner-w1-w3": (16384, 10240, 4128, False, 2, 3),
-        "trace-001": (4224, 3840, 2960, True, 3, 2),
-        "trace-002": (4224, 10240, 4128, True, 2, 3),
-    }
-    assert candidates.STAGES.keys() == shapes.keys()
-    for single_only in (False, True):
-        with (
-            pytest.raises(ValueError, match="arm failed"),
-            candidates.candidate_profiles(stack, single_only=single_only),
-        ):
-            for label, (rows, n, chunk, calibrated, arity, stages) in shapes.items():
-                x = torch.empty((rows, 3840), dtype=torch.bfloat16, device=device)
-                weight = torch.empty((n, 1920), dtype=torch.uint8, device=device)
-                scale = torch.empty((), device=device)
-                projection = matmul._Projection(
-                    x, ((weight, scale, scale, None),) * arity, context, scale if calibrated else None
-                )
-                kind = "group" if arity > 1 else "single"
-                stage = (kind, (tuning.ProjectionShape(rows, n, 3840, chunk, False, calibrated),) * arity, ())
-                assert candidates.STAGES[label] == stage
-                active = not single_only or arity == 1
-                assert matmul.has_nvfp4_image_group_profile(x, n, arity, calibrated=calibrated) is (
-                    active and arity > 1
-                )
-                selected = matmul._select_triton_stage(projection)
-                if active:
-                    assert selected is not None
-                    assert selected.tiles == ((128, 128, 128, 4, stages),) * arity
-                    assert not tuning._uses_native_packing(context, stage, selected.tiles)
-                else:
-                    assert selected is None
-                assert matmul._select_triton_stage(projection, order=tuple(reversed(range(arity)))) is None
-                assert matmul._select_triton_stage(projection._replace(x=x[:-1])) is None
-            raise ValueError("arm failed")
-        assert tuning._PROFILES is prior_profiles
+    profiles = _install_release_profiles(monkeypatch)
+    fingerprint = nvfp4_rtx50_profiles.require_stack(device)
+    assert nvfp4_rtx50_profiles.STAGES.keys() == _STAGES.keys()
+    expected_profiles = {}
+    for label, (rows, n, chunk, calibrated, arity, stages) in _STAGES.items():
+        x = torch.empty((rows, 3840), dtype=torch.bfloat16, device=device)
+        weight = torch.empty((n, 1920), dtype=torch.uint8, device=device)
+        grid = torch.empty((n, 240), dtype=torch.uint8, device=device)
+        scale = torch.empty((), dtype=torch.float32, device=device)
+        context = matmul._qualified_context(x, 3840)
+        assert context is not None
+        projection = matmul._Projection(
+            x, ((weight, grid, scale, None),) * arity, context, scale if calibrated else None
+        )
+        kind = "group" if arity > 1 else "single"
+        shape = tuning.ProjectionShape(rows, n, 3840, chunk, False, calibrated)
+        stage = (kind, (shape,) * arity, ())
+        tiles = ((128, 128, 128, 4, stages),) * arity
+        expected_profiles[stage] = tiles
 
-    with pytest.raises(RuntimeError, match="exact screened desktop RTX 50 stack"):
-        with candidates.candidate_profiles(stack._replace(driver="620.70.07")):
-            pytest.fail("an unsupported stack entered the benchmark override")
-    assert tuning._PROFILES is prior_profiles
+        assert nvfp4_rtx50_profiles.STAGES[label] == stage
+        assert matmul.has_nvfp4_image_group_profile(x, n, arity, calibrated=calibrated) is (arity > 1)
+        assert matmul._select_triton_stage(projection) == (kind, (shape,) * arity, tiles)
+        assert not tuning._uses_native_packing(context, stage, tiles)
+
+        biased = (weight, grid, scale, torch.empty((n,), dtype=torch.bfloat16, device=device))
+        for changed in (
+            projection._replace(x=x[:-1]),
+            projection._replace(x=x[:, :-64]),
+            projection._replace(operands=((weight[:-128], grid[:-128], scale, None),) * arity),
+            projection._replace(operands=(biased,) + projection.operands[1:]),
+            projection._replace(input_scale=None if calibrated else scale),
+        ):
+            assert matmul._select_triton_stage(changed) is None
+        assert matmul._select_triton_stage(projection, order=tuple(reversed(range(arity)))) is None
+        with monkeypatch.context() as changed_chunk:
+            changed_chunk.setattr(matmul, "nvfp4_chunk_rows", lambda *_, chunk=chunk, **__: chunk - 16)
+            assert matmul._select_triton_stage(projection) is None
+        assert matmul._select_triton_stage(projection) == (kind, (shape,) * arity, tiles)
+
+    assert {stage: tiles for by_stack in profiles.values() for stage, tiles in by_stack[fingerprint].items()} == (
+        expected_profiles
+    )
+
+
+def test_benchmark_refuses_missing_release_stage_before_probe(hardware, monkeypatch):
+    device, _, stack = hardware
+    profiles = _install_release_profiles(monkeypatch)
+    stage = nvfp4_rtx50_profiles.STAGES["trace-002"]
+    for profile in profiles["group"].values():
+        profile.pop(stage, None)
+
+    with pytest.raises(RuntimeError, match="Release NVFP4 profile for trace-002 is unavailable"):
+        nvfp4_rtx50_profiles.require_stack(device)
+    assert stack.probes == []
+
+
+def test_image_group_preflight_requires_exact_shape_and_stack(hardware, monkeypatch):
+    device, gpu, stack = hardware
+    _install_release_profiles(monkeypatch)
+    x = torch.empty((4608, 3840), dtype=torch.bfloat16, device=device)
+    assert matmul.has_nvfp4_image_group_profile(x, 10240, 2)
+
+    tuning._device_fingerprint.cache_clear()
+    with monkeypatch.context() as unprofiled:
+        unprofiled.setattr(
+            tuning, "_device_identity", lambda _: pytest.fail("queried a device for an unprofiled shape")
+        )
+        assert not matmul.has_nvfp4_image_group_profile(x[:-1], 10240, 2)
+
+    for owner, field, value in (
+        (gpu, "name", "NVIDIA GeForce RTX 5080 Laptop GPU"),
+        (stack, "driver", "620.85.03"),
+    ):
+        with monkeypatch.context() as ineligible:
+            ineligible.setattr(owner, field, value)
+            caps._device_identity.cache_clear()
+            tuning._device_fingerprint.cache_clear()
+            assert not matmul.has_nvfp4_image_group_profile(x, 10240, 2)
+        caps._device_identity.cache_clear()
+        tuning._device_fingerprint.cache_clear()
+        assert matmul.has_nvfp4_image_group_profile(x, 10240, 2)
+    assert stack.probes == []
+
+
+def test_recoverable_triton_launch_and_unqualified_driver_use_protected_pytorch(hardware, monkeypatch):
+    device, _, stack = hardware
+    _install_release_profiles(monkeypatch)
+    x = torch.empty((16896, 3840), dtype=torch.bfloat16, device=device)
+    weight = torch.empty((10240, 1920), dtype=torch.uint8, device=device)
+    grid = torch.empty((10240, 240), dtype=torch.uint8, device=device)
+    scale = torch.empty((), dtype=torch.float32, device=device)
+    expected = torch.empty((16896, 10240), dtype=torch.bfloat16, device=device)
+    module = torch.nn.Module()
+    calls = []
+
+    class UnsupportedKernel(RuntimeError):
+        pass
+
+    def launch(*args, **kwargs):
+        assert not kwargs["native_conversion"]
+        calls.append("triton")
+        raise UnsupportedKernel
+
+    def reference(activation, *_args, context, **_kwargs):
+        assert activation is x
+        assert caps.check_launch(context)
+        calls.append("protected_pytorch")
+        return expected
+
+    def project():
+        return matmul.nvfp4_native_linear(
+            x, weight, grid, scale, None, module=module, fallback=lambda _: pytest.fail("unexpected decode")
+        )
+
+    stream = SimpleNamespace(synchronize=lambda: calls.append("synchronize"))
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda ordinal: stream)
+    monkeypatch.setattr(torch.cuda, "default_stream", lambda ordinal: stream)
+    # Stub CUDA execution at the launch boundary while retaining live admission, selection and recovery.
+    strategy = matmul._TritonStrategy()
+    monkeypatch.setattr(strategy, "_launch", launch)
+    monkeypatch.setattr(matmul, "_triton_strategy", strategy)
+    monkeypatch.setattr(matmul, "_select_fused_kernels", lambda *_: object())
+    monkeypatch.setattr(
+        matmul, "_load_triton_matmul", lambda: SimpleNamespace(UnsupportedTritonNVFP4Error=UnsupportedKernel)
+    )
+    monkeypatch.setattr(matmul, "_launch_scaled_mm", reference)
+
+    assert project() is expected
+    assert calls == ["triton", "synchronize", "protected_pytorch"]
+    assert health.matmul_health.fallback_counts()["triton_unsupported_variant"] == 1
+
+    calls.clear()
+    stack.driver = "620.85.03"
+    caps._device_identity.cache_clear()
+    assert project() is expected
+    assert calls == ["protected_pytorch"]
+    assert [context.driver for context in stack.probes] == ["620.70.06", "620.85.03"]
+
+    calls.clear()
+    stack.driver = "620.85.02"
+    caps._device_identity.cache_clear()
+    assert project() is expected
+    assert calls == ["triton", "synchronize", "protected_pytorch"]

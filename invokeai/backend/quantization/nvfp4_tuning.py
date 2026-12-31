@@ -8,7 +8,11 @@ from typing import Literal, NamedTuple
 
 import torch
 
-from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey, _device_identity
+from invokeai.backend.quantization.nvfp4_capability import (
+    _CapabilityKey,
+    _device_identity,
+    safe_nvfp4_execution_context,
+)
 from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
 from invokeai.backend.util.logging import InvokeAILogger
 
@@ -233,12 +237,75 @@ def _n1x_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage
     }
 
 
+def _rtx50_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
+    system, machine = platform.system(), platform.machine()
+    if system == "Linux" and machine == "x86_64":
+        drivers = ("620.70.06", "620.85.02")
+        distribution, triton_build = "triton", "3.8.0"
+    elif system == "Windows" and machine in {"AMD64", "x86_64"}:
+        drivers = ("621.47",)
+        distribution, triton_build = "triton-windows", "3.8.0.post29"
+    else:
+        return {}
+
+    cuda, torch_build, torch_commit, layout_revision = (
+        "13.0",
+        "2.14.1+cu130",
+        "5c4886908584029761b579af026dcfb627c84070",
+        1,
+    )
+    if (
+        not safe_nvfp4_execution_context()
+        or str(torch.__version__) != torch_build
+        or torch.version.cuda != cuda
+        or torch.version.git_version != torch_commit
+        or _LAYOUT_REVISION != layout_revision
+        or _installed_triton_build(distribution) != triton_build
+    ):
+        return {}
+
+    # These Z-Image Turbo software-packed tile vectors passed both screening seeds on all three RTX 50 stacks.
+    single: dict[Stage, tuple[Tile, ...]] = {
+        ("single", (ProjectionShape(16896, 10240, 3840, 4128, False, False),), ()): (_SQUARE_IMAGE_TILE,),
+    }
+    groups: dict[Stage, tuple[Tile, ...]] = {
+        ("group", (ProjectionShape(rows, n, 3840, chunk_rows, False, calibrated),) * count, ()): (tile,) * count
+        for rows, n, chunk_rows, calibrated, count, tile in (
+            (4608, 10240, 4128, False, 2, _SQUARE_IMAGE_TILE),
+            (16896, 10240, 4128, False, 2, _SQUARE_IMAGE_TILE),
+            (16384, 10240, 4128, False, 2, _SQUARE_IMAGE_TILE),
+            (4224, 3840, 2960, True, 3, (128, 128, 128, 4, 2)),
+            (4224, 10240, 4128, True, 2, _SQUARE_IMAGE_TILE),
+        )
+    }
+    # Match exact desktop names so Laptop GPUs and other SM 12.0 devices do not inherit these profiles.
+    stacks = [
+        StackFingerprint(
+            system,
+            machine,
+            f"NVIDIA GeForce RTX {model}",
+            (12, 0),
+            driver,
+            cuda,
+            torch_build,
+            torch_commit,
+            distribution,
+            triton_build,
+            layout_revision,
+        )
+        for model in ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
+        for driver in drivers
+    ]
+    return {"single": dict.fromkeys(stacks, single), "group": dict.fromkeys(stacks, groups)}
+
+
 def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
     if is_windows_n1x_build():
         return _n1x_release_profiles()
+    if not is_linux_gb10_build():
+        return _rtx50_release_profiles()
     if (
-        not is_linux_gb10_build()
-        or torch.version.git_version != _GB10_STACK.torch_commit
+        torch.version.git_version != _GB10_STACK.torch_commit
         or _LAYOUT_REVISION != _GB10_STACK.layout_revision
         or _installed_triton_build(_GB10_STACK.triton_distribution) != _GB10_STACK.triton_build
     ):
@@ -346,6 +413,10 @@ def has_image_group_stage(device: torch.device, projections: tuple[ProjectionSha
     if (by_stack := _PROFILES.get("group")) is None:
         return False
     stage = ("group", projections, ())
+    if _PROFILES is _RELEASE_PROFILES:
+        # Release stacks for the current build share one stage dictionary.
+        profile = next(iter(by_stack.values()), None)
+        return bool(profile and stage in profile and _device_fingerprint(device) in by_stack)
     return any(profile.get(stage) and stack == _device_fingerprint(device) for stack, profile in by_stack.items())
 
 

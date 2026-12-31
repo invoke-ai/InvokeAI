@@ -573,14 +573,17 @@ def test_shipped_profiles_match_protected_pytorch_on_hardware(monkeypatch):
     monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
     rng = torch.Generator(device=device).manual_seed(10729)
     cases = bench._cases() | bench._shared_cases()
-    native_stages = (
-        {cases[label] for label in _NATIVE_PACK_CASES}
-        | _GB10_Z_GROUPS.keys()
-        | _GB10_Z_SINGLES.keys()
-        | {_QWEN_IMAGE_GROUP}
-        if fingerprint == tuning._GB10_STACK
-        else _N1X_Z_GROUPS.keys() | _N1X_Z_SINGLES.keys()
-    )
+    if fingerprint == tuning._GB10_STACK:
+        native_stages = (
+            {cases[label] for label in _NATIVE_PACK_CASES}
+            | _GB10_Z_GROUPS.keys()
+            | _GB10_Z_SINGLES.keys()
+            | {_QWEN_IMAGE_GROUP}
+        )
+    elif fingerprint == tuning._N1X_STACK:
+        native_stages = _N1X_Z_GROUPS.keys() | _N1X_Z_SINGLES.keys()
+    else:
+        native_stages = set()
 
     def check_stage(stage):
         fixture = bench._fixture(stage, device, rng)

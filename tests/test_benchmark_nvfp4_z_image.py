@@ -1,6 +1,7 @@
 """CPU checks for the real-weight RTX 50 benchmark driver."""
 
 import json
+import platform
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
 from math import ceil
@@ -9,7 +10,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from invokeai.backend.quantization.nvfp4_tuning import StackFingerprint
+from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
+from invokeai.backend.quantization.nvfp4_tuning import ProjectionShape, StackFingerprint
 from scripts import benchmark_nvfp4_z_image as benchmark
 
 _GROUP = "z-image-2048-joint-text512-w1-w3"
@@ -130,18 +133,54 @@ def test_cli_rejects_missing_or_multiple_gpus_before_loading(monkeypatch, capsys
     assert not output.exists()
 
 
-def test_dense_2048_cli_reports_separate_dispatch_and_alternating_pairs(monkeypatch, tmp_path):
+@pytest.mark.parametrize("fault", [None, "missing-group-shape", "single-failed"], ids=["release", "missed", "error"])
+def test_dense_2048_cli_uses_release_dispatch(monkeypatch, tmp_path, request, fault):
     checkpoint = tmp_path / "private-checkpoint.safetensors"
     checkpoint.touch()
     output = tmp_path / "report.json"
     cuda = torch.device("cuda:0")
     stack = StackFingerprint(
-        "Linux", "x86_64", "RTX 5080", (12, 0), "driver", "cuda", "torch", "commit", "triton", "v", 1
+        "Linux",
+        "x86_64",
+        "NVIDIA GeForce RTX 5070",
+        (12, 0),
+        "620.70.06",
+        "13.0",
+        "2.14.1+cu130",
+        "5c4886908584029761b579af026dcfb627c84070",
+        "triton",
+        "3.8.0",
+        1,
     )
+    monkeypatch.setattr(platform, "system", lambda: stack.system)
+    monkeypatch.setattr(platform, "machine", lambda: stack.machine)
+    monkeypatch.setattr(platform, "release", lambda: "6.8.0-generic")
+    monkeypatch.setattr(torch, "__version__", stack.torch_build)
+    monkeypatch.setattr(torch.version, "cuda", stack.cuda)
+    monkeypatch.setattr(torch.version, "git_version", stack.torch_commit)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(tuning, "version", {stack.triton_distribution: stack.triton_build}.__getitem__)
+    release = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", release)
+    monkeypatch.setattr(tuning, "_PROFILES", release)
+    request.addfinalizer(tuning.stack_fingerprint.cache_clear)
+    context = _CapabilityKey(
+        stack.torch_build,
+        cuda,
+        torch.bfloat16,
+        "single-device default stream",
+        stack.cuda,
+        (stack.gpu, "RTX-benchmark-test"),
+        stack.capability,
+        stack.driver,
+    )
+    joint = ProjectionShape(16896, 10240, 3840, 4128, False, False)
+    refiner_rows = 16383 if fault == "missing-group-shape" else 16384
+    refiner = ProjectionShape(refiner_rows, 10240, 3840, 4128, False, False)
     counts = defaultdict(int)
-    active = "baseline"
     loaded = False
     trace_active = False
+    stages = []
 
     def require_stack(device):
         assert not loaded and device == cuda
@@ -156,22 +195,32 @@ def test_dense_2048_cli_reports_separate_dispatch_and_alternating_pairs(monkeypa
         loaded = True
         yield SimpleNamespace(layers=[None], noise_refiner=[None]), False
 
-    @contextmanager
-    def profiles(selected_stack, *, single_only):
-        nonlocal active
-        assert loaded and selected_stack == stack and active == "baseline"
-        active = "single_only" if single_only else "candidate"
-        try:
-            yield
-        finally:
-            active = "baseline"
-
     def make_denoiser(model, device, *, size, tokens, seed):
         assert (device, size, tokens, seed) == (cuda, 2048, 512, 10728)
 
         def forward():
             assert torch.is_inference_mode_enabled()
+            force_reference = benchmark.nvfp4_matmul._force_reference.get()
+            if force_reference:
+                active = "baseline"
+                assert tuning._PROFILES is release
+            elif "group" in tuning._PROFILES:
+                active = "candidate"
+                assert tuning._PROFILES is release
+            else:
+                active = "single_only"
+                assert tuning._PROFILES["single"] is release["single"]
+                if fault == "single-failed":
+                    raise ValueError("single diagnostic failed")
             counts[active, trace_active] += 1
+            stages.clear()
+            for shape in (joint, refiner):
+                if not force_reference and tuning.select_triton_tiles(context, "group", (shape,) * 2):
+                    stages.append(_row(("group", (shape,) * 2, ()), "triton", 8))
+                else:
+                    single = ("single", (shape,), ())
+                    triton = not force_reference and tuning.select_triton_tiles(context, "single", (shape,))
+                    stages.append(_row(single, "triton" if triton else "reference_fused", 16))
             return tuple(torch.tensor([float(step)]) for step in range(9))
 
         return forward
@@ -181,31 +230,33 @@ def test_dense_2048_cli_reports_separate_dispatch_and_alternating_pairs(monkeypa
         nonlocal trace_active
         assert device == cuda
         trace_active = True
-        stages = []
-        for case in (_GROUP, _IMAGE):
-            stage = benchmark.STAGES[case]
-            if active == "candidate":
-                stages.append(_row(stage, "triton", 8))
-            elif active == "single_only" and case == _GROUP:
-                stages.append(_row(benchmark.STAGES[_SINGLE], "triton", 16))
-            else:
-                stages.append(_row(("single", stage[1][:1], ()), "reference_fused", 16))
         yield SimpleNamespace(report=lambda: _report(stages))
         trace_active = False
 
     monkeypatch.setattr(benchmark, "require_stack", require_stack)
     monkeypatch.setattr(benchmark, "resident_transformer", load)
-    monkeypatch.setattr(benchmark, "candidate_profiles", profiles)
     monkeypatch.setattr(benchmark, "make_denoiser", make_denoiser)
     monkeypatch.setattr(benchmark, "trace_nvfp4", trace)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("CUDA initialized during an isolated test"))
     monkeypatch.setattr(torch.cuda, "device", nullcontext)
     for name in ("synchronize", "reset_peak_memory_stats"):
         monkeypatch.setattr(torch.cuda, name, lambda device: None)
     for name in ("memory_allocated", "memory_reserved", "max_memory_allocated", "max_memory_reserved"):
         monkeypatch.setattr(torch.cuda, name, lambda device: 100)
     args = ["--checkpoint", str(checkpoint), "--output", str(output), "--size", "2048", "--pairs", "2"]
+    if fault:
+        if fault == "single-failed":
+            with pytest.raises(ValueError, match="single diagnostic failed"):
+                benchmark.main(args)
+        else:
+            with pytest.raises(RuntimeError, match="candidate published unexpected Triton dispatches"):
+                benchmark.main(args)
+        assert tuning._PROFILES is release
+        assert not output.exists()
+        return
     benchmark.main(args)
+    assert tuning._PROFILES is release
 
     contents = output.read_text(encoding="utf-8")
     assert str(checkpoint) not in contents

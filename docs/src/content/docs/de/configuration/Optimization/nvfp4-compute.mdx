@@ -70,8 +70,8 @@ und den getesteten Softwarekombinationen ableiten. Neuere Treiber wurden nicht a
 Mit `nvfp4_compute: true` verwendet InvokeAI automatisch die Triton-Multiplikation, wenn die Projektionsform
 und die vollständige Geräte- und Softwarekonfiguration zu einem mitgelieferten Profil passen. Dazu gehören
 die genaue Treiberversion, der PyTorch-Build und -Commit, die CUDA-Version und die Triton-Distribution samt
-Versionsnummer. Ist der Treiber auf einem der folgenden Systeme neuer als im Profil angegeben, verwenden geeignete
-Projektionen den abgesicherten PyTorch-Pfad `scaled_mm`.
+Versionsnummer. Erfüllt der Treiber die Mindestanforderung für natives NVFP4, weicht aber von der Profilversion ab,
+verwenden geeignete Projektionen den abgesicherten PyTorch-Pfad `scaled_mm`.
 
 - **Linux aarch64 mit NVIDIA GB10 (SM 12.1).** Treiber 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
   und Triton 3.8.0. Die 44 Profile decken LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, drei kalibrierte
@@ -81,21 +81,27 @@ Projektionen den abgesicherten PyTorch-Pfad `scaled_mm`.
   und `triton-windows==3.8.0.post29`. Die 26 Profile umfassen einzelne und gruppierte Bildprojektionen
   sowie gruppierte Projektionen, Cross-Attention-Projektionen und eine Feedforward-Projektion für Video
   in LTX-2.5 Dev.
+- **Desktop-NVIDIA-GeForce-RTX-50-Serie (SM 12.0).** RTX 5050, 5060, 5060 Ti, 5070, 5070 Ti, 5080, 5090,
+  5090 D und 5090 D v2. Die sechs Profile für Projektionen ohne Bias in Z-Image Turbo packen Aktivierungen per
+  Software. Sie verwenden PyTorch `2.14.1+cu130` und CUDA 13.0. Unter Linux x86_64 sind Treiber `620.70.06`
+  oder `620.85.02` und `triton==3.8.0` erforderlich. Unter Windows x64 sind es Treiber `621.47` und
+  `triton-windows==3.8.0.post29`. Siehe [genaue Builds und Benchmark-Ergebnisse](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark).
 
-Auf beiden Systemen gruppiert InvokeAI bei Krea-2 die K/V- und Gate/Up-Projektionen in den Hauptblöcken.
+Auf beiden ARM64-Systemen gruppiert InvokeAI bei Krea-2 die K/V- und Gate/Up-Projektionen in den Hauptblöcken.
 Bei Z-Image gruppiert es die Q/K/V- und die Feedforward-Eingangsprojektionen in den gemeinsamen Blöcken
 und den Bild-Refinern. Die Kontext-Refiner von Z-Image verwenden getrennte Projektionen. Das gilt auf dem
 N1X auch für das Feedforward-Paar des Bild-Refiners bei 1024×1024.
 
 Einzelne Audioausgaben von LTX-2.5 auf dem N1X und andere geeignete Projektionen außerhalb eines Triton-Profils
-verwenden den abgesicherten PyTorch-Pfad `scaled_mm`. Dies gilt auch für geeignete Schichten, die aus dem RAM
+verwenden den abgesicherten PyTorch-Pfad `scaled_mm`. Das gilt auch für geeignete Laptop-GPUs der RTX-50-Serie
+und andere Blackwell-Konfigurationen ohne passendes Profil sowie für geeignete Schichten, die aus dem RAM
 gestreamt oder durch Adapter verändert werden. GPUs von AMD und andere Konfigurationen, die die Voraussetzungen
 für natives NVFP4 nicht erfüllen, verwenden dekodierte Gewichte. Für beide nativen Pfade gelten die Prüfungen
 bei der ersten Nutzung und die Skalenprüfungen. Nach einem behebbaren Triton-Fehler wiederholt InvokeAI die
 Berechnung über den abgesicherten Pfad. Siehe [Triton NVFP4 qualifizieren](/development/guides/qualify-nvfp4-triton/).
 
 Für geeignete Projektionen mit derselben Eingabe kann InvokeAI die Aktivierungen einmal für alle packen,
-wenn die Gewichte auf der GPU liegen und ihre Layouts kompatibel sind. Auf beiden Systemen gilt das für
+wenn die Gewichte auf der GPU liegen und ihre Layouts kompatibel sind. Auf Systemen mit Profilen gilt das für
 qualifizierte, kalibrierte Gruppen von Z-Image Turbo. Auf dem GB10 gilt es bei Batchgröße eins auch für eine
 qualifizierte Form der Bildaufmerksamkeit im integrierten Qwen-Image-Prozessor. Die GPU prüft, ob die aktuellen
 Aktivierungsskalen exakt übereinstimmen. Fehlt das Profil, unterscheiden sich die Kalibrierungsmodi oder weichen
@@ -133,6 +139,16 @@ optionale Triton-Kompilierung können bei einer neuen Größe die erste Generier
 ## Gemessene Ergebnisse
 
 **Z-Image Turbo unter Windows 11 x64 mit der RTX 5090.** Der [Vergleich mit BF16, skaliertem FP8 und INT8](/configuration/optimization/fp8-storage/#measured-configurations) zeigt Laufzeiten, Bildähnlichkeit und Checkpoint-Größen für natives NVFP4.
+
+**Z-Image Turbo unter Linux x86_64 mit der RTX 5080.** Mit echten Checkpoint-Gewichten und synthetischer
+Konditionierung lieferten die sechs Profile dieselben Ausgaben und denselben GPU-Spitzenspeicher nach dem
+Aufwärmen wie der abgesicherte PyTorch-Pfad. Es trat kein Rückfall auf den Ersatzpfad auf. Der Median der
+paarweise verglichenen Denoising-Zeiten sank um 6,98 % für kalibriertes NVFP4 bei 1024×1024, um 3,06 % nach
+Konvertierung von BF16 zu NVFP4 bei 1024×1024 und um 1,87 % für die konvertierten Gruppen bei 2048×2048.
+Die Unterstützung der übrigen Desktop-Modelle stützt sich auf SM 12.0 und synthetische Projektionstests
+mit zwei Seeds auf der RTX 5080 unter Linux und der RTX 5090 unter Linux und Windows. Die Checkpoint-Zeiten
+gelten für die geprüften Workloads mit der RTX 5080 unter Linux.
+[Benchmark-Ergebnisse der Desktop-RTX-50-Serie](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark)
 
 **LTX-2.5 Dev auf ARM64-Spark-Systemen.** Die Tabelle zeigt die Denoising-Zeiten mit festem Seed und 30 Schritten. Die BF16-Werte sind frühere Kontrollen auf demselben Gerät. Die nativen NVFP4-Werte nach Konvertierung sind Mittelwerte aus zwei warmen Läufen. Der Clip mit 9 Frames hat 512x320, der mit 33 Frames 768x512. Laden, Konvertierung, Kodierung und Dekodierung sind nicht enthalten.
 

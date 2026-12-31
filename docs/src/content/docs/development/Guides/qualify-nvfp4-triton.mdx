@@ -195,8 +195,7 @@ rounding against protected PyTorch over the logical output rows. It draws bias i
 other inputs, scales it by `sqrt(K)` and casts it to BF16. It also compares Triton and protected PyTorch
 with bias removed, using the same packed operands and Triton tile as the biased probe. The report
 counts bitwise mismatches for each control. Look for `rechecked_profile` for synthetic timing and parity
-candidates. Desktop RTX 50-series native multiplication uses protected PyTorch by default. Qualification
-runs offline, and generation uses the release profile table.
+candidates. Qualification runs offline, and generation uses the release profile table.
 
 Keep the run date, InvokeAI revision and OS version alongside both JSON reports. The files record the GPU,
 driver and software builds. Compare different RTX 50-series models on the same OS and builds, and validate
@@ -228,17 +227,25 @@ the published release profile table.
 
 ### RTX 50-series Z-Image checkpoint benchmark
 
-The benchmark temporarily applies six desktop Z-Image Turbo candidate profiles using guarded Triton
-with software activation packing. Normal generation uses the release selector. Each candidate passed
-projection parity and warm timing checks on two synthetic seeds on all three stacks below. The benchmark
-requires the exact fingerprint from those reports, including the GPU, driver, PyTorch commit, CUDA and
-Triton builds, and NVFP4 layout revision. All three stacks used SM 12.0, PyTorch `2.14.1+cu130` and CUDA 13.0.
+The benchmark compares the profiles chosen by the release selector with protected PyTorch on the same
+resident checkpoint. The single-only comparison at 2048 suppresses grouped profiles to measure the
+individual feed-forward profile in isolation.
 
-| GPU | Platform | Driver | Triton | Projection reports |
+Six bias-free Z-Image Turbo profiles with software activation packing passed projection parity and warm
+timing checks on two synthetic seeds on all three stacks below.
+
+| GPU | Platform | Driver | Triton | Synthetic projection reports |
 | --- | --- | --- | --- | --- |
-| RTX 5080 | Linux x86-64 | `620.70.06` | `3.8.0` | [Linux 5080](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8171010770) |
-| RTX 5090 | Linux x86-64 | `620.85.02` | `3.8.0` | [Linux 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8172262243) |
+| RTX 5080 | Linux x86-64 | `620.70.06` | `triton==3.8.0` | [Linux 5080](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8171010770) |
+| RTX 5090 | Linux x86-64 | `620.85.02` | `triton==3.8.0` | [Linux 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8172262243) |
 | RTX 5090 | Windows x64 | `621.47` | `triton-windows==3.8.0.post29` | [Windows 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8187751429) |
+
+The common SM 12.0 instruction set and the same six passing plans across the tested GPUs and builds
+support extrapolating these plans to the [listed desktop GeForce RTX 50-series cards](/configuration/optimization/nvfp4-compute/#native-eligibility).
+The benchmark and release selector require one of the exact platform, driver and Triton combinations
+above, CUDA 13.0, PyTorch `2.14.1+cu130` at commit `5c4886908584029761b579af026dcfb627c84070`,
+and NVFP4 layout revision 1. The exact stage checks, first-use validation and protected PyTorch fallback
+still apply. Performance across the rest of the family is unmeasured.
 
 From the repository root, use the existing locked InvokeAI CUDA environment with exactly one NVIDIA GPU
 visible to CUDA and close other GPU workloads. Supply a local single-file `.safetensors` checkpoint from a
@@ -256,7 +263,7 @@ conditioning, so you can run it without downloading other models or changing Inv
 | --- | --- | --- |
 | Comfy-Org `z_image_turbo_nvfp4.safetensors`, with calibrated activation scales | 1024×1024, 128 tokens | Joint Q/K/V (`trace-001`) and joint `w1`/`w3` (`trace-002`) |
 | Original Z-Image Turbo BF16, converted to dynamic NVFP4 for the run | 1024×1024, 512 tokens | Joint `w1`/`w3` |
-| Original Z-Image Turbo BF16, with `--size 2048` | 2048×2048, 512 tokens | Joint and image refiner `w1`/`w3`, plus a separate single-projection joint `ff-in` comparison |
+| Original Z-Image Turbo BF16, with `--size 2048` | 2048×2048, 512 tokens | Joint and image refiner `w1`/`w3`, plus a single-only joint `ff-in` diagnostic |
 
 By default the benchmark uses three alternating warm pairs and seed 10728. Change these with `--pairs`
 and `--seed`. Each arm runs eight Euler denoising steps through the resident transformer. The benchmark writes
@@ -268,6 +275,14 @@ wall-time ratio below 1 means the candidate was faster in that run. Check the in
 peak allocated and reserved GPU memory. `first_resident_denoise` measures the first call per arm in one
 process with shared caches. Times cover resident denoising and exclude checkpoint loading, text encoding,
 VAE decoding and the rest of generation.
+
+The earlier benchmark with the same six plans in a temporary profile table exercised all six on a Linux
+RTX 5080 using real checkpoint weights and synthetic conditioning. All eight predictions and final latents
+matched protected PyTorch bit for bit, with zero fallbacks or decoded projections and equal warm peak
+allocated and reserved VRAM. Over three alternating warm pairs per comparison, median paired denoising time
+fell 6.98% for calibrated NVFP4 at 1024×1024, 3.06% for BF16 converted to NVFP4 at 1024×1024, and 1.87% for
+the converted groups at 2048×2048. The single-only comparison fell 0.86%. The RTX 5090 results above cover
+synthetic projections. [Linux RTX 5080 checkpoint report](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8243410702)
 
 ## Preliminary synthetic results
 
@@ -582,16 +597,18 @@ and the paired median improved by 2.51%.
 
 ## Qualify a production profile
 
-The release profiles cover the following projection signatures on the measured stacks.
+The release profile counts are per matching GPU and software stack.
 
 | Stack | LTX-2.5 Dev | Krea-2 Turbo | Z-Image Turbo | Qwen-Image | Qwen3 and Qwen3-VL | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Linux aarch64 GB10 | 10 | 4 | 26 | 3 | 1 | 44 |
 | Windows ARM64 N1X | 8 | 2 | 16 | 0 | 0 | 26 |
+| Linux x86-64 and Windows x64 desktop RTX 50-series | 0 | 0 | 6 | 0 | 0 | 6 |
 
-The calibrated Z-Image profiles include four groups per stack and six individual signatures on GB10 or
-five on N1X. Native activation conversion is enabled for 22 GB10 signatures and nine N1X signatures.
-The runtime checks the exact device and software fingerprint, including the driver and PyTorch commit.
+The calibrated Z-Image profiles include four groups per ARM64 stack and six individual signatures on GB10
+or five on N1X. Native activation conversion is enabled for 22 GB10 signatures and nine N1X signatures.
+The [desktop profiles](#rtx-50-series-z-image-checkpoint-benchmark) all use software activation packing.
+The runtime checks device identity and the exact software fingerprint, including the driver and PyTorch commit.
 
 On the exact supported device and build, run this opt-in parity check from the repository root.
 
