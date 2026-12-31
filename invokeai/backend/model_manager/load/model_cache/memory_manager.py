@@ -15,6 +15,7 @@ import psutil
 import torch
 
 from invokeai.app.util.torch_cuda_allocator import expandable_segments_enabled
+from invokeai.backend.model_manager.cache_key import is_text_encoder_cache_key
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
@@ -1581,6 +1582,19 @@ class MemoryManager:
             cache._delete_cache_entry(cache_entry)
             raise
 
+    def _offload_order(self) -> list[str]:
+        """Every cache key, in the order to offload from VRAM: unused models (see `ModelCache.begin_session`), then
+        recently used ones. Within both, text encoders, which only a new prompt needs again, come before other models,
+        and smaller models before larger ones."""
+        cache = self._cache
+        recent: set[str] = set().union(*cache._recent_sessions.values())
+
+        def rank(key: str) -> tuple[bool, bool, int]:
+            size = cache._cached_models[key].cached_model.total_bytes()
+            return key in recent, not is_text_encoder_cache_key(key), size
+
+        return sorted(cache._cached_models, key=rank)
+
     def _offload_unlocked_models(
         self,
         vram_bytes_required: int,
@@ -1739,7 +1753,6 @@ class MemoryManager:
         # A partial offload that returned less than believed is followed up on the same entry, which only a device
         # with memory of its own can tell: on shared memory (MPS, an integrated GPU) moving weights frees nothing net.
         remeasure_entry = device_has_dedicated_vram(cache.execution_device)
-        # TODO(ryand): Give more thought to the offloading policy used here.
         models_cleared = 0
         integrated_bytes_freed = 0
         if integrated_cuda:
@@ -1748,9 +1761,7 @@ class MemoryManager:
                 # Keep only keys, so an eviction releases its model before the next memory sample.
                 # A shadow makes device weights cheap to unload. Try those moves before dropping any
                 # model that would have to be read from disk again.
-                keys = sorted(
-                    cache._cached_models, key=lambda key: cache._cached_models[key].cached_model.total_bytes()
-                )
+                keys = self._offload_order()
                 shadowed = [
                     key for key in keys if cache._cached_models[key].cached_model.get_cpu_state_dict() is not None
                 ]
@@ -1781,7 +1792,7 @@ class MemoryManager:
                         vram_bytes_refused += freed
 
                 def unload_shadowed(stage: int) -> bool:
-                    """Unload the shadowed entries' device weights, smallest first, until the measured
+                    """Unload the shadowed entries' device weights, in `_offload_order`, until the measured
                     shortfall is met: `_UNLOAD_SHORTFALL` asks each entry for the shortfall, and
                     `_UNLOAD_REST` takes everything the entry still holds on the device. Returns whether
                     the shortfall is met and the walk can stop."""
@@ -1908,7 +1919,7 @@ class MemoryManager:
 
             offload_integrated_entries()
         else:
-            for cache_entry in sorted(cache._cached_models.values(), key=lambda x: x.cached_model.total_bytes()):
+            for cache_entry in [cache._cached_models[key] for key in self._offload_order()]:
                 # We do not fully trust the count of bytes freed, so this measures again each time.
                 vram_bytes_shortfall = shortfall()
                 if vram_bytes_shortfall <= 0:
@@ -1940,7 +1951,7 @@ class MemoryManager:
                     vram_bytes_freed += cache_entry_bytes_freed
                     # A partial unload frees believed sizes, and the driver gets back less (granularity, pages unmapped
                     # late). Re-measure and keep taking from this entry until the shortfall is met or it has nothing
-                    # left on the device; otherwise the last, largest entry would end the loop with the shortfall
+                    # left on the device; otherwise the last entry would end the loop with the shortfall
                     # unmet. A step that freed nothing ends it, so it cannot spin. Each follow-up asks for double the
                     # multiple of the remaining shortfall the previous one did, and at least `_MIN_FOLLOW_UP_OFFLOAD`,
                     # so a model that returns little costs a logarithmic number of steps (each walks the state dict and

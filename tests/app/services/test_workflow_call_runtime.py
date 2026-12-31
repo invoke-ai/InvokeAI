@@ -115,6 +115,10 @@ def test_run_node_records_child_execution_state_for_call_saved_workflow(monkeypa
     workflow_call_tests.test_run_node_records_child_execution_state_for_call_saved_workflow(monkeypatch)
 
 
+def test_a_resumed_workflow_call_parent_tells_the_model_cache_the_same_session(monkeypatch) -> None:
+    workflow_call_tests.test_a_resumed_workflow_call_parent_tells_the_model_cache_the_same_session(monkeypatch)
+
+
 def test_run_executes_child_workflow_and_completes_parent_queue_item(monkeypatch) -> None:
     workflow_call_tests.test_run_executes_child_workflow_and_completes_parent_queue_item(monkeypatch)
 
