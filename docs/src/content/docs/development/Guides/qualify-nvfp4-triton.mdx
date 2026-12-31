@@ -19,8 +19,16 @@ The `linux-cpu` CI job runs the same check in a dedicated step with the locked C
 CUDA_VISIBLE_DEVICES='' TRITON_INTERPRET=1 uv run --no-sync pytest -q tests/backend/quantization/nvfp4_interpreter.py
 ```
 
-The test runs the production packing kernel and observes both halves of each pair immediately before the
-inline GPU conversion. It uses zero blocks with global scale `g` immediately below, at, and above `2^-141`.
+The interpreter tests check status bits for single and grouped scale guards with dynamic and calibrated
+scales. They cover nonfinite inputs, invalid activation and weight scales, and out-of-range FP32 scale
+products. The grouped calibrated cases also check mismatches between scales one ULP apart and between
+positive and negative zero.
+
+The software packing cases compare packed bytes and the swizzled scale grid with the eager PyTorch
+reference, including irregular shapes that require padding.
+
+The native packing case observes both halves of each pair immediately before the inline GPU conversion.
+It uses zero blocks with global scale `g` immediately below, at, and above `2^-141`.
 At the tie, the FP32 product `g * (1 / 512)` rounds to zero. Below and at the tie, the packer replaces the
 resulting NaNs with signed values of magnitude 6. Above the tie, zeros stay zero. The GPU tests verify PTX
 conversion and native device output.
