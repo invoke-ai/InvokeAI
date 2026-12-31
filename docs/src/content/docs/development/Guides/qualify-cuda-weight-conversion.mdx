@@ -1,7 +1,7 @@
 ---
 title: Qualify CUDA Weight Conversion
 description: Verify and measure automatic discrete CUDA weight conversion against CPU conversion.
-lastUpdated: 2026-12-30
+lastUpdated: 2026-12-31
 ---
 
 Start by comparing packed weights and scales in the production weight reader, then measure cold loads
@@ -95,30 +95,41 @@ enabled CUDA conversion. Production runs let the planner select the device autom
 
 ### WSL2 with an RTX 3060 12 GiB
 
-The earlier WSL2 route on driver 621.47 matched CPU packed weights and scales in all 76 synthetic cases.
-Peak extra PyTorch GPU allocation was 464 MiB for scaled FP8 and 432.28 MiB for rotated INT8. The CPU
-was contended during the sweeps, which limits the timing comparison.
+Automatic CUDA conversion cut full load time by 53–59% compared with CPU conversion for the two BF16
+transformers below. The [production run](https://github.com/invoke-ai/InvokeAI/pull/10736) used
+`46c46fe4da` after the merge of #10670, an Intel Core i7-11700K, eight PyTorch threads and driver 621.47.
 
-For Z-Image Turbo, both backends converted 238 layers of the same BF16 transformer and produced
-matching installed digests for each format. The comparison used one fresh process per arm, with the
-OS file cache left in place. Every planned layer converted and cache hits took less than 1 ms.
+Each CPU or CUDA load ran once in a fresh process with the checkpoint on the WSL2 Linux filesystem.
+The OS file cache stayed in place and other work could use the CPU. Full load time includes encoding.
+Compare CPU and CUDA within each row. File caching and host load can vary between runs.
 
-| Storage | CPU load | CPU encoding | CUDA load | CUDA encoding | Peak RSS, CPU / CUDA | Peak CUDA allocated / reserved |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Scaled FP8 | 33.03 s | 26.87 s | 14.81 s | 8.04 s | 7.25 / 7.38 GiB | 194 / 250 MiB |
-| Rotated INT8 | 36.57 s | 30.75 s | 21.42 s | 9.98 s | 7.30 / 7.36 GiB | 153 / 202 MiB |
+| Checkpoint | Storage | Full load, CPU / CUDA | Load speedup | Encoding, CPU / CUDA |
+| --- | --- | ---: | ---: | ---: |
+| Z-Image Turbo | Scaled FP8 | 33.92 / 14.00 s | 2.42× | 24.17 / 7.79 s |
+| Z-Image Turbo | Rotated INT8 | 33.44 / 15.52 s | 2.15× | 27.77 / 8.81 s |
+| Krea-2 Turbo | Scaled FP8 | 78.99 / 36.35 s | 2.17× | 56.67 / 15.48 s |
+| Krea-2 Turbo | Rotated INT8 | 82.23 / 38.38 s | 2.14× | 60.53 / 16.51 s |
 
-An additional FP8 CUDA load in another fresh process took 18.00 s.
+| Checkpoint | Storage | Peak process RSS, CPU / CUDA | Peak CUDA allocated / reserved |
+| --- | --- | ---: | ---: |
+| Z-Image Turbo | Scaled FP8 | 7.25 / 7.36 GiB | 194 / 250 MiB |
+| Z-Image Turbo | Rotated INT8 | 7.29 / 7.46 GiB | 153 / 218 MiB |
+| Krea-2 Turbo | Scaled FP8 | 14.17 / 14.43 GiB | 368 / 488 MiB |
+| Krea-2 Turbo | Rotated INT8 | 14.18 / 14.35 GiB | 345 / 470 MiB |
 
-For Krea-2 Turbo, CUDA converted all 256 planned layers for both formats. The installed digests matched a CPU-only reference
-forced to retain packed weights. That reference was used only for parity. CUDA cache hits took at most 1.5 ms.
+Both backends converted all 238 planned Z-Image layers and all 256 planned Krea-2 layers without
+fallback. For each checkpoint and format, the installed packed weights and scales produced identical
+SHA-256 digests on CPU and CUDA and matched the saved pre-rebase reference. All eight immediate reloads
+reused the cached model in under 5 ms.
 
-| Storage | CUDA loads in fresh processes | Instrumented encoding | Peak process RSS | Peak CUDA allocated / reserved |
-| --- | ---: | ---: | ---: | ---: |
-| Scaled FP8 | 60.38 s, 36.39 s | 15.11 s | 14.30 GiB | 368 / 488 MiB |
-| Rotated INT8 | 51.31 s, 40.03 s | 16.34 s | 14.38 GiB | 345 / 454 MiB |
+The synthetic sweep matched CPU bytes in all 88 cases. All 76 regular cases selected CUDA, with
+median per-case speedups of 2.76× for FP8 and 2.64× for INT8. INT8 selected `full`. Peak extra GPU
+allocation reached 464 MiB for FP8 and 432.28 MiB for INT8. Of the 12 cutoff cases, the eight at or
+below 2 MiB selected CPU. LTX-2.5 coverage on this system is limited to synthetic projections.
 
-LTX-2.5 measurements on this stack cover synthetic projection shapes.
+The sweep used one warmup and three alternating timed pairs per case while checkpoints were transferring.
+One FP8 case (2048×8192 with outliers) had a slower CUDA median. Retesting that shape with 11 pairs per
+distribution favored CUDA in all 22 pairs. The transfers finished before the real checkpoint loads.
 
 ### Linux with an RTX 5080
 
