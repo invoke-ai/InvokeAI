@@ -2,7 +2,7 @@
 title: Requisitos de hardware
 sidebar:
   order: 1
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-28
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -120,7 +120,7 @@ Ve a las [descargas de CUDA Toolkit][CUDA Toolkit Downloads] y sigue con atenci�
 
 Confirma que `nvidia-smi` muestra las versiones del controlador y de CUDA después de la instalación.
 
-La versión CUDA de Invoke (PyTorch 2.13 con CUDA 13.0) necesita un controlador Nvidia de la serie R580 o posterior. Consulta [Hardware](#hardware) para ver las GPU compatibles.
+Las versiones CUDA estándar para x64 y Linux de Invoke (PyTorch `2.14.1+cu130`, CUDA 13.0) necesitan un controlador Nvidia de la serie R580 o posterior. Windows ARM64 usa PyTorch `2.14.0+cu134` (CUDA 13.4). Consulta [Hardware](#hardware) para ver las GPU compatibles.
 
 #### Linux: mediante Nvidia Container Runtime
 
@@ -141,7 +141,9 @@ Diferencias con Windows x64, todas debidas a que el paquete subyacente no tiene 
 - `xformers` no está disponible; se usan los kernels de atención propios de torch.
 - Las fuentes `.woff2` no se pueden leer: la lista de fuentes las omite, y una subida se rechaza con un mensaje que indica que el formato no es compatible en esta plataforma. `.ttf`, `.otf` y `.woff` funcionan.
 
-El equipo de Invoke todavía no ha validado en hardware la generación con GPU en RTX Spark; la instalación y las rutas de código de CPU se prueban en CI en runners de Windows ARM64.
+Se ha probado la generación con GPU en sistemas Spark Linux y Windows ARM64; la instalación y las rutas de código de CPU también se prueban en CI en runners de Windows ARM64.
+
+La comunidad probó el cálculo nativo NVFP4 en una RTX 5080 con Linux y un perfil de validación temporal, y en una RTX 5090 con Windows 11 y compilaciones sin modificar. La compatibilidad de otras GPU que cumplen los mismos requisitos de arquitectura y software se infiere de esas pruebas. En WSL2, InvokeAI usa pesos NVFP4 decodificados para la inferencia. El cálculo nativo NVFP4 requiere validar el controlador del host específicamente para WSL2. Consulta [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
 
 #### Windows: DLL de Nvidia cuDNN
 

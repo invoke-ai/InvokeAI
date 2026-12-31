@@ -74,7 +74,7 @@ Qwen Image को तीन components की ज़रूरत होती �
 - **GGUF** (`unsloth/Qwen-Image-2512-GGUF` और `unsloth/Qwen-Image-Edit-2511-GGUF` से): फ़ाइल में
   केवल transformer होता है। GGUF starter models dependencies के रूप में **Qwen Image VAE** (~250 MB) और
   **Qwen2.5-VL Encoder (fp8 scaled)** (~9.4 GB) इंस्टॉल करते हैं, इसलिए आपको कभी पूरी pipeline की ज़रूरत नहीं पड़ती।
-- **Single-file `.safetensors`** checkpoints (bf16/fp16, और ComfyUI-style plain fp8, fp8-scaled या nvfp4
+- **Single-file `.safetensors`** checkpoints (bf16/fp16, और ComfyUI-style plain fp8, fp8-scaled या [nvfp4](/users-guide/models/model-format-support/#main-models)
   builds) path या URL से इंस्टॉल किए जा सकते हैं; GGUF की तरह, उन्हें standalone VAE और encoder चाहिए। दो fp8
   starter models (`Comfy-Org/Qwen-Image` और `Comfy-Org/Qwen-Image-Edit` से) dependencies के रूप में वही VAE और
   encoder इंस्टॉल करते हैं। इंस्टॉल के समय उनके लिए FP8 Storage चालू हो जाता है, इसलिए लोड होने पर हर एक लगभग 20.5 GB
