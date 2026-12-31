@@ -810,6 +810,31 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/models/i/{key}/identification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model Identification
+         * @description Preview what reidentifying a model would do, without changing anything.
+         *
+         *     Probing reads the model's files: only the header for safetensors and GGUF, but a pickle scan and a
+         *     meta-device torch.load for .ckpt/.pt/.bin. That skips the tensor data of a zip checkpoint, while a legacy
+         *     non-zip pickle is streamed through torch.load and scanned whole. It takes no claim on the key, because nothing
+         *     is written.
+         */
+        get: operations["get_model_identification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/models/scan_folder": {
         parameters: {
             query?: never;
@@ -906,6 +931,29 @@ export type paths = {
          *     Returns a list of successfully reidentified keys and failed reidentifications with error messages.
          */
         post: operations["bulk_reidentify_models"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/models/i/bulk_identification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Get Model Identification
+         * @description Preview what reidentifying several models would do, without changing anything.
+         *
+         *     A key that cannot be identified is reported in its own entry; it does not fail the request. Repeated keys are
+         *     identified once.
+         */
+        post: operations["bulk_get_model_identification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1311,6 +1359,28 @@ export type paths = {
          *     other installed models the calibration also moves, or why the model cannot be calibrated here (`supported`).
          */
         get: operations["get_model_working_memory_calibration_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/models/i/{key}/working_memory/sd_decode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Working Memory Calibration Sd Decode
+         * @description The dtype an SD1/SDXL decode with this VAE runs in on this machine's GPU now, whether that is its fallback after a
+         *     float16 overflow, and whether the decode at this size is within a plan's decode budget. For a client that submits its
+         *     own graph: the plan sizes and names only its own cases.
+         */
+        get: operations["get_working_memory_calibration_sd_decode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7727,6 +7797,28 @@ export type components = {
              * @default system
              */
             user_id: string;
+        };
+        /**
+         * BulkIdentifyModelsRequest
+         * @description Request body for previewing the reidentification of several models.
+         */
+        BulkIdentifyModelsRequest: {
+            /**
+             * Keys
+             * @description Keys of the models to identify
+             */
+            keys: string[];
+        };
+        /**
+         * BulkIdentifyModelsResponse
+         * @description Response body for the bulk identification preview.
+         */
+        BulkIdentifyModelsResponse: {
+            /**
+             * Results
+             * @description One entry per distinct key, in request order
+             */
+            results: components["schemas"]["ModelIdentificationResult"][];
         };
         /**
          * BulkReidentifyModelsRequest
@@ -25857,6 +25949,8 @@ export type components = {
          *         attention_type: Attention type.<br>Valid values: `auto`, `normal`, `xformers`, `sliced`, `torch-sdp`
          *         attention_slice_size: Slice size, valid when attention_type=="sliced".<br>Valid values: `auto`, `balanced`, `max`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`
          *         attention_backend: Attention kernel for the attention inside diffusion models. `auto` uses PyTorch's exact SDPA kernels ranked flash, cuDNN, memory-efficient, math, taking the first one the GPU and build support for each call; it never selects a quantized one. `sage` uses SageAttention 2 for the models listed in the SageAttention docs: faster, most at high resolutions and for video, but quantized, so images differ slightly from `auto` at the same seed. SageAttention is installed separately and needs an NVIDIA GPU with compute capability 8.0 or newer; masked attention, text encoders and VAEs keep PyTorch SDPA. `cudnn`, `flash`, `efficient` and `math` rank that PyTorch kernel first for all attention on CUDA and ROCm GPUs, ahead of the `auto` order. That is never exclusive: a call the kernel cannot serve runs on the next kernel, and the log reports that once per node type and reason (not for the PiD decoder, whose attention is ranked the same but not reported). `math` materializes the full attention score matrix, so it is slow and needs much more memory, which the working-memory estimates of most model families do not reserve, so generations can run out of memory; it is meant for debugging. Images can differ slightly between kernels.<br>Valid values: `auto`, `sage`, `cudnn`, `flash`, `efficient`, `math`
+         *         fp16_accumulation: Run the matrix multiplications of the SD1.5, SDXL and SDXL refiner UNet with float16 accumulation instead of float32 accumulation (PyTorch's `allow_fp16_accumulation`). Measured on an RTX 4090 with SDXL, a denoising step is 1.15-1.2x faster. Only models that run in float16 on NVIDIA GPUs are affected (SD1.5 and SDXL do on most GPUs); it is not applied to bf16 models, SD2, AMD (ROCm; measured no effect on an RX 9060 XT), CPU or Apple Silicon. Images at the same seed keep their composition but differ in fine detail, somewhat more than when only the attention kernel changes (23-41 dB against 27-46 dB PSNR). PyTorch's flag is process-wide, so other work in this process while an SD1.5/SDXL denoise runs (another session, a prompt-expansion model) also accumulates in float16 for that time.
+         *         sd_vae_half_precision: The half-precision dtype in which the SD1.5/SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) run when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting and the fallback act there once it is, and in workflows or API calls with fp32 off; under `bfloat16` that FP16 (and the metadata's vae_precision fp16) means bfloat16. `float16` is the more precise of the two, but some VAEs overflow in it, which produces black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise (49-55 dB PSNR against float32 for SDXL VAE decodes; a whole 1440p two-pass workflow matched the float32 image at 31 dB). Its working memory equals float16's on NVIDIA; on AMD (MIOpen) shipped measurements show up to about 3x for decodes on Windows, about 1.5x for encodes, and about the same on Linux; it is not measured on older AMD GPUs such as the RX 6000 series. Runs as float32 on the CPU and on a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). With either value, a VAE that overflows in float16 on finite latents is rerun once in bfloat16 (float32 on the CPU and without bfloat16) and remembered until InvokeAI restarts, so later runs skip the failed attempt.<br>Valid values: `float16`, `bfloat16`
          *         force_tiled_decode: Whether to enable tiled VAE decode (reduces memory consumption with some performance penalty). A tiled decode is not pixel-identical to a single-pass one: a VAE decoder normalises and attends over the whole image, so the difference is spread across it rather than confined to the tile seams. Also tiles the encode. Read by the SD1.5/SDXL, FLUX.1, FLUX.2, Z-Image, Qwen-Image and Qwen-Image-2.1 VAE nodes, the Anima encode, the Z-Image control encode and the Krea-2 style reference; other model families ignore it.
          *         auto_tiled_decode: Decode large images in tiles when an untiled decode's estimated working memory would take most of the GPU's memory (FLUX.1, FLUX.2, Z-Image, Qwen-Image, Qwen-Image-2.1, Krea-2 and Wan decodes, and Qwen-Image-2.1 encodes). Turn off to decode untiled unless tiling is requested; the FLUX.1, FLUX.2 and Z-Image decodes then still retry tiled after running out of memory. Anima keeps tiling a decode too large for its GPU either way, because tiling is what makes that case fast there.
          *         pil_compress_level: The compress_level setting of PIL.Image.save(), used for PNG encoding. All settings are lossless. 0 = no compression, 1 = fastest with slightly larger filesize, 9 = slowest with smallest filesize. 1 is typically the best setting.
@@ -26374,6 +26468,19 @@ export type components = {
              * @enum {string}
              */
             attention_backend?: "auto" | "sage" | "cudnn" | "flash" | "efficient" | "math";
+            /**
+             * Fp16 Accumulation
+             * @description Run the matrix multiplications of the SD1.5, SDXL and SDXL refiner UNet with float16 accumulation instead of float32 accumulation (PyTorch's `allow_fp16_accumulation`). Measured on an RTX 4090 with SDXL, a denoising step is 1.15-1.2x faster. Only models that run in float16 on NVIDIA GPUs are affected (SD1.5 and SDXL do on most GPUs); it is not applied to bf16 models, SD2, AMD (ROCm; measured no effect on an RX 9060 XT), CPU or Apple Silicon. Images at the same seed keep their composition but differ in fine detail, somewhat more than when only the attention kernel changes (23-41 dB against 27-46 dB PSNR). PyTorch's flag is process-wide, so other work in this process while an SD1.5/SDXL denoise runs (another session, a prompt-expansion model) also accumulates in float16 for that time.
+             * @default false
+             */
+            fp16_accumulation?: boolean;
+            /**
+             * Sd Vae Half Precision
+             * @description The half-precision dtype in which the SD1.5/SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) run when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting and the fallback act there once it is, and in workflows or API calls with fp32 off; under `bfloat16` that FP16 (and the metadata's vae_precision fp16) means bfloat16. `float16` is the more precise of the two, but some VAEs overflow in it, which produces black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise (49-55 dB PSNR against float32 for SDXL VAE decodes; a whole 1440p two-pass workflow matched the float32 image at 31 dB). Its working memory equals float16's on NVIDIA; on AMD (MIOpen) shipped measurements show up to about 3x for decodes on Windows, about 1.5x for encodes, and about the same on Linux. Runs as float32 on the CPU and on a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). With either value, a VAE that overflows in float16 on finite latents is rerun once in bfloat16 (float32 on the CPU and without bfloat16) and remembered until InvokeAI restarts, so later runs skip the failed attempt.
+             * @default float16
+             * @enum {string}
+             */
+            sd_vae_half_precision?: "float16" | "bfloat16";
             /**
              * Force Tiled Decode
              * @description Whether to enable tiled VAE decode (reduces memory consumption with some performance penalty). A tiled decode is not pixel-identical to a single-pass one: a VAE decoder normalises and attends over the whole image, so the difference is spread across it rather than confined to the tile seams. Also tiles the encode. Read by the SD1.5/SDXL, FLUX.1, FLUX.2, Z-Image, Qwen-Image and Qwen-Image-2.1 VAE nodes, the Anima encode, the Z-Image control encode and the Krea-2 style reference; other model families ignore it.
@@ -40672,7 +40779,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "width" | "height" | "seed" | "rand_device" | "cfg_scale" | "cfg_rescale_multiplier" | "steps" | "scheduler" | "clip_skip" | "model" | "vae" | "vae_precision" | "seamless_x" | "seamless_y" | "guidance" | "cfg_scale_start_step" | "cfg_scale_end_step" | "denoising_start" | "denoising_end" | "strength" | "init_image" | "add_noise" | "color_compensation" | "shift" | "dype_preset" | "dype_scale" | "dype_exponent" | "freeu_s1" | "freeu_s2" | "freeu_b1" | "freeu_b2" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hidiffusion_t1_ratio" | "hidiffusion_t2_ratio" | "hrf_enabled" | "hrf_method" | "hrf_strength" | "refiner_model" | "refiner_cfg_scale" | "refiner_steps" | "refiner_scheduler" | "refiner_positive_aesthetic_score" | "refiner_negative_aesthetic_score" | "refiner_start" | "pid_mode" | "pid_steps" | "pid_decoder" | "gemma2_encoder" | "tile_width" | "tile_height" | "tile_overlap" | "tile_controlnet" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "t5_encoder" | "t5_encoder_model" | "clip_embed_model" | "clip_l_model" | "clip_g_model" | "mistral_encoder" | "mistral_encoder_model" | "mistral_source" | "qwen3_encoder" | "qwen3_encoder_model" | "qwen3_source" | "qwen3_5_encoder" | "qwen3_vl_encoder" | "qwen3_vl_vision_tower" | "qwen_vl_encoder" | "glm_encoder" | "anima_inpaint_adapter" | "anima_inpaint_adapter_weight" | "flux3_caption" | "flux3_prompt_upsampler" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_guidance_scale" | "ideogram4_mu" | "ideogram4_sampler_preset" | "ideogram4_steps" | "ideogram4_unconditional_model" | "krea2_rebalance_enabled" | "krea2_rebalance_multiplier" | "krea2_rebalance_weights" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "krea2_seed_variance_randomize_percent" | "krea2_seed_variance_strength" | "krea2_style_strength" | "ltx2_audio_cfg_scale" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_component_source" | "ltx2_conditioning_role" | "ltx2_context_frames" | "ltx2_guidance_rescale" | "ltx2_modality_scale" | "ltx2_noise_scale" | "ltx2_schedule" | "ltx2_stg_scale" | "ltx2_text_encoder_model" | "ltx2_two_stage" | "minimax_h3_component_source" | "minimax_h3_hybrid_base_model" | "minimax_h3_hybrid_start_block" | "minimax_h3_image_component_source" | "minimax_h3_text_encoder_model" | "minimax_h3_transformer_model" | "moss_image_layout_prompt" | "moss_image_uncond_skip_layers" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_component_source" | "qwen_image_quantization" | "qwen_image_qwen_vl_encoder" | "qwen_image_shift" | "qwen_image_vae" | "wan_component_source" | "wan_guidance_scale_low_noise" | "wan_t5_encoder_model" | "wan_transformer_low_noise" | "z_image_seed_variance_enabled" | "z_image_seed_variance_randomize_percent" | "z_image_seed_variance_strength" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "width" | "height" | "seed" | "rand_device" | "cfg_scale" | "cfg_rescale_multiplier" | "steps" | "scheduler" | "clip_skip" | "model" | "vae" | "vae_precision" | "seamless_x" | "seamless_y" | "guidance" | "cfg_scale_start_step" | "cfg_scale_end_step" | "denoising_start" | "denoising_end" | "strength" | "init_image" | "add_noise" | "color_compensation" | "shift" | "dype_preset" | "dype_scale" | "dype_exponent" | "freeu_s1" | "freeu_s2" | "freeu_b1" | "freeu_b2" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hidiffusion_t1_ratio" | "hidiffusion_t2_ratio" | "hrf_enabled" | "hrf_method" | "hrf_strength" | "refiner_model" | "refiner_cfg_scale" | "refiner_steps" | "refiner_scheduler" | "refiner_positive_aesthetic_score" | "refiner_negative_aesthetic_score" | "refiner_start" | "pid_mode" | "pid_steps" | "pid_decoder" | "gemma2_encoder" | "tile_width" | "tile_height" | "tile_overlap" | "tile_controlnet" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "t5_encoder" | "t5_encoder_model" | "clip_embed_model" | "clip_l_model" | "clip_g_model" | "mistral_encoder" | "mistral_encoder_model" | "mistral_source" | "qwen3_encoder" | "qwen3_encoder_model" | "qwen3_source" | "qwen3_5_encoder" | "qwen3_vl_encoder" | "qwen3_vl_vision_tower" | "qwen_vl_encoder" | "glm_encoder" | "anima_inpaint_adapter" | "anima_inpaint_adapter_weight" | "flux3_caption" | "flux3_prompt_upsampler" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_guidance_scale" | "ideogram4_mu" | "ideogram4_sampler_preset" | "ideogram4_steps" | "ideogram4_unconditional_model" | "krea2_rebalance_enabled" | "krea2_rebalance_multiplier" | "krea2_rebalance_weights" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "krea2_seed_variance_randomize_percent" | "krea2_seed_variance_strength" | "krea2_style_strength" | "ltx2_audio_cfg_scale" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_component_source" | "ltx2_conditioning_role" | "ltx2_context_frames" | "ltx2_guidance_rescale" | "ltx2_modality_scale" | "ltx2_noise_scale" | "ltx2_schedule" | "ltx2_stg_scale" | "ltx2_text_encoder_model" | "ltx2_two_stage" | "minimax_h3_component_source" | "minimax_h3_hybrid_base_model" | "minimax_h3_hybrid_start_block" | "minimax_h3_image_component_source" | "minimax_h3_text_encoder_model" | "minimax_h3_transformer_model" | "moss_image_layout_prompt" | "moss_image_uncond_skip_layers" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_cfg_normalize" | "qwen_image_component_source" | "qwen_image_quantization" | "qwen_image_qwen_vl_encoder" | "qwen_image_shift" | "qwen_image_vae" | "wan_component_source" | "wan_guidance_scale_low_noise" | "wan_t5_encoder_model" | "wan_transformer_low_noise" | "z_image_seed_variance_enabled" | "z_image_seed_variance_randomize_percent" | "z_image_seed_variance_strength" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40750,7 +40857,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
+            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_cfg_normalize" | "z_image_seed_variance_enabled";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40803,7 +40910,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
+            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_cfg_normalize" | "z_image_seed_variance_enabled";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -43998,6 +44105,45 @@ export type components = {
          * @enum {string}
          */
         ModelFormat: "omi" | "diffusers" | "checkpoint" | "lycoris" | "onnx" | "olive" | "embedding_file" | "embedding_folder" | "invokeai" | "t5_encoder" | "qwen3_encoder" | "qwen_vl_encoder" | "qwen3_vl_encoder" | "mistral_encoder" | "wan_t5_encoder" | "gemma2_encoder" | "gemma4_encoder" | "bnb_quantized_int8b" | "bnb_quantized_nf4b" | "gguf_quantized" | "external_api" | "sdnq_quantized" | "unknown";
+        /**
+         * ModelIdentificationPreview
+         * @description What re-identifying a model record would do, without doing it.
+         */
+        ModelIdentificationPreview: {
+            /**
+             * Proposed
+             * @description The record re-identification would write, with the user's fields kept. None when the files were not identified as any model.
+             */
+            proposed?: (components["schemas"]["Main_Diffusers_SD1_Config"] | components["schemas"]["Main_Diffusers_SD2_Config"] | components["schemas"]["Main_Diffusers_SDXL_Config"] | components["schemas"]["Main_Diffusers_SDXLRefiner_Config"] | components["schemas"]["Main_Diffusers_SD3_Config"] | components["schemas"]["Main_Diffusers_FLUX_Config"] | components["schemas"]["Main_Diffusers_Flux2_Config"] | components["schemas"]["Main_Diffusers_CogView4_Config"] | components["schemas"]["Main_Diffusers_QwenImage_Config"] | components["schemas"]["Main_Diffusers_QwenImage21_Config"] | components["schemas"]["Main_Diffusers_Wan_Config"] | components["schemas"]["Main_Diffusers_ZImage_Config"] | components["schemas"]["Main_Diffusers_ErnieImage_Config"] | components["schemas"]["Main_Diffusers_Ideogram4_Config"] | components["schemas"]["Main_Diffusers_Krea2_Config"] | components["schemas"]["Main_Diffusers_Flux3_Config"] | components["schemas"]["Main_Diffusers_MiniMaxH3_Config"] | components["schemas"]["Main_Diffusers_MiniMaxH3Image_Config"] | components["schemas"]["Main_Diffusers_LTX2_Config"] | components["schemas"]["Main_Diffusers_MossImage_Config"] | components["schemas"]["Main_Checkpoint_SD1_Config"] | components["schemas"]["Main_Checkpoint_SD2_Config"] | components["schemas"]["Main_Checkpoint_SDXL_Config"] | components["schemas"]["Main_Checkpoint_SDXLRefiner_Config"] | components["schemas"]["Main_Checkpoint_Flux2_Config"] | components["schemas"]["Main_Checkpoint_FLUX_Config"] | components["schemas"]["Main_Checkpoint_QwenImage_Config"] | components["schemas"]["Main_Checkpoint_QwenImage21_Config"] | components["schemas"]["Main_Checkpoint_Wan_Config"] | components["schemas"]["Main_Checkpoint_ZImage_Config"] | components["schemas"]["Main_Checkpoint_ErnieImage_Config"] | components["schemas"]["Main_Checkpoint_Ideogram4_Config"] | components["schemas"]["Main_Checkpoint_Krea2_Config"] | components["schemas"]["Main_Checkpoint_Flux3_Config"] | components["schemas"]["Main_Checkpoint_Anima_Config"] | components["schemas"]["Main_Checkpoint_MiniMaxH3_Config"] | components["schemas"]["Main_Checkpoint_MiniMaxH3Image_Config"] | components["schemas"]["Main_Checkpoint_LTX2_Config"] | components["schemas"]["Main_Checkpoint_MossImage_Config"] | components["schemas"]["Main_BnBNF4_FLUX_Config"] | components["schemas"]["Main_GGUF_Flux2_Config"] | components["schemas"]["Main_GGUF_FLUX_Config"] | components["schemas"]["Main_GGUF_QwenImage_Config"] | components["schemas"]["Main_GGUF_QwenImage21_Config"] | components["schemas"]["Main_GGUF_Wan_Config"] | components["schemas"]["Main_GGUF_ZImage_Config"] | components["schemas"]["Main_GGUF_Krea2_Config"] | components["schemas"]["Main_GGUF_Flux3_Config"] | components["schemas"]["Main_GGUF_Ideogram4_Config"] | components["schemas"]["Main_GGUF_ErnieImage_Config"] | components["schemas"]["Main_GGUF_LTX2_Config"] | components["schemas"]["Main_GGUF_MossImage_Config"] | components["schemas"]["Main_GGUF_Anima_Config"] | components["schemas"]["Main_Checkpoint_SD3_Config"] | components["schemas"]["Main_GGUF_SD3_Config"] | components["schemas"]["Main_SDNQ_Diffusers_Flux2_Config"] | components["schemas"]["Main_SDNQ_Diffusers_FLUX_Config"] | components["schemas"]["Main_SDNQ_Diffusers_ZImage_Config"] | components["schemas"]["VAE_Checkpoint_SD1_Config"] | components["schemas"]["VAE_Checkpoint_SD2_Config"] | components["schemas"]["VAE_Checkpoint_SDXL_Config"] | components["schemas"]["VAE_Checkpoint_FLUX_Config"] | components["schemas"]["VAE_Checkpoint_SD3_Config"] | components["schemas"]["VAE_Checkpoint_Flux2_Config"] | components["schemas"]["VAE_Checkpoint_Wan_Config"] | components["schemas"]["VAE_Checkpoint_QwenImage_Config"] | components["schemas"]["VAE_Checkpoint_Anima_Config"] | components["schemas"]["VAE_Checkpoint_QwenImage21_Config"] | components["schemas"]["VAE_Diffusers_SD1_Config"] | components["schemas"]["VAE_Diffusers_SDXL_Config"] | components["schemas"]["VAE_Diffusers_FLUX_Config"] | components["schemas"]["VAE_Diffusers_SD3_Config"] | components["schemas"]["VAE_Diffusers_Flux2_Config"] | components["schemas"]["VAE_Diffusers_Wan_Config"] | components["schemas"]["VAE_Diffusers_QwenImage21_Config"] | components["schemas"]["PiDDecoder_Checkpoint_FLUX_Config"] | components["schemas"]["PiDDecoder_Checkpoint_Flux2_Config"] | components["schemas"]["PiDDecoder_Checkpoint_SD3_Config"] | components["schemas"]["PiDDecoder_Checkpoint_SDXL_Config"] | components["schemas"]["PiDDecoder_Checkpoint_QwenImage_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_SD1_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_SDXL_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_SD3_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_FLUX_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_Flux2_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_QwenImage21_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_Wan_Config"] | components["schemas"]["TinyAutoencoder_Checkpoint_LTX2_Config"] | components["schemas"]["ControlNet_Checkpoint_SD1_Config"] | components["schemas"]["ControlNet_Checkpoint_SD2_Config"] | components["schemas"]["ControlNet_Checkpoint_SDXL_Config"] | components["schemas"]["ControlNet_Checkpoint_FLUX_Config"] | components["schemas"]["ControlNet_Checkpoint_ZImage_Config"] | components["schemas"]["ControlNet_Checkpoint_Anima_Config"] | components["schemas"]["ControlNet_Checkpoint_QwenImage_Config"] | components["schemas"]["ControlNet_Checkpoint_Flux2_Config"] | components["schemas"]["ControlNet_Diffusers_SD1_Config"] | components["schemas"]["ControlNet_Diffusers_SD2_Config"] | components["schemas"]["ControlNet_Diffusers_SDXL_Config"] | components["schemas"]["ControlNet_Diffusers_FLUX_Config"] | components["schemas"]["LoRA_LyCORIS_SD1_Config"] | components["schemas"]["LoRA_LyCORIS_SD2_Config"] | components["schemas"]["LoRA_LyCORIS_SDXL_Config"] | components["schemas"]["LoRA_LyCORIS_Flux2_Config"] | components["schemas"]["LoRA_LyCORIS_FLUX_Config"] | components["schemas"]["LoRA_LyCORIS_ZImage_Config"] | components["schemas"]["LoRA_LyCORIS_Krea2_Config"] | components["schemas"]["LoRA_LyCORIS_QwenImage_Config"] | components["schemas"]["LoRA_LyCORIS_QwenImage21_Config"] | components["schemas"]["LoRA_LyCORIS_Flux3_Config"] | components["schemas"]["LoRA_LyCORIS_LTX2_Config"] | components["schemas"]["LoRA_LyCORIS_MiniMaxH3_Config"] | components["schemas"]["LoRA_LyCORIS_MiniMaxH3Image_Config"] | components["schemas"]["LoRA_LyCORIS_MossImage_Config"] | components["schemas"]["LoRA_LyCORIS_ErnieImage_Config"] | components["schemas"]["LoRA_LyCORIS_Ideogram4_Config"] | components["schemas"]["LoRA_LyCORIS_SD3_Config"] | components["schemas"]["LoRA_LyCORIS_Wan_Config"] | components["schemas"]["LoRA_LyCORIS_Anima_Config"] | components["schemas"]["LoRA_OMI_SDXL_Config"] | components["schemas"]["LoRA_OMI_FLUX_Config"] | components["schemas"]["LoRA_Diffusers_SD1_Config"] | components["schemas"]["LoRA_Diffusers_SD2_Config"] | components["schemas"]["LoRA_Diffusers_SDXL_Config"] | components["schemas"]["LoRA_Diffusers_SD3_Config"] | components["schemas"]["LoRA_Diffusers_Flux2_Config"] | components["schemas"]["LoRA_Diffusers_FLUX_Config"] | components["schemas"]["LoRA_Diffusers_Flux3_Config"] | components["schemas"]["LoRA_Diffusers_MossImage_Config"] | components["schemas"]["LoRA_Diffusers_Ideogram4_Config"] | components["schemas"]["LoRA_Diffusers_ZImage_Config"] | components["schemas"]["ControlLoRA_LyCORIS_FLUX_Config"] | components["schemas"]["ControlLoRA_LyCORIS_Krea2_Config"] | components["schemas"]["T5Encoder_T5Encoder_Config"] | components["schemas"]["T5Encoder_BnBLLMint8_Config"] | components["schemas"]["T5Encoder_SDNQ_Config"] | components["schemas"]["T5Encoder_GGUF_Config"] | components["schemas"]["T5Encoder_Checkpoint_Config"] | components["schemas"]["Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config"] | components["schemas"]["Qwen3VLEncoder_Checkpoint_Config"] | components["schemas"]["Qwen3VLEncoder_GGUF_Config"] | components["schemas"]["Qwen3VLEncoder_Qwen3VLEncoder_Config"] | components["schemas"]["Qwen3VLVisionTower_GGUF_Config"] | components["schemas"]["Qwen35Encoder_Checkpoint_Config"] | components["schemas"]["Qwen3Encoder_Qwen3Encoder_Config"] | components["schemas"]["Qwen3Encoder_Checkpoint_Config"] | components["schemas"]["Qwen3Encoder_GGUF_Config"] | components["schemas"]["Qwen3Encoder_SDNQ_Folder_Config"] | components["schemas"]["MistralEncoder_Diffusers_Config"] | components["schemas"]["MistralEncoder_Checkpoint_Config"] | components["schemas"]["MistralEncoder_GGUF_Config"] | components["schemas"]["Gemma2Encoder_Gemma2Encoder_Config"] | components["schemas"]["Gemma4Encoder_Gemma4Encoder_LTX2_Config"] | components["schemas"]["Gemma4Encoder_GGUF_LTX2_Config"] | components["schemas"]["Gemma2Encoder_GGUF_Config"] | components["schemas"]["QwenVLEncoder_Diffusers_Config"] | components["schemas"]["QwenVLEncoder_Checkpoint_Config"] | components["schemas"]["QwenVLEncoder_GGUF_Config"] | components["schemas"]["WanT5Encoder_WanT5Encoder_Config"] | components["schemas"]["WanT5Encoder_GGUF_Config"] | components["schemas"]["TI_File_SD1_Config"] | components["schemas"]["TI_File_SD2_Config"] | components["schemas"]["TI_File_SDXL_Config"] | components["schemas"]["TI_Folder_SD1_Config"] | components["schemas"]["TI_Folder_SD2_Config"] | components["schemas"]["TI_Folder_SDXL_Config"] | components["schemas"]["IPAdapter_InvokeAI_SD1_Config"] | components["schemas"]["IPAdapter_InvokeAI_SD2_Config"] | components["schemas"]["IPAdapter_InvokeAI_SDXL_Config"] | components["schemas"]["IPAdapter_Checkpoint_SD1_Config"] | components["schemas"]["IPAdapter_Checkpoint_SD2_Config"] | components["schemas"]["IPAdapter_Checkpoint_SDXL_Config"] | components["schemas"]["IPAdapter_Checkpoint_FLUX_Config"] | components["schemas"]["IPAdapter_Checkpoint_Anima_Config"] | components["schemas"]["T2IAdapter_Diffusers_SD1_Config"] | components["schemas"]["T2IAdapter_Diffusers_SDXL_Config"] | components["schemas"]["Spandrel_Checkpoint_Config"] | components["schemas"]["CLIPEmbed_Diffusers_G_Config"] | components["schemas"]["CLIPEmbed_Diffusers_L_Config"] | components["schemas"]["CLIPEmbed_Checkpoint_G_Config"] | components["schemas"]["CLIPEmbed_Checkpoint_L_Config"] | components["schemas"]["CLIPVision_Diffusers_Config"] | components["schemas"]["SigLIP_Diffusers_Config"] | components["schemas"]["FLUXRedux_Checkpoint_Config"] | components["schemas"]["LTX2DurationHead_Checkpoint_Config"] | components["schemas"]["LlavaOnevision_Diffusers_Config"] | components["schemas"]["TextLLM_Diffusers_Config"] | components["schemas"]["TextLLM_Checkpoint_Config"] | components["schemas"]["TextLLM_Qwen3VLEncoder_Config"] | components["schemas"]["ExternalApiModelConfig"] | components["schemas"]["Unknown_Config"]) | null;
+            /**
+             * Changed
+             * @description Whether the proposed record differs from the stored one in type, format, base or variant.
+             */
+            changed: boolean;
+            /**
+             * Refusal
+             * @description Why a model class that recognised the files rejected them as unusable, if one did.
+             */
+            refusal?: string | null;
+        };
+        /**
+         * ModelIdentificationResult
+         * @description The preview for one key, or why it could not be produced.
+         */
+        ModelIdentificationResult: {
+            /**
+             * Key
+             * @description The model key
+             */
+            key: string;
+            /** @description Set when identification ran */
+            preview?: components["schemas"]["ModelIdentificationPreview"] | null;
+            /**
+             * Error
+             * @description Set when it could not run, e.g. the key is unknown
+             */
+            error?: string | null;
+        };
         /** ModelIdentifierField */
         ModelIdentifierField: {
             /**
@@ -49476,6 +49622,12 @@ export type components = {
              * @default 4
              */
             cfg_scale?: number | number[];
+            /**
+             * Normalize CFG
+             * @description Rescale the guided prediction, token by token, to the norm of the conditional prediction, as diffusers' Qwen-Image pipelines do. Takes effect only on steps whose CFG scale is above 1.
+             * @default false
+             */
+            cfg_normalize?: boolean;
             /**
              * Width
              * @description Width of the generated image.
@@ -62694,6 +62846,8 @@ export type components = {
              * @description The estimator line the case measures, `<operation>_<dtype>`
              */
             line: string;
+            /** @description Where the decode node casts the VAE (SD1/SDXL): the dtype this case was sized for and the VAE it decodes with. Send it with the case's run as `planned_decode` */
+            planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationDeviceClass */
         WorkingMemoryCalibrationDeviceClass: {
@@ -62996,14 +63150,33 @@ export type components = {
             estimated_seconds: number | null;
             /**
              * Shared With
-             * @description Other installed models whose operations price with the same lines on this GPU, so a calibration changes their estimates too
+             * @description Other installed models whose operations price with a line the plan's cases measure on this GPU, so a calibration changes their estimates too
              */
             shared_with: components["schemas"]["WorkingMemoryCalibrationSharedModel"][];
             /**
              * Not Covered
-             * @description Operations of the model a calibration does not measure, and why
+             * @description What a calibration does not measure of the model, one entry each: the key (`encode`, or the line `decode_<dtype>`), a colon, then an English reason. Clients localize by the key
              */
             not_covered: string[];
+        };
+        /**
+         * WorkingMemoryCalibrationPlannedDecode
+         * @description The dtype a planned SD1/SDXL decode case runs its VAE in, and the VAE it decodes with. The client sends it back
+         *     with the case's run: the server refuses the run once the VAE would run in another dtype, because the case was sized
+         *     for this one (`sd_vae_precision.sd_vae_run_dtype`).
+         */
+        WorkingMemoryCalibrationPlannedDecode: {
+            /**
+             * Vae Key
+             * @description The model-config key of the VAE the case's graph decodes with
+             */
+            vae_key: string;
+            /**
+             * Dtype
+             * @description The dtype the plan sized the decode for
+             * @enum {string}
+             */
+            dtype: "fp16" | "bf16" | "fp32";
         };
         /** WorkingMemoryCalibrationPointCount */
         WorkingMemoryCalibrationPointCount: {
@@ -63064,6 +63237,8 @@ export type components = {
              * @description How many runs the attempt (attempt_id) queues, 1-256. Sent together with attempt_id, never alone (422), and the same by every run of the attempt: a run that sends another number than the attempt's runs already stored is refused with 409. The attempt's windows feed estimates only once it queued that many runs, those a reset removed since included, and all of them have finished with no item canceled.
              */
             attempt_steps?: number | null;
+            /** @description The case's `planned_decode` from the plan. An item of the run fails at admission once its VAE would decode in another dtype than the one the case was sized for (error_code model_changed: plan again). Required for a graph with an SD1/SDXL decode node (l2i): without it every item of the run is refused at admission */
+            planned_decode?: components["schemas"]["WorkingMemoryCalibrationPlannedDecode"] | null;
         };
         /** WorkingMemoryCalibrationResetResult */
         WorkingMemoryCalibrationResetResult: {
@@ -63135,6 +63310,29 @@ export type components = {
              */
             attempt_steps: number | null;
         };
+        /**
+         * WorkingMemoryCalibrationSdDecode
+         * @description What an SD1/SDXL decode with one VAE would do on the calibration device now: for a client that brings its own
+         *     graph rather than a plan case.
+         */
+        WorkingMemoryCalibrationSdDecode: {
+            /**
+             * Dtype
+             * @description The dtype the decode runs in, which the run's `planned_decode` must name
+             * @enum {string}
+             */
+            dtype: "fp16" | "bf16" | "fp32";
+            /**
+             * Float16 Fallback
+             * @description Whether `dtype` is the fallback of a VAE that overflowed in float16: the node does not ask for `fp32` and `sd_vae_half_precision` is float16, yet the decode runs in another dtype
+             */
+            float16_fallback: boolean;
+            /**
+             * Fits Budget
+             * @description Whether the reservation of the pass that runs at this size in that dtype (tiled where `tiled` or `force_tiled_decode` and a tile does not cover the image) is within what a calibration plan allows a case
+             */
+            fits_budget: boolean;
+        };
         /** WorkingMemoryCalibrationSharedModel */
         WorkingMemoryCalibrationSharedModel: {
             /** Key */
@@ -63147,7 +63345,7 @@ export type components = {
             type: string;
             /**
              * Lines
-             * @description The lines it shares with the planned model, `<operation>_<dtype>`
+             * @description The lines it shares with the plan's cases, `<operation>_<dtype>`: the ones the cases measure
              */
             lines: string[];
         };
@@ -65382,6 +65580,52 @@ export interface operations {
             };
         };
     };
+    get_model_identification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Key of the model to identify. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What reidentifying the model would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelIdentificationPreview"];
+                };
+            };
+            /** @description The model's files are missing or unreadable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The model could not be found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     scan_for_models: {
         parameters: {
             query?: {
@@ -65670,6 +65914,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    bulk_get_model_identification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkIdentifyModelsRequest"];
+            };
+        };
+        responses: {
+            /** @description Previews produced (possibly with some per-key errors) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkIdentifyModelsResponse"];
+                };
+            };
+            /** @description More keys than one request may carry */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -66486,6 +66761,61 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_working_memory_calibration_sd_decode: {
+        parameters: {
+            query: {
+                /** @description Width of the decoded image in pixels */
+                width: number;
+                /** @description Height of the decoded image in pixels */
+                height: number;
+                /** @description Whether the decode node asks for fp32 */
+                fp32?: boolean;
+                /** @description Whether the decode node asks for tiling */
+                tiled?: boolean;
+                /** @description The decode node's tile_size; 0 for the VAE's own tile, known once it overflowed in float16 and priced at 1024 before */
+                tile_size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Key of the model whose VAE decodes: a standalone VAE, or a main model with its own */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingMemoryCalibrationSdDecode"];
+                };
+            };
+            /** @description The model could not be found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This machine cannot calibrate */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An invalid size, a model no SD1/SDXL decode loads, or a VAE that runs on the CPU */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -67878,6 +68208,14 @@ export interface operations {
                 board_id?: string | null;
                 /** @description Restrict results to items created on this ISO date, as the date-based virtual boards list them. */
                 created_date?: string | null;
+                /** @description Inclusive start date (YYYY-MM-DD) for results. */
+                created_from?: string | null;
+                /** @description Inclusive end date (YYYY-MM-DD) for results. */
+                created_to?: string | null;
+                /** @description Gallery text filter applied before ranking. */
+                search_term?: string | null;
+                /** @description Restrict results to starred or unstarred items. */
+                starred?: boolean | null;
             };
             header?: never;
             path?: never;

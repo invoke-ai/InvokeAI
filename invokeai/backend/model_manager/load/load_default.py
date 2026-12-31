@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.load.model_util import TokenizerSizing, calc
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
+    BaseModelType,
     SubModelType,
 )
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
@@ -301,6 +302,8 @@ class ModelLoader(ModelLoaderBase):
     _encoder_fp8_storage = False
     _encoder_layerwise_storage = False
     _load_decision: Optional[_LoadDecision] = None
+    # Runtime consumer policy, set on the fresh loader by ModelLoadService; never persisted in the model record.
+    model_family: Optional[BaseModelType] = None
 
     # Optionally set on an instance before `load_model()`: on a cache miss, entered with the caller's config
     # before MODEL_LOAD_LOCK is taken (entering may block) and exited after it is released; the callable it

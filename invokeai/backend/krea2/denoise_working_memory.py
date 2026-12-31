@@ -181,7 +181,7 @@ _STYLE_ACTIVATION_SHARE: Final = 0.35
 _STYLE_ACTIVATION_BYTES_PER_TOKEN: Final = _MIB // 2
 _STYLE_ACTIVATION_BASE_BYTES: Final = 3 * _GIB // 2
 _DTYPE_NAMES: Final[Mapping[torch.dtype, str]] = {torch.bfloat16: "bf16", torch.float16: "fp16", torch.float32: "fp32"}
-"""The dtypes `TorchDevice.choose_bfloat16_safe_dtype` runs the transformer in."""
+"""The dtypes `TorchDevice.choose_krea2_transformer_dtype` runs the transformer in."""
 _COEFFICIENTS: Final = frozenset(f"{part}_denoise_{dtype}" for part in ("k", "b") for dtype in _DTYPE_NAMES.values())
 ATTENTION_BACKEND_FEATURE: Final = "attention_backend"
 """The feature a measured point names the attention backend with where it is not PyTorch SDPA: `sage`. Absent from the
