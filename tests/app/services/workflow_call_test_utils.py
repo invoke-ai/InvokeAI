@@ -351,7 +351,9 @@ class _DummyWorkflowRecords:
                         "call_saved_workflow",
                         {
                             "workflow_id": {"value": "workflow-leaf"},
-                            "workflow_inputs": {"value": {}},
+                            "saved_workflow_input::old-node::value": {"value": 99},
+                            "saved_workflow_input::leaf-add::a": {"value": 13},
+                            "saved_workflow_input::leaf-add::b": {"value": 42},
                         },
                     ),
                     self._invocation_node("nested-add", "add", {"a": {"value": 0}, "b": {"value": 4}}),
@@ -366,13 +368,23 @@ class _DummyWorkflowRecords:
                         return_node_id="nested-return",
                     ),
                 ],
-                edges=self._return_value_edges(
-                    source="nested-collection",
-                    source_handle="collection",
-                    value_node_id="nested-return-value",
-                    collect_node_id="nested-return-collect",
-                    return_node_id="nested-return",
-                ),
+                edges=[
+                    {
+                        "id": "edge-nested-call-input",
+                        "type": "default",
+                        "source": "nested-add",
+                        "sourceHandle": "value",
+                        "target": "nested-call",
+                        "targetHandle": "saved_workflow_input::leaf-add::b",
+                    },
+                    *self._return_value_edges(
+                        source="nested-collection",
+                        source_handle="collection",
+                        value_node_id="nested-return-value",
+                        collect_node_id="nested-return-collect",
+                        return_node_id="nested-return",
+                    ),
+                ],
             )
         elif workflow_id == "workflow-leaf":
             workflow_dump = self._workflow_dump(
@@ -389,6 +401,7 @@ class _DummyWorkflowRecords:
                         return_node_id="leaf-return",
                     ),
                 ],
+                exposed_fields=[{"nodeId": "leaf-add", "fieldName": field} for field in ("a", "b")],
                 edges=self._return_value_edges(
                     source="leaf-collection",
                     source_handle="collection",
@@ -2364,6 +2377,31 @@ def test_run_node_records_child_execution_state_for_call_saved_workflow(monkeypa
     assert events.errors == []
 
 
+def test_a_resumed_workflow_call_parent_tells_the_model_cache_the_same_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The model cache ages models by distinct sessions, so a suspended parent must come back as itself."""
+    session_queue = _DummySessionQueue()
+    runner, events, _workflow_records = _build_workflow_runner(monkeypatch, session_queue=session_queue)
+    sessions: list[str] = []
+    cache = SimpleNamespace(begin_session=sessions.append)
+    runner._services.model_manager = SimpleNamespace(load=SimpleNamespace(ram_cache=cache))
+    runner._services.configuration.offload_on_architecture_switch = False
+
+    graph = Graph()
+    graph.add_node(CallSavedWorkflowInvocation(id="call-node", workflow_id="workflow-a"))
+    graph.add_node(WorkflowReturnGetInvocation(id="get-return", key="result"))
+    graph.add_edge(create_edge("call-node", "values", "get-return", "values"))
+    queue_item = session_queue._ensure_queue_item(1, GraphExecutionState(graph=graph))
+
+    _drain_workflow_call_queue(runner.workflow_call_queue_lifecycle, session_queue, queue_item)
+
+    child = session_queue.get_queue_item(100)
+    assert events.errors == []
+    assert sessions == [queue_item.session_id, child.session_id, queue_item.session_id]
+    assert child.session_id != queue_item.session_id
+
+
 def test_run_executes_child_workflow_and_completes_parent_queue_item(monkeypatch: pytest.MonkeyPatch) -> None:
     session_queue = _DummySessionQueue()
     runner, events, _workflow_records = _build_workflow_runner(monkeypatch, session_queue=session_queue)
@@ -2972,14 +3010,14 @@ def test_run_supports_nested_call_saved_workflow_execution(monkeypatch: pytest.M
         and child_queue_item.session.prepared_source_mapping[invocation.id] == "leaf-add"
     ]
 
+    assert events.errors == [], [error[3] for error in events.errors]
     assert call_started == ["call-node", "nested-call"]
     assert call_completed == ["nested-call", "call-node"]
     assert len(leaf_add_outputs) == 1
-    assert leaf_add_outputs[0].value == 11
+    assert leaf_add_outputs[0].value == 17
     assert len(nested_add_outputs) == 1
     assert nested_add_outputs[0].value == 4
     assert session_queue.completed_item_ids == [101, 100, 1]
-    assert events.errors == []
 
 
 def test_run_cascades_nested_child_workflow_failures_to_all_parents(monkeypatch: pytest.MonkeyPatch) -> None:

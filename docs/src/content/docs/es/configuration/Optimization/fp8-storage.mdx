@@ -1,247 +1,211 @@
 ---
-title: FP8 Storage
-description: Reduce a la mitad la VRAM de un modelo de precisión completa manteniendo sus pesos en FP8 en la GPU, modelo a modelo, desde el Model Manager.
-lastUpdated: 2026-11-27
+title: Almacenamiento de pesos
+description: Elige cómo se conservan o convierten los pesos compatibles al cargar un modelo.
+lastUpdated: 2026-12-26
 sidebar:
   order: 3
 ---
 
-import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+La opción **Weight Storage** por modelo del Model Manager controla la representación instalada al cargar un modelo compatible. Es independiente de los ajustes globales de cómputo, que eligen cómo se ejecutan los pesos instalados. **Default** conserva la representación habitual del cargador.
 
-FP8 Storage reduce aproximadamente a la mitad la VRAM de un modelo manteniendo sus pesos en la GPU en coma flotante de 8 bits
-(`float8_e4m3fn`). Antes de que se ejecute cada capa, sus pesos se convierten a la precisión de cálculo (FP16 o BF16), y después
-se restauran los pesos FP8 almacenados, así que la calidad se conserva en gran medida. Medido en Wan 2.2 TI2V-5B (archivo único fp16,
-512², 20 pasos, RTX 4090), el transformer baja de 9.5GB a 4.9GB en VRAM, con 21.4s por video en lugar de
-18.4s.
+En Blackwell u otra GPU compatible con NVFP4, consulta [qué opción NVFP4 elegir](/configuration/optimization/nvfp4-compute/#for-best-results-on-blackwell-or-other-nvfp4-capable-gpus).
 
-Es un ajuste por modelo para modelos de precisión completa, y se combina con el [modo de VRAM baja](/configuration/optimization/low-vram-mode/):
-el modo de VRAM baja transfiere capas entre la RAM y la VRAM, y FP8 Storage reduce el tamaño de las propias capas. Cómo se compara con
-las descargas cuantizadas se explica en la [comparación de formatos](/configuration/optimization/memory-options/#format-comparison).
-Para ejecutar también los cálculos en FP8 en el hardware FP8 de la GPU, consulta [FP8 Compute](/configuration/optimization/fp8-compute/).
+| Opción | Comportamiento |
+| --- | --- |
+| **Default** | Mantiene densos los pesos densos y conserva los pesos cuantizados publicados compatibles. |
+| **Dense** | Decodifica una vez al cargar los pesos publicados FP8, INT8 o NVFP4 compatibles. Puede requerir mucha más memoria. |
+| **FP8** | Codifica las capas lineales densas aptas del transformer como FP8 E4M3FN escalado. Los pesos ya cuantizados conservan su formato publicado. |
+| **INT8** | Usa almacenamiento INT8 rotado en las capas lineales densas aptas cuando el cargador lo admite. |
+| **NVFP4** | Usa almacenamiento NVFP4 empaquetado en las capas lineales densas aptas cuando el cargador lo admite. |
 
-:::caution[Checkpoints MXFP8]
-Un archivo cuyos pesos fp8 son todos MXFP8 es opcional, como la precisión completa: la instalación no activa FP8 Storage para
-él, y activarlo reduce la calidad. Un archivo que también contiene capas fp8 escaladas mantiene el ajuste activado de forma predeterminada, porque ahí no
-cuesta nada. Consulta [Según el formato de archivo](#by-file-format).
-Wan 2.2 es la excepción: su cargador deja con el dtype de cálculo todas las capas que desempaqueta con su escala, así que en un archivo Wan MXFP8 el ajuste solo guarda como fp8 las capas que venían sin escala, igual que con cualquier otro checkpoint.
+La conversión y retención FP8 requieren que el dispositivo de carga admita almacenar valores float8, copiarlos desde la
+CPU y convertirlos al tipo de cálculo. Si falla la comprobación del dispositivo, InvokeAI usa una representación de
+ancho completo. La multiplicación matricial FP8 nativa se comprueba por separado.
+
+En cargas aptas con pesos de origen BF16 y precisión de cálculo BF16, selecciona **Weight Storage** en **FP8** (scaled) para codificar los pesos durante la carga. La codificación en GPU está disponible en estas plataformas:
+
+- Windows ARM64 con una GPU NVIDIA N1X integrada (capacidad de cómputo 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
+- Linux aarch64 con una GPU NVIDIA GB10 integrada (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+
+Para **INT8**, InvokeAI también puede convertir pesos BF16 en la GPU con las dos configuraciones indicadas arriba. InvokeAI no requiere una versión específica del controlador para la conversión GPU de FP8 o INT8. La conversión INT8 se probó con LTX-2.5 Dev en Windows N1X con el controlador 621.47 y en Linux GB10 con el controlador 580.178.04. La conversión es automática con cálculo BF16, precisión FP32 completa de cuBLAS y dimensiones compatibles en todas las capas aptas.
+
+Si la conversión en GPU no está disponible o la preparación no cabe en memoria, InvokeAI usa la CPU si el plan de CPU cabe en memoria. Para INT8, esta decisión se aplica a todo el modelo. Si la conversión falla, la carga se detiene. Estas opciones de almacenamiento no activan el cálculo FP8, INT8 ni NVFP4. **Save quantized copy** sigue ejecutándose en la CPU.
+
+**Weight storage para modelos BF16.** En LTX-2.5 Dev y Distilled, prueba primero la conversión de capas BF16 aptas al cargar para comprobar el uso de memoria y la calidad de salida. Para modelos compatibles de Krea-2, Z-Image y LTX-2.5, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo reutilizable en FP8 (scaled), INT8 o NVFP4. En LTX-2.5 guarda un transformer independiente de archivo individual que conserva Dev o Distilled. No se guardan componentes. Para usos repetidos, elige un archivo compatible ya guardado y deja **Weight Storage** en **Default**. El almacenamiento es independiente del cálculo nativo. **FP8 (legacy)** es solo una opción de carga y no se puede guardar como copia cuantizada.
+
+## Según el formato del archivo
+
+Esta tabla describe los selectores migrados cuando están disponibles. Otros cargadores pueden conservar el comportamiento heredado descrito en [Almacenamiento heredado en otros cargadores](#legacy-storage-on-other-loaders).
+
+| Contenido del checkpoint | Default | Dense | FP8, INT8 o NVFP4 |
+| --- | --- | --- | --- |
+| Transformer denso FP16/BF16 | Mantener denso | Mantener denso | Convertir solo capas lineales aptas cuando el cargador y el destino sean compatibles. |
+| FP8 escalado publicado | Conservar los pesos y escalas publicados | Decodificar una vez al cargar si es compatible | Conservar la representación publicada; otra opción de baja precisión no vuelve a convertirla. |
+| INT8 o NVFP4 publicado | Conservar la representación publicada | Decodificar una vez si es compatible | Conservar la representación publicada; no se aplica una segunda cuantización. |
+| Formatos mixtos o incompatibles | Seguir la política del cargador | Solo disponible si se pueden decodificar con seguridad todos los pesos cuantizados pertinentes | Las capas protegidas conservan su representación original o densa. |
+
+Los checkpoints MXFP8 mantienen el tratamiento actual del cargador y se expanden a BF16; Weight Storage no conserva
+sus escalas de bloque. En **Install all** desde un repositorio o un análisis de carpeta, la opción **Weight Storage**
+elegida es una preferencia que se aplica después de identificar cada modelo, solo si su cargador la admite. Si no, Invoke
+conserva los ajustes predeterminados normales y la cola de instalación indica que se omitió esa opción. Una elección
+explícita para un solo modelo se valida y se rechaza si el cargador no la ofrece. No deduzcas el almacenamiento por el
+nombre del archivo. La disponibilidad depende del modelo identificado y de su cargador.
+
+:::caution[MXFP8 y FP8 (legacy)]
+Un checkpoint cuyas ponderaciones FP8 son todas MXFP8 no se convierte a FP8 escalado. **FP8 (legacy)** vuelve a codificar los pesos decodificados a BF16 sin las escalas de bloque MXFP8; los valores de bloques con escalas pequeñas pueden caer a cero por underflow y reducir la calidad. Wan 2.2 es la excepción: su cargador conserva las capas MXFP8 desempaquetadas en la precisión de cómputo, así que FP8 Storage no las vuelve a codificar. Consulta [Según el formato del archivo](#by-file-format).
 :::
 
-## A qué se aplica
+## Checkpoints que ya están en FP8
 
-El Model Manager muestra el ajuste **FP8 storage** solo para los modelos en los que cambia algo, con las excepciones
-indicadas en [Según el formato de archivo](#by-file-format) y [Al instalar](#when-installing). Un modelo instalado antes de esta regla puede tenerlo guardado como activado; en ese caso no hace
-nada, y el registro lo indica una vez cuando se carga el modelo:
-`FP8 Storage is set for '<model>' but does nothing here: <reason>`.
+En los cargadores migrados, **Default conserva los pesos FP8 publicados compatibles y las escalas del checkpoint cuando el dispositivo de carga supera la comprobación de almacenamiento FP8**. Si no, los pesos se cargan en una representación de ancho completo. Con `fp8_compute` desactivado, las capas aptas usan la ruta decodificada en cada pasada. Activado, las capas cualificadas pueden usar multiplicación matricial FP8 nativa. **Dense** expande expresamente una vez al cargar los pesos FP8 publicados compatibles y puede requerir mucha más memoria. El archivo del checkpoint no se modifica.
 
-### Según el formato de archivo
+En el FP8 escalado publicado de Krea-2 y Z-Image, si `fp8_storage` está ausente, es `null` o es `false`, se usa **Default**: los pesos y las escalas siguen empaquetados aunque `fp8_compute` esté desactivado, y las capas aptas se decodifican en cada pasada. **Dense** los expande una vez al cargar. `fp8_compute` solo controla la ejecución; nunca elige el almacenamiento. Una elección explícita de `weight_storage` tiene prioridad sobre `fp8_storage`; sin ese selector, `fp8_storage: true` conserva su significado heredado de conversión FP8 sin escala para los pesos densos aptos.
 
-| Archivo del modelo | FP8 Storage |
-| --- | --- |
-| Precisión completa (FP16, BF16, FP32) | **Sí**: es para lo que sirve. |
-| Checkpoint fp8 o fp8 escalado | **Activado tras la instalación.** Los pesos permanecen en fp8 con su propia escala; sin el ajuste se desempaquetarían a BF16 con el doble de tamaño. Consulta [Checkpoints que ya son FP8](#checkpoints-that-are-already-fp8). |
-| Checkpoint MXFP8 (todos los pesos fp8 son MXFP8) | **Desactivado tras la instalación; activarlo reduce la calidad.** Guarda una escala por cada bloque de 32 pesos, que InvokeAI no conserva en ninguna GPU: las capas se desempaquetan al cargar, y FP8 Storage las vuelve a codificar entonces como fp8 *sin* escala: los bloques cuya escala está muy por debajo de 1 pierden sus pesos por subdesbordamiento. Wan 2.2 no vuelve a codificar las capas desempaquetadas, así que activarlo ahí no reduce la calidad, y permanece activado tras la instalación. |
-| Capas MXFP8 junto a capas fp8 escaladas | **Activado tras la instalación; mantenlo activado.** Las capas escaladas permanecen en fp8 con su propia escala, así que el modelo ya contiene pesos fp8 y se omite la conversión que volvería a codificar las capas MXFP8. Con el ajuste desactivado (y FP8 Compute desactivado), las capas escaladas se desempaquetan a BF16 con el doble de tamaño. |
-| Archivos únicos int8 e int4 | **No.** Sus capas cuantizadas permanecen tal como están guardadas y sus demás capas permanecen con la precisión con la que se distribuye la versión. Esas son las capas que la versión deja densas (capas de timestep, de entrada y de salida, modulaciones, rutas de texto), y FP8 Storage las volvería a codificar sin escala. Medido en los archivos publicados, eso pone a cero el 43% de los pesos de la capa de salida de Krea-2 Turbo y el 95% de la capa de timestep de MOSS-Image int8, para un ahorro del 0–7% del tamaño del modelo. El ajuste puede seguir mostrándose para estos archivos, ya que son del mismo tipo de archivo que uno de precisión completa, pero no hace nada en ellos. |
-| Archivos únicos nvfp4 | **Desactivado tras la instalación; tú decides.** Sus capas nvfp4 permanecen tal como están guardadas. Activado, FP8 Storage guarda en FP8 las capas que la versión distribuye con precisión completa, lo que ahorra un 4–16% del tamaño del modelo (alrededor del 4% en Krea-2 y el 16% en Z-Image). Los pesos pequeños de esas capas pueden redondearse a cero, pero en las mediciones de InvokeAI las imágenes nvfp4 no cambiaron de forma visible. Los archivos nvfp4 de FLUX.3 y LTX-2 ignoran el ajuste. |
-| Archivo nvfp4 con capas fp8 escaladas (la versión nvfp4 de Qwen-Image) | **Activado tras la instalación; mantenlo activado.** Sus capas fp8 permanecen en fp8 con su propia escala; desempaquetadas a BF16 añadirían unos 10.5 GiB. Como en los demás archivos fp8 escalados de Qwen-Image, sus capas restantes de precisión completa también se guardan en FP8. |
-| GGUF, NF4 y [SDNQ](/configuration/optimization/sdnq-quantization/) | **No**: ya están cuantizados. El ajuste no se muestra. |
+En los cargadores sin el selector, como FLUX, Ideogram 4 y Wan, `fp8_compute` también decide qué permanece empaquetado. Un checkpoint FP8 publicado sigue en FP8 si `fp8_compute` está activado y el dispositivo supera la comprobación de multiplicación FP8, o si el interruptor heredado **FP8 storage** está activado y es compatible. Si no se da ninguno, InvokeAI pliega los pesos al dtype de cómputo al cargar, lo que ocupa aproximadamente el doble de memoria.
 
-Si tu modelo está cuantizado, su variante de precisión completa obtiene el efecto completo de FP8 Storage.
+FP8 Compute y Storage son opciones independientes. Activar FP8 Compute no convierte pesos densos. La selección heredada `fp8` conserva la conversión anterior sin escala y sus exclusiones, y no equivale al almacenamiento escalado `fp8_invokeai`. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/) sobre activaciones, residencia y reproducibilidad.
 
-<details>
-<summary>Qué muestra el registro para los archivos únicos cuantizados</summary>
+## Cobertura y compatibilidad
 
-En una GPU que supera la prueba de FP8, Anima, Krea-2, Qwen-Image, Z-Image, Wan y MOSS-Image registran una vez por carga, para una
-versión int8 o int4,
-`FP8 Storage skipped for <model> - this quantized build keeps its quantized layers as stored and its other layers in the precision the build chose.`
-FLUX.1, FLUX.2 y FLUX.3 registran su propia línea
-(`FLUX: the model's fp8_storage setting was skipped - …`, `FLUX.2: …`,
-`FLUX.3: FP8 Storage skipped - this int8 or nvfp4 build …`) siempre que el ajuste está activado, también en la CPU. LTX-2,
-Qwen-Image-2.1 e Ideogram 4 no registran nada para sus versiones cuantizadas. Una versión nvfp4 de Krea-2, Qwen-Image o Z-Image registra
-`FP8 layerwise casting enabled for <model> …`, como un archivo de precisión completa.
+Las opciones aparecen solo cuando el cargador puede realizar la conversión de forma segura. Dense está disponible si todos los pesos cuantizados pertinentes se pueden decodificar. Una solicitud no compatible falla con una explicación, sin modificar parcialmente el modelo. Al cargar archivos individuales de Krea-2 y Z-Image, la conversión a NVFP4 se aplica al transformer principal. En [LTX-2.5](/users-guide/video-generation/ltx-2/) Dev y Distilled, la conversión se aplica a capas BF16 aptas del transformer en un archivo `.safetensors` individual o en una carpeta con la estructura oficial que contenga un transformer. Save quantized copy guarda un transformer independiente de archivo individual y conserva la variante. Estas conversiones no se aplican a carpetas que solo contienen componentes ni a archivos GGUF. El codificador de texto y los demás componentes conservan sus propios ajustes. Las versiones publicadas en INT8 y NVFP4 mantienen sus pesos originales. Los interruptores de cálculo nativo son independientes y están desactivados de forma predeterminada.
 
-</details>
+Las escalas de activación FP8 y NVFP4 pueden depender de toda la entrada lógica. Cambiar otras muestras del lote puede cambiar el resultado de una muestra que no haya cambiado. INT8 escala las activaciones por token. Las LoRA se aplican con la precisión de cómputo y no forman parte de los pesos empaquetados. Una escala de activación fija aportada por un checkpoint no se adapta a una LoRA, lo que puede provocar recortes (clipping); consulta [Escalas, adaptadores y lotes](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
+
+Para mantener los pesos NVFP4 empaquetados y calcular en BF16, deja `nvfp4_compute: false`.
+
+Con carga parcial, la ruta de cálculo FP8 depende de qué pesos caben en la GPU, así que los resultados FP8 solo son repetibles con el modelo totalmente residente. El cálculo NVFP4 nativo y el INT8 son iguales para los pesos transferidos y los que ya están en la GPU. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) y [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
+
+## Configuraciones medidas
+
+Son mediciones en el hardware indicado, no garantías para otros sistemas, modelos o ajustes. NVFP4 nativo se limita a las plataformas y pilas de software de [Elegibilidad nativa](/configuration/optimization/nvfp4-compute/#native-eligibility), incluidos sus requisitos mínimos de controlador. Las demás configuraciones usan pesos decodificados.
+
+**Z-Image Turbo en Windows 11 x64 con una RTX 5090.** La prueba usó copias cuantizadas guardadas, el controlador 621.47, PyTorch 2.14.1+cu130 y nueve pasos de Euler por imagen. La tabla compara los tiempos de ejecución del grafo en caliente para el prompt del perro en ambas resoluciones. El PSNR mide la similitud de píxeles con la imagen BF16 generada con la misma semilla. El prompt de la tetera se probó a 1024×1024 con otra semilla fija. [Prueba de la comunidad](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
+
+| Modo | Tiempo a 1024×1024 | PSNR (perro) a 1024×1024 | Tiempo a 2048×2048 | PSNR (perro) a 2048×2048 | PSNR (tetera) | Ahorro en disco frente a BF16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BF16 | 3,88–4,13 s | Referencia | 21,55–24,77 s | Referencia | Referencia | — |
+| FP8 escalado, decodificado | 4,06–4,09 s | 26,48 dB | 20,01–21,38 s (una ejecución de 37,82 s) | 20,56 dB | 32,55 dB | 48,9 % |
+| FP8 escalado, nativo | 3,79–3,86 s | 20,41 dB | 18,69–18,77 s | 19,97 dB | 20,40 dB | 48,9 % |
+| INT8 nativo | 2,57–2,61 s | 28,43 dB | 14,30–14,43 s | 27,53 dB | 31,93 dB | 48,8 % |
+| NVFP4 decodificado | 4,72–4,90 s | 20,55 dB | — | — | — | 70,3 % |
+| NVFP4 nativo | 4,12–4,45 s | 18,59 dB | 15,26–15,66 s | 15,90 dB | 15,58 dB | 70,3 % |
+
+Para el prompt del perro, INT8 nativo tuvo los tiempos en caliente más cortos de la tabla en ambas resoluciones. Las primeras ejecuciones con el ajuste de Triton tardaron 32,52 s a 1024×1024 y 23,33 s a 2048×2048. La copia en NVFP4 fue la que más espacio ahorró en disco. A 2048×2048, con BF16, Invoke retiró modelos de la memoria de la GPU y volvió a cargar el codificador de texto en cada ejecución. NVFP4 nativo evitó ambas operaciones.
+
+Con el prompt de la tetera, FP8 escalado decodificado e INT8 nativo se acercaron más a BF16 en PSNR que FP8 escalado nativo y NVFP4 nativo. Usa los tiempos y el PSNR como punto de partida y compara las imágenes y los tiempos de ejecución con tus propios prompts y ajustes.
+
+Con el prompt del perro a 1024×1024, INT8 decodificado tardó 4,78–4,84 s incluido el tiempo de cola y alcanzó 29,86 dB.
+
+**Z-Image Turbo en sistemas Spark ARM64.** Esta prueba se hizo a 1024x1024 con nueve pasos de Euler, semilla 42 y un único prompt fijo. Los tiempos son la mediana de cinco ejecuciones de denoising en caliente con una GPU. Se excluyen la codificación de texto, la carga del modelo y el trabajo del VAE. La memoria máxima asignada es la asignación de PyTorch durante el denoising con el modelo residente.
+
+| Variante | Linux GB10 | Windows N1X | Memoria máxima asignada en GiB |
+| --- | ---: | ---: | ---: |
+| BF16 | 11,57 s | 12,06 s | 12,07 |
+| NVFP4 publicado, decodificado | 14,93 s | 20,17 s | 4,72 |
+| NVFP4 publicado, cálculo nativo | 10,61 s | 10,34 s | 4,72 |
+| Convertido desde BF16 al cargar, cálculo nativo | 10,46 s | 10,10 s | 3,94 |
+
+Las dos variantes NVFP4 nativas conservaron los objetos solicitados, pero cambiaron su forma y el fondo. Ambas quedaron por debajo del objetivo de similitud de imagen de 20 dB (PSNR) frente a BF16 en los dos sistemas. Un solo prompt no permite predecir la calidad de otras imágenes. La conversión solo afecta a las capas aptas. Usa el modelo BF16 original como referencia. Para usos repetidos, guarda una copia convertida y evita convertirla en cada carga.
+
+Krea-2 Turbo en Linux aarch64 con una NVIDIA GB10, 1024x1024, 8 pasos y tamaño de lote 1, mediana de cinco imágenes en caliente. Los tiempos excluyen la carga que sí incluye la primera imagen. La memoria máxima es la memoria muestreada del proceso en GPU. Cada copia guardada se ejecutó con su propio interruptor de cómputo activado.
+
+| Checkpoint | Interruptor de cómputo | Tiempo | Memoria máxima del proceso en GPU |
+| --- | --- | ---: | ---: |
+| Original BF16 | ninguno | 16,86 s | 37,25 GiB |
+| FP8 escalado guardado | `fp8_compute` | 20,66 s | 25,68 GiB |
+| INT8 guardado | `int8_compute` | 13,59 s | 25,68 GiB |
+| NVFP4 guardado | `nvfp4_compute` | 12,12 s | 20,50 GiB |
+
+En este hardware la copia FP8 escalada fue más lenta que BF16, mientras que las copias INT8 y NVFP4 fueron más rápidas. Las tres copias usaron menos memoria muestreada del proceso en GPU que BF16. Los resultados de LTX-2.5 están en [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#measured-results). Los tiempos de INT8 en una RTX 4090 están en [INT8 Compute](/configuration/optimization/int8-compute/).
+
+Para comparar las opciones de actualización, cargamos cada checkpoint FP8 escalado publicado una vez con Default y otra con Dense en Linux GB10 con PyTorch 2.14.1+cu130. `fp8_compute` estaba desactivado y el lote era 1. Krea-2 usó 1024x1024 durante 8 pasos. Z-Image usó 1024x1024 durante 9 pasos. La tabla muestra la mediana del tiempo por paso de cinco imágenes en caliente después de un calentamiento. La memoria es la mediana de los picos muestreados del proceso en GPU de esas imágenes. Estos resultados locales describen esta configuración y no comparan versiones de software.
+
+| Modelo | Pasos | Weight Storage | Mediana por paso | Pico mediano de memoria del proceso en GPU |
+| --- | ---: | --- | ---: | ---: |
+| Krea-2 Turbo | 8 | Default (`fp8_storage: false`) | 2,330 s | 25,68 GiB |
+| Krea-2 Turbo | 8 | Dense (restaura la expansión anterior) | 1,908 s | 37,25 GiB |
+| Z-Image Turbo | 9 | Default (`fp8_storage: false`) | 1,478 s | 18,17 GiB |
+| Z-Image Turbo | 9 | Dense (restaura la expansión anterior) | 1,281 s | 23,93 GiB |
+
+Por separado, con el procedimiento de Krea-2, convertir pesos BF16 a Invoke FP8 en memoria midió 2,455 s por paso y 25,66 GiB de pico mediano de memoria del proceso en GPU.
+
+## Leer el registro de carga
+
+Una carga registra dos tipos de línea. La línea de almacenamiento indica qué instaló Invoke: qué conservó, convirtió o decodificó, y por qué. Por ejemplo, `Krea-2: kept 380 of 400 marked int8/int4 layer(s) packed (int8_tensorwise checkpoint; 0 int4, 380 int8); decoded 20 to bfloat16 (protected module paths).` En las capas NVFP4 e INT8 empaquetadas, la línea de almacenamiento no afirma nada sobre el cómputo.
+
+Para capas empaquetadas NVFP4, INT8 e INT4, una carga en frío desde disco, o que otra GPU adopte pesos ya cargados, registra además un informe de cómputo (no en un acierto de caché), `<load name>: <sentence>`, una frase por formato empaquetado. Indica qué solicita el interruptor de cómputo, si el dispositivo supera las comprobaciones estáticas y cuántas capas son aptas y por qué las demás no. Las capas INT4 siempre se decodifican, porque INT4 no tiene ruta de cómputo nativa. El informe solo indica aptitud. La validación del primer uso aún puede rechazar una capa, y solo los mensajes en tiempo de ejecución confirman que se ejecutó código nativo. Consulta [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#first-use-and-fallback) e [INT8 Compute](/configuration/optimization/int8-compute/#turning-it-on).
+
+## Almacenamiento heredado en otros cargadores
+
+**Legacy FP8 storage** es el interruptor por modelo de los cargadores compatibles que no tienen el selector
+**Weight Storage**. Almacena los pesos densos aptos en `float8_e4m3fn` sin escala y los convierte a FP16 o BF16 en
+cada pasada de la capa. Esto reduce a la mitad aproximadamente la VRAM que ocupan esos pesos y puede ralentizar la
+inferencia. En una RTX 4090, el transformer FP16 de Wan 2.2 TI2V-5B pasó de 9,5 a 4,9 GB de VRAM y de 18,4 a 21,4 s
+por vídeo (512², 20 pasos). El [modo de VRAM baja](/configuration/optimization/low-vram-mode/) también puede transferir
+esas capas reducidas entre la RAM y la VRAM.
+
+Selecciona el modelo en Model Manager, activa **Legacy FP8 storage** en **Default Settings** y pulsa
+**Save Defaults**. El cambio se aplica en la siguiente carga. Si el modelo está en uso, InvokeAI espera a que termine
+la generación para retirarlo de la caché.
 
 ### Según el modelo
 
-Las filas describen archivos de precisión completa, salvo que una fila indique lo contrario. Los archivos únicos cuantizados siguen lo indicado en [Según el formato de archivo](#by-file-format).
+El interruptor está disponible en checkpoints o carpetas compatibles de precisión completa de estas familias:
 
-| Modelo | FP8 Storage |
-| --- | --- |
-| Modelos principales: SD1, SD2, SDXL, SDXL Refiner, SD3, CogView4 | Sí |
-| FLUX.1, FLUX.2 (todas las variantes) | Sí |
-| FLUX.3 | Sí |
-| Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, ERNIE-Image, MOSS-Image | Sí |
-| Ideogram 4, safetensors de un solo archivo | Sí, para el archivo de cada rama del transformer |
-| LTX-2 | Sí |
-| Wan (checkpoint y Diffusers) | Sí |
-| ControlNet (SD1, SD2, SDXL), T2I-Adapter | Sí |
-| VAE | No: empeora visiblemente la calidad de la decodificación |
-| Codificadores de texto, tokenizadores | No: son modelos pequeños, y el redondeo a FP8 reduce la calidad del texto. Los codificadores de un solo archivo en fp8 escalado (T5-XXL, Qwen3, Qwen3-VL, Qwen2.5-VL y el codificador Mistral de FLUX.2) mantienen empaquetados sus pesos Linear fp8, con sus escalas, en una GPU que supera la prueba de FP8, sin necesidad de ningún ajuste. Las cargas solo en CPU los desempaquetan usando la política de dtype de la CPU (consulta [Compartir entre dispositivos y codificadores en CPU](#sharing-across-devices-and-cpu-encoders)). |
-| Anima ControlNet-LLLite | No: el adaptador ocupa solo decenas de MB |
-| ControlNets de FLUX.1, FLUX.2, Z-Image y Qwen-Image | No: todavía no implementado |
-| MiniMax H3 | No: todavía no implementado |
-| Ideogram 4, carpeta Diffusers | No: solo se publica como nf4 o fp8 |
-| LoRA, ControlLoRA | No: se aplican al modelo base, no se ejecutan por separado |
+- **Modelos principales:** SD1, SD2, SDXL y SDXL Refiner, SD3 (Diffusers), CogView4, FLUX.1, FLUX.2, FLUX.3, Wan,
+  Anima, ERNIE-Image, MOSS-Image, Qwen-Image y Qwen-Image-2.1. También admite transformers de archivo individual de
+  Ideogram 4, modelos Diffusers de Krea-2 y Z-Image, y transformers LTX-2 anteriores.
+- **Adaptadores:** ControlNet de SD1, SD2 y SDXL, y T2I-Adapter. Quedan excluidos ControlNet de FLUX.1, FLUX.2,
+  Z-Image y Qwen-Image, y Anima ControlNet-LLLite.
 
-<details>
-<summary>Qué capas de un modelo permanecen con precisión completa</summary>
+La conversión heredada omite las capas de normalización, las incrustaciones de posición y de parches,
+`proj_in` y `proj_out` en el nivel superior, y las capas que coinciden con los patrones de exclusión del modelo. La conversión excluye los VAE, los codificadores de texto,
+los tokenizadores, las LoRA y las ControlLoRA. Los codificadores compatibles en FP8 escalado pueden conservar sus
+pesos y escalas publicados en una GPU que supere la prueba de almacenamiento FP8, independientemente del
+interruptor. Un codificador que solo usa CPU los decodifica al tipo de cálculo de ese dispositivo, lo que puede
+ocupar bastante más RAM.
 
-**Se omiten las capas de normalización, los embeddings de posición y de parche, y `proj_in`/`proj_out`**, para que los pequeños escalares
-aprendidos sensibles a la precisión (como el `RMSNorm.scale` de FLUX) no se aplasten a FP8. Esto replica la lista de omisión predeterminada de diffusers.
+### Según la GPU
 
-**También se respetan las exclusiones declaradas por cada modelo.** Las arquitecturas enumeran ellas mismas sus módulos sensibles a la precisión
-(diffusers los llama `_skip_layerwise_casting_patterns` y `_keep_in_fp32_modules`), y esas capas
-permanecen con la precisión de cálculo. Esto importa cuando los patrones genéricos no encajan con la nomenclatura de la arquitectura: Z-Image y
-Anima llaman ambos `t_embedder` a su MLP de embedding de timestep, que no coincide con ningún patrón genérico. Convertido a FP8, Z-Image falla
-directamente y Anima genera una imagen muy tramada sin detalle fino.
+Las GPU NVIDIA CUDA, incluidas RTX 20 y 30, pueden usar el interruptor sin núcleos tensoriales FP8. Las RTX 40,
+RTX 50 y Hopper usan la misma ruta de almacenamiento. Para hacer el cálculo en FP8 nativo con checkpoints y GPU
+compatibles, consulta [FP8 Compute](/configuration/optimization/fp8-compute/).
 
-El costo es un ahorro algo menor en los modelos que declaran muchas exclusiones. Medido frente a los valores genéricos predeterminados por sí solos:
-
-| Modelo | Pesos mantenidos con la precisión de cálculo | Ahorro que se pierde |
-| --- | --- | --- |
-| Krea-2 | 39 M (`time_embed`) | ~38 MiB |
-| Anima | 19 M (`t_embedder`, `x_embedder`, `final_layer`) | ~18 MiB |
-| Wan 14B | 232 M (`condition_embedder`, `patch_embedding`) | ~221 MiB |
-| MOSS-Image | 486 M (el `proj.q` de cada bloque, los embedders, las modulaciones y la cabeza de salida) | ~464 MiB |
-| FLUX.1, Qwen-Image | 0 | 0 |
-
-MOSS-Image mantiene con la precisión de cálculo la proyección de query de cada bloque porque su pasada hacia delante convierte la entrada del bloque
-al dtype de esa capa; el resto del bloque se guarda en FP8. Medido en una RTX 4090, su transformer ocupa 5.3GB con
-FP8 Storage en lugar de 10.2GB.
-
-InvokeAI aplica la conversión con sus propios hooks de forward en lugar de con `apply_layerwise_casting` de diffusers, en cada
-`nn.Module`, incluidas las subclases `ModelMixin` de diffusers, así que funciona con las capas `CustomLinear` de InvokeAI y con
-la carga parcial. La conversión a FP8 se hace en la CPU, antes de que los pesos pasen a la VRAM.
-
-</details>
-
-## Según la GPU
-
-FP8 Storage no necesita hardware FP8: los cálculos siguen ejecutándose en FP16 o BF16. Lo que aporta tu GPU es velocidad, mediante el
-ajuste independiente [FP8 Compute](/configuration/optimization/fp8-compute/).
-
-<Tabs>
-<TabItem label="RTX 20 y 30">
-Solo ahorro de VRAM. El transformer o la UNet reduce su VRAM aproximadamente un 50%. Cada paso tiene la misma velocidad o es ligeramente más lento,
-porque cada capa convierte sus pesos FP8 al entrar; restaurar los pesos almacenados al salir no cuesta nada. Esto
-abarca la serie RTX 30 y las tarjetas de estación de trabajo Ampere, y tarjetas CUDA más antiguas como las series RTX 20 y GTX 16:
-`float8_e4m3fn` es un tipo de almacenamiento puro que cualquier dispositivo CUDA puede contener. Quienes tienen una RTX 3090 y quieren que FLUX quepa en 24GB son
-los más beneficiados.
-</TabItem>
-<TabItem label="RTX 40, RTX 50 y Hopper">
-El mismo ahorro de ~50% de VRAM. Estas GPU tienen tensor cores FP8, pero FP8 Storage por sí solo no los usa: los pesos se convierten
-a BF16 antes de cada capa. Para usarlos con checkpoints publicados en FP8, activa
-[FP8 Compute](/configuration/optimization/fp8-compute/).
-</TabItem>
-<TabItem label="AMD e Intel">
-Una compilación de PyTorch para ROCm presenta una GPU AMD como dispositivo CUDA, así que FP8 Storage funciona en AMD igual que en NVIDIA. Las GPU
-de Intel (XPU) también son compatibles. Antes del primer uso en un dispositivo, InvokeAI ejecuta en él una pequeña prueba de FP8; si el dispositivo,
-el controlador o la compilación de PyTorch no pueden almacenar y convertir `float8_e4m3fn` (algunas GPU AMD antiguas, por ejemplo), el modelo se carga
-sin FP8 y el registro advierte una vez: `FP8 storage probe failed on <device> (…); not using FP8.`
-</TabItem>
-<TabItem label="CPU y Apple silicon">
-No se usa. PyTorch puede contener FP8 en la CPU, pero la conversión se emula por software y cuesta más de lo que ahorra en memoria.
-Con el ajuste activado, el cargador devuelve el modelo sin cambios, sin ninguna línea en el registro (FLUX.1 y FLUX.2 siguen registrando su línea de omisión
-para las versiones int8, y FLUX.3 para las versiones int8 y nvfp4). Los checkpoints que guardan pesos FP8 se desempaquetan usando la política de dtype del dispositivo: BF16 donde se admite y, si no, FP32. Consulta
-[Compartir entre dispositivos y codificadores en CPU](#sharing-across-devices-and-cpu-encoders).
-</TabItem>
-</Tabs>
-
-## Compartir entre dispositivos y codificadores en CPU
-
-En los cargadores de checkpoints y codificadores compatibles con FP8, las cachés de dispositivo distinguen las políticas que conservan los pesos FP8 de las que los desempaquetan, y distinguen sus dtypes de cálculo. Los cargadores de transformers GGUF de ERNIE-Image y SD3 también distinguen los dtypes de cálculo. Cuando PyTorch rechaza BF16, los cargadores que usan la política segura para BF16 recurren a FP16 en CUDA y a FP32 en otros dispositivos. Las políticas coincidentes pueden reutilizar la misma asignación de CPU sin volver a leer el checkpoint.
-
-En las versiones int8 e int4 que rechazan FP8 Storage, los dispositivos con capacidades distintas también pueden conservar copias separadas en CPU aunque los pesos resultantes sean idénticos.
-
-Esta decisión se toma antes de leer el checkpoint. Con `fp8_compute` habilitado (desactivado de forma predeterminada), una configuración con capacidades mixtas puede por tanto conservar dos copias en CPU y leer un checkpoint dos veces incluso cuando ese archivo solo contiene pesos BF16. FP8 Storage también puede separar las cachés de dispositivo cuando su compatibilidad difiere entre dispositivos. Esta política conservadora evita leer archivos grandes solo para decidir si sus pesos en caché se pueden compartir. Un fallo transitorio de la prueba de FP8 usa la política de desempaquetado para esa carga; una prueba posterior correcta puede dejar ambas copias residentes hasta el desalojo normal.
-
-**Los codificadores Mistral y Qwen3-VL solo en CPU desempaquetan los pesos FP8 usando la política de dtype de la CPU**, incluso en una máquina con una GPU compatible con FP8. Esto ahorra VRAM pero aumenta la RAM del sistema en comparación con conservar los pesos empaquetados: aproximadamente de 16.8 a 32.3 GiB para el codificador Mistral 24B en FP8 escalado, y de 4.4 a 8.9 GiB para Qwen3-VL 4B al desempaquetarlo a BF16. Prevé más RAM donde BF16 no se admite y se necesita FP32. El codificador solo en CPU puede compartir su copia desempaquetada en CPU con otra carga que use la misma política; la copia empaquetada de la GPU permanece aparte.
-
-## Activarlo
-
-<Steps>
-1. Abre el **Model Manager**.
-2. Selecciona un modelo (Main, ControlNet o T2I-Adapter). El ajuste solo aparece donde tiene efecto, con algunas excepciones ([Según el formato de archivo](#by-file-format)).
-3. En **Default Settings**, activa **FP8 storage**.
-4. Haz clic en **Save Defaults**.
-</Steps>
-
-Se aplica en la siguiente carga. Si el modelo ya está en caché, InvokeAI desaloja la copia en caché para que el nuevo ajuste surta
-efecto; si una generación está usando el modelo, el desalojo espera hasta que termine.
-
-Actívalo en modelos grandes que no caben holgadamente en la VRAM: FLUX dev o Klein, checkpoints SDXL grandes, adaptadores
-ControlNet-XL. En los modelos SD1 y SD2 pequeños, el ahorro es insignificante y no compensa la pequeña pérdida de precisión.
+Las GPU AMD con ROCm y las Intel con XPU pueden usarlo cuando el dispositivo, el controlador y la compilación de
+PyTorch superan la prueba de almacenamiento FP8. InvokeAI comprueba la transferencia a la GPU y la conversión de
+vuelta a FP16 y BF16. Si falla la prueba, InvokeAI omite la conversión FP8 heredada. Las cargas solo con CPU
+o en Apple silicon omiten el interruptor. Los pesos FP8 de un checkpoint se decodifican según el tipo de cálculo
+del dispositivo, normalmente BF16 o FP32 cuando esos dispositivos no admiten BF16.
 
 ### Al instalar
 
-| Qué instalas | FP8 Storage |
+InvokeAI lee los tipos de pesos del denoiser para fijar el valor inicial del interruptor. Un nombre de archivo
+con FP8, un codificador de texto FP8 junto a pesos densos del denoiser o las escalas FP8 por sí solas no lo
+activan. Cuando el formulario de instalación ofrece **Almacenamiento FP8 heredado**, puedes solicitarlo para los
+modelos aptos. Los cargadores que no lo admiten descartan la solicitud. Si se activa automáticamente,
+el registro de instalación indica `denoiser weights are stored in float8`.
+
+| Archivo en un cargador heredado | Valor predeterminado y efecto del interruptor |
 | --- | --- |
-| Un checkpoint cuyo transformer o UNet guarda pesos FP8 | **Se activa automáticamente.** InvokeAI lee los tipos de los pesos del archivo, no de su nombre, así que un archivo de precisión completa con "fp8" en el nombre no se ve afectado. Solo cuenta el denoiser: un checkpoint todo en uno con un codificador de texto FP8 junto a una UNet o un transformer de precisión completa no se modifica. El registro indica `denoiser weights are stored in float8, enabling FP8 Storage by default`. |
-| Un checkpoint fp8 escalado | **Se activa automáticamente**, y no cuesta precisión: los pesos permanecen exactamente como se publicaron, con su escala. |
-| Un checkpoint nvfp4 | **Desactivado, salvo que el denoiser también guarde pesos float8**, como hace el archivo nvfp4 de Qwen-Image con capas fp8 escaladas. Las escalas de bloque fp8 del formato nvfp4 no lo activan por sí solas; actívalo tú para guardar en FP8 las capas de precisión completa (FLUX.3 y LTX-2 lo ignoran). Si ya está activado para un modelo nvfp4, guarda esas capas en FP8 hasta que lo desactives. |
-| Un checkpoint MXFP8 cuyos pesos fp8 son todos MXFP8 | **Desactivado**, como un archivo de precisión completa: activarlo reduce la calidad (consulta [Según el formato de archivo](#by-file-format)). Un modelo instalado antes de esta regla puede tenerlo guardado como activado; desactívalo en **Default Settings**. Wan 2.2 es la excepción, consulta más arriba. Un archivo que también contiene capas fp8 escaladas se activa automáticamente, como cualquier archivo fp8 escalado. |
-| Cualquier otra cosa, desde una ruta de archivo, una URL o un repositorio de Hugging Face, o desde los resultados de un escaneo de carpetas | **Marca FP8 storage** junto al origen de la instalación. Se aplica a los modelos de ese origen que lo admiten; para los demás, la solicitud se descarta, de modo que ningún modelo queda registrado con un ajuste que no hace nada, salvo un archivo único cuantizado que ignora el ajuste ([Según el formato de archivo](#by-file-format)), que mantiene la solicitud registrada. Los modelos iniciales no lo ofrecen. |
+| Precisión completa (FP16, BF16 o FP32) | Desactivado por defecto. Actívalo para almacenar los pesos aptos en FP8 sin escala. |
+| FP8 o FP8 escalado publicado | Se activa automáticamente. Los pesos compatibles siguen empaquetados con sus escalas publicadas. Con almacenamiento y cálculo FP8 desactivados, se decodifican al cargar. |
+| Todos los pesos FP8 están en bloques MXFP8 | Desactivado por defecto. Al activarlo, los pesos pequeños pueden redondearse a cero porque se vuelven a codificar sin escalas por bloque. Wan 2.2 conserva las capas desempaquetadas en la precisión de cálculo y activa el interruptor automáticamente para los demás pesos aptos. |
+| Mezcla de MXFP8 y FP8 escalado | Se activa automáticamente. Los pesos escalados se mantienen empaquetados en dispositivos compatibles. Las capas MXFP8 desempaquetadas conservan la precisión de cálculo. |
+| Archivos individuales INT8 o INT4 | Puede aparecer el interruptor, pero el cargador conserva los pesos cuantizados y la precisión de las demás capas tal como se publicaron. |
+| Archivos individuales NVFP4 | Desactivado salvo si el denoiser también contiene pesos FP8, como en el archivo mixto NVFP4 y FP8 escalado de Qwen-Image. Los cargadores compatibles pueden convertir capas densas aptas a FP8 cuando lo activas. Los NVFP4 de FLUX.3 y LTX-2 lo ignoran. |
+| GGUF, NF4 o [SDNQ](/configuration/optimization/sdnq-quantization/) | Ya están cuantizados. El interruptor no está disponible. |
 
-En cualquier caso, el ajuste sigue siendo editable en **Default Settings**, y volver a identificar un modelo lo conserva.
+### Solución de problemas
 
-## Checkpoints que ya son FP8
+- **El uso de VRAM no baja.** Empieza una generación nueva cuando termine la anterior. Busca
+  `FP8 layerwise casting enabled` o una línea que indique que se conservaron los pesos FP8 publicados. Un mensaje
+  de omisión puede indicar que los pesos ya estaban en FP8 o que el archivo cuantizado ignora el ajuste.
+- **`FP8 storage probe failed`.** El dispositivo o la compilación no superó la comprobación de almacenamiento.
+  InvokeAI omitió la conversión FP8 heredada.
+- **La calidad cambia.** Compara con la misma semilla y el interruptor desactivado. Conservar pesos FP8 publicados
+  mantiene sus escalas. La conversión sin escala de pesos densos redondea valores pequeños y puede afectar a LoRA sensibles.
 
-En estos, FP8 Storage no vuelve a codificar nada: impide que InvokeAI los desempaquete. Eso importa porque el archivo guarda
-una escala junto a cada peso, y volver a codificar el resultado desempaquetado descartaría esa escala: en FLUX.2 Klein 4B, aproximadamente
-el 3% de los pesos se redondearía a cero, en un archivo que ya ocupaba un byte por peso. El costo es un poco de velocidad,
-ya que cada capa se desempaqueta al usarse. La versión `fp8r` de FLUX.3 de Black Forest Labs también es un archivo fp8 escalado, así que el ajuste la mantiene en fp8. Medido en una RTX 4090, el par fp8 de Ideogram 4 genera 1024px en 40.6s, frente a
-35.6s con [FP8 Compute](/configuration/optimization/fp8-compute/), y ocupa 8.7GB por rama en lugar de los 17.3GB que
-necesitan los pesos desempaquetados: la diferencia entre caber en una tarjeta de 24GB y quedarse sin memoria en el primer paso.
-
-Las partes pequeñas del modelo, sensibles a la precisión, siempre se desempaquetan. Son una parte muy pequeña de los pesos, así que
-sigues obteniendo casi todo el ahorro.
-
-<details>
-<summary>Qué muestra el registro para estos</summary>
-
-El cargador indica lo que conservó y qué ajuste lo conservó, por ejemplo
-`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for FP8 Storage, dequantized per forward)`. En
-FLUX.1, FLUX.2, FLUX.3, Z-Image y Anima, el modelo pasa después a la conversión por capas, que lo rechaza con
-`FP8 storage skipped for <model>: … weight(s) are already fp8, …`, así que ves ambas líneas para el mismo modelo. Ambas son
-el resultado previsto, no un fallo. Qwen-Image y Wan 2.2 conservan sus capas fp8 sin la primera línea; en su lugar registran `FP8 layerwise casting enabled for <model> …` con el número de capas fp8 escaladas conservadas con su propia escala.
-
-</details>
-
-## Calidad
-
-FP8 Storage es prácticamente sin pérdidas en la mayoría de los casos:
-
-- Las normalizaciones y los embeddings, las capas sensibles a la precisión, se omiten.
-- Los cálculos siguen ejecutándose en FP16 o BF16; FP8 es solo la forma en que se guardan los pesos en la GPU.
-- En un checkpoint que ya es FP8, los pesos no se vuelven a codificar en absoluto.
-
-Los VAE nunca se convierten. Los LoRAs muy sensibles a la precisión pueden desviarse ligeramente: la aplicación funciona como siempre, pero compara
-lado a lado si tu workflow depende de comportamientos sutiles de un LoRA. Si notas un empeoramiento, desactiva FP8 Storage para ese modelo y
-vuelve a ejecutarlo.
-
-FP8 Storage y la carga parcial funcionan juntos: usa ambos cuando la VRAM sea escasa. [FP8 Compute](/configuration/optimization/fp8-compute/)
-con carga parcial también funciona, pero cuesta velocidad y reproducibilidad.
-
-## Solución de problemas
-
-| Síntoma | Qué hacer |
-| --- | --- |
-| La VRAM no bajó después de activarlo | Un modelo en uso solo se desaloja cuando termina su generación: inicia una nueva generación. Si sigue sin bajar, busca en el registro `FP8 layerwise casting enabled for <model>`. Si no aparece, el modelo es uno que FP8 Storage omite ([A qué se aplica](#what-it-applies-to)), ya es FP8 (`FP8 storage skipped … already fp8`: no había nada que volver a codificar), o es un archivo único cuantizado que ignora el ajuste ([Según el formato de archivo](#by-file-format)). |
-| `FP8 storage probe failed` en el registro | Tu GPU, tu controlador o tu compilación de PyTorch no pueden almacenar FP8; el modelo se carga sin él. FP8 Storage nunca se usa en la CPU ni en Apple silicon. |
-| Empeoramiento de la calidad en un modelo | Desactiva FP8 Storage para ese modelo y vuelve a cargarlo. Si la calidad se recupera, el modelo tiene capas sensibles a FP8 fuera de la lista de omisión: infórmanos de ello (más abajo). |
-| `RuntimeError: … float8_e4m3fn …` | Tu PyTorch es anterior a la compatibilidad con FP8 (añadida en la 2.1). Reinstala con el lanzador oficial, cuyo PyTorch la admite. |
-
-### Informar de un problema
-
-Si FP8 Storage no funciona bien (un fallo, un empeoramiento de la calidad, un error de memoria insuficiente que no debería ocurrir),
-[abre una incidencia en GitHub](https://github.com/invoke-ai/InvokeAI/issues/new/choose) con:
-
-- **Lo que hiciste**: el workflow o el paso de generación, y si ocurre siempre.
-- **Modelo**: nombre exacto y variante (como "FLUX.2 Klein 9B Diffusers" o "SDXL Base 1.0 single-file"), y si el archivo es de precisión completa o está cuantizado (GGUF, NF4, SDNQ, int8, nvfp4, fp8 escalado, MXFP8).
-- **LoRAs**: si hay LoRAs o ControlLoRAs aplicados sobre él, y cuántos.
-- **Otros ajustes**: modo de VRAM baja activado o desactivado, cualquier codificador de texto `cpu_only`, un límite de VRAM configurado.
-- **GPU**: modelo y VRAM (como "RTX 3090 24GB").
-- **Sistema operativo**: Windows o Linux, y la versión del controlador o de CUDA si la conoces.
-- **Registros**: el registro de InvokeAI en torno al fallo, sobre todo la línea `FP8 layerwise casting enabled for <model>` (o su ausencia) y cualquier traceback.
-- Para un empeoramiento de la calidad: una imagen comparativa, con FP8 Storage activado y desactivado, con la misma semilla.
+Si [informas de un problema](https://github.com/invoke-ai/InvokeAI/issues/new/choose), indica el archivo y el
+formato exactos del modelo, los ajustes de almacenamiento y cálculo, los adaptadores, la GPU, el controlador,
+el sistema operativo y el fragmento pertinente del registro de carga. Si baja la calidad, adjunta imágenes con la
+misma semilla y el interruptor activado y desactivado.

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from time import monotonic
 from typing import Optional
 
 from PIL.Image import Image as PILImageType
@@ -28,6 +29,7 @@ from invokeai.app.services.images.images_base import ImageServiceABC
 from invokeai.app.services.images.images_common import ImageDTO, image_record_to_dto
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -40,6 +42,7 @@ from invokeai.app.services.shared.media_batch import (
     delete_by_names,
     update_by_names,
 )
+from invokeai.app.services.shared.media_uploads import save_media_files
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
 # A create holds the lock for milliseconds; a longer wait means maintenance or a move is running.
@@ -99,6 +102,7 @@ class ImageService(ImageServiceABC):
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> ImageDTO:
         if image_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -127,42 +131,48 @@ class ImageService(ImageServiceABC):
             # created_at), so this is not a rare window. The failure cleanup below takes the
             # lock again; the reentrant lock makes that safe.
             with self._image_mutation_lock():
-                # TODO: Consider using a transaction here to ensure consistency between storage and database
-                self.__invoker.services.image_records.save(
-                    # Non-nullable fields
-                    image_name=image_name,
-                    image_origin=image_origin,
-                    image_category=image_category,
-                    width=width,
-                    height=height,
-                    has_workflow=workflow is not None or graph is not None,
-                    # Meta fields
-                    is_intermediate=is_intermediate,
-                    # Nullable fields
-                    node_id=node_id,
-                    metadata=metadata,
-                    session_id=session_id,
-                    user_id=user_id,
-                    image_subfolder=image_subfolder,
-                    project_id=project_id,
-                    created_at=stated_created_at,
-                )
-                if board_id is not None:
-                    try:
-                        self.__invoker.services.board_image_records.add_image_to_board(
-                            board_id=board_id, image_name=image_name
-                        )
-                    except Exception as e:
-                        self.__invoker.services.logger.warning(f"Failed to add image to board {board_id}: {str(e)}")
-                self.__invoker.services.image_files.save(
-                    image_name=image_name,
-                    image=image,
-                    metadata=metadata,
-                    workflow=workflow,
-                    graph=graph,
-                    resolved_inputs=resolved_inputs,
-                    image_subfolder=image_subfolder,
-                )
+
+                def save_file(_journal: object | None) -> None:
+                    self.__invoker.services.image_files.save(
+                        image_name=image_name,
+                        image=image,
+                        metadata=metadata,
+                        workflow=workflow,
+                        graph=graph,
+                        resolved_inputs=resolved_inputs,
+                        image_subfolder=image_subfolder,
+                    )
+
+                with save_media_files(
+                    self.__invoker.services, "image", image_name, image_subfolder, user_id, upload, save_file
+                ):
+                    self.__invoker.services.image_records.save(
+                        # Non-nullable fields
+                        image_name=image_name,
+                        image_origin=image_origin,
+                        image_category=image_category,
+                        width=width,
+                        height=height,
+                        has_workflow=workflow is not None or graph is not None,
+                        # Meta fields
+                        is_intermediate=is_intermediate,
+                        # Nullable fields
+                        node_id=node_id,
+                        metadata=metadata,
+                        session_id=session_id,
+                        user_id=user_id,
+                        image_subfolder=image_subfolder,
+                        project_id=project_id,
+                        created_at=stated_created_at,
+                        upload=upload,
+                    )
+                    if board_id is not None and upload is None:
+                        try:
+                            self.__invoker.services.board_image_records.add_image_to_board(
+                                board_id=board_id, image_name=image_name
+                            )
+                        except Exception as e:
+                            self.__invoker.services.logger.warning(f"Failed to add image to board {board_id}: {str(e)}")
                 self._record_file_size(image_name, image_subfolder)
             image_dto = self.get_dto(image_name)
 
@@ -173,7 +183,8 @@ class ImageService(ImageServiceABC):
             raise
         except ImageFileSaveException:
             self.__invoker.services.logger.error("Failed to save image file")
-            self.__clean_up_failed_save(image_name, image_subfolder)
+            if upload is None:
+                self.__clean_up_failed_save(image_name, image_subfolder)
             raise
         except Exception as e:
             self.__invoker.services.logger.error(f"Problem saving image record and file: {str(e)}")
@@ -497,7 +508,9 @@ class ImageService(ImageServiceABC):
             self.__invoker.services.logger.error("Problem getting image path")
             raise e
 
-    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+    def get_served_path(
+        self, image_name: str, thumbnail: bool = False, *, batch_started_at: float | None = None
+    ) -> str:
         record = self.__invoker.services.image_records.get(image_name)
         files = self.__invoker.services.image_files
         original = files.get_path(image_name, image_subfolder=record.image_subfolder)
@@ -507,7 +520,10 @@ class ImageService(ImageServiceABC):
             # raise `is_maintenance_active()` before they take the lock, so the routes answer 409 first; the
             # timeout is reached behind a long delete or create, or in a narrow race. A busy answer is a retry,
             # not a missing file.
-            with self._image_mutation_lock_within(MISS_LOCK_TIMEOUT_SECONDS) as acquired:
+            wait_timeout = MISS_LOCK_TIMEOUT_SECONDS
+            if batch_started_at is not None:
+                wait_timeout = max(0.0, wait_timeout - (monotonic() - batch_started_at))
+            with self._image_mutation_lock_within(wait_timeout) as acquired:
                 if not acquired:
                     raise ImageStorageUnavailableException("Image storage is busy")
                 record = self.__invoker.services.image_records.get(image_name)

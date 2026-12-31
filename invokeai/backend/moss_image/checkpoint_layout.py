@@ -23,14 +23,14 @@ _COMFY_ATTENTION_CONFIG = ".comfy_attention.config"
 """ComfyUI's per-layer record of the attention kernel an export was calibrated with. Nothing here reads it."""
 
 
-def split_fused_qkv(sd: dict[str, Any]) -> dict[str, Any]:
+def split_fused_qkv(sd: dict[str, Any], *, layer_hints: dict[str, Any] | None = None) -> dict[str, Any]:
     """Split every fused `layers.N.proj.qkv` into `proj.q`, `proj.k` and `proj.v`, in place; returns `sd`.
 
     Runs before geometry detection and before any quantization handling, so the loaders see one module per Linear:
 
     - a dense or int8 weight splits into per-part copies;
     - a per-output-channel sidecar (an int8 `weight_scale` of shape `[3 * dim, 1]`) splits with its rows, and a
-      per-tensor one, like the `comfy_quant` marker, is shared by all three;
+      per-tensor one, like the `comfy_quant` marker or its header hint in `layer_hints`, is shared by all three;
     - a GGML tensor is cut on its packed rows without being dequantized: GGML blocks run along a row, never across
       rows (see `row_ops.split_rows`).
 
@@ -53,6 +53,9 @@ def split_fused_qkv(sd: dict[str, Any]) -> dict[str, Any]:
         if rows % 3:
             raise ValueError(f"{block}.qkv.weight has {rows} rows, which do not split into q, k and v")
         rows_by_block[block] = rows
+        if layer_hints and (hint := layer_hints.pop(f"{block}.qkv", None)):
+            for name in "qkv":
+                layer_hints[f"{block}.{name}"] = hint
     for key, (block, suffix) in fused.items():
         rows = rows_by_block[block]
         dim = rows // 3

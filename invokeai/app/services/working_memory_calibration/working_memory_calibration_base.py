@@ -11,6 +11,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     WorkingMemoryCalibrationRequest,
     WorkingMemoryCalibrationResetResult,
     WorkingMemoryCalibrationRunCreated,
+    WorkingMemoryCalibrationSdDecode,
     WorkingMemoryCalibrationStatus,
 )
 from invokeai.backend.working_memory.probe import MeasuredWindow
@@ -120,6 +121,16 @@ class WorkingMemoryCalibrationServiceBase(ABC):
     def get_plan(self, model_key: str) -> WorkingMemoryCalibrationPlan:
         """The cases that calibrate the model on this machine's GPU, or why it cannot be calibrated here. Raises
         UnknownModelException for an unknown key."""
+
+    @abstractmethod
+    def get_sd_decode(
+        self, vae_key: str, *, width: int, height: int, fp32: bool, tiled: bool, tile_size: int
+    ) -> WorkingMemoryCalibrationSdDecode:
+        """The dtype an SD1/SDXL decode node with these `fp32`, `tiled` and `tile_size` fields runs the VAE `vae_key` in
+        on the calibration device now, whether that is its float16 fallback, and whether its pass at `width` x `height`
+        is within a plan's decode budget. Raises UnknownModelException for an unknown key, CalibrationGraphError for a
+        model no SD decode loads or a VAE on the CPU, and CalibrationUnavailableError where this machine cannot
+        calibrate."""
 
     @abstractmethod
     def get_model_summary(
