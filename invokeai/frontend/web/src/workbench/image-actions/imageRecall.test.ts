@@ -3334,6 +3334,34 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(values.vae).toBeNull();
     });
 
+    it.each([0, 2])(
+      'sets the engram strength a Refine upscale ran at over a panel at %s',
+      (mossImageEngramStrength) => {
+        const testCase = UPSCALE_CASES.find(({ label }) => label === 'moss-image')!;
+        const main = { ...testCase.main, has_artist_engrams: true };
+        const model = main as MainModelConfig;
+        const { installed, values: upscale } = valuesForCase({ ...testCase, main });
+        const metadata = compileUpscaleGraph(upscale, 'gallery', { useCpuNoise: true }).backendGraph.nodes
+          .core_metadata!;
+        const values = buildImageRecallSettings({
+          mayBeWorkflowRun: false,
+          currentValues: createValues({
+            model,
+            modelKey: model.key,
+            mossImageEngramStrength,
+          }),
+          image,
+          kind: 'all',
+          metadata,
+          models: [...installed],
+          supportedModels: [model],
+          vaeModels: [],
+        })!.values;
+
+        expect(values.mossImageEngramStrength).toBe(1);
+      }
+    );
+
     it('keeps the panel components of a Model only upscale, whose copy cannot say whether its source ran a workflow', () => {
       const { model, settings } = qwenImage;
       const panel = withStandaloneComponents(model, settings);

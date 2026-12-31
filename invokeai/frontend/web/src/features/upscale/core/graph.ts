@@ -119,6 +119,10 @@ const addUpscaleMetadata = (
 
   const tileControlKind = upscaleArchitectureFor(settings.model)?.tileControlNet?.kind;
   const tileControlModel = Object.values(graph.nodes).find((node) => node.type === tileControlKind)?.control_model;
+  // The MOSS-Image loader gets a strength exactly when an artist engram table applies.
+  const engramStrength = Object.values(graph.nodes).find(
+    (node) => node.type === 'moss_image_model_loader'
+  )?.engram_strength;
   // FLUX calls this guidance, not CFG.
   const guidanceField =
     upscaleNegativePromptUsage(settings.model) === 'never'
@@ -135,6 +139,7 @@ const addUpscaleMetadata = (
     // Runs after the pipeline, so the graph already holds the LoRAs this architecture loads.
     loras: getLoadedLoras(graph),
     model: toModelIdentifier(settings.model),
+    ...(engramStrength === undefined ? {} : { moss_image_engram_strength: engramStrength }),
     rand_device: randDevice,
     scheduler: coerceUpscaleScheduler(settings.model, settings.scheduler),
     steps: settings.steps,

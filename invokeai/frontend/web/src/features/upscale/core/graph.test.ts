@@ -967,6 +967,7 @@ describe('compileUpscaleGraph for MOSS-Image', () => {
     expect(nodes.model_loader).not.toHaveProperty('engram_model');
     expect(hasEdge(edges, 'model_loader', 'engrams', 'pos_cond', 'engrams')).toBe(true);
     expect(hasEdge(edges, 'model_loader', 'engrams', 'neg_cond', 'engrams')).toBe(true);
+    expect(nodes.core_metadata).toMatchObject({ moss_image_engram_strength: 1 });
   });
 
   it('gives MOSS-Image Base no engrams', () => {
@@ -974,6 +975,7 @@ describe('compileUpscaleGraph for MOSS-Image', () => {
 
     expect(nodes.model_loader).not.toHaveProperty('engram_strength');
     expect(edges.some((edge) => edge.destination.field === 'engrams')).toBe(false);
+    expect(nodes.core_metadata).not.toHaveProperty('moss_image_engram_strength');
   });
 
   it('takes the transformer straight from the model loader without LoRAs', () => {
