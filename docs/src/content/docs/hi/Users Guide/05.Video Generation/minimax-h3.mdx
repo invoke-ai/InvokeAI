@@ -1,6 +1,6 @@
 ---
 title: MiniMax H3
-lastUpdated: 2026-09-29
+lastUpdated: 2026-11-24
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -86,6 +86,18 @@ template structured prompt भर देगा जिसे आप फिर अ
 prompt के भीतर उन्हें &lt;Picture 1&gt;, &lt;Video
 1&gt; आदि के रूप में संदर्भित कर सकते हैं। ये labels reference
 इमेज या वीडियो के बगल में दिखते हैं।
+
+#### H3 Context-IR से टेक्स्ट प्रॉम्प्ट का विस्तार करें
+
+वर्कफ़्लो एडिटर में **MiniMax H3 Context-IR (API)** सीन का विवरण, अवधि और आस्पेक्ट रेशियो MiniMax को भेजता है और H3 के लिए एक संरचित प्रॉम्प्ट लौटाता है। **हर बार नोड चलाने पर MiniMax शुल्क लेता है**, भले ही आपने सिर्फ़ वीडियो का सीड बदला हो। दोबारा भुगतान किए बिना प्रॉम्प्ट इस्तेमाल करने के लिए नतीजे को अपने स्थानीय H3 वर्कफ़्लो में कॉपी करें और API नोड को छोड़ दें।
+
+अपनी MiniMax कुंजी **Model Manager → API Keys → MiniMax** में सेव करें। आप इसे तुरंत इस्तेमाल कर सकते हैं। अगर आप `api_keys.yaml` में बदलाव करते हैं, तो अपने Invoke वर्शन के [MiniMax सेटअप निर्देशों](/users-guide/models/external-models/minimax/) का पालन करें और Invoke को रीस्टार्ट करें।
+
+Context-IR केवल आधिकारिक एंडपॉइंट स्वीकार करता है। `https://api.minimax.io` इस्तेमाल करने के लिए बेस URL खाली छोड़ दें। मुख्यभूमि चीन की कुंजी के लिए `https://api.minimax.cn` डालें। इमेज जनरेशन के कस्टम बेस URL Context-IR के साथ काम नहीं करते।
+
+वर्कफ़्लो में **MiniMax H3 Context-IR (API)** जोड़ें और सीन का विवरण, अवधि (4–15 सेकंड) और आस्पेक्ट रेशियो तय करें। स्थानीय वीडियो बनाने के लिए **Value** आउटपुट को **Prompt - MiniMax H3** के **Prompt** इनपुट से जोड़ें। पहले टेक्स्ट बदलना हो तो सिर्फ़ टेक्स्ट वाले वर्कफ़्लो में Context-IR चलाएँ और **Node Inspector → Outputs** से **Value** को स्थानीय H3 प्रॉम्प्ट में कॉपी करें।
+
+![MiniMax H3 Context-IR नोड में सीन का प्रॉम्प्ट, 5 सेकंड की अवधि, 16:9 का आस्पेक्ट रेशियो और Value आउटपुट।](../assets/minimax-h3-context-ir.png)
 
 #### लाइसेंस
 

@@ -1,6 +1,6 @@
 ---
 title: MiniMax H3
-lastUpdated: 2026-09-29
+lastUpdated: 2026-11-24
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -86,6 +86,18 @@ Cuando uses imágenes y videos de referencia en una generación Ref2VA,
 puedes referirte a ellos en el prompt como &lt;Picture 1&gt;, &lt;Video
 1&gt;, etc. Estas etiquetas aparecen junto a la imagen o el video
 de referencia.
+
+#### Ampliar un prompt de texto con H3 Context-IR
+
+En el editor de flujos, **MiniMax H3 Context-IR (API)** envía la descripción de la escena, la duración y la relación de aspecto a MiniMax y devuelve un prompt estructurado para H3. **MiniMax cobra por cada ejecución del nodo**, aunque solo cambies la semilla del video. Para reutilizar un prompt sin volver a pagar, copia el resultado en tu flujo local de H3 y omite el nodo de la API.
+
+Guarda tu clave de MiniMax en **Model Manager → API Keys → MiniMax**. Puedes usarla de inmediato. Si prefieres editar `api_keys.yaml`, sigue las [instrucciones de configuración de MiniMax](/users-guide/models/external-models/minimax/) para tu versión de Invoke y reinicia Invoke.
+
+Context-IR solo admite los servidores oficiales. Deja la URL base en blanco para usar `https://api.minimax.io` o escribe `https://api.minimax.cn` para una clave de China continental. Las URL base personalizadas para generar imágenes no funcionan con Context-IR.
+
+Añade **MiniMax H3 Context-IR (API)** al flujo e indica la escena, la duración (4–15 segundos) y la relación de aspecto. Conecta **Value** a la entrada **Prompt** de **Prompt - MiniMax H3** para generar el video localmente. Para editar el texto antes de generar, ejecuta Context-IR en un flujo de solo texto y copia **Value** desde **Node Inspector → Outputs** al prompt local de H3.
+
+![Nodo MiniMax H3 Context-IR con descripción de escena, duración de 5 segundos, formato 16:9 y salida Value.](../assets/minimax-h3-context-ir.png)
 
 #### Licencia
 
