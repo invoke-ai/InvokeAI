@@ -45127,7 +45127,7 @@
         "tags": ["image", "flux"],
         "title": "FLUX Denoise",
         "type": "object",
-        "version": "4.7.0",
+        "version": "4.7.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -46814,6 +46814,148 @@
         "required": ["output_meta", "redux_cond", "type", "type"],
         "title": "FluxReduxOutput",
         "type": "object"
+      },
+      "FluxRegionalLoRALoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Applies a LoRA to the region of the image that the mask selects.\n\nThe transformer applies the LoRA inside the mask and to the text of prompts that lie in it. The text encoders have no\nimage position, so the LoRA applies to all of what they encode: wire the encoder outputs into the prompt node of this\nregion, not into other prompts. Give the region a prompt with the same mask: without one the LoRA hardly acts. FLUX\ntakes one pooled CLIP vector for the whole image, from the first prompt without a mask, else the first prompt.\nKontext reference images cannot be used together with regional LoRAs.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRA model to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "LoRA",
+            "ui_model_base": ["flux"],
+            "ui_model_type": ["lora"]
+          },
+          "weight": {
+            "default": 0.75,
+            "description": "The weight at which the LoRA is applied to each model",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 0.75,
+            "orig_required": false,
+            "title": "Weight",
+            "type": "number"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TensorField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region the LoRA applies to.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "FLUX Transformer"
+          },
+          "clip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CLIPField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "CLIP (tokenizer, text encoder, LoRAs) and skipped layer count",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "CLIP"
+          },
+          "t5_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/T5EncoderField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "T5 tokenizer and text encoder",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "T5 Encoder"
+          },
+          "type": {
+            "const": "flux_regional_lora_loader",
+            "default": "flux_regional_lora_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["lora", "model", "regional", "flux"],
+        "title": "Apply Regional LoRA - FLUX",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/FluxLoRALoaderOutput"
+        }
       },
       "FluxTextEncoderInvocation": {
         "category": "prompt",
@@ -50217,6 +50359,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/FluxReduxInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/FluxRegionalLoRALoaderInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/FluxTextEncoderInvocation"
@@ -61235,6 +61380,9 @@
                 "$ref": "#/components/schemas/FluxReduxInvocation"
               },
               {
+                "$ref": "#/components/schemas/FluxRegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/FluxTextEncoderInvocation"
               },
               {
@@ -63045,6 +63193,9 @@
                 "$ref": "#/components/schemas/FluxReduxInvocation"
               },
               {
+                "$ref": "#/components/schemas/FluxRegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/FluxTextEncoderInvocation"
               },
               {
@@ -64301,6 +64452,9 @@
           "flux_redux": {
             "$ref": "#/components/schemas/FluxReduxOutput"
           },
+          "flux_regional_lora_loader": {
+            "$ref": "#/components/schemas/FluxLoRALoaderOutput"
+          },
           "flux_text_encoder": {
             "$ref": "#/components/schemas/FluxConditioningOutput"
           },
@@ -65252,6 +65406,7 @@
           "flux_model_loader",
           "flux_pid_decode",
           "flux_redux",
+          "flux_regional_lora_loader",
           "flux_text_encoder",
           "flux_vae_decode",
           "flux_vae_encode",
@@ -65948,6 +66103,9 @@
               },
               {
                 "$ref": "#/components/schemas/FluxReduxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/FluxRegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/FluxTextEncoderInvocation"
@@ -67319,6 +67477,9 @@
               },
               {
                 "$ref": "#/components/schemas/FluxReduxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/FluxRegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/FluxTextEncoderInvocation"

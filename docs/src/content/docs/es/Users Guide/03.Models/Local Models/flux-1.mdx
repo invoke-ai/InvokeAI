@@ -173,6 +173,10 @@ de un bloque (por ejemplo `to_q` y `to_v`) se aplica; las no entrenadas quedan s
 en el primer bloque doble (`to_q` o `add_q_proj`) y en el primer bloque simple (`to_q`): un LoRA que entrena solo
 `to_k` y `to_v` no se identifica.
 
+En el editor de workflows, **Apply Regional LoRA - FLUX** aplica un LoRA solo dentro de una máscara. Da a la región un
+prompt con la misma máscara; si no, el LoRA apenas actúa. Los LoRA regionales no se pueden combinar con imágenes de
+referencia de Kontext.
+
 ## Decodificación con superresolución PiD
 
 Los latentes de FLUX.1 se pueden decodificar con un decodificador PiD, que produce una imagen con superresolución 4×. Instala *PiD
