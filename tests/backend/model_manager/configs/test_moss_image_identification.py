@@ -16,6 +16,7 @@ import torch
 from safetensors.torch import load_file, save_file
 
 from invokeai.backend.model_hash.model_hash import ModelHash
+from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_MossImage_Config
@@ -29,6 +30,9 @@ from invokeai.backend.model_manager.configs.textual_inversion import (
     TI_File_SD1_Config,
     TI_File_SD2_Config,
     TI_File_SDXL_Config,
+    TI_Folder_SD1_Config,
+    TI_Folder_SD2_Config,
+    TI_Folder_SDXL_Config,
 )
 from invokeai.backend.model_manager.configs.vae import VAE_Checkpoint_Flux2_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -573,6 +577,88 @@ def test_a_standalone_engram_table_is_a_moss_image_embedding(tmp_path: Path) -> 
     assert result.config.base is BaseModelType.MossImage
     assert result.config.format is ModelFormat.EmbeddingFile
     assert result.match_count == 1
+
+
+def _matches(result: Any) -> list[type]:
+    """Every config that claimed the file, not only the one the factory selected."""
+    return [type(match) for match in result.details.values() if isinstance(match, Config_Base)]
+
+
+# 768, 1024 and 1280 are also the token widths of SD1, SD2 and SDXL embeddings.
+@pytest.mark.parametrize("artist_count", [768, 1024, 1280])
+def test_a_table_with_as_many_artists_as_an_sd_token_is_wide_has_only_the_moss_image_match(
+    tmp_path: Path, artist_count: int
+) -> None:
+    path = write_engram_file(
+        tmp_path / "engrams_only.safetensors",
+        artists=[f"by artist {i}" for i in range(artist_count)],
+        weight=engram_rows(artist_count, k=4),
+    )
+
+    assert _matches(_identify(path)) == [TI_File_MossImage_Config]
+
+
+@pytest.mark.parametrize(
+    ("width", "config"), [(768, TI_File_SD1_Config), (1024, TI_File_SD2_Config), (1280, TI_File_SDXL_Config)]
+)
+@pytest.mark.parametrize("shape", ["vector", "table-without-vocabulary"])
+def test_a_single_tensor_without_engram_metadata_is_still_an_sd_embedding(
+    tmp_path: Path, shape: str, width: int, config: type
+) -> None:
+    """The SD configs take the first axis of a lone tensor as its token width."""
+    path = tmp_path / "embedding.safetensors"
+    tensor = torch.ones(width, dtype=torch.bfloat16) if shape == "vector" else engram_rows(width, k=4)
+    save_file({"weight": tensor}, str(path))
+
+    assert _matches(_identify(path)) == [config]
+
+
+def _embedding_folder(root: Path, width: int) -> Path:
+    """A folder with the one file the embedding loader reads from a folder."""
+    root.mkdir()
+    torch.save({"<token>": torch.ones(width)}, root / "learned_embeds.bin")
+    return root
+
+
+@pytest.mark.parametrize("artist_count", [768, 1024, 1280])
+def test_a_folder_holding_only_an_engram_table_is_not_an_sd_embedding_folder(tmp_path: Path, artist_count: int) -> None:
+    folder = tmp_path / "engrams"
+    folder.mkdir()
+    write_engram_file(
+        folder / "engrams_only.safetensors",
+        artists=[f"by artist {i}" for i in range(artist_count)],
+        weight=engram_rows(artist_count, k=4),
+    )
+
+    result = _identify(folder, allow_unknown=True)
+
+    assert _matches(result) == []
+    assert result.config is None
+    assert "plain_folder" in result.details
+
+
+@pytest.mark.parametrize(
+    ("width", "config"), [(768, TI_Folder_SD1_Config), (1024, TI_Folder_SD2_Config), (1280, TI_Folder_SDXL_Config)]
+)
+def test_an_sd_embedding_folder_is_identified_by_its_width(tmp_path: Path, width: int, config: type) -> None:
+    assert _matches(_identify(_embedding_folder(tmp_path / "embedding", width))) == [config]
+
+
+@pytest.mark.parametrize("table_first", [True, False])
+def test_an_engram_table_beside_an_sd_embedding_does_not_decide_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table_first: bool
+) -> None:
+    folder = _embedding_folder(tmp_path / "embedding", 1280)
+    table = write_engram_file(
+        folder / "engrams_only.safetensors",
+        artists=[f"by artist {i}" for i in range(768)],
+        weight=engram_rows(768, k=4),
+    )
+    # A folder's files are a set; fix the order the probe sees them in.
+    files = [table, folder / "learned_embeds.bin"]
+    monkeypatch.setattr(ModelOnDisk, "weight_files", lambda _mod: files if table_first else files[::-1])
+
+    assert _matches(_identify(folder)) == [TI_Folder_SDXL_Config]
 
 
 @pytest.mark.parametrize("config", [TI_File_SD1_Config, TI_File_SD2_Config, TI_File_SDXL_Config])

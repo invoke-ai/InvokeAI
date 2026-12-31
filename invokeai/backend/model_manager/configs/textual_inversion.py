@@ -25,6 +25,30 @@ from invokeai.backend.model_manager.taxonomy import (
 from invokeai.backend.moss_image.engrams import read_engram_header
 
 
+def _why_not_an_engram_table_file(mod: ModelOnDisk, path: Path | None = None) -> str | None:
+    """Why the file is not a standalone MOSS-TARD engram table, or None if it is one. Reads no tensor data.
+
+    `path` names a file of a folder model; without it the model is the file.
+    """
+    path = path or mod.path
+    try:
+        state_dict = mod.load_state_dict(path)
+    except Exception as e:
+        return f"unable to read the tensors of {path}: {e}"
+    # Only the table: a MOSS-TARD checkpoint also carries one, and is a main model.
+    if len(state_dict) != 1:
+        return "an engram table file holds one tensor"
+    # Settled from the shape, so that the metadata of an ordinary embedding is not read.
+    if getattr(next(iter(state_dict.values())), "ndim", None) != 3:
+        return "an engram table is [artists, tokens, dim]"
+    tensors = {key: tensor for key, tensor in state_dict.items() if isinstance(key, str)}
+    try:
+        read_engram_header(tensors, mod.metadata(path), path.name)
+    except ValueError as e:
+        return f"not a MOSS-TARD engram table: {e}"
+    return None
+
+
 class TI_Config_Base(ABC, BaseModel):
     type: Literal[ModelType.TextualInversion] = Field(default=ModelType.TextualInversion)
 
@@ -111,6 +135,11 @@ class TI_File_Config_Base(TI_Config_Base):
 
         cls._validate_base(mod)
 
+        # An engram table of 768, 1024 or 1280 artists passes for an SD embedding that wide. Asked after the base,
+        # so only a config that would otherwise claim the file parses the artist list.
+        if _why_not_an_engram_table_file(mod) is None:
+            raise NotAMatchError("a MOSS-TARD engram table: its first axis counts artists, not a token's width")
+
         return cls(**override_fields)
 
 
@@ -131,7 +160,7 @@ class TI_File_MossImage_Config(TI_Config_Base, Config_Base):
 
     Not a textual inversion in the SD sense, but the same slot: a table of text-encoder vectors a prompt calls up by
     name. One tensor `[artists, tokens, 4096]` with the artist names in the file's `vocab_json` metadata. The SD
-    configs read the first axis as the token width and refuse it.
+    configs refuse such a file, alone or in a folder: they would read the number of artists as a token width.
     """
 
     base: Literal[BaseModelType.MossImage] = Field(default=BaseModelType.MossImage)
@@ -143,18 +172,8 @@ class TI_File_MossImage_Config(TI_Config_Base, Config_Base):
 
         raise_for_override_fields(cls, override_fields)
 
-        try:
-            state_dict = mod.load_state_dict()
-        except Exception as e:
-            raise NotAMatchError(f"unable to read the tensors of {mod.path}: {e}") from e
-        # Only the table: a MOSS-TARD checkpoint also carries one, and is a main model.
-        if len(state_dict) != 1:
-            raise NotAMatchError("an engram table file holds one tensor")
-        tensors = {key: tensor for key, tensor in state_dict.items() if isinstance(key, str)}
-        try:
-            read_engram_header(tensors, mod.metadata(), mod.path.name)
-        except ValueError as e:
-            raise NotAMatchError(f"not a MOSS-TARD engram table: {e}") from e
+        if reason := _why_not_an_engram_table_file(mod):
+            raise NotAMatchError(reason)
 
         return cls(**override_fields)
 
@@ -171,9 +190,14 @@ class TI_Folder_Config_Base(TI_Config_Base):
         raise_for_override_fields(cls, override_fields)
 
         for p in mod.weight_files():
-            if cls._file_looks_like_embedding(mod, p):
-                cls._validate_base(mod, p)
-                return cls(**override_fields)
+            if not cls._file_looks_like_embedding(mod, p):
+                continue
+            # A table is a model as a file, not as a folder's embedding. Skipped before the base check, which
+            # would read its artist count as a width and settle the folder by it.
+            if _why_not_an_engram_table_file(mod, p) is None:
+                continue
+            cls._validate_base(mod, p)
+            return cls(**override_fields)
 
         raise NotAMatchError("model does not look like a textual inversion embedding folder")
 
