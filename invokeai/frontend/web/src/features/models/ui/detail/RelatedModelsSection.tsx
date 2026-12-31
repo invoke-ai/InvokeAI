@@ -160,7 +160,7 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
       <Stack gap="0.5">
         <FieldLabel>{t('models.relatedModels')}</FieldLabel>
         {canAddLinks ? (
-          <Text color="fg.subtle" fontSize="xs">
+          <Text color="fg.muted" fontSize="xs">
             {t('models.relatedModelsHelp')}
           </Text>
         ) : null}
@@ -184,7 +184,7 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
       {relatedKeys === null ? (
         <Spinner color="fg.subtle" />
       ) : relatedModels.length === 0 ? (
-        <Text color="fg.subtle" fontSize="xs">
+        <Text color="fg.muted" fontSize="xs">
           {t('models.noRelatedModels')}
         </Text>
       ) : (

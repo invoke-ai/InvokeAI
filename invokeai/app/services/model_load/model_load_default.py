@@ -16,6 +16,7 @@ from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBas
 from invokeai.app.services.model_load.model_load_common import distinct_caches, load_settings_changed
 from invokeai.app.services.model_records import UnknownModelException
 from invokeai.backend.model_manager.cache_key import get_model_part_cache_key
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
 from invokeai.backend.model_manager.load import (
@@ -29,7 +30,7 @@ from invokeai.backend.model_manager.load import (
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
-from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
+from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.ram import model_load_oom_boundary
@@ -207,6 +208,8 @@ class ModelLoadService(ModelLoadServiceBase):
         model_config: AnyModelConfig,
         submodel_type: Optional[SubModelType] = None,
         user_id: Optional[str] = None,
+        *,
+        model_family: Optional[BaseModelType] = None,
     ) -> LoadedModel:
         """
         Given a model's configuration, load it and return the LoadedModel object.
@@ -224,25 +227,31 @@ class ModelLoadService(ModelLoadServiceBase):
 
         try:
             try:
-                return self._load(model_config, submodel_type)
+                return self._load(model_config, submodel_type, model_family=model_family)
             except StaleModelConfigError:
                 # The record changed after the caller read it: loading what it says now is what this call
                 # would have done had it been made a moment later. Retried here rather than by callers so
                 # every caller gets it.
-                return self._load(self._record_as(model_config), submodel_type)
+                return self._load(self._record_as(model_config), submodel_type, model_family=model_family)
             except FileNotFoundError:
                 # The same, when the model was moved and its record updated to the new path; a missing
                 # file under an unchanged (or deleted) record is the caller's real error.
                 current = self._moved_record(model_config)
                 if current is None:
                     raise
-                return self._load(current, submodel_type)
+                return self._load(current, submodel_type, model_family=model_family)
         finally:
             # Sent however the load ends, so a UI showing it as in progress can clear it.
             if hasattr(self, "_invoker"):
                 self._invoker.services.events.emit_model_load_complete(model_config, submodel_type, user_id or "system")
 
-    def _load(self, model_config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> LoadedModel:
+    def _load(
+        self,
+        model_config: AnyModelConfig,
+        submodel_type: Optional[SubModelType],
+        *,
+        model_family: Optional[BaseModelType] = None,
+    ) -> LoadedModel:
         implementation, model_config, submodel_type = self._registry.get_implementation(model_config, submodel_type)  # type: ignore
         loader = implementation(
             app_config=self._app_config,
@@ -252,55 +261,105 @@ class ModelLoadService(ModelLoadServiceBase):
         if not isinstance(loader, ModelLoader):
             # Only `ModelLoader` applies the stale-config check before admitting a model to the cache.
             raise TypeError(f"{implementation!r} is not a ModelLoader, so it cannot be loaded safely")
+        loader.model_family = model_family
         if hasattr(self, "_invoker"):
             loader.config_check = self._check_config
         return loader.load_model(model_config, submodel_type)
 
     def apply_record_change(self, key: str, write: Callable[[], AnyModelConfig]) -> AnyModelConfig:
+        updated = self._apply_record_mutation(key, write)
+        if updated is None:
+            raise RuntimeError(f"Model record {key} was unexpectedly deleted during an update")
+        return updated
+
+    def apply_record_deletion(self, key: str, delete: Callable[[], None]) -> None:
+        """Delete an existing record under the same load fence as an update."""
+
+        def delete_record() -> None:
+            delete()
+            return None
+
+        self._apply_record_mutation(key, delete_record)
+
+    def _apply_record_mutation(
+        self, key: str, write: Callable[[], Optional[AnyModelConfig]]
+    ) -> Optional[AnyModelConfig]:
         # Lock order: the bracket opens before MODEL_LOAD_LOCK is taken and closes after it is released, so a
         # load rejected under the lock waits for the whole change, its invalidation included.
         store = self._invoker.services.model_manager.store
-        with self._record_edits.edit(key) as edit:
-            previous = store.get_model(key)
-            try:
-                updated = write()
-            except Exception:
-                # The write may have committed before it failed, so judge it by the record as stored. An
-                # interrupt (KeyboardInterrupt, SystemExit) skips this: dropping waits for MODEL_LOAD_LOCK, which a
-                # construction may hold for a long time. Overlapping loads are still re-checked.
+        invocation_cache = self._invoker.services.invocation_cache
+        invocation_cache.begin_update(model_key=key)
+        changed = False
+        readback_failed = False
+        edit: Optional[_RecordEdit] = None
+        try:
+            with self._record_edits.edit(key) as edit:
+                edit.load_affecting = False
+                previous = store.get_model(key)
+                edit.load_affecting = True
                 try:
-                    stored: Optional[AnyModelConfig] = store.get_model(key)
-                except UnknownModelException:
-                    # Deleted meanwhile (installs, syncs and prunes delete records outside this bracket): the
-                    # cached entries belong to a model that is gone.
-                    self._logger.debug(f"Model {key} was deleted during a failed write; dropping its cached entries.")
-                    stored = None
+                    updated = write()
                 except Exception:
-                    self._logger.warning(
-                        f"Could not read back the record of model {key} after a failed write; dropping its cached "
-                        "entries.",
-                        exc_info=True,
-                    )
-                    stored = None
-                self._settle_record_change(edit, key, previous, stored)
-                raise
-            self._settle_record_change(edit, key, previous, updated)
+                    # A write may commit before raising, so use the record as stored.
+                    try:
+                        stored: Optional[AnyModelConfig] = store.get_model(key)
+                    except UnknownModelException:
+                        stored = None
+                    except Exception:
+                        readback_failed = True
+                        self._logger.warning(
+                            f"Could not read back the record of model {key}; dropping its cached entries.",
+                            exc_info=True,
+                        )
+                        stored = None
+                    changed = self._settle_record_change(edit, key, previous, stored, readback_failed=readback_failed)
+                    raise
+                if updated is None:
+                    try:
+                        stored = store.get_model(key)
+                    except UnknownModelException:
+                        stored = None
+                    except Exception:
+                        readback_failed = True
+                        self._logger.warning(
+                            f"Could not read back the record of model {key}; dropping its cached entries.",
+                            exc_info=True,
+                        )
+                        stored = None
+                else:
+                    stored = updated
+                changed = self._settle_record_change(edit, key, previous, stored, readback_failed=readback_failed)
+        finally:
+            invocation_cache.end_update(changed or (edit is not None and edit.load_affecting), model_key=key)
         return updated
 
     def _settle_record_change(
-        self, edit: _RecordEdit, key: str, previous: AnyModelConfig, stored: Optional[AnyModelConfig]
-    ) -> None:
+        self,
+        edit: _RecordEdit,
+        key: str,
+        previous: AnyModelConfig,
+        stored: Optional[AnyModelConfig],
+        *,
+        readback_failed: bool,
+    ) -> bool:
         """Record on `edit` whether the change made `key` load differently, and if so drop its cached entries.
         `stored` is None when the record could not be read back or is gone; the change then counts as
         load-affecting."""
         edit.load_affecting = stored is None or self._load_settings_changed(previous, stored)
-        if edit.load_affecting:
+        # External records still invalidate invocation outputs, but have no weights to evict.
+        external_only = (
+            not readback_failed
+            and isinstance(previous, ExternalApiModelConfig)
+            and (stored is None or isinstance(stored, ExternalApiModelConfig))
+        )
+        if edit.load_affecting and not external_only:
             dropped = self.drop_cached_models([key])
             if dropped:
                 self._logger.info(
                     f"Dropped {dropped} cached entr{'y' if dropped == 1 else 'ies'} for model {key} after "
                     "settings change."
                 )
+        return edit.load_affecting
 
     def drop_cached_models(self, keys: Iterable[str]) -> int:
         keys = list(keys)
@@ -367,8 +426,8 @@ class ModelLoadService(ModelLoadServiceBase):
         try:
             current = self._invoker.services.model_manager.store.get_model(config.key)
         except UnknownModelException:
-            # Nothing newer to load instead, and the key can no longer be requested.
-            return True
+            # A config read from storage is no longer valid once its key has been deleted.
+            return False
         try:
             current = self._as_role_of(config, current)
         except ModelRoleError:

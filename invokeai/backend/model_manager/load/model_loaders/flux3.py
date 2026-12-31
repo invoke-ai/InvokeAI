@@ -45,6 +45,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, TokenizerSizing
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower, normalize_qwen3vl_rope_config
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
@@ -64,7 +65,6 @@ from invokeai.backend.quantization.gguf.loaders import (
 from invokeai.backend.quantization.int8_convrot import (
     parse_comfy_quant_marker,
 )
-from invokeai.backend.quantization.int8_matmul import is_int8_compute_enabled
 from invokeai.backend.quantization.nvfp4 import NVFP4Payload, is_modelopt_nvfp4
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
@@ -195,19 +195,27 @@ def flux3_transformer_from_single_file(
         source_tensors_mapped=source_tensors_mapped,
     )
     if installed.int8_marked:
-        how = (
-            "multiplied in int8 where int8 Compute's kernels cover them, dequantized per forward elsewhere"
-            if is_int8_compute_enabled()
-            else "dequantized per forward"
-        )
         log.info(
-            f"FLUX.3: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
-            f"(int8_tensorwise, {how})."
+            packed_storage_line(
+                "FLUX.3",
+                "int8",
+                kept=len(installed.int8_layers),
+                marked=installed.int8_marked,
+                dtype=dtype,
+                details=("int8_tensorwise",),
+                decoded_reason="protected module paths",
+            )
         )
     if installed.nvfp4_marked:
         log.info(
-            f"FLUX.3: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed "
-            "(dequantized per forward)."
+            packed_storage_line(
+                "FLUX.3",
+                "nvfp4",
+                kept=installed.nvfp4_packed,
+                marked=installed.nvfp4_marked,
+                dtype=dtype,
+                decoded_reason="protected module paths",
+            )
         )
     _keep_qk_norms_in_fp32(model)
     return model

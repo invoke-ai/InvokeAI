@@ -419,11 +419,11 @@ def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
 ):
     path = tmp_path / "weights.safetensors"
     save_file({"layer.weight": torch.zeros(32, 32, dtype=dtype)}, path)
-    folder_fields = _FOLDER_CONFIG_FIELDS.get(config_cls)
-    model_path = tmp_path if folder_fields else path
-    config = config_cls.model_construct(
-        key="key", name="model", path=str(model_path), cpu_only=True, **(folder_fields or {})
-    )
+    model_path = tmp_path if config_cls in _FOLDER_CONFIG_FIELDS else path
+    fields = _FOLDER_CONFIG_FIELDS.get(config_cls, {})
+    if config_cls in (Main_Checkpoint_LTX2_Config, Main_Diffusers_LTX2_Config):
+        fields = {**fields, "generation": "2.5"}
+    config = config_cls.model_construct(key="key", name="model", path=str(model_path), cpu_only=True, **fields)
     size = path.stat().st_size
     loader = cold_loader(loader_cls, 4 * size)
     patch_integrated_cuda(monkeypatch, platform="win32")
