@@ -1,20 +1,15 @@
 ---
 title: FP8 Compute
 description: Ejecuta checkpoints publicados en FP8 en los núcleos tensoriales FP8 de las GPU RTX serie 40 y posteriores, y qué significa para obtener imágenes repetibles.
-lastUpdated: 2026-10-26
+lastUpdated: 2026-12-23
 sidebar:
   order: 7
 ---
 
-[FP8 Storage](/configuration/optimization/fp8-storage/) cambia cómo se **almacenan** los pesos, mientras que los cálculos siguen
-haciéndose en BF16. `fp8_compute` es un ajuste global aparte que también hace los **cálculos** en FP8, en las GPU que tienen
-hardware para ello. Eso hace que la generación sea más rápida, no solo más pequeña.
+La elección por modelo de [Weight Storage](/configuration/optimization/fp8-storage/) controla la representación instalada. `fp8_compute` es un ajuste global independiente, desactivado de forma predeterminada, que solicita multiplicación matricial FP8 para pesos FP8 aptos que el cargador ya conserva. No convierte pesos densos. En los cargadores con el selector de Weight Storage tampoco decide qué se conserva; en otros cargadores FP8 decide además si un checkpoint FP8 publicado permanece empaquetado, como se describe en [Checkpoints que ya están en FP8](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
 
-Está pensado para modelos que quien los publicó **ya guardó en FP8**, a menudo con "fp8" o "fp8_scaled" en el
-nombre del archivo. Con `fp8_compute` activado, sus capas FP8 se quedan como están y se ejecutan directamente en los núcleos
-tensoriales FP8 de la GPU. Con solo FP8 Storage activado (algo que instalar un checkpoint así hace por ti), también se
-quedan en FP8, pero cada capa se desempaqueta a BF16 antes de ejecutarse. Las compilaciones int8 de ComfyUI tienen su
-propio equivalente, [int8 Compute](/configuration/optimization/int8-compute/).
+Se aplica a capas FP8 publicadas compatibles y a pesos aptos almacenados como FP8 escalado. Desactivado, los pesos FP8 conservados usan la ruta decodificada. Activado, las capas cualificadas pueden usar núcleos tensoriales FP8. Las compilaciones int8 de ComfyUI tienen su propio equivalente,
+[int8 Compute](/configuration/optimization/int8-compute/).
 
 ## Requisitos
 
@@ -27,7 +22,7 @@ propio equivalente, [int8 Compute](/configuration/optimization/int8-compute/).
 InvokeAI comprueba la tarjeta la primera vez que lo necesita ejecutando una pequeña multiplicación de matrices en FP8, en
 lugar de fiarse del nombre de la tarjeta, de modo que una tarjeta que no puede hacerlo toma discretamente la ruta normal en
 lugar de fallar a mitad de una generación. Las GPU Intel, Apple silicon y la CPU siempre toman la ruta normal. Las capas
-cuyo tamaño de entrada o de salida no es divisible entre 16 también la toman.
+cuyo tamaño de entrada o de salida no es divisible entre 16 también la toman. La comprobación se ejecuta una vez por dispositivo y la respuesta se guarda en caché. En los cargadores sin el selector de Weight Storage se ejecuta durante la carga del modelo, y una comprobación que no se pudo llevar a cabo se repite en la siguiente carga. En los cargadores con selector se ejecuta por primera vez en la primera llamada a una capa FP8 y puede retrasar ese primer uso.
 
 ## Activarlo
 
@@ -38,7 +33,9 @@ fp8_compute: true
 ```
 
 La línea de carga del modelo informa entonces de las capas que conservó para los núcleos tensoriales, por ejemplo
-`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, on the fp8 tensor cores)`.
+`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, so eligible layers can run on the fp8 tensor cores)`.
+
+Cuando es el FP8 Storage heredado el que conserva los pesos, el motivo es `FP8 Storage, dequantized per forward`. Si ninguno de los dos interruptores está activado, no hay tal línea: los pesos se pliegan al dtype de cómputo al cargar. Los cargadores con el selector de Weight Storage indican el motivo como `<choice> selection preserved published FP8 storage; fp8_compute selects execution independently`. Las cargas FP8 no registran un informe de cómputo aparte; consulta [Leer el registro de carga](/configuration/optimization/fp8-storage/#reading-the-load-log).
 
 :::danger[La misma semilla solo reproduce la misma imagen si el modelo está completo en la VRAM]
 Los cálculos en FP8 solo se hacen en las partes del modelo que están en la GPU. Todo lo que sigue en la RAM del sistema
@@ -60,11 +57,19 @@ modelo por PCIe costó un **47% más de tiempo por paso** (1.03 → 1.51 s/it a 
 Las imágenes también difieren de las generadas sin `fp8_compute` con la misma semilla, porque las entradas de cada capa
 también se cuantizan a FP8.
 
+La normalización de activaciones para la multiplicación matricial FP8 ahora mantiene las entradas FP16 y BF16 en FP32 durante el escalado y el recorte.
+Por eso, los resultados de checkpoints FP8 simples y escalados pueden cambiar con la misma semilla respecto a versiones anteriores de InvokeAI,
+sobre todo con activaciones muy pequeñas.
+
+Las escalas de activación abarcan toda la entrada lógica, así que otros elementos de un lote pueden cambiar el resultado de una muestra. Las escalas calibradas no se adaptan a las LoRA y pueden recortar valores. Consulta [Weight Storage](/configuration/optimization/fp8-storage/) y [Escalas, adaptadores y lotes](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
+
+Las cifras de rendimiento y reproducibilidad de esta página corresponden a los casos concretos de hardware y modelos indicados. No garantizan resultados en otras GPU, controladores, compilaciones de PyTorch, modelos o tamaños de lote. El cálculo FP8 con una copia guardada de Krea-2 Turbo en FP8 escalado en una GB10 fue más lento que BF16 en el único caso medido; consulta [Configuraciones medidas](/configuration/optimization/fp8-storage/#measured-configurations).
+
 ## Cuando el modelo pide precisión completa
 
 Algunos checkpoints FP8 marcan capas que no deberían usar cálculos en FP8 (`full_precision_matrix_mult`). InvokeAI respeta
 esas marcas de forma predeterminada, así que esas capas se ejecutan por la vía más lenta; en un modelo que marca muchas
-capas, eso puede comerse la mayor parte de la aceleración.
+capas, eso puede comerse la mayor parte de la aceleración. El ajuste está en `true` de forma predeterminada y solo afecta a FP8. INT8 y NVFP4 siempre mantienen en la ruta decodificada una capa marcada con `full_precision_matrix_mult`.
 
 ```yaml
 fp8_compute_full_precision_hints: false

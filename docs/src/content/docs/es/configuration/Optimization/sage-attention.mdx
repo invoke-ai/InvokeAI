@@ -73,12 +73,14 @@ comandos usan [uv](https://docs.astral.sh/uv/), con el que se gestiona el entorn
    ```
 </Steps>
 
-Una instalación manual sin el extra `cuda` también necesita Triton para Windows, de la versión que corresponda al Triton del
-PyTorch de InvokeAI (Triton 3.7 para PyTorch 2.13):
+Windows x64 con el extra `cuda` usa PyTorch 2.14 con Triton 3.8.x. Una instalación manual de Windows x64 sin el extra
+que use PyTorch 2.13 necesita Triton 3.7.x; instala el paquete correspondiente con:
 
 ```powershell
 uv pip install --python .venv\Scripts\python.exe "triton-windows>=3.7,<3.8"
 ```
+
+Windows ARM64 con RTX Spark usa el extra `cuda`, PyTorch 2.14.0 y Triton 3.8.x.
 
 ### Linux
 

@@ -132,8 +132,8 @@ def test_offload_runs_under_the_cache_lock(gpu_accounting_cache: ModelCache):
 
 
 def test_offloads_unlocked_models_until_the_request_is_satisfied(gpu_accounting_cache: ModelCache):
-    """Models are offloaded smallest-first, and the loop stops once the availability check reports enough free
-    VRAM - the larger model that is not needed stays resident."""
+    """Recently used models that are no text encoders are offloaded smallest-first, and the loop stops once the
+    availability check reports enough free VRAM - the larger model that is not needed stays resident."""
     cache = gpu_accounting_cache
     _put(cache, "small", 10 * MB)
     _put(cache, "medium", 20 * MB)
@@ -150,6 +150,170 @@ def test_offloads_unlocked_models_until_the_request_is_satisfied(gpu_accounting_
 
     assert [key for key, _ in vram.moved] == ["small", "medium"]
     assert available == 35 * MB
+
+
+def _offload_order(cache: ModelCache) -> list[str]:
+    """Offload everything that is not locked and return the keys in the order they left the device."""
+    vram = _FakeVram(available=0)
+    with (
+        patch.object(
+            cache.memory_manager, "_get_physical_vram_available", side_effect=vram.get_physical_vram_available
+        ),
+        patch.object(cache.memory_manager, "_move_model_to_ram", side_effect=vram.move_model_to_ram),
+    ):
+        cache.make_room_in_vram(1000 * MB)
+    return [key for key, _ in vram.moved]
+
+
+@pytest.mark.parametrize("encoder", ["model:text_encoder", "model:text_encoder_2:storage=full-float32"])
+def test_a_text_encoder_is_offloaded_before_a_smaller_transformer(gpu_accounting_cache: ModelCache, encoder: str):
+    cache = gpu_accounting_cache
+    _put(cache, "model:transformer", 10 * MB)
+    _put(cache, encoder, 40 * MB)
+
+    assert _offload_order(cache) == [encoder, "model:transformer"]
+
+
+def test_models_no_recent_session_used_are_offloaded_first(gpu_accounting_cache: ModelCache):
+    cache = gpu_accounting_cache
+    _put(cache, "unused:transformer", 40 * MB)
+    for session in range(4):
+        cache.begin_session(f"session-{session}")
+    _put(cache, "recent:transformer", 10 * MB)
+    _put(cache, "recent:text_encoder", 20 * MB)
+
+    assert _offload_order(cache) == ["unused:transformer", "recent:text_encoder", "recent:transformer"]
+
+
+@pytest.mark.parametrize(
+    ("sessions_since_use", "expected"),
+    [(3, ["small", "large"]), (4, ["large", "small"])],
+    ids=["still-recent", "unused"],
+)
+def test_a_model_is_unused_once_the_current_and_three_earlier_sessions_did_not_use_it(
+    gpu_accounting_cache: ModelCache, sessions_since_use: int, expected: list[str]
+):
+    cache = gpu_accounting_cache
+    _put(cache, "large", 40 * MB)
+    for session in range(sessions_since_use):
+        cache.begin_session(f"session-{session}")
+    _put(cache, "small", 10 * MB)
+
+    assert _offload_order(cache) == expected
+
+
+@pytest.mark.parametrize("ram_only", [False, True])
+def test_locking_an_unused_model_makes_it_recent_again(gpu_accounting_cache: ModelCache, ram_only: bool):
+    cache = gpu_accounting_cache
+    _put(cache, "used", 40 * MB)
+    _put(cache, "unused", 50 * MB)
+    for session in range(4):
+        cache.begin_session(f"session-{session}")
+    record = cache.get("used")
+    if ram_only:
+        cache.lock_in_ram(record)
+        cache.unlock(record, ram_only=True)
+    else:
+        # The pin is real; placing the weights would need a GPU.
+        with patch.object(cache.memory_manager, "load_locked_model", return_value=True):
+            cache.lock(record, working_mem_bytes=None)
+        cache.unlock(record)
+
+    assert _offload_order(cache) == ["unused", "used"]
+
+
+def test_a_repeated_prompt_keeps_the_transformer_in_vram_across_sessions(
+    gpu_accounting_cache: ModelCache, monkeypatch: pytest.MonkeyPatch
+):
+    """A batch with one prompt: the encoder runs in the first session only, so it is what the VAE decode's working memory
+    pushes out, although it is larger than the transformer."""
+    cache = gpu_accounting_cache
+    manager = cache.memory_manager
+    on_device: set[str] = set()
+    loads: list[tuple[int, str]] = []
+    session = 0
+
+    def vram_available(working_mem_bytes=None, honor_cap=True):
+        held = sum(cache._cached_models[key].cached_model.total_bytes() for key in on_device)
+        return 16 * MB - held - (working_mem_bytes or 0)
+
+    def move_model_to_ram(entry, vram_bytes_to_free, keep_required_weights_in_vram=None):
+        if entry.key not in on_device:
+            return 0
+        on_device.remove(entry.key)
+        return entry.cached_model.total_bytes()
+
+    def move_model_to_vram(entry, vram_available, max_move_bytes=None, *, working_mem_bytes=None):
+        if entry.key in on_device:
+            return 0, False
+        on_device.add(entry.key)
+        loads.append((session, entry.key))
+        return entry.cached_model.total_bytes(), False
+
+    monkeypatch.setattr(manager, "_get_vram_available", vram_available)
+    monkeypatch.setattr(manager, "_move_model_to_ram", move_model_to_ram)
+    monkeypatch.setattr(manager, "_move_model_to_vram", move_model_to_vram)
+    monkeypatch.setattr(manager, "_release_allocator_blocks_for_reserve", lambda *args, **kwargs: False)
+    monkeypatch.setattr(manager, "_uses_cuda_async_pool", lambda: False)
+
+    def run_node(key: str, working_mem_bytes: int = MB) -> None:
+        record = cache.get(key)
+        cache.lock(record, working_mem_bytes)
+        cache.unlock(record)
+
+    _put(cache, "model:text_encoder", 8 * MB)
+    _put(cache, "model:transformer", 6 * MB)
+    _put(cache, "model:vae", MB // 2)
+    for session in range(1, 7):
+        cache.begin_session(str(session))
+        if session == 1:
+            run_node("model:text_encoder")
+        run_node("model:transformer")
+        run_node("model:vae", working_mem_bytes=4 * MB)
+
+    assert [number for number, key in loads if key == "model:transformer"] == [1]
+
+
+def test_a_session_that_resumes_is_not_counted_again(gpu_accounting_cache: ModelCache):
+    """A workflow that calls a saved workflow is dispatched again after the called one ran."""
+    cache = gpu_accounting_cache
+    cache.begin_session("earlier")
+    _put(cache, "model:transformer", 40 * MB)
+    for session in ("parent", "child", "parent", "next"):
+        cache.begin_session(session)
+    _put(cache, "model:text_encoder", 10 * MB)
+
+    assert _offload_order(cache) == ["model:text_encoder", "model:transformer"]
+
+
+def test_a_resumed_session_is_the_latest_again_and_keeps_what_it_used(gpu_accounting_cache: ModelCache):
+    cache = gpu_accounting_cache
+    cache.begin_session("parent")
+    _put(cache, "model:transformer", 40 * MB)
+    for session in ("child", "parent", "next-1", "next-2", "next-3"):
+        cache.begin_session(session)
+    _put(cache, "model:text_encoder", 10 * MB)
+
+    assert _offload_order(cache) == ["model:text_encoder", "model:transformer"]
+
+
+def test_a_model_key_that_looks_like_a_suffix_does_not_break_locking(
+    gpu_accounting_cache: ModelCache, monkeypatch: pytest.MonkeyPatch
+):
+    """The install API accepts such a key, and every lock ranks every entry."""
+    cache = gpu_accounting_cache
+    manager = cache.memory_manager
+    monkeypatch.setattr(manager, "_get_vram_available", lambda working_mem_bytes=None, honor_cap=True: 1000 * MB)
+    monkeypatch.setattr(manager, "_move_model_to_vram", lambda *args, **kwargs: (0, False))
+    monkeypatch.setattr(manager, "_release_allocator_blocks_for_reserve", lambda *args, **kwargs: False)
+    monkeypatch.setattr(manager, "_uses_cuda_async_pool", lambda: False)
+    _put(cache, "storage=demo", 10 * MB)
+    _put(cache, "model:transformer", 20 * MB)
+
+    for key in ("storage=demo", "model:transformer"):
+        record = cache.get(key)
+        cache.lock(record, working_mem_bytes=None)
+        cache.unlock(record)
 
 
 def test_locked_models_are_never_offloaded(gpu_accounting_cache: ModelCache):

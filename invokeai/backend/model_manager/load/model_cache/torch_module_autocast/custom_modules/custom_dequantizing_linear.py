@@ -78,6 +78,12 @@ class CustomNVFP4Linear(CustomDequantizingLinear, NVFP4Linear):
     pass
 
 
+# Canonical methods in the wrapper's forward chain. Attention sharing must decline if any of
+# these dispatch points is wrapped after this class is defined.
+CUSTOM_NVFP4_LINEAR_FORWARD = CustomNVFP4Linear.forward
+CUSTOM_DEQUANTIZING_LINEAR_AUTOCAST_FORWARD = CustomDequantizingLinear._autocast_forward
+
+
 class CustomFp8Linear(CustomDequantizingLinear, Fp8Linear):
     # Wrapped for its sidecar patches only. Streaming these weights would let the cache hold back the margin its
     # reservation asks for, and on a 24 GB card that costs the Ideogram 4 fp8 pair its full residency: measured at

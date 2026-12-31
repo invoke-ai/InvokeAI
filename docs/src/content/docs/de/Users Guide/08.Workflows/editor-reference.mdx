@@ -33,6 +33,16 @@ Die Gruppe **Utility** der Auswahl enthält drei besondere Nodes:
 * **Current Image** – zeigt das gerade generierte Bild und das neueste Ergebnis, um lange Workflows im Blick zu behalten.
 * **Connector** – ein kleiner Punkt zum Umleiten von Verbindungen (siehe unten).
 
+#### Visuelle Gruppen
+
+Wählen Sie mit **Box select** mindestens zwei ungruppierte Nodes aus. Für eine ganze Schleife genügt es, **For**, **ForReturn** oder einen beliebigen Node im Schleifenkörper auszuwählen.
+
+Klicken Sie in der Werkzeugleiste des Editors auf **Group selected nodes** und geben Sie der Gruppe einen Namen. Gehört ein ausgewählter Node zu einer Schleife, nimmt die Gruppe alle Nodes der Schleife auf. Der Rahmen umschließt dabei auch die gestrichelte Umrandung der Schleife. Ziehen Sie den Titel, um alle Nodes der Gruppe zusammen zu verschieben. Wenn der Titel den Fokus hat, verschieben Sie die Gruppe mit den Pfeiltasten in Schritten von zehn Einheiten.
+
+Der Rahmen behält seine Größe, wenn Sie einzelne Nodes verschieben. Solange sich die Karte eines Nodes und der Rahmen teilweise überlappen, bleibt der Node in seiner Gruppe. Lassen Sie die Karte vollständig außerhalb des Rahmens los, um den Node aus der Gruppe zu lösen, oder vollständig innerhalb eines anderen Rahmens, um die Gruppe zu wechseln. Ein freier Node wird dem zuerst erstellten Rahmen zugeordnet, der ihn vollständig umschließt. Leere Gruppen bleiben auf der Arbeitsfläche, sodass Sie wieder Nodes hineinziehen können.
+
+Wenn Sie einen Rahmen über einen anderen ziehen, nimmt er seine Nodes mit. Mit **Ungroup** neben dem Titel entfernen Sie den Rahmen, ohne die Nodes zu verschieben. Das Gruppieren, das Verschieben einer Gruppe und das Aufheben der Gruppierung lassen sich jeweils in einem Schritt rückgängig machen. Die Gruppe wird im Workflow und beim JSON-Export gespeichert. Die Ausführung verwendet weiterhin dieselben Nodes und Verbindungen.
+
 #### Connectors
 
 Connectors ordnen die Verdrahtung eines großen Graphen. Sie reichen einen Wert direkt durch und werden entfernt, bevor der Workflow läuft, daher können sie nicht ändern, was er tut. Um einen hinzuzufügen, klicken Sie mit der rechten Maustaste auf eine leere Fläche im Editor, wählen Sie **Add connector** und verbinden Sie dann zu ihm und von ihm. Sie können zuerst den Ausgang eines Connectors verdrahten und später seinen Eingang; er akzeptiert nur eine Quelle, deren Typ zu dem passt, was er speist. Wenn Sie einen Connector löschen, wird seine eingehende Verbindung direkt mit allem verbunden, was er gespeist hat.

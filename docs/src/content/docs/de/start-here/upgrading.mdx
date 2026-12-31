@@ -1,11 +1,11 @@
 ---
 title: Upgrade auf v7
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-28
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 
-Das Upgrade einer bestehenden Installation auf v7 lässt sich nicht rückgängig machen. Diese Seite erklärt, was das Upgrade ändert, wo sich die Sicherung Ihrer Datenbank befindet, wie Sie zu einer älteren Version zurückkehren und wieder zu v7 wechseln und wie Sie v7 ausprobieren, ohne Ihre aktuelle Installation anzutasten.
+Die Datenbankmigration beim Wechsel auf v7 lässt sich nicht rückgängig machen. Diese Seite erklärt, was das Upgrade ändert, wo sich die Sicherung Ihrer Datenbank befindet, wie Sie zu einer älteren Version zurückkehren und wieder zu v7 wechseln und wie Sie v7 ausprobieren, ohne Ihre aktuelle Installation anzutasten.
 
 :::caution[Bevor Sie einen Docker-Container ersetzen]
 Ein älterer ROCm-Compose-Dienst mit einem eigenen `INVOKEAI_ROOT` hat Ihre Datenbank und Dateien möglicherweise in der beschreibbaren Schicht des Containers gespeichert, außerhalb seines Volumes. Bevor Sie `docker compose up`, `docker compose down` oder `./run.sh` ausführen, vergleichen Sie das Root-Verzeichnis im Startprotokoll des alten Containers mit seinen Mounts. Compose kann den einzigen Container, der diese Daten enthält, entfernen oder neu erstellen. Wenn das Root-Verzeichnis außerhalb der Mounts liegt, [sichern Sie die Daten, bevor Sie den Container ersetzen](/configuration/docker/#recover-data-before-replacing-a-container).
@@ -34,14 +34,28 @@ Nachdem Sie die Compose-Dateien aktualisiert haben, können andere Geräte keine
 
 ## Das Upgrade lässt sich nicht rückgängig machen
 
-Wenn v7 zum ersten Mal auf einer bestehenden Installation startet, aktualisiert es die Datenbank unter `<root>/databases/invokeai.db` direkt. Danach können ältere Versionen sie nicht mehr verwenden:
+Wenn v7 zum ersten Mal mit einem älteren Datenbankschema startet, aktualisiert es die Datei `<root>/databases/invokeai.db` direkt. Versionen aus der Zeit vor der angewandten Migration können diese Datenbank nicht sicher verwenden:
 
-- v6.14 und neuer sowie frühere v7-Builds brechen beim Start mit einem Fehler ab, der mit `Database contains unknown applied migration IDs` beginnt.
-- v6.13 und älter erkennen das Update nicht. Sie starten, protokollieren `Database update needed`, schreiben eine Sicherung und protokollieren `Database updated successfully`, obwohl sie nichts geändert haben. Anschließend laufen sie mit einer Datenbank, für die sie nicht geschrieben wurden; dort können sie sich fehlerhaft verhalten oder die Datenbank beschädigen. Das tun sie bei jedem Start, und jede dieser Sicherungen enthält die v7-Datenbank, keine v6-Datenbank.
+- v6.14 und spätere v6-Versionen sowie v7-Builds aus der Zeit vor der Migration brechen beim Start mit einer Fehlermeldung ab, die mit `Database contains unknown applied migration IDs` beginnt.
+- v6.13 und ältere Versionen erkennen das Update nicht. Sie starten, protokollieren `Database update needed`, schreiben eine Sicherung und protokollieren `Database updated successfully`, obwohl sie nichts geändert haben. Sie laufen dann mit einer Datenbank, für die sie nicht geschrieben wurden, und können sich fehlerhaft verhalten oder sie beschädigen. Das passiert bei jedem Start. Jede dieser Sicherungen enthält die v7-Datenbank anstelle einer v6-Datenbank.
 
-Stellen Sie eine Sicherung wieder her, bevor Sie eine ältere Version auf dieser Installation ausführen.
+Stellen Sie die kompatible Sicherung wieder her, bevor Sie zu einer Version vor der Datenbankmigration zurückkehren. Die Migration ändert nur die Datenbank. Ihre Bilder in `outputs/` und Ihre Modelle bleiben erhalten.
 
-Das Update ändert nur die Datenbank. Ihre Bilder in `outputs/` und Ihre Modelle bleiben unverändert.
+## Kompatibilität von Gewichtsspeicherung und Berechnung innerhalb von v7
+
+Die Auswahl **Weight Storage** ergänzt Modelleinstellungen ohne Datenbankmigration. v7.0.1 kann eine Datenbank dieser Version öffnen, überspringt aber Modelleinträge, die `weight_storage` enthalten. Das Feld kann auch gespeichert sein, wenn Sie lediglich den bisherigen Schalter **FP8 storage** deaktiviert haben.
+
+Für SQLite-Datenbanken enthält ein Quellcode-Checkout das Skript `scripts/export_model_records_for_downgrade.py`. Beenden Sie Invoke vor dem Ausführen. Das Skript kopiert die Datenbank samt Begleitdateien und bricht ab, wenn sich die Quelle beim Kopieren ändert. Es lässt die Quelle unverändert, passt die Modelleinstellungen in einem neuen Verzeichnis an und entfernt `nvfp4_compute` aus der kopierten YAML-Datei. Prüfen Sie zuerst mit `--dry-run` die vorgesehenen Änderungen. Lassen Sie die Option dann weg, um den Export samt Bericht zu schreiben. Speicheroptionen, die der Zielversion fehlen, nutzen dort das Standardverhalten. Dadurch können sich der Speicherbedarf und die Ausgabe ändern.
+
+Verwenden Sie den Export nur mit einer Version, die das Schema der Quelldatenbank unterstützt. Wenn Sie zu einer Version vor einer Schemamigration zurückkehren, stellen Sie wie oben beschrieben die kompatible Sicherung wieder her.
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
+**Veröffentlichte skalierte FP8-Checkpoints für Krea-2 und Z-Image.** Bestehende Modelleinträge ohne ausdrückliche `weight_storage`-Auswahl verwenden **Default**, wenn `fp8_storage` fehlt, `null` oder `false` ist. Auf Geräten, die den FP8-Speichertest bestehen, behält **Default** die veröffentlichten Gewichte und Skalierungsfaktoren jetzt auch bei deaktiviertem `fp8_compute` gepackt. Frühere Versionen haben sie beim Laden expandiert, wenn beide FP8-Einstellungen deaktiviert waren. Wählen Sie im Model Manager **Weight Storage** → **Dense**, um das bisherige Ladeverhalten beizubehalten. Eine ausdrückliche `weight_storage`-Auswahl hat Vorrang. Ohne diese Auswahl fordert `fp8_storage: true` für geeignete dichte Gewichte weiterhin die bisherige unskalierte FP8-Umwandlung an. Siehe [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
+
+**Rotiertes INT8 bei FP16-Inferenz.** Die [FP16-Gewichtsdekodierung](/configuration/optimization/int8-compute/#what-stays-on-the-default-path) nutzt FP32-Zeilenblöcke für genauere Gewichte. Die Ausgabe kann sich selbst mit gleichem Seed und `int8_compute: false` ändern.
 
 ## Sicherungen
 
