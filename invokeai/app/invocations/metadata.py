@@ -162,8 +162,8 @@ _WRAPPER_DICT_SPECS: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
     ),
     (
         "unet",
-        frozenset({"unet", "scheduler", "loras", "seamless_axes", "freeu_config"}),
-        ("loras", "seamless_axes", "freeu_config"),
+        frozenset({"unet", "scheduler", "loras", "regional_loras", "seamless_axes", "freeu_config"}),
+        ("loras", "regional_loras", "seamless_axes", "freeu_config"),
     ),
     ("decoder", frozenset({"decoder"}), ()),
     ("vocoder", frozenset({"vocoder"}), ()),
