@@ -223,6 +223,27 @@ describe('prompt highlight segments', () => {
       ]);
     });
 
+    it('separates sampling weights, attention and wildcard ranges in comma-separated tags', () => {
+      const prompt = '🌅 {2.25::long hair+|.5::(red)1.1|blue-}, __color__ "cat"+ # note';
+      const segments = buildPromptHighlightSegments(prompt, { syntaxProfile: 'anima', dynamicPrompts: true });
+
+      expect(segments.map(({ text }) => text).join('')).toBe(prompt);
+      expect(
+        segments.filter(({ kind }) =>
+          ['variantWeight', 'attention', 'attentionNumeric', 'wildcard', 'comment'].includes(kind)
+        )
+      ).toEqual([
+        { kind: 'variantWeight', range: { start: 4, end: 10 }, text: '2.25::' },
+        { kind: 'attention', range: { start: 19, end: 20 }, text: '+' },
+        { kind: 'variantWeight', range: { start: 21, end: 25 }, text: '.5::' },
+        { kind: 'attentionNumeric', range: { start: 30, end: 33 }, text: '1.1' },
+        { kind: 'attention', range: { start: 38, end: 39 }, text: '-' },
+        { kind: 'wildcard', range: { start: 42, end: 51 }, text: '__color__' },
+        { kind: 'attention', range: { start: 57, end: 58 }, text: '+' },
+        { kind: 'comment', range: { start: 59, end: 65 }, text: '# note' },
+      ]);
+    });
+
     it('keeps dynamic expansion highlighting while Anima methods are plain', () => {
       const prompt = '{red+|blue} .and()';
       const segments = buildPromptHighlightSegments(prompt, { syntaxProfile: 'anima', dynamicPrompts: true });

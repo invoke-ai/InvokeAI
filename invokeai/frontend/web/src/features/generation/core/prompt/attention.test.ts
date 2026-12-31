@@ -310,10 +310,40 @@ describe('Anima attention before dynamic expansion', () => {
   });
 
   it.each([
+    ['{red|blue}, long hair', 'hair'],
+    ['1girl, {red|blue}, long hair', 'blue'],
+    ['a {2::hair|short} cat', 'hair'],
+    ['🌅 {2.25::red|.5::blue}, cat # note', 'blue'],
+    ['__color__ hair, smiling cat', 'hair'],
+    ['{red|blue} __color__ hair', 'red'],
+    [String.raw`{red|blue} hair, artoria pendragon \(fate\)`, 'hair'],
+    ['50% {red|blue} $', 'red'],
+  ])('edits the word at the caret in %s in both attention styles', (source, word) => {
+    const start = source.indexOf(word);
+    const caret = start + word.length;
+    for (const numeric of [false, true]) {
+      const weighted = numeric ? `(${word})1.1` : `${word}+`;
+      expect(adjustPromptAttention(source, caret, caret, 'increment', numeric, 'anima', true)).toEqual({
+        prompt: source.replace(word, weighted),
+        selectionStart: start,
+        selectionEnd: start + weighted.length,
+      });
+    }
+  });
+
+  it.each([
     ['🌅 {red|green} {long hair|short hair}', 'short hair', '🌅 {red|green} {long hair|short- hair-}'],
     ['{red|blue} cat', 'red', '{red-|blue} cat'],
     ['{red|blue} cat', 'cat', '{red|blue} cat-'],
     ['a {red|blue} cat', 'blue', 'a {red|blue-} cat'],
+    ['a {long hair+|short hair}, cat', 'hair', 'a {long hair|short hair}, cat'],
+    ['a {(red)1.1|blue}, cat', 'red', 'a {(red)|blue}, cat'],
+    ['{"long hair"|short hair}, cat', '"long hair"', '{"long hair"-|short hair}, cat'],
+    [
+      String.raw`{red|blue} hair, artoria pendragon \(fate\)`,
+      'fate',
+      String.raw`{red|blue} hair, artoria pendragon \(fate\)-`,
+    ],
     ['a {long hair|short hair} cat # note', 'hair', 'a {long hair-|short hair} cat # note'],
     ['a cat # {red|green}', 'cat', 'a cat- # {red|green}'],
     ['a {red|blue} cat #\tnote', 'cat', 'a {red|blue} cat- #\tnote'],
@@ -331,11 +361,22 @@ describe('Anima attention before dynamic expansion', () => {
     ['{hair|short}', 'hair|short'],
     ['{hair|short}', '|'],
     ['a {long hair|{short|curly}} cat', 'hair'],
-    ['a {2::hair|short} cat', 'hair'],
+    ['a {2::hair|short} cat', '2::'],
+    ['a {2::hair|short} cat', '2::hair'],
+    ['a {2 ::hair|short} cat', 'hair'],
+    ['a {2::|short} cat', 'short'],
     ['a {2$$hair|short} cat', 'hair'],
     ['a { !hair|short} cat', 'hair'],
+    ['a %{hair$$red} {cat|dog}', 'cat'],
     [`a \${hair=red|green} cat`, 'hair'],
     ['a {__hair__|short} cat', 'hair'],
+    ['{red|blue} __color__ hair', 'color'],
+    ['__color__ hair, smiling cat', 'color__ hair'],
+    ['__color__hair, smiling cat', 'hair'],
+    ['{red|blue},hair', 'hair'],
+    ['{hair,|tail}, cat', 'hair'],
+    ['"{red|blue} hair" cat', 'hair'],
+    ['a {"red|blue"} cat', 'cat'],
     ['a {long hair|short', 'hair'],
     ['{hair|tail} {red|blue', 'hair'],
     ['{hair|tail} } cat', 'hair'],

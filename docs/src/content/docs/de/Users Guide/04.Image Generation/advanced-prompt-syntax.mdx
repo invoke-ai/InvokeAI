@@ -1,7 +1,7 @@
 ---
 title: Erweiterte Prompt-Syntax
 description: Feinsteuerung für Prompts – Attention-Gewichtung für SD und Anima, Mischen und Kombinieren von Prompts für SD sowie erweiterte dynamische Prompts mit Mehrfachauswahl, Gewichten, Variablen und Kommentaren.
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 sidebar:
   order: 3
 ---
@@ -65,7 +65,11 @@ Klammern allein gruppieren Text ohne ausdrückliches Gewicht. Schreiben Sie `\(c
 
 In doppelten Anführungszeichen werden `\n`, `\t` und `\r` vor der Auswertung der Gewichte in Leerraum umgewandelt. So erhält in `"cat\ndog+"2` cat das Gewicht `2` und dog das Gewicht `2.2`. Im Editor bleibt die eingegebene Schreibweise auch bei Änderungen per Tastatur erhalten. Zusätzliche vorangestellte Backslashes und `\v` bleiben wörtlich erhalten. Steht `\f` zusammen mit Wörtern in Anführungszeichen, wird die ganze ungültige Zeichenfolge als neutraler Text übernommen. Außerhalb von Anführungszeichen bleiben diese Folgen aus Backslash und Buchstabe unverändert.
 
-Wie bei Compel hängen die Fragmentgrenzen vom Kontext ab. Auf oberster Ebene bleiben `a(b)2` und `foo.bar+` wörtlich erhalten. In `(a(b)2)` und `(foo.bar+)2` wirkt die innere Gewichtung. Steht zwischen benachbarten erkannten Fragmenten kein ASCII-Leerraum, wird ein Leerzeichen eingefügt. So wird `red+(blue)2` zu `red blue`, `(red)2_blue` zu `red _blue` und `(foo.bar+)2` zu `foo . bar`. Auch Kommata trennen Fragmente. Aus `red,blue+` wird `red, blue` und aus `(red)2,blue` wird `red , blue`. Eingegebener Leerraum einschließlich Zeilenumbrüchen bleibt erhalten. Ohne erkannte Gewichtungen, Gruppen oder dekodierte Escapesequenzen bleibt der Prompt unverändert. Geschützte Leerzeichen, Geviert-Leerzeichen und U+0085 gehören zum selben Textfragment und erzeugen keine ASCII-Wortgrenze.
+Wie bei Compel hängen die Fragmentgrenzen vom Kontext ab. Auf oberster Ebene bleiben `a(b)2` und `foo.bar+` wörtlich erhalten. In `(a(b)2)` und `(foo.bar+)2` wirkt die innere Gewichtung. Steht zwischen benachbarten erkannten Fragmenten kein ASCII-Leerraum, wird ein Leerzeichen eingefügt. So wird `red+(blue)2` zu `red blue`, `(red)2_blue` zu `red _blue` und `(foo.bar+)2` zu `foo . bar`.
+
+Auf oberster Ebene fügt Anima vor einem Komma kein Leerzeichen ein, wenn danach ASCII-Leerraum folgt oder der Prompt endet. Sowohl bei `red+, cat` als auch bei `(red)1.1, cat` erhält der Encoder `red, cat`. In Listen ohne Leerzeichen wird `red,blue+` zu `red, blue` und `(red)2,blue` zu `red , blue`. Innerhalb einer Gruppe bilden Kommas eigene Fragmente.
+
+Eingegebener Leerraum einschließlich Zeilenumbrüchen bleibt erhalten. Ohne erkannte Gewichtungen, Gruppen oder dekodierte Escapesequenzen bleibt der Prompt unverändert. Geschützte Leerzeichen, Geviert-Leerzeichen und U+0085 gehören zum selben Textfragment und erzeugen keine ASCII-Wortgrenze.
 
 Anima führt `.and()`, `.blend()`, `.swap()` und Embeddings nicht aus. Die Satzzeichen eines Aufrufs bleiben als Text erhalten. Unterstützte Gewichtungen in den Argumenten wirken auch bei noch unvollständigen Aufrufen während der Eingabe. So gewichtet `.and(dog+)` das Wort `dog`. Der Punkt vor dem Methodennamen bleibt nach einem numerischen Suffix erhalten. In `(cat)2.and(dog+)` erhält cat das Gewicht `2` und dog das Gewicht `1.1`, ohne dass `.and()` ausgeführt wird.
 
@@ -80,7 +84,11 @@ Markieren Sie in einem Prompt-Feld Text und drücken Sie **Ctrl+Up** oder **Ctrl
 - Die Einstellung für numerische Attention steuert neue Gewichte; bestehende Gruppengewichte behalten ihren Stil.
 - Bei SD-Modellen werden benachbarte Inhalte mit gleichem Gewicht zusammengeführt. Bei Anima bleiben Satzzeichen, Escapesequenzen, Methodenaufrufe und effektive Gewichte außerhalb der Auswahl erhalten. Der angepasste Inhalt bleibt für den nächsten Tastendruck markiert.
 - Wenn Sie bei Anima ein Begrenzungszeichen einer Gruppe auswählen, ändert sich die ganze Gruppe. Bei unterschiedlichen numerischen Gewichten in Untergruppen ändert sich jedes ausgewählte effektive Gewicht um `0.1`. Sie können das Gewicht einer ganzen Gruppe von null auf `0.1` erhöhen. Eine Teiländerung innerhalb einer Gruppe mit Gewicht null unterbleibt, wenn sich die übrigen Gewichte nicht erhalten lassen. Ebenso unterbleiben Änderungen, die wörtlichen Text verändern, ein negatives numerisches Gewicht erzeugen oder die Gewichtsgrenzen überschreiten würden.
-- Platzieren Sie in einem einfachen dynamischen Anima-Prompt den Cursor oder die Auswahl innerhalb einer Option. Drücken Sie in `a {long hair|short hair} cat` beim ersten `hair` **Ctrl+Up**. Je nach Einstellung für numerische Attention ergibt das `a {long hair+|short hair} cat` oder `a {long (hair)1.1|short hair} cat`. Nur die Variante mit langem Haar erhält die Betonung. Bei einer Auswahl über mehrere Optionen oder bei mehrdeutigen Änderungen bleibt der Prompt unverändert.
+- Platzieren Sie in dynamischen Anima-Prompts den Cursor oder die Auswahl innerhalb einer einzelnen Option oder im umgebenden Text.
+  - Drücken Sie in `a {long hair|short hair} cat` beim ersten `hair` **Ctrl+Up**. Je nach Einstellung für numerische Attention ergibt das `a {long hair+|short hair} cat` oder `a {long (hair)1.1|short hair} cat`. Nur die Variante mit langem Haar erhält die Betonung.
+  - Bei symbolischen Gewichten ergibt **Ctrl+Up** auf `red` in `{2::red|blue}, long hair` den Prompt `{2::red+|blue}, long hair`. Das Gewicht `2::` für die Zufallsauswahl bleibt gleich. So wird `red` stärker betont, ohne dass die Auswahl wahrscheinlicher wird.
+  - In `__color__ hair, smiling cat` können Sie die Gewichtung von `hair`, `smiling` oder `cat` anpassen. Das Tastenkürzel lässt den Wildcard-Namen `__color__` unverändert.
+  - Bei mehrdeutigen Änderungen oder einer Auswahl über mehrere Optionen bleibt der Prompt unverändert. Das kann auch bei verschachtelten Optionen oder Ausdrücken mit Variablen passieren.
 - Bei SD-Prompt-Funktionen passt das Tastenkürzel die Prompt-Argumente an und behält die Funktionsparameter bei. Bei Anima können Sie auch unterstützte Gewichtungen in den Argumenten wörtlich übernommener Methodenaufrufe anpassen. Mit **Ctrl+Z** machen Sie eine Gewichtsänderung rückgängig.
 
 ### Mischen mit `.blend()`
@@ -115,6 +123,8 @@ A bear \(with razor-sharp teeth\) in a forest
 ## Erweiterte Syntax dynamischer Prompts
 
 Diese Ergänzungen der Syntax für [dynamische Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) geben Ihnen feinere Kontrolle darüber, wie Variationen gebildet werden.
+
+Bei der Erweiterung dynamischer Prompts sind `$` und `%` reserviert. Um diese Zeichen wörtlich zu verwenden, öffnen Sie **Dynamic** und deaktivieren Sie **Use dynamic prompts**.
 
 ### Mehr als eine Option wählen
 

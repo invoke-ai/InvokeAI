@@ -1,5 +1,5 @@
 {
-  "oracle": "Compel 2.4.0 prompt_parser.py attention subset with Anima exceptions. ASCII whitespace and decimal points between ASCII digits within grouped words are preserved. Unclosed enclosing groups are wholly literal. Unsupported operations retain punctuation with attention-active arguments.",
+  "oracle": "Compel 2.4.0 prompt_parser.py attention subset with Anima exceptions. ASCII whitespace and decimal points between ASCII digits within grouped words are preserved. Top-level commas followed by ASCII whitespace or end of input retain their authored spacing. Unclosed enclosing groups are wholly literal. Unsupported operations retain punctuation with attention-active arguments.",
   "cases": [
     {
       "input": "red+(blue)2",
@@ -63,6 +63,33 @@
       "fragments": [
         ["red", 2.0],
         [", blue", 1.0]
+      ]
+    },
+    {
+      "input": "a red+, cat",
+      "text": "a red, cat",
+      "fragments": [
+        ["a ", 1.0],
+        ["red", 1.1],
+        [", cat", 1.0]
+      ]
+    },
+    {
+      "input": "a (red)1.1, cat",
+      "text": "a red, cat",
+      "fragments": [
+        ["a ", 1.0],
+        ["red", 1.1],
+        [", cat", 1.0]
+      ]
+    },
+    {
+      "input": "(red+, blue)2,",
+      "text": "red , blue,",
+      "fragments": [
+        ["red", 2.2],
+        [" , blue", 2.0],
+        [",", 1.0]
       ]
     },
     {

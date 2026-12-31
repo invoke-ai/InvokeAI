@@ -1,7 +1,7 @@
 ---
 title: Advanced Prompt Syntax
 description: Fine control over prompts — attention weighting for SD and Anima models, blending and conjunctions for SD models, and advanced dynamic prompt syntax for multiple choices, weights, variables and comments.
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 sidebar:
   order: 3
 ---
@@ -65,7 +65,11 @@ Parentheses group text without an explicit weight. Escape parentheses and double
 
 Within double quotes, `\n`, `\t` and `\r` decode to whitespace before attention is parsed: `"cat\ndog+"2` weights cat by `2` and dog by `2.2`. The editor and keyboard edits preserve the authored escape spelling. Extra preceding backslashes remain literal, and `\v` stays literal. Mixing `\f` with words makes a quoted target malformed, so it stays neutral literal source. Outside quotes, these backslash-letter sequences stay literal.
 
-Fragment boundaries follow Compel's context-sensitive attention grammar. At top level, `a(b)2` and `foo.bar+` stay literal; inside `(a(b)2)` or `(foo.bar+)2`, the inner attention is active. Parsed adjacent fragments are separated by a space when no authored ASCII whitespace separates them: `red+(blue)2` becomes `red blue`, `(red)2_blue` becomes `red _blue`, and `(foo.bar+)2` becomes `foo . bar`. Commas also separate parsed fragments: `red,blue+` becomes `red, blue`, while `(red)2,blue` becomes `red , blue`. Authored whitespace, including newlines, is retained rather than normalized. Prompts without parsed attention, grouping, or decoded escapes keep their exact text. Nonbreaking spaces, em spaces and U+0085 belong to the same bare fragment rather than creating an ASCII word boundary.
+Fragment boundaries depend on context, as in Compel. At top level, `a(b)2` and `foo.bar+` stay literal. Inside `(a(b)2)` or `(foo.bar+)2`, the inner attention is active. Anima inserts a space where adjacent parsed fragments lack ASCII whitespace. For example, `red+(blue)2` becomes `red blue`, `(red)2_blue` becomes `red _blue`, and `(foo.bar+)2` becomes `foo . bar`.
+
+At top level, Anima adds no space before a comma followed by ASCII whitespace or the end of the prompt. Both `red+, cat` and `(red)1.1, cat` send `red, cat` to the encoder. In compact lists, `red,blue+` becomes `red, blue` and `(red)2,blue` becomes `red , blue`. Inside a group, commas form separate fragments.
+
+Anima keeps the whitespace you type, including newlines. Prompts without parsed attention, grouping, or decoded escapes keep their exact text. Nonbreaking spaces, em spaces and U+0085 stay within the same bare fragment.
 
 Anima does not execute `.and()`, `.blend()`, `.swap()` or embeddings. Method punctuation stays literal, but supported attention in their arguments remains active, including incomplete calls while typing: `.and(dog+)` still weights `dog`. A method's leading dot is retained after a numeric suffix, so `(cat)2.and(dog+)` weights cat by `2` and dog by `1.1` without executing `.and()`.
 
@@ -80,7 +84,11 @@ In a prompt field, select text and press **Ctrl+Up** or **Ctrl+Down** to raise o
 - The numeric attention preference controls new weights; existing group weights keep their style.
 - For SD models, adjacent content with matching weights merges. Anima edits preserve unselected source punctuation, escapes, method calls and effective weights. The adjusted content stays selected for the next keypress.
 - Selecting an Anima group delimiter changes the whole group. With differing numeric descendant weights, each selected effective weight changes by `0.1`. Whole zero-weight groups can increase to `0.1`; a partial edit under zero stays unchanged when the other weights cannot be preserved. An edit that would change literal text, produce a negative numeric weight or exceed the weight bounds also stays unchanged.
-- In a simple Anima dynamic prompt, place the cursor or selection inside one option. Pressing **Ctrl+Up** on the first `hair` in `a {long hair|short hair} cat` gives `a {long hair+|short hair} cat` or `a {long (hair)1.1|short hair} cat`, depending on the numeric attention preference. Only the long-haired option gets the emphasis. The shortcut leaves selections across options and ambiguous edits unchanged.
+- In Anima dynamic prompts, keep the cursor or selection within one option or in the surrounding text.
+  - Pressing **Ctrl+Up** on the first `hair` in `a {long hair|short hair} cat` gives `a {long hair+|short hair} cat` or `a {long (hair)1.1|short hair} cat`, depending on the numeric attention preference. Only the long-haired option gets the emphasis.
+  - With symbolic weights, **Ctrl+Up** on `red` in `{2::red|blue}, long hair` gives `{2::red+|blue}, long hair`. The sampling weight `2::` stays the same, so `red` gets more emphasis without becoming more likely.
+  - In `__color__ hair, smiling cat`, you can adjust `hair`, `smiling` or `cat`. The shortcut leaves the wildcard name `__color__` unchanged.
+  - The shortcut skips ambiguous edits and selections across options. It may also leave prompts with nested choices or variable expressions unchanged.
 - For SD prompt functions, the shortcut adjusts prompt arguments and preserves function parameters. For Anima, supported attention in literal method arguments can be adjusted too. Use **Ctrl+Z** to undo a weight change.
 
 ### Blending with `.blend()`
@@ -115,6 +123,8 @@ A bear \(with razor-sharp teeth\) in a forest
 ## Advanced dynamic prompt syntax
 
 These additions to the [dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) syntax give finer control over how variations are built.
+
+Dynamic prompt expansion reserves `$` and `%`. To use these characters literally, open **Dynamic** and turn off **Use dynamic prompts**.
 
 ### Choosing more than one option
 

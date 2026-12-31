@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from dynamicprompts.wildcards import WildcardManager
 
 from invokeai.app.util.dynamicprompts import expand_dynamic_prompt
 from invokeai.backend.anima.prompt_weighting import parse_prompt_attention, tokenize_t5_with_weights
@@ -18,11 +19,11 @@ def _spans(prompt: str, ranges: list[tuple[int, int, float]]) -> list[tuple[str,
 def test_compel_style_numeric_group_and_word_suffixes() -> None:
     prompt, ranges = parse_prompt_attention("a portrait, (long hair)2, blue eyes++")
 
-    assert prompt == "a portrait, long hair , blue eyes"
+    assert prompt == "a portrait, long hair, blue eyes"
     assert _spans(prompt, ranges) == [
         ("a portrait, ", 1.0),
         ("long hair", 2.0),
-        (" , blue ", 1.0),
+        (", blue ", 1.0),
         ("eyes", pytest.approx(1.21)),
     ]
 
@@ -30,14 +31,14 @@ def test_compel_style_numeric_group_and_word_suffixes() -> None:
 def test_group_suffixes_and_nested_weights_multiply() -> None:
     prompt, ranges = parse_prompt_attention("((long hair)2)0.5, (blue eyes)--")
 
-    assert prompt == "long hair , blue eyes"
-    assert _spans(prompt, ranges) == [("long hair , ", 1.0), ("blue eyes", pytest.approx(0.81))]
+    assert prompt == "long hair, blue eyes"
+    assert _spans(prompt, ranges) == [("long hair, ", 1.0), ("blue eyes", pytest.approx(0.81))]
 
 
 def test_bare_groups_are_neutral_and_escaped_parentheses_are_literal() -> None:
     prompt, ranges = parse_prompt_attention(r"hatsune miku (cosplay), \(literal\)")
 
-    assert prompt == "hatsune miku cosplay , (literal)"
+    assert prompt == "hatsune miku cosplay, (literal)"
     assert ranges == [(0, len(prompt), 1.0)]
 
 
@@ -101,7 +102,7 @@ def test_zero_and_above_five_weights_reach_t5_tokens(weight: float) -> None:
     tokenizer = load_bundled_t5_tokenizer()
     prompt, ranges = parse_prompt_attention(f"a portrait, (long hair){weight}, blue eyes")
 
-    assert prompt == "a portrait, long hair , blue eyes"
+    assert prompt == "a portrait, long hair, blue eyes"
     ids, token_weights = tokenize_t5_with_weights(tokenizer, prompt, ranges, max_length=512)
     assert token_weights is not None
     assert ids.shape == token_weights.shape
@@ -161,7 +162,7 @@ def test_large_literal_sign_runs_use_bounded_parser_reads(sign: str) -> None:
 
 def test_weighted_t5_tokenization_keeps_clean_ids_and_unweighted_none() -> None:
     tokenizer = load_bundled_t5_tokenizer()
-    plain_prompt, plain_ranges = parse_prompt_attention("a portrait, long hair , blue eyes")
+    plain_prompt, plain_ranges = parse_prompt_attention("a portrait, long hair, blue eyes")
     weighted_prompt, weighted_ranges = parse_prompt_attention("a portrait, (long hair)2, blue eyes")
 
     plain_ids, plain_weights = tokenize_t5_with_weights(tokenizer, plain_prompt, plain_ranges, max_length=512)
@@ -175,23 +176,38 @@ def test_weighted_t5_tokenization_keeps_clean_ids_and_unweighted_none() -> None:
     assert weighted_weights is not None
 
 
-@pytest.mark.parametrize("authored", ["a {long hair+|short hair} cat", "a {long (hair)1.1|short hair} cat"])
-def test_dynamic_choice_weights_only_the_edited_word_after_expansion(authored: str) -> None:
-    expanded = expand_dynamic_prompt(authored, combinatorial=True, max_prompts=3)
+@pytest.mark.parametrize(
+    ("authored", "expected"),
+    [
+        ("a {long hair+|short hair} cat", {"a long hair cat": "hair", "a short hair cat": None}),
+        ("a {long (hair)1.1|short hair} cat", {"a long hair cat": "hair", "a short hair cat": None}),
+        ("a {red+|blue}, cat", {"a red, cat": "red", "a blue, cat": None}),
+        ("a {(red)1.1|blue}, cat", {"a red, cat": "red", "a blue, cat": None}),
+        ("__color__ hair+, smiling cat", {"red hair, smiling cat": "hair", "blue hair, smiling cat": "hair"}),
+        ("__color__ (hair)1.1, smiling cat", {"red hair, smiling cat": "hair", "blue hair, smiling cat": "hair"}),
+    ],
+)
+def test_dynamic_prompts_weight_only_the_edited_word_after_expansion(
+    authored: str, expected: dict[str, str | None]
+) -> None:
+    wildcards = WildcardManager(root_map={"": [{"color": ["red", "blue"]}]})
+    expanded = expand_dynamic_prompt(authored, combinatorial=True, max_prompts=3, wildcard_manager=wildcards)
     assert expanded.error is None
+    assert len(expanded.prompts) == len(expected)
+    parsed = dict(parse_prompt_attention(prompt) for prompt in expanded.prompts)
+    assert parsed.keys() == expected.keys()
     tokenizer = load_bundled_t5_tokenizer()
-    for prompt, expected in zip(sorted(expanded.prompts), ["a long hair cat", "a short hair cat"], strict=True):
-        cleaned, ranges = parse_prompt_attention(prompt)
-        assert cleaned == expected
+    for cleaned, word in expected.items():
+        ranges = parsed[cleaned]
         ids, weights = tokenize_t5_with_weights(tokenizer, cleaned, ranges, max_length=512)
-        reference = tokenizer(expected, return_offsets_mapping=True)
+        reference = tokenizer(cleaned, return_offsets_mapping=True)
         assert ids.tolist() == reference.input_ids
-        if expected == "a short hair cat":
+        if word is None:
             assert weights is None
             continue
-        assert _spans(cleaned, ranges) == [("a long ", 1.0), ("hair", 1.1), (" cat", 1.0)]
-        start = expected.index("hair")
-        end = start + len("hair")
+        start = cleaned.index(word)
+        end = start + len(word)
+        assert _spans(cleaned, ranges) == [(cleaned[:start], 1.0), (word, 1.1), (cleaned[end:], 1.0)]
         assert weights is not None
         expected_weights = [1.1 if right > start and left < end else 1.0 for left, right in reference.offset_mapping]
         torch.testing.assert_close(weights, torch.tensor(expected_weights))
@@ -257,6 +273,8 @@ def test_shared_anima_attention_corpus(case: dict) -> None:
         ("(foo.bar+)2", "foo . bar"),
         ("red,blue+", "red, blue"),
         ("(red)2,blue", "red , blue"),
+        ("red+,\t\n(blue)2  ,\r\ngreen-,", "red,\t\nblue  ,\r\ngreen,"),
+        ("red+,\vblue+,\fgreen+,\u00a0cat", "red,\vblue,\fgreen , \u00a0cat"),
         ("(red)2.blue", "red blue"),
         ("(cat)2\n\nnext", "cat\n\nnext"),
         ("( red  blue )2", " red  blue "),

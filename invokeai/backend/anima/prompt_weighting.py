@@ -30,7 +30,7 @@ class _Part:
     children: list["_Part"] = field(default_factory=list)
     weight: float = 1.0
     markup: bool = False
-    # Literal call punctuation and authored whitespace keep their source boundaries.
+    # Literal call punctuation, tag separators and whitespace keep their source boundaries.
     glue: bool = False
 
 
@@ -185,7 +185,8 @@ def parse_prompt_attention(prompt: str) -> tuple[str, list[WeightedTextRange]]:
     """Parse Anima's attention subset of Compel with bounded, iterative stacks.
 
     Bare fallback text is source-exact. Parsed fragments receive one space at
-    otherwise adjacent boundaries; authored ASCII whitespace is retained. Calls
+    otherwise adjacent boundaries except before top-level commas followed by
+    ASCII whitespace or end of input. Authored ASCII whitespace is retained. Calls
     other than .attend remain literal operations, with attention-active arguments.
     """
     pairs, whitespace_escapes, rejected_quotes = _structures(prompt)
@@ -301,6 +302,13 @@ def parse_prompt_attention(prompt: str) -> tuple[str, list[WeightedTextRange]]:
                 break
             else:
                 index += 1
+        # A tag separator stays neutral and attached to the preceding word, even after adding a weight.
+        if not grouped and index < stop and syntax[index] == "," and (index + 1 == stop or syntax[index + 1] in SPACE):
+            if index > start:
+                parent.children.append(_Part(start, index, _clean_literal(prompt[start:index])))
+            parent.children.append(_Part(index, index + 1, ",", glue=True))
+            index += 1
+            continue
         target_end = index
         weight, end = _attention(syntax, index, stop, False) if target_end > start else (1.0, index)
         if end > target_end:

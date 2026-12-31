@@ -1,4 +1,4 @@
-import { scanWildcardReferences } from '@features/generation/core/dynamicPrompts';
+import { getVariantWeightEnd, scanWildcardReferences } from '@features/generation/core/dynamicPrompts';
 import { isJsonPrompt } from '@features/generation/core/promptTemplates';
 
 import type { AnimaPart, PromptAstNode, PromptAttention, PromptRange } from './ast';
@@ -345,21 +345,32 @@ interface AnimaTarget {
 const isIndependentAnimaSpan = (span: string): boolean => {
   // A method's opening parenthesis can come from the next span. Inserting the first weight anywhere
   // can also introduce implicit spaces in compact comma lists and method calls.
-  if (/,[^ \t\r\n]|\.[A-Za-z_]\w*[ \t\r\n\v\f]*(?:\(|$)/.test(span)) {
+  if (/::|,[^ \t\r\n]|\.[A-Za-z_]\w*[ \t\r\n\v\f]*(?:\(|$)/.test(span)) {
     return false;
   }
   let depth = 0;
-  for (const char of span) {
-    if (char === '(') {
-      depth++;
-    } else if (char === ')') {
-      depth--;
-      if (depth < 0) {
+  let quoteDepth = -1;
+  for (let index = 0; index < span.length; index++) {
+    const char = span[index];
+    if (char === '\\') {
+      if (!/[()"]/.test(span[++index] ?? '')) {
         return false;
       }
+    } else if (char === '"') {
+      if (quoteDepth !== -1 && depth !== quoteDepth) {
+        return false;
+      }
+      quoteDepth = quoteDepth === -1 ? depth : -1;
+    } else if (char === '(') {
+      depth++;
+    } else if (char === ')') {
+      if (depth === 0 || depth === quoteDepth) {
+        return false;
+      }
+      depth--;
     }
   }
-  return depth === 0;
+  return depth === 0 && quoteDepth === -1;
 };
 
 // Expansion precedes attention parsing. Isolate literal spans without enumerating
@@ -375,25 +386,38 @@ export const getAnimaAttentionSpans = (source: string): PromptRange[] | null => 
   const prompt = comment === -1 ? source : source.slice(0, comment);
   const opens = prompt.includes('{');
   const closes = prompt.includes('}');
+  const wildcards = prompt.includes('__') ? scanWildcardReferences(prompt) : [];
   // Pyparsing expands tabs by source column before choosing alternatives.
-  if (prompt.includes('\t') && (comment !== -1 || (opens && closes))) {
+  if (prompt.includes('\t') && (comment !== -1 || (opens && closes) || wildcards.length)) {
     return null;
   }
   if (!opens || !closes) {
     if ((opens || closes) && prompt.includes('|')) {
       return null;
     }
-    return scanWildcardReferences(prompt).length ? null : [{ start: 0, end: prompt.length }];
+    if (!wildcards.length) {
+      return [{ start: 0, end: prompt.length }];
+    }
   }
-  // Only plain choices have literal boundaries that can be determined locally.
-  if (/[\\$%"]|__|::|\/[/*]|\{\s*[!~@]/.test(prompt)) {
+  if (/[$%]\{|\$\$|\/[/*]|\{\s*[!~@]/.test(prompt)) {
     return null;
   }
+  const startsAtBoundary = (index: number) => index === 0 || /[ \t\r\n]/.test(prompt[index - 1]!);
+  const endsAtBoundary = (index: number) => index === prompt.length || /[ \t\r\n,]/.test(prompt[index]!);
   let start = 0;
+  let wildcardIndex = 0;
   let inChoice = false;
   let hasSeparator = false;
+  let hasTrailingComma = false;
   const spans: PromptRange[] = [];
-  for (const { 0: marker, index } of prompt.matchAll(/[{}|]/g)) {
+  for (const { 0: marker, index } of prompt.matchAll(/[{}|]|__/g)) {
+    if (index < start) {
+      // Only a wildcard's closing marker can occur within its protected range.
+      if (marker !== '__') {
+        return null;
+      }
+      continue;
+    }
     if (marker === '|' && !inChoice) {
       continue;
     }
@@ -402,21 +426,31 @@ export const getAnimaAttentionSpans = (source: string): PromptRange[] | null => 
       return null;
     }
     spans.push({ start, end: index });
+    hasTrailingComma ||= inChoice && span.endsWith(',');
     if (marker === '|') {
       hasSeparator = true;
-    } else if (marker === '{') {
-      if (inChoice || (index > 0 && !/[ \t\r\n]/.test(prompt[index - 1]!))) {
-        return null;
-      }
-      inChoice = true;
-      hasSeparator = false;
-    } else {
-      if (!inChoice || !hasSeparator || (index + 1 < prompt.length && !/[ \t\r\n]/.test(prompt[index + 1]!))) {
+    } else if (marker === '}') {
+      if (!inChoice || !hasSeparator || !endsAtBoundary(index + 1) || (hasTrailingComma && prompt[index + 1] === ',')) {
         return null;
       }
       inChoice = false;
+    } else {
+      if (inChoice || !startsAtBoundary(index)) {
+        return null;
+      }
+      if (marker === '__') {
+        const range = wildcards[wildcardIndex++]?.range;
+        if (range?.start !== index || !endsAtBoundary(range.end)) {
+          return null;
+        }
+        start = range.end;
+        continue;
+      }
+      inChoice = true;
+      hasSeparator = false;
+      hasTrailingComma = false;
     }
-    start = index + 1;
+    start = inChoice ? getVariantWeightEnd(prompt, index + 1) : index + 1;
   }
   if (inChoice || !isIndependentAnimaSpan(prompt.slice(start))) {
     return null;
@@ -450,7 +484,7 @@ const adjustAnimaAttention = (
       groups.push(target);
       hierarchy.push(target);
     }
-    if (part.glue && part.text?.trim()) {
+    if (part.glue && part.text !== ',' && part.text?.trim()) {
       callMarkers.push(part.range);
       target.leafCount = 1;
       hierarchy.push(target);

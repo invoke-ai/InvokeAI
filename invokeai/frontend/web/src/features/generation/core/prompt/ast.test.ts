@@ -163,12 +163,27 @@ describe('Anima shared attention contract', () => {
     ]);
   });
 
+  it('keeps top-level tag commas outside the editable word without splitting escaped commas', () => {
+    const source = 'hair, red\\, blue,';
+    expect(parsePrompt(source, 'anima')).toMatchObject([
+      { type: 'word', text: 'hair', range: { start: 0, end: 4 } },
+      { type: 'punct', value: ',', range: { start: 4, end: 5 } },
+      { type: 'whitespace' },
+      { type: 'word', text: 'red\\,' },
+      { type: 'whitespace' },
+      { type: 'word', text: 'blue' },
+      { type: 'punct', value: ',' },
+    ]);
+  });
+
   it.each([
     ['red+(blue)2', 'red blue'],
     ['(red)2_blue', 'red _blue'],
     ['(foo.bar+)2', 'foo . bar'],
     ['red,blue+', 'red, blue'],
     ['(red)2,blue', 'red , blue'],
+    ['red+,\t\n(blue)2  ,\r\ngreen-,', 'red,\t\nblue  ,\r\ngreen,'],
+    ['red+,\vblue+,\fgreen+,\u00a0cat', 'red,\vblue,\fgreen , \u00a0cat'],
     ['(red)2.blue', 'red blue'],
     ['(cat)2\n\nnext', 'cat\n\nnext'],
     ['( red  blue )2', ' red  blue '],

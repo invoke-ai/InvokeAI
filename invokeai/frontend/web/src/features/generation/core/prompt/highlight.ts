@@ -318,17 +318,18 @@ export const buildPromptHighlightSegments = (
   try {
     const syntaxProfile = options.syntaxProfile ?? 'compel';
     const spans =
-      syntaxProfile === 'anima' && options.dynamicPrompts && prompt.includes('|')
+      syntaxProfile === 'anima' && options.dynamicPrompts && /[{}#]|__/.test(prompt)
         ? getAnimaAttentionSpans(prompt)
         : null;
-    // Mask each choice delimiter and any trailing comment with spaces to keep the original UTF-16 offsets.
-    const source =
-      spans && spans.length > 1
-        ? spans
-            .map(({ start, end }) => prompt.slice(start, end))
-            .join(' ')
-            .padEnd(prompt.length)
-        : prompt;
+    // Keep UTF-16 offsets when masking delimiters, sampling weights, wildcards and comments.
+    let source = prompt;
+    if (spans) {
+      source = '';
+      for (const { start, end } of spans) {
+        source += ' '.repeat(start - source.length) + prompt.slice(start, end);
+      }
+      source = source.padEnd(prompt.length);
+    }
     const tokens = tokenizePrompt(source, syntaxProfile === 'anima' ? 'anima' : 'compel');
     const annotations = [
       ...(syntaxProfile === 'compel'

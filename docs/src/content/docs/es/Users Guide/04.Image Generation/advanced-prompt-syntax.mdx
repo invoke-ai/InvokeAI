@@ -1,7 +1,7 @@
 ---
 title: Sintaxis avanzada de prompts
 description: Control preciso de los prompts con ponderación de la atención para SD y Anima, mezcla y combinación de prompts para SD y sintaxis avanzada de prompts dinámicos con selección múltiple, pesos, variables y comentarios.
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 sidebar:
   order: 3
 ---
@@ -65,7 +65,11 @@ Los paréntesis por sí solos agrupan texto sin asignarle un peso explícito. Pa
 
 Dentro de comillas dobles, `\n`, `\t` y `\r` se convierten en caracteres de espacio en blanco antes de interpretar la atención. En `"cat\ndog+"2`, cat recibe un peso de `2` y dog de `2.2`. El editor conserva las secuencias de escape tal como las escribiste, incluso al usar los atajos de teclado. Las barras invertidas adicionales que las preceden y `\v` se conservan literalmente. Si mezclas `\f` con palabras dentro de las comillas, la expresión deja de ser válida y se conserva como texto literal con peso neutro. Fuera de las comillas, estas combinaciones de barra invertida y letra se conservan literalmente.
 
-Como en Compel, los límites de los fragmentos dependen del contexto. En el nivel superior, `a(b)2` y `foo.bar+` se conservan literalmente. En `(a(b)2)` o `(foo.bar+)2` se aplica la ponderación interior. Si dos fragmentos consecutivos no están separados por un carácter de espacio en blanco ASCII, se añade un espacio entre ellos. Así, `red+(blue)2` pasa a ser `red blue`, `(red)2_blue` pasa a ser `red _blue` y `(foo.bar+)2` pasa a ser `foo . bar`. Las comas también separan fragmentos. `red,blue+` da como resultado `red, blue` y `(red)2,blue` da `red , blue`. Se conservan los espacios en blanco originales, incluidos los saltos de línea. Si no se detectan pesos ni grupos ni se decodifican secuencias de escape, el texto queda intacto. Los espacios de no separación, los espacios de cuadratín y U+0085 forman parte del mismo fragmento sin delimitarlo como lo haría un espacio ASCII.
+Como en Compel, los límites de los fragmentos dependen del contexto. En el nivel superior, `a(b)2` y `foo.bar+` se conservan literalmente. En `(a(b)2)` o `(foo.bar+)2` se aplica la ponderación interior. Si dos fragmentos consecutivos no están separados por un carácter de espacio en blanco ASCII, se añade un espacio entre ellos. Así, `red+(blue)2` pasa a ser `red blue`, `(red)2_blue` pasa a ser `red _blue` y `(foo.bar+)2` pasa a ser `foo . bar`.
+
+En el nivel superior, Anima no añade ningún espacio antes de una coma si después viene un carácter de espacio en blanco ASCII o termina el prompt. Tanto `red+, cat` como `(red)1.1, cat` envían `red, cat` al codificador. En listas sin espacios, `red,blue+` pasa a ser `red, blue` y `(red)2,blue` pasa a ser `red , blue`. Dentro de un grupo, cada coma forma un fragmento independiente.
+
+Se conservan los espacios en blanco originales, incluidos los saltos de línea. Si no se detectan pesos ni grupos ni se decodifican secuencias de escape, el texto queda intacto. Los espacios de no separación, los espacios de cuadratín y U+0085 forman parte del mismo fragmento sin delimitarlo como lo haría un espacio ASCII.
 
 Anima no ejecuta `.and()`, `.blend()`, `.swap()` ni embeddings. La puntuación de los métodos se conserva literalmente y la ponderación compatible sigue activa en sus argumentos, incluso en llamadas incompletas mientras escribes. Por ejemplo, `.and(dog+)` aplica un peso a `dog`. El punto que precede al método se conserva tras un sufijo numérico, de modo que `(cat)2.and(dog+)` da a cat un peso de `2` y a dog de `1.1` sin ejecutar `.and()`.
 
@@ -80,7 +84,11 @@ En un campo de prompt, selecciona texto y pulsa **Ctrl+Up** o **Ctrl+Down** para
 - La preferencia de atención numérica controla los pesos nuevos; los pesos de grupo existentes mantienen su estilo.
 - En los modelos SD se fusionan los fragmentos adyacentes con el mismo peso. En Anima se conservan la puntuación, las secuencias de escape, las llamadas a métodos y los pesos efectivos fuera de la selección. El contenido ajustado sigue seleccionado para la siguiente pulsación.
 - Si seleccionas un delimitador de grupo en Anima, cambia todo el grupo. Si los elementos anidados tienen pesos numéricos distintos, cada peso efectivo seleccionado cambia en `0.1`. Puedes aumentar el peso de un grupo entero de cero a `0.1`. Si solo editas parte de un grupo de peso cero y no se pueden conservar los demás pesos, no se aplica el cambio. Tampoco se aplica si alteraría texto literal, produciría un peso numérico negativo o superaría los límites de peso.
-- En un prompt dinámico sencillo de Anima, coloca el cursor o la selección dentro de una opción. Si pulsas **Ctrl+Up** sobre el primer `hair` de `a {long hair|short hair} cat`, obtendrás `a {long hair+|short hair} cat` o `a {long (hair)1.1|short hair} cat` según tu preferencia de atención numérica. Solo se añade énfasis en la opción de pelo largo. El atajo no aplica cambios ambiguos ni modifica selecciones que abarcan varias opciones.
+- En los prompts dinámicos de Anima, coloca el cursor o la selección dentro de una sola opción o en el texto que la rodea.
+  - Si pulsas **Ctrl+Up** sobre el primer `hair` de `a {long hair|short hair} cat`, obtendrás `a {long hair+|short hair} cat` o `a {long (hair)1.1|short hair} cat` según tu preferencia de atención numérica. Solo se añade énfasis en la opción de pelo largo.
+  - Con pesos simbólicos, si pulsas **Ctrl+Up** sobre `red` en `{2::red|blue}, long hair`, obtendrás `{2::red+|blue}, long hair`. El peso de muestreo `2::` se mantiene, así que `red` recibe más énfasis sin que aumente la probabilidad de que se elija.
+  - En `__color__ hair, smiling cat` puedes ajustar el peso de `hair`, `smiling` o `cat`. El atajo conserva el nombre del wildcard `__color__`.
+  - El atajo no aplica cambios ambiguos ni modifica selecciones que abarcan varias opciones. También puede dejar sin cambios los prompts con opciones anidadas o expresiones con variables.
 - En las funciones de prompt de SD, el atajo ajusta los argumentos del prompt y conserva los parámetros de la función. En Anima también puedes ajustar la ponderación compatible en los argumentos de los métodos que se conservan como texto literal. Usa **Ctrl+Z** para deshacer un cambio de peso.
 
 ### Mezclar con `.blend()`
@@ -115,6 +123,8 @@ A bear \(with razor-sharp teeth\) in a forest
 ## Sintaxis avanzada de prompts dinámicos
 
 Estas ampliaciones de la sintaxis de [prompts dinámicos](/users-guide/image-generation/prompting-guide/#dynamic-prompts) dan un control más preciso sobre cómo se construyen las variaciones.
+
+La expansión de prompts dinámicos reserva los caracteres `$` y `%`. Para usarlos como texto literal, abre **Dynamic** y desactiva **Use dynamic prompts**.
 
 ### Elegir más de una opción
 

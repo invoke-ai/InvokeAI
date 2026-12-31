@@ -146,7 +146,7 @@ export interface AnimaPart {
   attentionRange?: PromptRange;
   weight: number;
   markup: boolean;
-  /** Literal call punctuation and authored whitespace keep their source boundaries. */
+  /** Literal call punctuation, tag separators and whitespace keep their source boundaries. */
   glue: boolean;
   delimiter?: '(' | '"';
 }
@@ -175,6 +175,13 @@ const animaMethod = (prompt: string, start: number): RegExpExecArray | null => {
 };
 const animaSpace = (char: string | undefined): boolean => char !== undefined && ANIMA_SPACE.includes(char);
 const animaLiteral = (value: string): string => value.replace(/\\([()"])/g, '$1');
+
+const animaTextType = (text: string, glue: boolean): 'word' | 'whitespace' | 'punct' => {
+  if (glue && text === ',') {
+    return 'punct';
+  }
+  return glue && /^[ \t\r\n\v\f]+$/.test(text) ? 'whitespace' : 'word';
+};
 
 const animaStructures = (prompt: string) => {
   const pairs = new Map<number, number>();
@@ -496,6 +503,15 @@ export const parseAnimaPrompt = (prompt: string): AnimaPrompt => {
         index++;
       }
     }
+    // Keep tag separators out of the editable word and preserve their spacing after weighting.
+    if (!grouped && syntax[index] === ',' && (index + 1 === stop || animaSpace(syntax[index + 1]))) {
+      if (index > start) {
+        parent.children.push(animaPart(start, index, animaLiteral(prompt.slice(start, index))));
+      }
+      parent.children.push(animaPart(index, index + 1, ',', true));
+      index++;
+      continue;
+    }
     const targetEnd = index;
     const suffix = targetEnd > start ? animaAttention(syntax, index, stop, false) : { weight: 1, end: index };
     if (suffix.end > targetEnd) {
@@ -585,7 +601,7 @@ export const parseAnimaPrompt = (prompt: string): AnimaPrompt => {
     }
     if (part.text !== undefined) {
       tokens.push({
-        type: part.glue && /^[ \t\r\n\v\f]+$/.test(part.text) ? 'whitespace' : 'word',
+        type: animaTextType(part.text, part.glue),
         value: part.text,
         range: { ...part.contentRange },
       });
@@ -1226,10 +1242,11 @@ export const parsePrompt = (prompt: string, syntaxProfile: 'compel' | 'anima' = 
         tasks.push({ part: part.children[child]!, destination: children });
       }
     } else if (part.text !== undefined) {
+      const type = animaTextType(part.text, part.glue);
       destination.push(
-        part.glue && /^[ \t\r\n\v\f]+$/.test(part.text)
-          ? { type: 'whitespace', value: part.text, range: part.range }
-          : { type: 'word', text: part.text, attention: part.attention, range: part.range }
+        type === 'word'
+          ? { type, text: part.text, attention: part.attention, range: part.range }
+          : { type, value: part.text, range: part.range }
       );
     } else {
       for (let child = part.children.length - 1; child >= 0; child--) {

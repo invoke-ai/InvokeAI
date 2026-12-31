@@ -1,4 +1,8 @@
-import { matchesKnownWildcard, scanWildcardReferences } from '@features/generation/core/dynamicPrompts';
+import {
+  getVariantWeightEnd,
+  matchesKnownWildcard,
+  scanWildcardReferences,
+} from '@features/generation/core/dynamicPrompts';
 
 import type { PromptRange } from './ast';
 
@@ -19,7 +23,6 @@ export interface DynamicPromptSyntaxAnnotation {
   range: PromptRange;
 }
 
-const WEIGHT_PATTERN = /^\s*\d+(?:\.\d+)?::/;
 const RANGE_PATTERN = /^\s*(?:\d+)?(?:-\d+)?\$\$(?:[^$|{}]*\$\$)?/;
 const VARIABLE_OPERATOR_PATTERN = /=!?|:/;
 
@@ -65,10 +68,10 @@ export const scanDynamicPromptSyntax = (
   let index = 0;
 
   const annotateValueStart = (start: number): void => {
-    const weight = prompt.slice(start).match(WEIGHT_PATTERN)?.[0];
+    const end = getVariantWeightEnd(prompt, start);
 
-    if (weight) {
-      annotations.push({ kind: 'variantWeight', range: { end: start + weight.length, start } });
+    if (end > start) {
+      annotations.push({ kind: 'variantWeight', range: { end, start } });
     }
   };
 
