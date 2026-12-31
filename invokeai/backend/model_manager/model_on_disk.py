@@ -1,3 +1,4 @@
+import copy
 import json
 import math
 import os
@@ -402,6 +403,8 @@ class ModelOnDisk:
         self._metadata_errors: dict[_CacheKey, str] = {}
         self._gguf_duplicate_header_errors: dict[_CacheKey, str] = {}
         self._gguf_state_errors: dict[_CacheKey, str] = {}
+        # For `header_state_dict`, which tells a file that cannot be read from one that does not parse.
+        self._gguf_os_errors: dict[_CacheKey, OSError] = {}
 
     def hash(self) -> str:
         return ModelHash(algorithm=self.hash_algo).hash(self.path)
@@ -444,6 +447,8 @@ class ModelOnDisk:
             metadata = {}
             # Keep only the message so the error never retains the reader through traceback frames.
             self._metadata_errors[key] = f"{type(e).__name__}: {e}"
+            if isinstance(e, OSError):
+                self._gguf_os_errors[key] = copy.copy(e)  # a copy has no traceback
 
         self._metadata_cache[key] = metadata
 
@@ -513,6 +518,41 @@ class ModelOnDisk:
             if x.suffix == ".onnx":
                 return ModelRepoVariant.ONNX
         return ModelRepoVariant.Default
+
+    def header_state_dict(self, path: Optional[Path] = None) -> StateDict:
+        """A safetensors or GGUF file's tensor names, shapes and dtypes, from its header alone.
+
+        Unlike `load_state_dict`, a safetensors header that cannot be read, or that names a dtype this build does not
+        know, is an error here, never a reason to read the whole file.
+
+        Raises:
+            ValueError: The header could not be parsed. OSError: The file could not be read.
+        """
+        path = self.resolve_weight_file(path)
+        if path.suffix.lower() == ".gguf":
+            try:
+                return self.load_state_dict(path)
+            except ValueError:
+                if (error := self._gguf_os_errors.get(_cache_key(path))) is not None:
+                    raise copy.copy(error) from None
+                raise
+        return safetensors_meta_state_dict(path)
+
+    def header_metadata(self, path: Optional[Path] = None) -> dict[str, Any]:
+        """A safetensors or GGUF file's metadata. Unlike `metadata`, a safetensors file is read on every call, and one
+        that cannot be read is an error here rather than an empty dict.
+
+        Raises:
+            ValueError: The file is not complete safetensors. OSError: The file could not be read.
+        """
+        path = self.resolve_weight_file(path)
+        if path.suffix.lower() == ".gguf":
+            return self.metadata(path)
+        try:
+            _, metadata = read_safetensors_index(path)
+        except SafetensorError as e:
+            raise ValueError(f"{path.name} is not a complete safetensors file ({e})") from None
+        return metadata or {}
 
     def load_state_dict(self, path: Optional[Path] = None) -> StateDict:
         path = self.resolve_weight_file(path)
