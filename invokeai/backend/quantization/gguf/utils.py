@@ -3,6 +3,7 @@
 from typing import Callable, Optional, Union
 
 import gguf
+import numpy as np
 import torch
 
 # should not be a Set until this is resolved: https://github.com/pytorch/pytorch/issues/145761
@@ -294,6 +295,20 @@ def dequantize(
     blocks = rows.reshape((n_blocks, type_size))
     blocks = dequantize_blocks(blocks, block_size, type_size, dtype)
     return blocks.reshape(oshape)
+
+
+def has_ggml_decoder(qtype: gguf.GGMLQuantizationType) -> bool:
+    """Whether `GGMLTensor.get_dequantized_tensor` can decode a tensor stored as `qtype`: natively, or through the
+    `gguf` package's numpy fallback. The integer types and F64 have neither, and nor do some block quantizations."""
+    if qtype in TORCH_COMPATIBLE_QTYPES or qtype in DEQUANTIZE_FUNCTIONS:
+        return True
+    # Which types the fallback decodes depends on the installed `gguf`, so it is asked, with one block of zeros.
+    _, type_size = gguf.GGML_QUANT_SIZES[qtype]
+    try:
+        gguf.quants.dequantize(np.zeros((1, type_size), dtype=np.uint8), qtype)
+    except NotImplementedError:
+        return False
+    return True
 
 
 def to_uint32(x: torch.Tensor) -> torch.Tensor:

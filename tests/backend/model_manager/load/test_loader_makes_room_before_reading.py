@@ -28,6 +28,7 @@ from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
 from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
+from invokeai.backend.model_manager.configs.kandinsky_image_sr import KandinskyImageSR_Checkpoint_Config
 from invokeai.backend.model_manager.configs.main import (
     Main_BnBNF4_FLUX_Config,
     Main_Checkpoint_Anima_Config,
@@ -77,6 +78,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import (
 )
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3CheckpointModel, Flux3DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4CheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.kandinsky_image_sr import KandinskyImageSRCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.krea2 import (
     Krea2CheckpointModel,
     Krea2DiffusersModel,
@@ -372,6 +374,7 @@ _COVERED_LOADS = [
     (CLIPSingleFileLoader, CLIPEmbed_Checkpoint_L_Config, SubModelType.TextEncoder, "auto"),
     (ErnieImageCheckpointModel, Main_Checkpoint_ErnieImage_Config, SubModelType.Transformer, "auto"),
     (Ideogram4CheckpointModel, Main_Checkpoint_Ideogram4_Config, SubModelType.Transformer, "auto"),
+    (KandinskyImageSRCheckpointLoader, KandinskyImageSR_Checkpoint_Config, SubModelType.Transformer, "auto"),
     (Krea2CheckpointModel, Main_Checkpoint_Krea2_Config, SubModelType.Transformer, "auto"),
     (FluxCheckpointModel, Main_Checkpoint_FLUX_Config, SubModelType.Transformer, "auto"),
     (Flux2CheckpointModel, Main_Checkpoint_Flux2_Config, SubModelType.Transformer, "auto"),
@@ -402,6 +405,10 @@ _COVERED_LOADS = [
     (LTX2FolderModel, Main_Diffusers_LTX2_Config, SubModelType.Transformer, "mmap"),
     (LTX2Gemma4EncoderModel, Gemma4Encoder_Gemma4Encoder_LTX2_Config, SubModelType.TextEncoder, "mmap"),
 ]
+# The declared load of a loader that takes an unnamed submodel for its only one, asked for the way its node asks.
+_UNNAMED_SUBMODEL_LOADS = [
+    (KandinskyImageSRCheckpointLoader, KandinskyImageSR_Checkpoint_Config, None, "auto"),
+]
 # Covered in a test of its own: the record is a Qwen3-VL encoder viewed as a Text LLM.
 _TEXT_LLM_QWEN3_VL_LOAD = (TextLLMQwen3VLLoader, None, "auto")
 
@@ -412,7 +419,7 @@ _FOLDER_CONFIG_FIELDS = {
 }
 
 
-@pytest.mark.parametrize(("loader_cls", "config_cls", "submodel", "reader"), _COVERED_LOADS)
+@pytest.mark.parametrize(("loader_cls", "config_cls", "submodel", "reader"), _COVERED_LOADS + _UNNAMED_SUBMODEL_LOADS)
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float8_e4m3fn], ids=["mapped", "owned"])
 def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
     cold_loader, monkeypatch, tmp_path, loader_cls, config_cls, submodel, reader, dtype
@@ -429,13 +436,16 @@ def test_windows_cold_load_checks_commit_for_the_selected_safetensors_reader(
     patch_integrated_cuda(monkeypatch, platform="win32")
     monkeypatch.setattr(devices.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 * size))
     monkeypatch.setattr(devices, "_windows_commit_available", lambda: 2 * size)
-    monkeypatch.setattr(loader, "_load_model", lambda *_: torch.nn.Linear(2, 2))
+    opened: list[object] = []
+    monkeypatch.setattr(loader, "_load_model", lambda *args: opened.append(args) or torch.nn.Linear(2, 2))
     # Explicit mmap readers map either dtype; auto readers mmap dense weights and pread fp8 weights.
     if reader == "mmap" or dtype == torch.bfloat16:
         with pytest.raises(torch.OutOfMemoryError, match="Windows commit"):
             loader.load_model(config, submodel)
+        assert opened == [], "the file was opened although its commit was not available"
     else:
         loader.load_model(config, submodel)
+        assert len(opened) == 1
 
 
 @pytest.mark.platform_independent

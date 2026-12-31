@@ -198,7 +198,8 @@ fine-tune है: MOSS-Image उसे सूचीबद्ध करता ह
 Anima के लिए 0.6B, Z-Image और FLUX.2 Klein 4B के लिए 4B, FLUX.2 Klein 9B के लिए 8B। Quantized फ़ोल्डर (`config.json` में
 `quantization_config`, या SDNQ) और दूसरे साइज़ को कोई encoder role नहीं मिलता। Roles इंस्टॉल या
 Re-identify के समय दर्ज होते हैं, इसलिए पहले इंस्टॉल किए गए फ़ोल्डर को re-identify करने पर role मिलता है। सिर्फ़ text encoder वाला फ़ोल्डर (उसके root पर
-कोई tokenizer नहीं) फिर भी Qwen3 encoder के रूप में इंस्टॉल होता है।
+कोई tokenizer नहीं) फिर भी Qwen3 encoder के रूप में इंस्टॉल होता है और तब InvokeAI के साथ आने वाला Qwen3 tokenizer
+इस्तेमाल करता है।
 
 Role सिर्फ़ architecture और साइज़ पर निर्भर करता है, इसलिए उस साइज़ का कोई भी Qwen3 fine-tune (chat, abliterated, distilled)
 भी पेश किया जाता है, और conditioning उसके weights के अनुसार होती है। Anima का अपना encoder Qwen3-0.6B Base (`qwen_3_06b_base`) है;
@@ -260,6 +261,34 @@ starter models करते हैं, उसे किसी नाम की �
   built-in preview decoder इस्तेमाल करता है), `taehv1_5` और "super" TAEHV decoders। वे unknown models के रूप में इंस्टॉल होते हैं।
 - Diffusers `AutoencoderTiny` फ़ोल्डर (उदाहरण के लिए पूरी `madebyollin/taesdxl` repository) VAE के रूप में
   इंस्टॉल होता है और previews के लिए इस्तेमाल नहीं होता। इसकी जगह single file इंस्टॉल करें।
+
+## Upscalers
+
+| Upscaler | Diffusers | Single file (bf16) | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | – | ✓ | ✓ | R |
+
+- Kandinsky ImageSR **Kandinsky ImageSR Upscale** workflow node में चलता है। Diffusers फ़ोल्डर अपना FLUX.1 VAE साथ लाता है;
+  GGUF और INT8 builds में केवल transformer होता है और उन्हें node से जुड़ा FLUX.1 VAE चाहिए। `precision` चाहे जो हो,
+  transformer bf16 में चलता है, क्योंकि इसकी baked tables केवल उसी में चलती हैं।
+- Single files को उनमें embedded transformer config से पहचाना जाता है (`kandinsky-imagesr.transformer_config`; GGUF
+  `general.architecture` `kandinsky-imagesr` भी घोषित करता है) और उनमें ठीक वही transformer होना चाहिए जिसे वह बताती है।
+  इस architecture का ऐसा GGUF जिसकी config गुम या अमान्य हो, या ऐसी फ़ाइल जिसकी config या tensors मेल न खाएँ, अस्वीकार
+  कर दी जाती है (**R**)। Embedded config के बिना safetensors फ़ाइल पहचानी नहीं जाती।
+- **int8** का मतलब प्रकाशित INT8 ConvRot build (`int8_tensorwise`) है; अन्य quantization markers, int4 सहित,
+  अस्वीकार किए जाते हैं (**R**)। **GGUF** block quantizations तब स्वीकार की जाती हैं जब InvokeAI उन्हें
+  decode कर सके (उदाहरण के लिए Q4_0 से Q8_0 तक और Q2_K से Q6_K तक); Q8_1, Q8_K और Q1_0, जिन्हें वह decode नहीं कर
+  सकता, अस्वीकार की जाती हैं (**R**), और ComfyUI-GGUF के `Q8_CR` तथा `Q4_CR` भी।
+- केवल baked releases लोड होते हैं: जिस transformer की config baked नहीं है (`baked_visual_modulation` false या
+  अनुपस्थित), वह अस्वीकार किया जाता है (**R**), और TorchAO-quantized भी, ऐसे संदेश के साथ जो quantization का नाम बताता है।
+- Tensors FP16, BF16 या FP32 में stored होने चाहिए; अपवाद हैं INT8 build के int8 weights और उनके markers, तथा GGUF के
+  वे block quantizations जिन्हें decode किया जा सकता है। बाकी सब, FP64, FP8 और plain integers सहित, अस्वीकार किया जाता है (**R**), Diffusers फ़ोल्डर के
+  VAE में भी। Model लोड होते समय यह जाँच दोबारा चलती है।
+  वह VAE unquantized safetensors weights होने चाहिए जो उसकी config से ठीक-ठीक मेल खाएँ, कोई tensor न कम हो न ज़्यादा, और
+  config में FLUX.1 VAE के `act_fn`, `norm_num_groups`, block types और latent space (`latent_channels`,
+  `scaling_factor`, `shift_factor`) बने रहें, तीन input और तीन output channels के साथ, और VAE को 8x downsample करना चाहिए; `.bin` weights अस्वीकार किए
+  जाते हैं (**R**)। अपने `vae`
+  फ़ोल्डर के बिना pipeline फ़ोल्डर अधूरा मानकर अस्वीकार किया जाता है (**R**)।
 
 ## LoRAs और adapters
 
