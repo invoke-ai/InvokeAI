@@ -1788,6 +1788,7 @@ def _raise_for_undecodable_int8_weights(
     what: str,
     supported: str,
     discarded: tuple[str, ...] = (),
+    markers: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Refuse at install the int8 weights a checkpoint loader decoding ``formats`` would refuse at load.
 
@@ -1797,18 +1798,22 @@ def _raise_for_undecodable_int8_weights(
     the file: one header parse plus a seek per marker, and only for a file with int8 weights to explain.
     ``read_header`` mirrors whether the loader also reads ``_quantization_metadata``, and ``discarded`` the
     layers it drops before reading any marker.
+
+    A caller that has already read the file's `markers` passes them, so that they are not read again: a read that
+    fails here is taken for markers that are not there.
     """
     if not any(
         isinstance(key, str) and key.endswith(".weight") and getattr(value, "dtype", None) is torch.int8
         for key, value in state_dict.items()
     ):
         return
-    try:
-        markers = mod.comfy_quant_markers()
-    except Exception:
-        # Not readable safetensors, so there are no markers to find and nothing explains the int8 weights. The
-        # refusal below is the right answer for that file too.
-        markers = {}
+    if markers is None:
+        try:
+            markers = mod.comfy_quant_markers()
+        except Exception:
+            # Not readable safetensors, so there are no markers to find and nothing explains the int8 weights. The
+            # refusal below is the right answer for that file too.
+            markers = {}
     header_layers = parse_quantization_metadata(mod.metadata()) if read_header else {}
     try:
         undecodable = int8_weights_without_a_decodable_marker(
@@ -2449,12 +2454,23 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         at the wrong noise levels and render noise without any error.
         """
         raw = mod.metadata().get("config")
+        if raw is None:
+            return
+        # A header config that is there but cannot be read may declare any grid, so it is refused, not skipped.
+        unreadable = (
+            "this MiniMax-H3-Image file's header `config` cannot be read, so its PDD sampling grid cannot be checked"
+        )
         try:
-            declared = json.loads(raw)["transformer"] if raw else {}
-        except (ValueError, KeyError, TypeError):
+            config = json.loads(raw)
+        except (ValueError, RecursionError) as e:
+            raise InvalidMatchError(f"{unreadable} ({e}).") from e
+        if not isinstance(config, dict):
+            raise InvalidMatchError(f"{unreadable} (it is not a JSON object).")
+        declared = config.get("transformer")
+        if declared is None:
             return
         if not isinstance(declared, dict):
-            return
+            raise InvalidMatchError(f"{unreadable} (its `transformer` entry is not a JSON object).")
         steps, sigmas = declared.get("pdd_steps"), declared.get("pdd_sigmas")
         if steps is not None and steps != NUM_STEPS:
             raise InvalidMatchError(

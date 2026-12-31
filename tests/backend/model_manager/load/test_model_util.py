@@ -1,4 +1,5 @@
 import errno
+import os
 from pathlib import Path
 
 import pytest
@@ -16,16 +17,49 @@ def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
         "preprocessor_config.json": 16,
         "tokenizer.1.json": 64,
         "model.safetensors": 128,
+        # Transformers searches for the versioned name, so it reads this one too.
+        "my_tokenizer.4.0.0.json": 512,
+        "tiktoken.model": 1024,
     }
     for name, size in files.items():
         (tmp_path / name).write_bytes(b"\0" * size)
 
-    assert calc_tokenizer_size_by_fs(tmp_path) == 95
+    assert calc_tokenizer_size_by_fs(tmp_path) == 1631
     templates = tmp_path / "additional_chat_templates"
     templates.mkdir()
     (templates / "x.jinja").write_bytes(b"\0" * 32)
     (templates / "x.txt").write_bytes(b"\0" * 256)
-    assert calc_tokenizer_size_by_fs(tmp_path) == 127
+    assert calc_tokenizer_size_by_fs(tmp_path) == 1663
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A directory junction on Windows, which needs no privilege there, else a symlink."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_tokenizer_size_can_count_vocabularies_at_any_depth_and_spelling(tmp_path: Path) -> None:
+    folder = tmp_path / "tokenizer"
+    files = {
+        "a/b/tokenizer.4.0.0.json": 1,
+        "a/TOKENIZER.JSON": 2,
+        "a/Vocab.json": 4,
+        # Only vocabularies count below the folder itself.
+        "a/config.json": 8,
+        "a/model.safetensors": 16,
+        "../outside/tokenizer.json": 32,
+    }
+    for name, size in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"\0" * size)
+    _link_folder(folder / "linked", tmp_path / "outside")
+
+    assert calc_tokenizer_size_by_fs(folder, search_subfolders=True) == 7
+    assert calc_tokenizer_size_by_fs(folder) == 0
 
 
 @pytest.mark.parametrize("operation", ["iterdir", "stat"])

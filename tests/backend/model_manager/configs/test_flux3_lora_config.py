@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.patches.lora_conversions import flux3_lora_constants as constants
 from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
 from tests.backend.patches.lora_conversions.lora_state_dicts import flux3_lora_distilled_extract_format
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 R = 4
 # Rows and columns differ, so a factor read along the wrong axis shows.
@@ -229,3 +230,11 @@ def test_a_distillation_extract_s_refusal_ends_with_what_to_install_instead(tmp_
     assert isinstance(result, InvalidMatchError)
     assert str(result).endswith("To sample with distilled weights, install FLUX.3 Klein itself.")
     assert "`" not in str(result)
+
+
+@pytest.mark.parametrize("raw", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_an_unreadable_adapter_header_is_refused(raw: str, tmp_path: Path) -> None:
+    result = _identify(_layer(_LOW_RANK["lora_A/lora_B"]), tmp_path, {"lora_adapter_metadata": raw})
+
+    assert isinstance(result, InvalidMatchError)
+    assert "is not JSON" in str(result)
