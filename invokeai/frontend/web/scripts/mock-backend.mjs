@@ -1500,6 +1500,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
           strict_password_checking: false,
+          remember_me_days: 30,
         });
       }
 

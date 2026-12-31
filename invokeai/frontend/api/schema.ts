@@ -25769,9 +25769,10 @@ export type components = {
          *         allow_private_download_urls: Allow the download queue to fetch from loopback, link-local and private-network addresses. Disabled by default so that a download URL cannot be used to reach services that are only reachable from the server. Enable this only if you install models from a mirror on your own network.
          *         download_proxy: Optional HTTP proxy for model downloads. The proxy must enforce the public-address policy because proxy-side DNS cannot be checked by InvokeAI.
          *         unsafe_disable_picklescan: UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.
-         *         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.
+         *         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.
          *         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
          *         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
+         *         remember_me_token_days: Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.
          *         image_index_enabled: Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
          *         image_index_model: Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.
          *         image_index_device: Set to `cpu` to compute image embeddings on the CPU with a service-local copy of the model - avoids VRAM use and lets indexing run during generations. Any other value is ignored: embeddings otherwise run on the model cache's device, pausing while generations are in progress.
@@ -26362,7 +26363,7 @@ export type components = {
             unsafe_disable_picklescan?: boolean;
             /**
              * Allow Unknown Models
-             * @description Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.
+             * @description Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.
              * @default true
              */
             allow_unknown_models?: boolean;
@@ -26378,6 +26379,12 @@ export type components = {
              * @default false
              */
             strict_password_checking?: boolean;
+            /**
+             * Remember Me Token Days
+             * @description Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.
+             * @default 30
+             */
+            remember_me_token_days?: number;
             /**
              * Image Index Enabled
              * @description Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
@@ -53000,6 +53007,11 @@ export type components = {
              * @description Whether strict password requirements are enforced
              */
             strict_password_checking: boolean;
+            /**
+             * Remember Me Days
+             * @description Lifetime in days of a 'Remember me' token; renewed by activity, so not a fixed session length
+             */
+            remember_me_days: number;
             /**
              * Admin Email
              * @description Email of the first active admin user, if it has one

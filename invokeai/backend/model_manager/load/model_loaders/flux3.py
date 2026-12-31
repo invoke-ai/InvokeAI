@@ -284,6 +284,7 @@ class Flux3CheckpointModel(ModelLoader):
     of the quantized builds `flux3_transformer_from_single_file` reads."""
 
     _bfloat16_safe = True
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:

@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelVariantType,
     SubModelType,
 )
+from invokeai.backend.stable_diffusion.bundled_diffusers_configs import bundled_diffusers_config
 from invokeai.backend.util.silence_warnings import SilenceWarnings
 
 VARIANT_TO_IN_CHANNEL_MAP = {
@@ -128,8 +129,15 @@ class StableDiffusionDiffusersModel(GenericDiffusersLoader):
         # Some weights of the model checkpoint were not used when initializing CLIPTextModelWithProjection:
         # ['text_model.embeddings.position_ids']
 
-        with SilenceWarnings():
-            pipeline = load_class.from_single_file(config.path, torch_dtype=self._torch_dtype)
+        with SilenceWarnings(), bundled_diffusers_config(Path(config.path)) as staged_config:
+            if staged_config is not None:
+                # A bundled config is complete, so diffusers must not touch the Hub.
+                pipeline = load_class.from_single_file(
+                    config.path, torch_dtype=self._torch_dtype, config=str(staged_config), local_files_only=True
+                )
+            else:
+                # Unbundled types keep diffusers' default lookup, which completes a partly cached repo online.
+                pipeline = load_class.from_single_file(config.path, torch_dtype=self._torch_dtype)
 
         if not submodel_type:
             return pipeline

@@ -29,8 +29,9 @@ import {
   type ModelDefaultSetting,
 } from './modelDefaultSettings';
 
-// The Generate reset menu's plan and wording. Only that menu reads them, and it loads with the menu, off the editor's
-// startup; the fields' reset labels read `modelDefaultSettings`.
+// The Generate reset menu's plan and wording. Only that menu and a model switch with "Apply model defaults when switching
+// models" on read them, and they load on demand, off the editor's startup; the fields' reset labels read
+// `modelDefaultSettings`.
 
 /** A component slot a main model can store a default model for. */
 type ComponentSetting = DefaultComponentSlot['setting'];
@@ -167,7 +168,8 @@ export interface ApplyModelDefaultsPlan {
 export const getApplyModelDefaultsPlan = (
   settings: GenerateSettings,
   model: GenerateModelConfig,
-  models: readonly ModelConfig[]
+  models: readonly ModelConfig[],
+  { keepSize = false }: { keepSize?: boolean } = {}
 ): ApplyModelDefaultsPlan => {
   const defaults = getDefaultGenerateSettings(model);
   const components = getModelDefaultComponents(model, settings, models, { replace: true });
@@ -195,7 +197,12 @@ export const getApplyModelDefaultsPlan = (
       continue;
     }
 
-    if (setting === 'aspectRatio' || !isShown(setting, model) || (setting === 'vae' && !isVaeShown)) {
+    if (
+      setting === 'aspectRatio' ||
+      (setting === 'size' && keepSize) ||
+      !isShown(setting, model) ||
+      (setting === 'vae' && !isVaeShown)
+    ) {
       continue;
     }
 
@@ -231,6 +238,22 @@ export const getApplyModelDefaultsPlan = (
     unset,
   };
 };
+
+/** Apply model defaults as a model switch runs it, keeping the size (and so the Canvas frame), and what it changed. */
+export const getModelSwitchDefaults = (
+  settings: GenerateSettings,
+  model: GenerateModelConfig,
+  models: readonly ModelConfig[],
+  t: TFunction,
+  locale: string | undefined
+): { message: string; settings: GenerateSettings } => {
+  const plan = getApplyModelDefaultsPlan(settings, model, models, { keepSize: true });
+  const after = { ...settings, ...plan.patch };
+
+  return { message: describeChanges(plan.changed, settings, after, model, t, locale), settings: after };
+};
+
+export type ModelSwitchDefaults = typeof getModelSwitchDefaults;
 
 /**
  * Settings with every model-governed value reset: the model's where it sets one, the base's otherwise. The VAE and
