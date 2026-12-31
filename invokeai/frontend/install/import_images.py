@@ -408,7 +408,9 @@ class DatabaseMapper:
         assert self.database is not None
         return ImageRecordStorage(self.database).exists(image_name)
 
-    def add_new_image_to_database(self, filename, width, height, metadata, modified_date: datetime.datetime):
+    def add_new_image_to_database(
+        self, filename, width, height, metadata, modified_date: datetime.datetime, has_workflow: bool = False
+    ):
         """Add an image to the database, created when its file was last modified."""
         assert self.database is not None
         self.database.queries.images.insert(
@@ -417,7 +419,7 @@ class DatabaseMapper:
             image_category=ImageCategory.GENERAL,
             width=width,
             height=height,
-            has_workflow=False,
+            has_workflow=has_workflow,
             is_intermediate=False,
             starred=False,
             session_id=None,
@@ -665,7 +667,11 @@ class MediaImportProcessor:
         # add image to db
         print("Adding image to database......", end="")
         modified_time = datetime.datetime.utcfromtimestamp(os.path.getmtime(filepath))
-        db_mapper.add_new_image_to_database(file_name, png_width, png_height, latest_json_string, modified_time)
+        # The same rule as when the app saves an image: the UI can load a workflow from either tag.
+        has_workflow = "invokeai_workflow" in img_info or "invokeai_graph" in img_info
+        db_mapper.add_new_image_to_database(
+            file_name, png_width, png_height, latest_json_string, modified_time, has_workflow
+        )
         print("Done!")
 
         # add image to board
