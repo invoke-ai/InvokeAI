@@ -61,9 +61,12 @@ export interface LiveCanvasEngine {
   subscribe(listener: () => void): () => void;
   flushPendingPixels(): Promise<void>;
   commitFrame(from: CanvasFrameRect, to: CanvasFrameRect, label: string): boolean;
+  /** Nothing can show this engine again, but the closing checkpoint may still flush its pixels. */
+  workbenchClosed(): void;
 }
 
 export interface LiveCanvasEngines {
+  close(): void;
   heldAssets(projectId: string): CanvasHeldAssetRefs | undefined;
   register(projectId: string, source: LiveCanvasEngine): () => void;
   subscribe(listener: () => void): () => void;
@@ -76,6 +79,7 @@ export const createLiveCanvasEngines = (): LiveCanvasEngines => {
   const listeners = new Set<() => void>();
   const notify = (): void => listeners.forEach((listener) => listener());
   return {
+    close: () => [...sources.values()].forEach((source) => source.workbenchClosed()),
     commitFrame: (projectId, from, to, label) => sources.get(projectId)?.commitFrame(from, to, label) ?? false,
     flushPendingPixels: (projectId) => sources.get(projectId)?.flushPendingPixels() ?? Promise.resolve(),
     heldAssets: (projectId) => sources.get(projectId)?.heldAssets(),

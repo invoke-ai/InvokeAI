@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const registry = vi.hoisted(() => ({
   acquire: vi.fn(),
+  peek: vi.fn(),
   release: vi.fn(),
 }));
 
 vi.mock('./engineRegistry', () => ({
   getOrCreateEngine: registry.acquire,
+  peekEngine: registry.peek,
   releaseEngine: registry.release,
 }));
 
@@ -18,6 +20,7 @@ import { createCanvasEngineResource, createImageResolver } from './useCanvasEngi
 describe('Canvas engine React resource', () => {
   beforeEach(() => {
     registry.acquire.mockReset();
+    registry.peek.mockReset();
     registry.release.mockReset();
   });
 

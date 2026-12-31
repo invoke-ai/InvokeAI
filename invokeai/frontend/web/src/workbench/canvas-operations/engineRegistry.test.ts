@@ -49,6 +49,7 @@ const createEngineRegistry = (options?: Parameters<typeof createRegistry>[0]) =>
     ...registry,
     getOrCreateEngine: (projectId: string, deps: EngineDeps) =>
       registry.getOrCreateEngine(projectId, deps, createCanvasEngine),
+    prepareEngine: (projectId: string, deps: EngineDeps) => registry.prepareEngine(projectId, deps, createCanvasEngine),
   };
 };
 
@@ -252,23 +253,100 @@ describe('createEngineRegistry', () => {
     other.lifecycle.dispose();
   });
 
-  it('disposes after the grace period once the last reference is released', async () => {
+  it('keeps everything of the canvas opened last until another one opens, not merely is prepared', async () => {
     const fakeTimers = createFakeTimers();
-    const registry = createEngineRegistry({ gracePeriodMs: 30_000, timers: fakeTimers.timers });
+    const registry = createEngineRegistry({ timers: fakeTimers.timers });
     const engine = registry.getOrCreateEngine('p1', createFakeDeps());
-    const disposeSpy = vi.spyOn(engine.lifecycle, 'dispose');
-    const cooldownSpy = vi.spyOn(engine.lifecycle, 'beginCooldown');
+    const releasePixels = vi.spyOn(engine.lifecycle, 'releaseReconstructible');
+    const settle = () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve);
+      });
 
     registry.releaseEngine('p1');
-    expect(fakeTimers.pending()).toBe(1);
-    expect(cooldownSpy).toHaveBeenCalledOnce();
-    expect(disposeSpy).not.toHaveBeenCalled();
+    await settle();
+    expect(fakeTimers.pending()).toBe(0);
+    expect(releasePixels).not.toHaveBeenCalled();
 
+    registry.getOrCreateEngine('p2', createFakeDeps());
+    await settle();
+    expect(releasePixels).toHaveBeenCalledOnce();
     fakeTimers.flush();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    await settle();
     expect(registry.getEngine('p1')).toBeUndefined();
+
+    registry.releaseEngine('p2');
+    registry.prepareEngine('p3', createFakeDeps());
+    const prepared = registry.peekEngine('p3', undefined);
+    expect(prepared).toBeDefined();
+    await settle();
+    expect(fakeTimers.pending()).toBe(0);
+    expect(registry.getOrCreateEngine('p3', createFakeDeps())).toBe(prepared);
+    fakeTimers.flush();
+    await settle();
+    expect(registry.getEngine('p2')).toBeUndefined();
+    registry.disposeAll();
+  });
+
+  it('retires the last canvas with its Workbench', async () => {
+    const fakeTimers = createFakeTimers();
+    const registry = createEngineRegistry({ timers: fakeTimers.timers });
+    const liveEngines = createLiveCanvasEngines();
+    registry.getOrCreateEngine('p1', { ...createFakeDeps(), liveEngines });
+    registry.releaseEngine('p1');
+
+    liveEngines.close();
+    fakeTimers.flush();
+    await drainUntil(() => registry.getEngine('p1') === undefined);
+    expect(registry.getEngine('p1')).toBeUndefined();
+  });
+
+  it('keeps retrying when an upload fails after its grace period', async () => {
+    const fakeTimers = createFakeTimers();
+    const registry = createEngineRegistry({ timers: fakeTimers.timers });
+    const engine = registry.getOrCreateEngine('p1', createFakeDeps());
+    const upload = createDeferred<'cooled' | 'dirty'>();
+    const beginCooldown = vi
+      .spyOn(engine.lifecycle, 'beginCooldown')
+      .mockReturnValueOnce(upload.promise)
+      .mockResolvedValueOnce('dirty');
+
+    registry.releaseEngine('p1');
+    registry.getOrCreateEngine('p2', createFakeDeps());
+    fakeTimers.flush();
+    upload.resolve('dirty');
+    await drainUntil(() => beginCooldown.mock.calls.length === 2);
+    fakeTimers.flush();
+    await drainUntil(() => beginCooldown.mock.calls.length === 3);
+    fakeTimers.flush();
+    await drainUntil(() => registry.getEngine('p1') === undefined);
+    expect(registry.getEngine('p1')).toBeUndefined();
+    registry.disposeAll();
+  });
+
+  it('disposes the engine of a closed project, at once when idle and otherwise with its last lease', () => {
+    const registry = createEngineRegistry({ timers: createFakeTimers().timers });
+    const open = (projectId: string) => {
+      const deps = createFakeDeps();
+      const { dispatch, getCanvasState } = deps.mutationPort;
+      let isClosed = false;
+      const port = { ...deps.mutationPort, getCanvasState: () => (isClosed ? null : getCanvasState()) };
+      registry.getOrCreateEngine(projectId, { ...deps, mutationPort: port });
+      return () => {
+        isClosed = true;
+        dispatch({ document: createEmptyCanvasDocument(), type: 'replaceCanvasDocument' });
+      };
+    };
+
+    const closeIdle = open('idle');
+    registry.releaseEngine('idle');
+    closeIdle();
+    expect(registry.getEngine('idle')).toBeUndefined();
+
+    open('shown')();
+    expect(registry.getEngine('shown')).toBeDefined();
+    registry.releaseEngine('shown');
+    expect(registry.getEngine('shown')).toBeUndefined();
   });
 
   it('starts a blank canvas with nothing selected on the Brush, and one with content or a selected mask on View', () => {
@@ -311,6 +389,7 @@ describe('createEngineRegistry', () => {
     expect(engine.history.getEntries().dropped).toBeUndefined();
 
     registry.releaseEngine('p1');
+    registry.getOrCreateEngine('other', createFakeDeps());
     fakeTimers.flush();
     await drainUntil(() => registry.getEngine('p1') === undefined);
     expect(registry.getEngine('p1')).toBeUndefined();
@@ -338,10 +417,37 @@ describe('createEngineRegistry', () => {
     expect(engine.interaction.get('activeTool')).toBe(tool);
 
     registry.releaseEngine('p1');
+    registry.getOrCreateEngine('other', createFakeDeps());
     fakeTimers.flush();
     await drainUntil(() => registry.getEngine('p1') === undefined);
 
     expect(registry.getOrCreateEngine('p1', deps).interaction.get('activeTool')).toBe('view');
+    registry.disposeAll();
+  });
+
+  it('picks the tool of a prepared canvas when it opens, and keeps one unopened canvas at most', async () => {
+    const registry = createEngineRegistry({ timers: createFakeTimers().timers });
+    const deps = createFakeDeps();
+
+    registry.getOrCreateEngine('left', createFakeDeps());
+    const releasePixels = vi.spyOn(registry.getEngine('left')!.lifecycle, 'releaseReconstructible');
+    registry.releaseEngine('left');
+    registry.prepareEngine('p1', createFakeDeps());
+    registry.prepareEngine('p2', deps);
+    await Promise.resolve();
+    expect(registry.peekEngine('p1', undefined)).toBeUndefined();
+    expect(releasePixels).not.toHaveBeenCalled();
+
+    const prepared = registry.peekEngine('p2', undefined)!;
+    expect(registry.getEngine('p2')).toBeUndefined();
+    deps.mutationPort.dispatch({ document: documentFrom([layerContract('r1')]), type: 'replaceCanvasDocument' });
+    expect(registry.getOrCreateEngine('p2', deps)).toBe(prepared);
+    expect(prepared.interaction.get('activeTool')).toBe('view');
+
+    prepared.tools.setTool('eraser');
+    registry.prepareEngine('p2', deps);
+    registry.releaseEngine('p2');
+    expect(registry.getOrCreateEngine('p2', deps).interaction.get('activeTool')).toBe('eraser');
     registry.disposeAll();
   });
 
@@ -359,22 +465,28 @@ describe('createEngineRegistry', () => {
     registry.disposeAll();
   });
 
-  it('retains a dirty engine and retries cooldown before disposing it', async () => {
+  it('retains a dirty engine and retries cooldown before releasing and disposing it', async () => {
     const fakeTimers = createFakeTimers();
     const registry = createEngineRegistry({ gracePeriodMs: 30_000, timers: fakeTimers.timers });
     const engine = registry.getOrCreateEngine('p1', createFakeDeps());
     const disposeSpy = vi.spyOn(engine.lifecycle, 'dispose');
+    const releasePixels = vi.spyOn(engine.lifecycle, 'releaseReconstructible');
     const cooldownSpy = vi
       .spyOn(engine.lifecycle, 'beginCooldown')
       .mockResolvedValueOnce('dirty')
       .mockResolvedValueOnce('cooled');
 
     registry.releaseEngine('p1');
+    registry.getOrCreateEngine('p2', createFakeDeps());
+    await Promise.resolve();
+    await Promise.resolve();
+    releasePixels.mockClear();
     fakeTimers.flush();
     await Promise.resolve();
     await Promise.resolve();
 
     expect(registry.getEngine('p1')).toBe(engine);
+    expect(releasePixels).toHaveBeenCalledOnce();
     expect(disposeSpy).not.toHaveBeenCalled();
     expect(cooldownSpy).toHaveBeenCalledTimes(2);
     expect(fakeTimers.pending()).toBe(1);
@@ -433,6 +545,7 @@ describe('createEngineRegistry', () => {
     const disposeSpy = vi.spyOn(engine.lifecycle, 'dispose');
     const activateSpy = vi.spyOn(engine.lifecycle, 'activate');
 
+    registry.getOrCreateEngine('p2', createFakeDeps());
     registry.releaseEngine('p1');
     expect(fakeTimers.pending()).toBe(1);
 
@@ -444,14 +557,14 @@ describe('createEngineRegistry', () => {
     fakeTimers.flush();
     expect(disposeSpy).not.toHaveBeenCalled();
 
-    engine.lifecycle.dispose();
+    registry.disposeAll();
   });
 
   it('synchronously disposes every active and cooling engine', () => {
     const fakeTimers = createFakeTimers();
     const registry = createEngineRegistry({ timers: fakeTimers.timers });
-    const active = registry.getOrCreateEngine('active', createFakeDeps());
     const cooling = registry.getOrCreateEngine('cooling', createFakeDeps());
+    const active = registry.getOrCreateEngine('active', createFakeDeps());
     const activeDispose = vi.spyOn(active.lifecycle, 'dispose');
     const coolingDispose = vi.spyOn(cooling.lifecycle, 'dispose');
 
@@ -618,11 +731,9 @@ describe('createEngineRegistry', () => {
 
     registry.releaseEngine(project.id);
     await drainUntil(() => uploadImage.mock.calls.length === 1);
-    expect(fakeTimers.pending()).toBe(1);
 
     const reacquired = registry.getOrCreateEngine(project.id, deps);
     expect(reacquired).toBe(engine);
-    expect(fakeTimers.pending()).toBe(0);
 
     uploaded.resolve({ height: 8, imageName: 'persisted-after-reacquire.png', width: 8 });
     await bitmapStore.flushPendingUploads();
@@ -641,6 +752,7 @@ describe('createEngineRegistry', () => {
 
     registry.getOrCreateEngine('p1', deps);
     registry.getOrCreateEngine('p1', deps);
+    registry.getOrCreateEngine('p2', deps);
 
     registry.releaseEngine('p1');
     expect(fakeTimers.pending()).toBe(0);

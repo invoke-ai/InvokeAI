@@ -68,8 +68,8 @@ export interface GroupSurfaceCache {
   /** For displayed pixels that changed without a cache version (a spatial result landed). */
   invalidate(groupIds: Iterable<string>): void;
   retainSpatial(keep: (groupId: string) => boolean): void;
-  /** Abandoned slots show a per-pixel interim next read and restart; exact and failed slots keep their state. */
-  cancelSpatial(): void;
+  /** Abandoned slots show a per-pixel interim next read and restart; exact and failed slots keep their state. True when there were any. */
+  cancelSpatial(): boolean;
   /** A slot read at or after a captured tick is in use by that frame. */
   tick(): number;
   /** Keeps slots read after `sinceTick`. */
@@ -787,12 +787,14 @@ export const createGroupSurfaceCache = (deps: GroupSurfaceDeps): GroupSurfaceCac
   return {
     byteSize: () => totalBytes,
     cancelSpatial: () => {
-      for (const owner of display?.cancel() ?? []) {
+      const cancelled = display?.cancel() ?? [];
+      for (const owner of cancelled) {
         const spatial = slotsByOwner.get(owner)?.spatial;
         if (spatial) {
           spatial.adjustedFor = null;
         }
       }
+      return cancelled.length > 0;
     },
     clear: () => {
       const all = [...cache.values()].flat();

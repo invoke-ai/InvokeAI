@@ -56,9 +56,9 @@ export interface AdjustedSurfaceCache {
   delete(layerId: string): void;
   /**
    * Abandons running and scheduled spatial jobs, dropping the interims they would have replaced; exact and failed
-   * spatial surfaces keep their pixels and state.
+   * spatial surfaces keep their pixels and state. True when there was any.
    */
-  cancelSpatial(): void;
+  cancelSpatial(): boolean;
   /**
    * Drops the spatial state and surface of every layer `keep` rejects, e.g. one whose stack lost its spatial entries or
    * that was removed while not drawn, so no stale status outlives its stack.
@@ -220,9 +220,11 @@ export const createAdjustedSurfaceCache = (
       cache.delete(layerId, 'adjustments');
     },
     cancelSpatial: () => {
-      for (const layerId of display?.cancel() ?? []) {
+      const cancelled = display?.cancel() ?? [];
+      for (const layerId of cancelled) {
         cache.delete(layerId, 'adjustments');
       }
+      return cancelled.length > 0;
     },
     dispose: () => {
       dropSlots(display?.ownerIds() ?? []);

@@ -53,6 +53,7 @@ export interface RasterControllerOptions {
   readonly imageResolver?: (imageName: string, signal?: AbortSignal) => Promise<Blob>;
   /** Layers whose live pixels nothing else can reconstruct: unpersisted paint and open edit sessions. */
   readonly isLayerHeld?: (layerId: string) => boolean;
+  readonly onUnpinned?: () => void;
   /** Layers whose live cache already includes their adjustments (an open pixel transaction), drawn raw. */
   readonly isAdjustmentBaked?: (layerId: string) => boolean;
   /** A spatial adjustment result changed a layer's displayed pixels; its cache version did not change. */
@@ -107,7 +108,10 @@ export class RasterController {
     this.diagnostics = options.diagnostics;
     this.isLayerHeld = options.isLayerHeld ?? (() => false);
     this.isAdjustmentBaked = options.isAdjustmentBaked ?? (() => false);
-    const memory = new RasterMemoryBudgetController({ budgetBytes: options.budgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES });
+    const memory = new RasterMemoryBudgetController({
+      budgetBytes: options.budgetBytes ?? DEFAULT_CACHE_BUDGET_BYTES,
+      onUnpinned: options.onUnpinned,
+    });
     this.memory = memory;
     this.bitmaps = createDecodedBitmapPool({ onBytesChange: (bytes) => memory.setCategoryBytes('decoded', bytes) });
     this.layers = createLayerCacheStore(options.backend, {
@@ -193,11 +197,12 @@ export class RasterController {
   /**
    * Abandons the display's queued and running spatial jobs, dropping the interims they would have replaced. Exact jobs
    * of pixel-writing operations keep running: their own operation's signal governs them, and detached snapshots stay
-   * valid through cooldown.
+   * valid through cooldown. True when there were any.
    */
-  cancelSpatialAdjustments(): void {
-    this.adjustments.cancelSpatial();
-    this.groups.cancelSpatial();
+  cancelSpatialAdjustments(): boolean {
+    const layers = this.adjustments.cancelSpatial();
+    const groups = this.groups.cancelSpatial();
+    return layers || groups;
   }
 
   /** Drops every derived and group surface, the display's spatial work and each base cache nothing pins or holds. */
@@ -337,12 +342,13 @@ export class RasterController {
     job.controller.abort();
   }
 
-  cancelAllRasterization(): void {
+  cancelAllRasterization(): boolean {
     const jobs = [...this.jobs.values()];
     this.jobs.clear();
     for (const job of jobs) {
       job.controller.abort();
     }
+    return jobs.length > 0;
   }
 
   hasActiveSourceImage(imageName: string): boolean {

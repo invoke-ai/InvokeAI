@@ -207,7 +207,6 @@ import { createSamTool } from '@workbench/canvas-engine/tools/samTool';
 import { createShapeTool } from '@workbench/canvas-engine/tools/shapeTool';
 import { createTextTool } from '@workbench/canvas-engine/tools/textTool';
 import { createTransformTool } from '@workbench/canvas-engine/tools/transformTool';
-import { FULL_DAMAGE } from '@workbench/canvas-engine/types';
 import { createVectorRuntime } from '@workbench/canvas-engine/vectorRuntime';
 import { createViewport, type Viewport } from '@workbench/canvas-engine/viewport';
 
@@ -362,6 +361,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     onAdjustedSurfaceSettled: (layerId) => onAdjustedSurfaceSettled(layerId),
     onAdjustmentStatus: (ownerId, status) => onAdjustmentStatus(ownerId, status),
     onGroupSurfaceSettled: (groupId) => onGroupSurfaceSettled(groupId),
+    onUnpinned: () => reclaimWhileIdle(),
     onVersionChange: (layerId) => editingController?.invalidateLayer(layerId),
     createSpatialExecutor: opts.createSpatialExecutor,
   });
@@ -474,7 +474,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   let pixelEditController: PixelEditController | null = null;
 
   const cancelLayerRasterization = (layerId: string): void => rasterController.cancelRasterization(layerId);
-  const cancelAllLayerRasterizations = (): void => rasterController.cancelAllRasterization();
+  const cancelAllLayerRasterizations = (): boolean => rasterController.cancelAllRasterization();
 
   let disposed = false;
   let lifecycleState: 'active' | 'cooling' | 'cool' | 'disposed' = 'active';
@@ -1899,15 +1899,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     projectWasPresent = projectIsPresent;
   });
 
-  // Suppressed during synchronous resize repaint to avoid a second identical composite.
-  let suppressViewportInvalidate = false;
-
   const unsubscribeViewport = viewport.subscribe(() => {
     stores.zoom.set(viewport.getZoom());
     vectorRuntime.editor.refreshAvailability();
-    if (!suppressViewportInvalidate) {
-      scheduler.invalidate({ view: true });
-    }
+    scheduler.invalidate({ view: true });
   });
 
   const subscribeSizeChange = (store: ScalarStore<{ size: number }>, toolId: ToolId): (() => void) => {
@@ -2162,23 +2157,26 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     vectorRuntime.editor.discard();
     editingController.cooldown();
     clearStagedPreview();
-    clearStagedPreviewCache();
     controlView.clear();
     detach();
-    cancelAllLayerRasterizations();
-    rasterController.cancelSpatialAdjustments();
+    const cancelledRasterization = cancelAllLayerRasterizations();
+    const cancelledAdjustments = rasterController.cancelSpatialAdjustments();
+    if (cancelledRasterization || cancelledAdjustments) {
+      // Nothing else asks again for the pixels this work owed the canvas and the thumbnails.
+      scheduler.invalidate({ all: true });
+      for (const { id } of getDocumentLeaves(mirror.getDocument())) {
+        if (stores.thumbnailStatus.get(id) === 'loading') {
+          stores.thumbnailStatus.delete(id);
+        }
+      }
+    }
     cooldownPromise = persistenceController.flush().then(
       () => {
         if (disposed || lifecycleState !== 'cooling' || lifecycleGeneration !== generation) {
           return 'cooled';
         }
-        rasterController.releaseReconstructible();
-        renderController.previews.clearFilters();
-        checkerboardTile = null;
-        maskPatternTiles.clear();
-        stores.thumbnailStatus.clear();
-        historyController.cooldown();
         lifecycleState = 'cool';
+        compositeFrame.reclaim();
         return 'cooled';
       },
       () => {
@@ -2192,20 +2190,53 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     return cooldownPromise;
   };
 
+  let idleReclaim: ReturnType<typeof setTimeout> | null = null;
+  /** An idle engine draws no frame to enforce the budget, yet an invocation can still load its layers. */
+  const reclaimWhileIdle = (): void => {
+    if (lifecycleState === 'active' || idleReclaim !== null) {
+      return;
+    }
+    // A task later, as a frame would be: the operation may read the cache right after it lets go.
+    idleReclaim = setTimeout(() => {
+      idleReclaim = null;
+      if (!disposed && lifecycleState !== 'active') {
+        compositeFrame.reclaim();
+      }
+    }, 0);
+  };
+
+  const releaseReconstructible = (): void => {
+    if (lifecycleState !== 'cool') {
+      return;
+    }
+    clearStagedPreviewCache();
+    rasterController.releaseReconstructible();
+    renderController.previews.clearFilters();
+    checkerboardTile = null;
+    maskPatternTiles.clear();
+    stores.thumbnailStatus.clear();
+    historyController.cooldown();
+    scheduler.invalidate({ all: true });
+  };
+
   const resize = (cssWidth: number, cssHeight: number, dpr: number): void => {
     // A relayout that resizes the surface can also move it; input re-reads its origin on the next event.
     pipeline.dropHeldOrigin();
     wheelInput.endBurst();
-    suppressViewportInvalidate = true;
     viewport.setViewportSize(cssWidth, cssHeight, dpr);
-    suppressViewportInvalidate = false;
     // The viewport owns the clamped ratio so the backing size and every view matrix agree.
     const backingDpr = viewport.getDpr();
     const backingWidth = Math.round(cssWidth * backingDpr);
     const backingHeight = Math.round(cssHeight * backingDpr);
-    renderController.resize(backingWidth, backingHeight);
-    // Resize clears canvas pixels; recomposite in the same task to avoid a blank frame.
-    render({ all: true, damage: FULL_DAMAGE, layers: new Set<string>(), overlay: true, view: true });
+    const frame = renderController.resize(backingWidth, backingHeight);
+    if (frame === 'kept') {
+      return;
+    }
+    scheduler.invalidate({ all: true });
+    if (frame === 'cleared') {
+      // A ResizeObserver runs after the frame callbacks, so a scheduled render would leave one blank frame.
+      scheduler.flush();
+    }
   };
 
   let hasEverFitToView = false;
@@ -2879,6 +2910,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     dispose,
     flushPendingUploads: (options) => persistenceController.flush(options),
     getLifecycleState: () => lifecycleState,
+    releaseReconstructible,
   };
   const layerController = new LayerController({
     booleanMerge: {

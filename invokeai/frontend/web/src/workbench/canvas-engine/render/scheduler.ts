@@ -41,6 +41,7 @@ export interface RenderScheduler {
    * same frame. Returns an idempotent cancel.
    */
   beforeNextFrame(task: () => void): () => void;
+  flush(): void;
   /** Suspend frame scheduling (e.g. widget detach); invalidations still accumulate. */
   pause(): void;
   /** Resume scheduling; flushes any invalidations accumulated while paused. */
@@ -174,15 +175,27 @@ export const createRenderScheduler = (deps: RenderSchedulerDeps): RenderSchedule
     };
   };
 
+  const cancelScheduledFrame = (): void => {
+    if (frameHandle !== null) {
+      cancelFrame(frameHandle);
+      frameHandle = null;
+    }
+  };
+
+  const flush = (): void => {
+    if (disposed || paused) {
+      return;
+    }
+    cancelScheduledFrame();
+    runFrame();
+  };
+
   const pause = (): void => {
     if (disposed || paused) {
       return;
     }
     paused = true;
-    if (frameHandle !== null) {
-      cancelFrame(frameHandle);
-      frameHandle = null;
-    }
+    cancelScheduledFrame();
   };
 
   const resume = (): void => {
@@ -199,15 +212,13 @@ export const createRenderScheduler = (deps: RenderSchedulerDeps): RenderSchedule
     }
     disposed = true;
     frameTasks.clear();
-    if (frameHandle !== null) {
-      cancelFrame(frameHandle);
-      frameHandle = null;
-    }
+    cancelScheduledFrame();
   };
 
   return {
     beforeNextFrame,
     dispose,
+    flush,
     invalidate,
     get isPaused() {
       return paused;

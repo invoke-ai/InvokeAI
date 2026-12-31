@@ -2,6 +2,7 @@ import type { CanvasEngine, ImageResolver } from '@workbench/canvas-engine/api';
 
 import { useFontRuntime } from '@features/fonts/react';
 import { galleryImageUrls } from '@features/gallery/utility';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { CanvasImageMissingError } from '@workbench/canvas-engine/api';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
 import { publishLayerPanelSelection, readLayerPanelState } from '@workbench/layerPanelState';
@@ -23,12 +24,13 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { EngineDeps } from './engineRegistry';
 
 import { createCanvasEngine } from './createCanvasEngine';
-import { getOrCreateEngine, releaseEngine } from './engineRegistry';
+import { getOrCreateEngine, peekEngine, prepareEngine, releaseEngine } from './engineRegistry';
 
 export type CanvasEngineHandle = CanvasEngine;
 
 export interface CanvasEngineResource {
   getSnapshot(): CanvasEngine | null;
+  prepare(): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -51,12 +53,14 @@ export const createImageResolver = (): ImageResolver => async (imageName, signal
 /**
  * Turns one registry lease into a React external store. The first subscriber acquires the engine and the last
  * subscriber releases it, so speculative renders never create engines and StrictMode subscriptions remain balanced.
+ * Before that a warm engine is only read, so a canvas shown again renders with it at once.
  */
 export const createCanvasEngineResource = (projectId: string, deps: EngineDeps): CanvasEngineResource => {
   let engine: CanvasEngine | null = null;
   const listeners = new Set<() => void>();
   return {
-    getSnapshot: () => engine,
+    getSnapshot: () => engine ?? peekEngine(projectId, deps.liveEngines) ?? null,
+    prepare: () => prepareEngine(projectId, deps, createCanvasEngine),
     subscribe: (listener) => {
       listeners.add(listener);
       if (listeners.size === 1) {
@@ -74,15 +78,15 @@ export const createCanvasEngineResource = (projectId: string, deps: EngineDeps):
   };
 };
 
-/** Returns the active project's shared engine through a balanced registry lease. */
-export const useCanvasEngine = (): CanvasEngineHandle | null => {
+const useCanvasEngineResource = (): CanvasEngineResource => {
   const fonts = useFontRuntime();
   const store = useWorkbenchInternalStore();
   const persistence = useWorkbenchPersistenceService();
   const liveEngines = useWorkbenchLiveCanvasEngines();
   const { notifications } = useWorkbenchCommands();
   const projectId = useActiveProjectId();
-  const resource = useMemo(
+
+  return useMemo(
     () =>
       createCanvasEngineResource(projectId, {
         ensureProjectOnServer: async () => {
@@ -122,6 +126,19 @@ export const useCanvasEngine = (): CanvasEngineHandle | null => {
       }),
     [fonts, liveEngines, notifications.reportError, persistence, projectId, store]
   );
+};
+
+/** Returns the active project's shared engine through a balanced registry lease. */
+export const useCanvasEngine = (): CanvasEngineHandle | null => {
+  const resource = useCanvasEngineResource();
 
   return useSyncExternalStore(resource.subscribe, resource.getSnapshot, resource.getSnapshot);
+};
+
+/** Readies the active project's engine without a lease, so a hidden canvas or layers panel can render in full. */
+export const PrepareCanvasEngine = (): null => {
+  const resource = useCanvasEngineResource();
+  useMountEffect(resource.prepare);
+
+  return null;
 };

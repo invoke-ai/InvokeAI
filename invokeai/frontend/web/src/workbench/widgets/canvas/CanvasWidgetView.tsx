@@ -33,7 +33,7 @@ import {
   useWorkbenchQueries,
   useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useModelGridSize } from './bboxGrid';
@@ -95,7 +95,6 @@ const MissingFontsDialog = lazy(() =>
   import('./MissingFontsDialog').then((module) => ({ default: module.MissingFontsDialog }))
 );
 
-/** The shared engine stays stable for this keyed project/instance lease. */
 const CanvasShortcutHintRegistration = ({
   engine,
   projectId,
@@ -110,15 +109,15 @@ const CanvasShortcutHintRegistration = ({
   return null;
 };
 
-// Reset only the registration lease when its APIs or translator change, leaving Canvas state mounted.
-let hotkeyRegistrationKeys: WeakMap<object, number> | null = null;
-let nextHotkeyRegistrationKey = 0;
-const hotkeyRegistrationKey = (identity: object): number => {
-  hotkeyRegistrationKeys ??= new WeakMap();
-  let key = hotkeyRegistrationKeys.get(identity);
+// Remounts only the children registered with an API, translator or engine when that object is replaced.
+let identityKeys: WeakMap<object, number> | null = null;
+let nextIdentityKey = 0;
+const identityKey = (identity: object): number => {
+  identityKeys ??= new WeakMap();
+  let key = identityKeys.get(identity);
   if (key === undefined) {
-    key = ++nextHotkeyRegistrationKey;
-    hotkeyRegistrationKeys.set(identity, key);
+    key = ++nextIdentityKey;
+    identityKeys.set(identity, key);
   }
   return key;
 };
@@ -514,30 +513,29 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       {...fileDragHandlers}
     >
       <CanvasHotkeyRegistration
-        key={[runtime.commands, runtime.hotkeys, t].map(hotkeyRegistrationKey).join(':')}
+        key={[runtime.commands, runtime.hotkeys, t].map(identityKey).join(':')}
         commands={runtime.commands}
         hotkeys={runtime.hotkeys}
         execute={executeCanvasHotkey}
         t={t}
       />
-      {engine ? (
-        <CanvasShortcutHintRegistration
-          key={`${projectId}:${instance.id}`}
-          engine={engine}
-          projectId={projectId}
-          instanceId={instance.id}
-        />
-      ) : null}
       <CanvasColorFeed engine={engine} />
-      {engine ? <CanvasFrameLockFeed key={`${projectId}:frame-lock`} engine={engine} projectId={projectId} /> : null}
+      {/* These bind to one engine on mount; a canvas hidden long enough can come back with another. */}
       {engine ? (
-        <CanvasScrollInputFeed key={`${projectId}:scroll-input`} engine={engine} projectId={projectId} />
+        <Fragment key={identityKey(engine)}>
+          <CanvasShortcutHintRegistration
+            key={instance.id}
+            engine={engine}
+            projectId={projectId}
+            instanceId={instance.id}
+          />
+          <CanvasFrameLockFeed engine={engine} projectId={projectId} />
+          <CanvasScrollInputFeed engine={engine} projectId={projectId} />
+          <CanvasEditRefusalNotices engine={engine} />
+          <CanvasStagedRegionsFeed engine={engine} projectId={projectId} />
+          <CanvasMissingFonts engine={engine} />
+        </Fragment>
       ) : null}
-      {engine ? <CanvasEditRefusalNotices key={`${projectId}:edit-refusals`} engine={engine} /> : null}
-      {engine ? (
-        <CanvasStagedRegionsFeed key={`${projectId}:staged-regions`} engine={engine} projectId={projectId} />
-      ) : null}
-      {engine ? <CanvasMissingFonts key={projectId} engine={engine} /> : null}
       <CanvasSurfaceContextLayout
         surface={canvasSurface}
         onContextMenu={handleSurfaceContextMenu}

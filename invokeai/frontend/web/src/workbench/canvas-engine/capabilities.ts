@@ -620,7 +620,10 @@ export type CanvasLifecycleState = 'active' | 'cooling' | 'cool' | 'disposed';
 
 export interface CanvasLifecycleCapability {
   activate(): void;
+  /** Ends the engine's work and persists its pixels; they stay in memory until `releaseReconstructible`. */
   beginCooldown(): Promise<'cooled' | 'dirty'>;
+  /** Drops what a `cool` engine can rebuild and trims its history; does nothing in any other state. */
+  releaseReconstructible(): void;
   dispose(): void;
   getLifecycleState(): CanvasLifecycleState;
   /** With `waitForHeldPixels: false` it rejects instead of waiting on an open edit's dirty pixels. */

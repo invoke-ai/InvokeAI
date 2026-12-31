@@ -108,6 +108,7 @@ it('announces engines registering and releasing their held media', () => {
       notifyEngine = listener;
       return () => undefined;
     },
+    workbenchClosed: () => undefined,
   });
   expect(sources.heldAssets('project-1')).toEqual({ images: ['undo.png'], videos: [] });
   notifyEngine();
@@ -124,6 +125,7 @@ it("crosses a registered engine's paint barrier and treats an unregistered proje
     flushPendingPixels,
     heldAssets: () => ({ images: [], videos: [] }),
     subscribe: () => () => undefined,
+    workbenchClosed: () => undefined,
   });
 
   await expect(sources.flushPendingPixels('project-1')).rejects.toThrow('upload failed');
