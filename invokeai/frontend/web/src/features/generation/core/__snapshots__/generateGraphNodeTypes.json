@@ -124,6 +124,8 @@
         "flux_denoise",
         "flux_fill",
         "flux_ip_adapter",
+        "flux_kontext",
+        "flux_kontext_image_prep",
         "flux_lora_collection_loader",
         "flux_model_loader",
         "flux_text_encoder",
@@ -245,16 +247,19 @@
         "standalone-components": [
           "qwenVLEncoderModel",
           "vae"
-        ]
+        ],
+        "edit-diffusers": []
       },
       "nodeTypes": [
         "collect",
         "core_metadata",
+        "image",
         "img_nsfw",
         "img_watermark",
         "integer",
         "lora_selector",
         "qwen_image_denoise",
+        "qwen_image_i2l",
         "qwen_image_l2i",
         "qwen_image_lora_collection_loader",
         "qwen_image_model_loader",
@@ -1208,6 +1213,7 @@
         "controlnet_vae",
         "fill_conditioning",
         "ip_adapter",
+        "kontext_conditioning",
         "positive_text_conditioning",
         "seed",
         "transformer"
@@ -1305,7 +1311,9 @@
       ]
     },
     "flux_kontext": {
-      "inputs": [],
+      "inputs": [
+        "image"
+      ],
       "literalInputs": {
         "image": [],
         "is_intermediate": [
@@ -1317,6 +1325,21 @@
       },
       "outputs": [
         "kontext_cond"
+      ]
+    },
+    "flux_kontext_image_prep": {
+      "inputs": [],
+      "literalInputs": {
+        "images": [],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "image"
       ]
     },
     "flux_lora_collection_loader": {
@@ -2587,6 +2610,7 @@
       "inputs": [
         "negative_conditioning",
         "positive_conditioning",
+        "reference_latents",
         "seed",
         "transformer",
         "vae"
@@ -2620,9 +2644,13 @@
     },
     "qwen_image_i2l": {
       "inputs": [
+        "image",
         "vae"
       ],
       "literalInputs": {
+        "height": [
+          1024
+        ],
         "image": [],
         "is_intermediate": [
           true
@@ -2632,6 +2660,9 @@
         ],
         "use_cache": [
           true
+        ],
+        "width": [
+          1024
         ]
       },
       "outputs": [
@@ -2698,7 +2729,8 @@
     "qwen_image_text_encoder": {
       "inputs": [
         "prompt",
-        "qwen_vl_encoder"
+        "qwen_vl_encoder",
+        "reference_images"
       ],
       "literalInputs": {
         "is_intermediate": [

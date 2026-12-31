@@ -64,6 +64,8 @@ const SHAPE_OVERRIDES: Partial<Record<SupportedGenerateBase, readonly ModelShape
     { label: 'dev-standalone', overrides: { format: 'gguf_quantized', variant: 'dev' } },
     { label: 'klein-9b-standalone', overrides: { format: 'gguf_quantized', variant: 'klein_9b' } },
   ],
+  // Only the Edit variant takes reference images.
+  'qwen-image': [...DEFAULT_SHAPES, { label: 'edit-diffusers', overrides: { format: 'diffusers', variant: 'edit' } }],
   // The Vision Tower slot opens only beside a GGUF encoder, so that path needs its own shape (Krea-2 below).
   'qwen-image-2-1': [
     ...DEFAULT_SHAPES,
@@ -256,6 +258,15 @@ const tunedReferenceImagesFor = (
   image: GenerateReferenceImageAsset,
   components: ReferenceVisionComponents
 ): GenerateReferenceImage[] | undefined => {
+  // A Kontext reference bound to the selected model; the default recipe covers the IP adapter.
+  if (model.base === 'flux') {
+    return [{ config: { image, model, type: 'flux_kontext_reference_image' }, id: 'kontext', isEnabled: true }];
+  }
+
+  if (model.base === 'qwen-image' && model.variant === 'edit') {
+    return [{ config: { image, type: 'qwen_image_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   if (model.base === 'krea-2') {
     return [{ config: { image, styleStrength: 1, type: 'krea2_reference_image' }, id: 'style', isEnabled: true }];
   }
