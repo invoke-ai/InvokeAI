@@ -33,7 +33,7 @@ def test_imports_images_onto_boards_found_or_created_by_name(tmp_path: Path) -> 
         # Any board of the name serves, whoever owns it, archived or not.
         assert mapper.database is not None
         other = UserService(mapper.database).create(
-            UserCreateRequest(email="other@test.com", password="OtherPass123", display_name="other")
+            UserCreateRequest(email="other@test.com", password="OtherPass123", username="other")
         )
         boards = BoardRecordStorage(mapper.database)
         theirs = boards.save("Theirs", other.user_id).board_id

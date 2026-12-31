@@ -23,6 +23,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import IPAdap
 from invokeai.backend.stable_diffusion.diffusion.shared_invokeai_diffusion import InvokeAIDiffuserComponent
 from invokeai.backend.stable_diffusion.diffusion.unet_attention_patcher import UNetAttentionPatcher, UNetIPAdapterData
 from invokeai.backend.stable_diffusion.extensions.preview import PipelineIntermediateState
+from invokeai.backend.stable_diffusion.schedulers.schedulers import get_sampler_step_indices
 from invokeai.backend.util.attention import auto_detect_slice_size
 from invokeai.backend.util.hotfixes import ControlNetModel
 
@@ -188,7 +189,8 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
             slice_size = config.attention_slice_size
             if slice_size == "auto":
                 slice_size = auto_detect_slice_size(latents)
-            elif slice_size == "balanced":
+            if slice_size == "balanced":
+                # diffusers calls this size "auto": half of each attention head.
                 slice_size = "auto"
             self.enable_attention_slicing(slice_size=slice_size)
             return
@@ -207,15 +209,17 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
         if torch.backends.mps.is_available():
             return
 
-        # The remainder if this code is called when attention_type=='auto'.
-        if self.unet.device.type in ("cuda", "xpu"):
+        # The remainder of this code is called when attention_type=='auto'. The device is that of the latents, which the
+        # UNet computes on: `self.unet.device` is its first parameter's, and partial loading can leave that one in RAM.
+        # A GPU would then be given the sliced attention of a CPU, far slower, and the cached UNet would keep it.
+        if latents.device.type in ("cuda", "xpu"):
             if is_xformers_available() and prefer_xformers:
                 self.enable_xformers_memory_efficient_attention()
                 return
             # torch-sdp is the default in diffusers.
             return
 
-        if auto_detect_slice_size(latents, device=self.unet.device) == "max":
+        if auto_detect_slice_size(latents) == "max":
             self.enable_attention_slicing(slice_size="max")
         else:
             self.disable_attention_slicing()
@@ -370,14 +374,21 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
                 )
             )
 
+            sampler_step_indices = get_sampler_step_indices(self.scheduler, timesteps)
             for i, t in enumerate(self.progress_bar(timesteps)):
+                # HiDiffusion modules share this dictionary. Setting the index here prevents separate CFG forwards from
+                # advancing the RAU-Net schedule independently and lets window attention reuse one shift for the whole
+                # evaluation. Its phases are in positions of `timesteps`, not in sampler steps.
+                if hasattr(self.unet, "info"):
+                    self.unet.info["step_index"] = i
+
                 batched_t = t.expand(batch_size)
                 step_output = self.step(
                     t=batched_t,
                     latents=latents,
                     conditioning_data=conditioning_data,
-                    step_index=i,
-                    total_step_count=len(timesteps),
+                    step_index=sampler_step_indices[i],
+                    total_step_count=sampler_step_indices[-1] + 1,
                     scheduler_step_kwargs=scheduler_step_kwargs,
                     mask_guidance=mask_guidance,
                     mask=mask,
@@ -430,11 +441,6 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
     ):
         # invokeai_diffuser has batched timesteps, but diffusers schedulers expect a single value
         timestep = t[0]
-
-        # HiDiffusion modules share this dictionary. Setting the logical step here prevents separate CFG forwards from
-        # advancing the RAU-Net schedule independently and lets window attention reuse one shift for the whole step.
-        if hasattr(self.unet, "info"):
-            self.unet.info["step_index"] = step_index
 
         # Handle masked image-to-image (a.k.a inpainting).
         if mask_guidance is not None:

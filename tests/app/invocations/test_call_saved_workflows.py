@@ -54,7 +54,7 @@ def build_user_dto(*, user_id: str = "user-1", is_admin: bool = False) -> UserDT
     return UserDTO(
         user_id=user_id,
         email=f"{user_id}@example.test",
-        display_name=user_id,
+        username=user_id,
         is_admin=is_admin,
         is_active=True,
         created_at="2026-04-08T00:00:00Z",

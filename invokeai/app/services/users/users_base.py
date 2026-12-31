@@ -29,7 +29,7 @@ class UserServiceBase(ABC):
             The created user
 
         Raises:
-            ValueError: If email already exists or (when strict) password is weak
+            ValueError: If neither username nor email is given, either already exists, or (when strict) password is weak
         """
         pass
 
@@ -62,7 +62,19 @@ class UserServiceBase(ABC):
         """Get user by email.
 
         Args:
-            email: The email address
+            email: The email address, normalized the way a stored one is; an invalid one finds nothing
+
+        Returns:
+            UserDTO if found, None otherwise
+        """
+        pass
+
+    @abstractmethod
+    def get_by_username(self, username: str) -> UserDTO | None:
+        """Get user by username, ignoring case.
+
+        Args:
+            username: The username, normalized the way a stored one is; an invalid one finds nothing
 
         Returns:
             UserDTO if found, None otherwise
@@ -72,6 +84,8 @@ class UserServiceBase(ABC):
     @abstractmethod
     def update(self, user_id: str, changes: UserUpdateRequest, strict_password_checking: bool = True) -> UserDTO:
         """Update user.
+
+        A username or email that `changes` clears is removed, if the account keeps the other.
 
         Args:
             user_id: The user ID
@@ -83,7 +97,8 @@ class UserServiceBase(ABC):
             The updated user
 
         Raises:
-            ValueError: If user not found or (when strict) password is weak
+            ValueError: If user not found, the change leaves the account without a username and an email, takes
+                a username or email another account has, or (when strict) password is weak
             LastAdministratorError: If demoting or deactivating this user would leave the
                 instance with no active administrator
         """
@@ -104,15 +119,28 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def authenticate(self, email: str, password: str) -> UserDTO | None:
+    def authenticate(self, identifier: str, password: str) -> UserDTO | None:
         """Authenticate user credentials.
 
         Args:
-            email: User email
+            identifier: The username, or the email (an identifier with an `@` is an email)
             password: User password
 
         Returns:
             UserDTO if authentication successful, None otherwise
+        """
+        pass
+
+    @abstractmethod
+    def verify_password(self, user_id: str, password: str) -> bool:
+        """Whether `password` is this account's password. No login is recorded.
+
+        Args:
+            user_id: The user ID
+            password: The password to check
+
+        Returns:
+            True if it matches; False if not, or for an unknown account or the `system` account
         """
         pass
 
@@ -158,12 +186,8 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def get_admin_email(self) -> str | None:
-        """Get the email address of the first active admin user.
-
-        Returns:
-            Email address of the first active admin, or None if no admin exists
-        """
+    def get_first_admin(self) -> UserDTO | None:
+        """The first active administrator, by creation; None if there is none."""
         pass
 
     @abstractmethod

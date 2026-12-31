@@ -225,6 +225,40 @@ def _cleanup_deleted_user_fonts(fonts: Any | None, user_id: str, storage_paths: 
         logger.warning("Unable to clean up fonts after deleting user %s", user_id, exc_info=True)
 
 
+def _find_user(user_service: Any, identifier: str) -> Any:
+    """The account a username or an email names (an identifier with an @ is an email), or None."""
+    identifier = identifier.strip()
+    if "@" not in identifier:
+        return user_service.get_by_username(identifier)
+    return user_service.get_by_email(identifier)
+
+
+def _login_name(user: Any) -> str:
+    """What an account is called: its username, else its email."""
+    return user.username or user.email
+
+
+def _print_account(user: Any) -> None:
+    print(f"   User ID: {user.user_id}")
+    print(f"   Username: {user.username or '(not set)'}")
+    print(f"   Email: {user.email or '(not set)'}")
+    print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
+    print(f"   Active: {'Yes' if user.is_active else 'No'}")
+
+
+_USER_HELP = "Username or email address of the account"
+_EMAIL_HELP = "Email address of the account (for older scripts; --user takes a username or an email)"
+
+
+def _account_option(parser: argparse.ArgumentParser, args: argparse.Namespace) -> str | None:
+    """The account the command names, by --user or --email; None if it names none."""
+    if args.user and args.email:
+        parser.error("give --user or --email, not both")
+    if args.email and "@" not in args.email:
+        parser.error("--email needs an email address; use --user for a username")
+    return args.user or args.email
+
+
 # ---------------------------------------------------------------------------
 # useradd
 # ---------------------------------------------------------------------------
@@ -265,7 +299,7 @@ def _transfer_single_user_work(user_service: Any, admin_id: str) -> bool:
 
 _TRANSFER_LATER = (
     "   The account was created. Transfer the work later from the Users page, or with\n"
-    "   invoke-usermod --email {email} --transfer-single-user-work"
+    '   invoke-usermod --user "{name}" --transfer-single-user-work'
 )
 
 
@@ -279,12 +313,11 @@ def _add_user_interactive(is_admin: bool = False) -> bool:
 
     print("=== Add InvokeAI User ===\n")
 
-    email = input("Email address: ").strip()
-    if not email:
-        print("Error: Email is required")
+    username = input("Username (optional if you give an email): ").strip() or None
+    email = input("Email address (optional if you give a username): ").strip() or None
+    if not username and not email:
+        print("Error: A username or an email is required")
         return False
-
-    display_name = input("Display name (optional): ").strip() or None
 
     while True:
         password = getpass.getpass("Password: ")
@@ -312,17 +345,13 @@ def _add_user_interactive(is_admin: bool = False) -> bool:
         db = open_migrated_database(config, InvokeAILogger.get_logger())
         user_service = UserService(db)
 
-        user_data = UserCreateRequest(email=email, display_name=display_name, password=password, is_admin=is_admin)
+        user_data = UserCreateRequest(email=email, username=username, password=password, is_admin=is_admin)
         user = user_service.create(user_data)
 
         print("\n✅ User created successfully!")
-        print(f"   User ID: {user.user_id}")
-        print(f"   Email: {user.email}")
-        print(f"   Display Name: {user.display_name or '(not set)'}")
-        print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
-        print(f"   Active: {'Yes' if user.is_active else 'No'}")
+        _print_account(user)
         if transfer_work and not _transfer_single_user_work(user_service, user.user_id):
-            print(_TRANSFER_LATER.format(email=user.email))
+            print(_TRANSFER_LATER.format(name=_login_name(user)))
             return False
         return True
 
@@ -338,9 +367,9 @@ def _add_user_interactive(is_admin: bool = False) -> bool:
 
 
 def _add_user_cli(
-    email: str,
+    email: str | None,
     password: str,
-    display_name: str | None = None,
+    username: str | None = None,
     is_admin: bool = False,
     transfer_work: bool = False,
 ) -> bool:
@@ -361,17 +390,13 @@ def _add_user_cli(
         db = open_migrated_database(config, InvokeAILogger.get_logger())
         user_service = UserService(db)
 
-        user_data = UserCreateRequest(email=email, display_name=display_name, password=password, is_admin=is_admin)
+        user_data = UserCreateRequest(email=email, username=username, password=password, is_admin=is_admin)
         user = user_service.create(user_data)
 
         print("✅ User created successfully!")
-        print(f"   User ID: {user.user_id}")
-        print(f"   Email: {user.email}")
-        print(f"   Display Name: {user.display_name or '(not set)'}")
-        print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
-        print(f"   Active: {'Yes' if user.is_active else 'No'}")
+        _print_account(user)
         if transfer_work and not _transfer_single_user_work(user_service, user.user_id):
-            print(_TRANSFER_LATER.format(email=user.email))
+            print(_TRANSFER_LATER.format(name=_login_name(user)))
             return False
         return True
 
@@ -390,16 +415,16 @@ def useradd() -> None:
     """Entry point for ``invoke-useradd``."""
     parser = argparse.ArgumentParser(
         description="Add a user to the InvokeAI database",
-        epilog="Without --email, the script runs in interactive mode.",
+        epilog="Without --username, --email or --password, the script runs in interactive mode.",
     )
     _add_install_args(parser)
-    parser.add_argument("--email", "-e", help="User email address")
+    parser.add_argument("--username", "--name", "-n", dest="username", help="Username (--name is its old name)")
+    parser.add_argument("--email", "-e", help="User email address (optional if there is a username)")
     parser.add_argument(
         "--password",
         "-p",
         help="User password (visible in the process list and shell history; prefer interactive mode)",
     )
-    parser.add_argument("--name", "-n", help="User display name (optional)")
     parser.add_argument("--admin", "-a", action="store_true", help="Make user an administrator")
     parser.add_argument(
         "--transfer-single-user-work",
@@ -408,17 +433,17 @@ def useradd() -> None:
     )
 
     args = parser.parse_args()
-    if args.transfer_single_user_work and not (args.admin and args.email):
-        parser.error("--transfer-single-user-work requires --admin and --email")
+    if args.transfer_single_user_work and not (args.admin and (args.username or args.email)):
+        parser.error("--transfer-single-user-work requires --admin and --username or --email")
 
     _select_install(args)
 
-    if args.email or args.password:
-        if not args.email or not args.password:
-            print("❌ Error: Both --email and --password are required when using CLI mode")
+    if args.email or args.username or args.password:
+        if not (args.email or args.username) or not args.password:
+            print("❌ Error: --password and --username or --email are required when using CLI mode")
             print("   Run without arguments for interactive mode")
             sys.exit(1)
-        success = _add_user_cli(args.email, args.password, args.name, args.admin, args.transfer_single_user_work)
+        success = _add_user_cli(args.email, args.password, args.username, args.admin, args.transfer_single_user_work)
     else:
         success = _add_user_interactive(args.admin)
 
@@ -431,16 +456,16 @@ def useradd() -> None:
 
 
 def _delete_user_interactive() -> bool:
-    """Delete a user interactively by prompting for email."""
+    """Delete a user interactively by prompting for a username or an email."""
     from invokeai.app.services.shared.database.startup import open_migrated_database
     from invokeai.app.services.users.users_default import UserService
     from invokeai.backend.util.logging import InvokeAILogger
 
     print("=== Delete InvokeAI User ===\n")
 
-    email = input("Email address of user to delete: ").strip()
-    if not email:
-        print("Error: Email is required")
+    identifier = input("Username or email address of user to delete: ").strip()
+    if not identifier:
+        print("Error: A username or an email is required")
         return False
 
     try:
@@ -449,17 +474,13 @@ def _delete_user_interactive() -> bool:
         db = open_migrated_database(config, logger)
         user_service = UserService(db)
 
-        user = user_service.get_by_email(email)
+        user = _find_user(user_service, identifier)
         if not user:
-            print(f"\n❌ Error: No user found with email '{email}'")
+            print(f"\n❌ Error: No user found with username or email '{identifier}'")
             return False
 
         print("\nUser to delete:")
-        print(f"   User ID: {user.user_id}")
-        print(f"   Email: {user.email}")
-        print(f"   Display Name: {user.display_name or '(not set)'}")
-        print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
-        print(f"   Active: {'Yes' if user.is_active else 'No'}")
+        _print_account(user)
 
         confirm = input("\n⚠️  Are you sure you want to delete this user? (yes/no): ").strip().lower()
         if confirm not in ("yes", "y"):
@@ -484,7 +505,7 @@ def _delete_user_interactive() -> bool:
         return False
 
 
-def _delete_user_cli(email: str, force: bool = False) -> bool:
+def _delete_user_cli(identifier: str, force: bool = False) -> bool:
     """Delete a user via CLI arguments."""
     from invokeai.app.services.shared.database.startup import open_migrated_database
     from invokeai.app.services.users.users_default import UserService
@@ -496,18 +517,14 @@ def _delete_user_cli(email: str, force: bool = False) -> bool:
         db = open_migrated_database(config, logger)
         user_service = UserService(db)
 
-        user = user_service.get_by_email(email)
+        user = _find_user(user_service, identifier)
         if not user:
-            print(f"❌ Error: No user found with email '{email}'")
+            print(f"❌ Error: No user found with username or email '{identifier}'")
             return False
 
         if not force:
             print("User to delete:")
-            print(f"   User ID: {user.user_id}")
-            print(f"   Email: {user.email}")
-            print(f"   Display Name: {user.display_name or '(not set)'}")
-            print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
-            print(f"   Active: {'Yes' if user.is_active else 'No'}")
+            _print_account(user)
 
             confirm = input("\n⚠️  Are you sure you want to delete this user? (yes/no): ").strip().lower()
             if confirm not in ("yes", "y"):
@@ -536,18 +553,20 @@ def userdel() -> None:
     """Entry point for ``invoke-userdel``."""
     parser = argparse.ArgumentParser(
         description="Delete a user from the InvokeAI database",
-        epilog="Without --email, the script runs in interactive mode.",
+        epilog="Without --user or --email, the script runs in interactive mode.",
     )
     _add_install_args(parser)
-    parser.add_argument("--email", "-e", help="User email address")
+    parser.add_argument("--user", "-u", help=_USER_HELP)
+    parser.add_argument("--email", "-e", help=_EMAIL_HELP)
     parser.add_argument("--force", "-f", action="store_true", help="Delete without confirmation prompt")
 
     args = parser.parse_args()
+    account = _account_option(parser, args)
 
     _select_install(args)
 
-    if args.email:
-        success = _delete_user_cli(args.email, args.force)
+    if account:
+        success = _delete_user_cli(account, args.force)
     else:
         success = _delete_user_interactive()
 
@@ -577,17 +596,16 @@ def _list_users_table() -> bool:
             return True
 
         print("\n=== InvokeAI Users ===\n")
-        print(f"{'User ID':<36} {'Email':<30} {'Display Name':<20} {'Admin':<8} {'Active':<8}")
+        print(f"{'User ID':<36} {'Username':<20} {'Email':<30} {'Admin':<8} {'Active':<8}")
         print("-" * 108)
 
         for user in users:
             user_id = user.user_id
-            email = user.email[:29] if len(user.email) > 29 else user.email
-            raw_name = user.display_name or ""
-            name = raw_name[:19] if len(raw_name) > 19 else raw_name
+            email = (user.email or "")[:29]
+            name = (user.username or "")[:19]
             is_admin = "Yes" if user.is_admin else "No"
             is_active = "Yes" if user.is_active else "No"
-            print(f"{user_id:<36} {email:<30} {name:<20} {is_admin:<8} {is_active:<8}")
+            print(f"{user_id:<36} {name:<20} {email:<30} {is_admin:<8} {is_active:<8}")
 
         print(f"\nTotal users: {len(users)}")
         return True
@@ -640,8 +658,8 @@ def _list_users_json() -> bool:
         users_data = [
             {
                 "id": user.user_id,
+                "username": user.username,
                 "email": user.email,
-                "name": user.display_name,
                 "is_admin": user.is_admin,
                 "is_active": user.is_active,
             }
@@ -707,9 +725,9 @@ def _modify_user_interactive() -> bool:
 
     print("=== Modify InvokeAI User ===\n")
 
-    email = input("Email address of user to modify: ").strip()
-    if not email:
-        print("Error: Email is required")
+    identifier = input("Username or email address of user to modify: ").strip()
+    if not identifier:
+        print("Error: A username or an email is required")
         return False
 
     try:
@@ -717,22 +735,18 @@ def _modify_user_interactive() -> bool:
         db = open_migrated_database(config, InvokeAILogger.get_logger())
         user_service = UserService(db)
 
-        user = user_service.get_by_email(email)
+        user = _find_user(user_service, identifier)
         if not user:
-            print(f"\n❌ Error: No user found with email '{email}'")
+            print(f"\n❌ Error: No user found with username or email '{identifier}'")
             return False
 
         print("\nCurrent user details:")
-        print(f"   User ID: {user.user_id}")
-        print(f"   Email: {user.email}")
-        print(f"   Display Name: {user.display_name or '(not set)'}")
-        print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
-        print(f"   Active: {'Yes' if user.is_active else 'No'}")
+        _print_account(user)
 
         print("\n--- What would you like to change? (leave blank to keep current value) ---\n")
 
-        new_name = input(f"New display name [{user.display_name or '(not set)'}]: ").strip()
-        display_name = new_name if new_name else None
+        new_name = input(f"New username [{user.username or '(not set)'}]: ").strip()
+        username = new_name if new_name else None
 
         change_password = input("Change password? (y/N): ").strip().lower()
         password = None
@@ -765,19 +779,15 @@ def _modify_user_interactive() -> bool:
             )
             is_admin = is_admin_input in ("y", "yes")
 
-        if display_name is None and password is None and is_admin is None:
+        if username is None and password is None and is_admin is None:
             print("\nNo changes requested. User not modified.")
             return True
 
-        changes = UserUpdateRequest(display_name=display_name, password=password, is_admin=is_admin)
+        changes = UserUpdateRequest(username=username, password=password, is_admin=is_admin)
         updated_user = user_service.update(user.user_id, changes)
 
         print("\n✅ User updated successfully!")
-        print(f"   User ID: {updated_user.user_id}")
-        print(f"   Email: {updated_user.email}")
-        print(f"   Display Name: {updated_user.display_name or '(not set)'}")
-        print(f"   Admin: {'Yes' if updated_user.is_admin else 'No'}")
-        print(f"   Active: {'Yes' if updated_user.is_active else 'No'}")
+        _print_account(updated_user)
         if password is not None or is_admin is not None:
             print(_LIVE_SERVER_NOTE)
         return True
@@ -794,8 +804,8 @@ def _modify_user_interactive() -> bool:
 
 
 def _modify_user_cli(
-    email: str,
-    display_name: str | None = None,
+    identifier: str,
+    username: str | None = None,
     password: str | None = None,
     is_admin: bool | None = None,
 ) -> bool:
@@ -817,24 +827,20 @@ def _modify_user_cli(
         db = open_migrated_database(config, InvokeAILogger.get_logger())
         user_service = UserService(db)
 
-        user = user_service.get_by_email(email)
+        user = _find_user(user_service, identifier)
         if not user:
-            print(f"❌ Error: No user found with email '{email}'")
+            print(f"❌ Error: No user found with username or email '{identifier}'")
             return False
 
-        if display_name is None and password is None and is_admin is None:
-            print("❌ Error: No changes specified. Use --name, --password, --admin, or --no-admin")
+        if username is None and password is None and is_admin is None:
+            print("❌ Error: No changes specified. Use --username, --password, --admin, or --no-admin")
             return False
 
-        changes = UserUpdateRequest(display_name=display_name, password=password, is_admin=is_admin)
+        changes = UserUpdateRequest(username=username, password=password, is_admin=is_admin)
         updated_user = user_service.update(user.user_id, changes)
 
         print("✅ User updated successfully!")
-        print(f"   User ID: {updated_user.user_id}")
-        print(f"   Email: {updated_user.email}")
-        print(f"   Display Name: {updated_user.display_name or '(not set)'}")
-        print(f"   Admin: {'Yes' if updated_user.is_admin else 'No'}")
-        print(f"   Active: {'Yes' if updated_user.is_active else 'No'}")
+        _print_account(updated_user)
         if password is not None or is_admin is not None:
             print(_LIVE_SERVER_NOTE)
         return True
@@ -850,7 +856,7 @@ def _modify_user_cli(
         return False
 
 
-def _move_work_cli(email: str, to_single_user: bool, force: bool = False) -> bool:
+def _move_work_cli(identifier: str, to_single_user: bool, force: bool = False) -> bool:
     """Give an administrator the work of single-user mode, or return an account's work to single-user mode."""
     from invokeai.app.services.shared.database.errors import TransientDatabaseError
     from invokeai.app.services.shared.database.startup import open_migrated_database
@@ -862,15 +868,17 @@ def _move_work_cli(email: str, to_single_user: bool, force: bool = False) -> boo
         db = open_migrated_database(config, InvokeAILogger.get_logger())
         user_service = UserService(db)
 
-        user = user_service.get_by_email(email)
+        user = _find_user(user_service, identifier)
         if not user:
-            print(f"❌ Error: No user found with email '{email}'")
+            print(f"❌ Error: No user found with username or email '{identifier}'")
             return False
         if not to_single_user:
             return _transfer_single_user_work(user_service, user.user_id)
 
         if not force:
-            print(f"This moves the work of {user.email} to the internal system account, which single-user mode lists:")
+            print(
+                f"This moves the work of {_login_name(user)} to the internal system account, which single-user mode lists:"
+            )
             print("   projects, boards, images and videos, workflows, prompt templates, system prompts, wildcards,")
             print("   private fonts, saved interface settings and queue items. The account itself is kept.")
             confirm = input("\n⚠️  Are you sure? (yes/no): ").strip().lower()
@@ -910,11 +918,12 @@ def usermod() -> None:
     """Entry point for ``invoke-usermod``."""
     parser = argparse.ArgumentParser(
         description="Modify a user in the InvokeAI database",
-        epilog="Without --email, the script runs in interactive mode.",
+        epilog="Without --user or --email, the script runs in interactive mode.",
     )
     _add_install_args(parser)
-    parser.add_argument("--email", "-e", help="User email address")
-    parser.add_argument("--name", "-n", help="New display name")
+    parser.add_argument("--user", "-u", help=_USER_HELP)
+    parser.add_argument("--email", "-e", help=_EMAIL_HELP)
+    parser.add_argument("--username", "--name", "-n", dest="username", help="New username (--name is its old name)")
     password_group = parser.add_mutually_exclusive_group()
     password_group.add_argument(
         "--password",
@@ -948,16 +957,19 @@ def usermod() -> None:
     parser.add_argument("--force", "-f", action="store_true", help="With --return-to-single-user: do not ask first")
 
     args = parser.parse_args()
+    account = _account_option(parser, args)
+    if args.username is not None and not args.username.strip():
+        parser.error("--username cannot be blank")
     moves_work = args.transfer_single_user_work or args.return_to_single_user
-    if args.password_stdin and not args.email:
-        parser.error("--password-stdin requires --email")
+    if args.password_stdin and not account:
+        parser.error("--password-stdin requires --user")
     if args.force and not args.return_to_single_user:
         parser.error("--force applies only to --return-to-single-user")
     if moves_work and (
-        not args.email or args.name or args.password or args.password_stdin or args.admin or args.no_admin
+        not account or args.username or args.password or args.password_stdin or args.admin or args.no_admin
     ):
         parser.error(
-            "--transfer-single-user-work and --return-to-single-user need --email and no other change to the account"
+            "--transfer-single-user-work and --return-to-single-user need --user and no other change to the account"
         )
 
     _select_install(args)
@@ -981,9 +993,9 @@ def usermod() -> None:
         is_admin = False
 
     if moves_work:
-        success = _move_work_cli(args.email, args.return_to_single_user, args.force)
-    elif args.email:
-        success = _modify_user_cli(args.email, args.name, password, is_admin)
+        success = _move_work_cli(account, args.return_to_single_user, args.force)
+    elif account:
+        success = _modify_user_cli(account, args.username, password, is_admin)
     else:
         success = _modify_user_interactive()
 

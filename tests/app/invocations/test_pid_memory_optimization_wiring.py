@@ -12,7 +12,8 @@ Two things go wrong silently here, so both are pinned structurally rather than p
    feature exists for.
 
 An AST sweep is used instead of invoking each node because it needs no model fixtures and, unlike a
-per-node test, it automatically covers the eighth PiD node the day someone adds it.
+per-node test, it automatically covers the eighth PiD node the day someone adds it. The same sweep pins
+the cancel poll on every decode, whose absence is just as silent: a canceled node decodes to the end.
 """
 
 import ast
@@ -56,6 +57,19 @@ def test_pid_node_forwards_the_setting_to_the_decode(module_path: Path) -> None:
         assert _FLAG in keywords, (
             f"{module_path.name}:{call.lineno} builds a PiDDecodeConfig without {_FLAG}=; "
             "the app config setting would silently not apply to this node."
+        )
+
+
+@pytest.mark.parametrize("module_path", _modules_constructing_a_decode_config(), ids=lambda p: p.stem)
+def test_pid_node_lets_the_decode_poll_for_cancel(module_path: Path) -> None:
+    tree = ast.parse(module_path.read_text(encoding="utf-8"))
+    decodes = [call for call in _calls(tree, "decode") if any(kw.arg == "config" for kw in call.keywords)]
+    assert decodes, f"{module_path.name}: expected a decoder.decode(..., config=...) call"
+
+    for call in decodes:
+        assert any(kw.arg == "is_canceled" for kw in call.keywords), (
+            f"{module_path.name}:{call.lineno} decodes without is_canceled=; a canceled session would wait for "
+            "every PiD step to finish."
         )
 
 

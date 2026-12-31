@@ -220,7 +220,7 @@ class TestUserDeletionLifecycle:
         owner = users.create(
             UserCreateRequest(
                 email="doomed@example.com",
-                display_name="Doomed User",
+                username="Doomed User",
                 password="TestPassword123",
                 is_admin=False,
             )

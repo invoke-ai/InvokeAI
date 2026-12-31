@@ -138,7 +138,7 @@ class TestAuthenticationOverhead:
         # Create a user
         user_data = UserCreateRequest(
             email="perf@example.com",
-            display_name="Performance Test",
+            username="Performance Test",
             password="TestPass123",
             is_admin=False,
         )
@@ -218,7 +218,7 @@ class TestUserServicePerformance:
         for i in range(iterations):
             user_data = UserCreateRequest(
                 email=f"user{i}@example.com",
-                display_name=f"User {i}",
+                username=f"User {i}",
                 password="TestPass123",
                 is_admin=False,
             )
@@ -238,7 +238,7 @@ class TestUserServicePerformance:
         for i in range(10):
             user_data = UserCreateRequest(
                 email=f"lookup{i}@example.com",
-                display_name=f"Lookup User {i}",
+                username=f"Lookup User {i}",
                 password="TestPass123",
                 is_admin=False,
             )
@@ -267,7 +267,7 @@ class TestUserServicePerformance:
         for i in range(num_users):
             user_data = UserCreateRequest(
                 email=f"listuser{i}@example.com",
-                display_name=f"List User {i}",
+                username=f"List User {i}",
                 password="TestPass123",
                 is_admin=False,
             )
@@ -337,7 +337,7 @@ class TestConcurrentAuthOperations:
         for i in range(num_users):
             user_data = UserCreateRequest(
                 email=f"concurrent{i}@example.com",
-                display_name=f"Concurrent User {i}",
+                username=f"Concurrent User {i}",
                 password="TestPass123",
                 is_admin=False,
             )
@@ -381,7 +381,7 @@ class TestScalabilityBenchmarks:
         for i in range(num_users):
             user_data = UserCreateRequest(
                 email=f"load{i}@example.com",
-                display_name=f"Load User {i}",
+                username=f"Load User {i}",
                 password="TestPass123",
                 is_admin=False,
             )

@@ -37,7 +37,7 @@ def migrated(empty_database: Database, tmp_path: Path) -> Database:
     migrate_to_before(empty_database, migrations, MIGRATION_ID)
     with empty_database.begin(write=True) as conn:
         conn.execute(
-            insert(users).values(user_id="alice", email="alice@example.com", display_name="Alice", password_hash="x")
+            insert(users).values(user_id="alice", email="alice@example.com", username="Alice", password_hash="x")
         )
         conn.execute(
             insert(_boards).values(board_id="inbox", board_name="P", user_id="alice", created_at=AT, updated_at=AT)

@@ -239,7 +239,7 @@ class IntermediatesService(IntermediatesServiceBase):
                 IntermediatesRow(
                     user_id=user_id,
                     project_id=row_project_id,
-                    user_display_name=user.display_name if user is not None else None,
+                    user_username=user.username if user is not None else None,
                     user_email=user.email if user is not None else None,
                     project_name=project[0] if project is not None else None,
                     cover_image_name=project[1] if project is not None else None,
@@ -262,7 +262,7 @@ class IntermediatesService(IntermediatesServiceBase):
     def _matches(row: IntermediatesRow, needle: str, *, include_owner: bool) -> bool:
         haystacks = [row.project_name or ""]
         if include_owner:
-            haystacks.extend([row.user_display_name or "", row.user_email or ""])
+            haystacks.extend([row.user_username or "", row.user_email or ""])
         return any(needle in value.casefold() for value in haystacks)
 
     @staticmethod
@@ -375,7 +375,7 @@ class IntermediatesService(IntermediatesServiceBase):
             IntermediatesAffectedDocument(
                 kind=cast(MediaReferenceOwnerKind, owner.owner_kind),
                 user_id=owner.user_id,
-                user_display_name=users[owner.user_id].display_name if owner.user_id in users else None,
+                user_username=users[owner.user_id].username if owner.user_id in users else None,
                 user_email=users[owner.user_id].email if owner.user_id in users else None,
                 owner_id=owner.owner_id,
                 name=names.get(owner),

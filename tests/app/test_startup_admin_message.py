@@ -39,7 +39,7 @@ def config(tmp_path: Path) -> InvokeAIAppConfig:
 
 
 def _admin(email: str) -> UserCreateRequest:
-    return UserCreateRequest(email=email, display_name="Admin", password="AdminPassword123", is_admin=True)
+    return UserCreateRequest(email=email, password="AdminPassword123", is_admin=True)
 
 
 def test_names_the_administrator_and_the_installation(user_service: UserService, config: InvokeAIAppConfig):
@@ -50,6 +50,21 @@ def test_names_the_administrator_and_the_installation(user_service: UserService,
     assert lines[0] == "Administrator account: admin@example.com"
     assert "Reset password in the Invoke launcher" in lines[1]
     assert lines[2:] == [f"  Root: {config.root_path}", f"  Database: {config.db_path}"]
+
+
+@pytest.mark.parametrize(
+    ("username", "email", "named"),
+    [("Root Admin", None, "Root Admin"), ("Root Admin", "root@example.com", "Root Admin (root@example.com)")],
+)
+def test_names_the_administrator_by_the_username_it_signs_in_with(
+    user_service: UserService, config: InvokeAIAppConfig, username: str, email: str | None, named: str
+):
+    user_service.create(UserCreateRequest(username=username, email=email, password="AdminPassword123", is_admin=True))
+
+    lines = _admin_account_message(config, user_service)
+
+    assert lines[0] == f"Administrator account: {named}"
+    assert "Reset password in the Invoke launcher" in lines[1]
 
 
 def test_builds_no_command_from_an_email_or_path_a_shell_would_expand(user_service: UserService, tmp_path: Path):

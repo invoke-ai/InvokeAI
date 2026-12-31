@@ -181,7 +181,7 @@ class CenterPadCropInvocation(BaseInvocation):
     title="Paste Image",
     tags=["image", "paste"],
     category="image",
-    version="1.2.2",
+    version="1.2.3",
 )
 class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Pastes an image into another image."""
@@ -202,6 +202,9 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
         mask = None
         if self.mask is not None:
             mask = context.images.get_pil(self.mask.image_name, mode="L")
+            # ImageChops.multiply crops to the overlap instead of failing, so check the size up front.
+            if mask.size != image.size:
+                raise ValueError(f"Mask size {mask.size} does not match image size {image.size}")
             mask = ImageOps.invert(mask)
         # TODO: probably shouldn't invert mask here... should user be required to do it?
 
@@ -213,9 +216,14 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
         new_image = Image.new(mode="RGBA", size=(max_x - min_x, max_y - min_y), color=(0, 0, 0, 0))
         new_image.paste(base_image, (abs(min_x), abs(min_y)))
 
+        if mask is not None:
+            # Scale only the alpha: pasting through the mask would also scale the color toward the transparent
+            # black of temp_image, darkening every partially masked pixel.
+            image.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
+
         # Create a temporary image to paste the image with transparency
         temp_image = Image.new("RGBA", new_image.size)
-        temp_image.paste(image, (max(0, self.x), max(0, self.y)), mask=mask)
+        temp_image.paste(image, (max(0, self.x), max(0, self.y)))
         new_image = Image.alpha_composite(new_image, temp_image)
 
         if self.crop:
@@ -446,7 +454,7 @@ class UnsharpMaskInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Unsharp Mask (Oklab)",
     tags=["image", "unsharp_mask", "oklab"],
     category="image",
-    version="1.0.0",
+    version="1.0.1",
 )
 class OklabUnsharpMaskInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Applies an unsharp mask filter to an image in the Oklab color space"""
@@ -456,8 +464,9 @@ class OklabUnsharpMaskInvocation(BaseInvocation, WithMetadata, WithBoard):
     strength: float = InputField(ge=0, description="Unsharp mask strength", default=50)
 
     def pil_from_tensor(self, tensor: torch.Tensor) -> Image.Image:
-        array = torch.clamp(tensor, 0.0, 1.0).permute(1, 2, 0).cpu().numpy()
-        return Image.fromarray((array * 255).astype("uint8"))
+        # Round: the color conversions leave float error, and truncating it would darken unchanged pixels.
+        pixels = (tensor.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+        return Image.fromarray(pixels.permute(1, 2, 0).cpu().numpy())
 
     def tensor_from_pil(self, img: Image.Image) -> torch.Tensor:
         return torch.from_numpy(numpy.array(img, dtype=numpy.float32) / 255.0).permute(2, 0, 1)
@@ -904,7 +913,7 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Adjust Image Hue (Oklch)",
     tags=["image", "hue", "oklch"],
     category="image",
-    version="1.0.0",
+    version="1.0.1",
 )
 class OklchImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Adjusts the hue of an image in Oklch space."""
@@ -921,17 +930,11 @@ class OklchImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard)
         oklch = oklch_from_oklab(oklab_from_linear_srgb(linear_srgb_from_srgb(rgb)))
         oklch[2, ...] = (oklch[2, ...] + self.hue) % 360.0
 
+        # Round: the color conversions leave float error, and truncating it would darken unchanged pixels.
+        adjusted_srgb = srgb_from_linear_srgb(linear_srgb_from_oklch(oklch))
+        pixels = (adjusted_srgb.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
         image = _restore_original_mode(
-            Image.fromarray(
-                (
-                    torch.clamp(srgb_from_linear_srgb(linear_srgb_from_oklch(oklch)), 0.0, 1.0)
-                    .permute(1, 2, 0)
-                    .cpu()
-                    .numpy()
-                    * 255.0
-                ).astype(numpy.uint8),
-                mode="RGB",
-            ),
+            Image.fromarray(pixels.permute(1, 2, 0).cpu().numpy(), mode="RGB"),
             mode,
             alpha_channel,
         )
