@@ -9,6 +9,16 @@ from invokeai.app.invocations.primitives import FloatOutput, IntegerOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 
 
+def _trunc_div(a: int, b: int) -> int:
+    """Integer division truncating toward zero, exact for large values.
+
+    `int(a / b)` routes through float, so quotients above 2**53 lose precision
+    (e.g. (2**53 + 1) / 1 came back as 2**53).
+    """
+    quotient = abs(a) // abs(b)
+    return quotient if (a < 0) == (b < 0) else -quotient
+
+
 @invocation("add", title="Add Integers", tags=["math", "add"], category="math", version="1.0.1")
 class AddInvocation(BaseInvocation):
     """Adds two numbers"""
@@ -50,7 +60,7 @@ class DivideInvocation(BaseInvocation):
     b: int = InputField(default=0, description=FieldDescriptions.num_2)
 
     def invoke(self, context: InvocationContext) -> IntegerOutput:
-        return IntegerOutput(value=int(self.a / self.b))
+        return IntegerOutput(value=_trunc_div(self.a, self.b))
 
 
 @invocation(
@@ -203,7 +213,7 @@ class IntegerMathInvocation(BaseInvocation):
         elif self.operation == "MUL":
             return IntegerOutput(value=self.a * self.b)
         elif self.operation == "DIV":
-            return IntegerOutput(value=int(self.a / self.b))
+            return IntegerOutput(value=_trunc_div(self.a, self.b))
         elif self.operation == "EXP":
             return IntegerOutput(value=self.a**self.b)
         elif self.operation == "MOD":
