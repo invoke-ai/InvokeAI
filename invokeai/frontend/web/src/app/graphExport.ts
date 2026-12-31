@@ -25,7 +25,7 @@ import { DEFAULT_CANVAS_COMPOSITING } from '@workbench/widgets/canvas/invoke/can
 import { DEFAULT_CANVAS_SCALING } from '@workbench/widgets/canvas/invoke/canvasScaling';
 import { DEFAULT_CANVAS_DENOISING_STRENGTH } from '@workbench/widgets/canvas/invoke/canvasStrength';
 
-const GRAPH_EXPORT_VERSION = 1;
+const GRAPH_EXPORT_VERSION = 2;
 
 /** Durable outputs: Canvas staging would mark them intermediate. */
 const DESTINATION = 'gallery';
@@ -90,12 +90,18 @@ const readNumber = (record: JsonRecord, field: string, label = field): number =>
     ? record[field]
     : fail(`${label} must be a number.`);
 
-const readInteger = (record: JsonRecord, field: string, min: number, max = Number.MAX_SAFE_INTEGER): number => {
+const readInteger = (
+  record: JsonRecord,
+  field: string,
+  min: number,
+  max = Number.MAX_SAFE_INTEGER,
+  label = field
+): number => {
   const value = record[field];
 
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
     ? value
-    : fail(`${field} must be an integer from ${min} to ${max}.`);
+    : fail(`${label} must be an integer from ${min} to ${max}.`);
 };
 
 /** Absent and null both read as empty. */
@@ -157,9 +163,15 @@ const readCase = (record: JsonRecord): GraphExportCase => {
         ? ''
         : readString(record, 'negative_prompt'),
     positivePrompt: readString(record, 'positive_prompt'),
-    referenceImages: readList(record, 'reference_images', (item, label) =>
-      typeof item === 'string' ? item : fail(`${label} must be an image name.`)
-    ),
+    referenceImages: readList(record, 'reference_images', (item, label) => {
+      const image = readObject(item, label);
+
+      return {
+        height: readInteger(image, 'height', 1, undefined, `${label}.height`),
+        imageName: readString(image, 'image_name', `${label}.image_name`),
+        width: readInteger(image, 'width', 1, undefined, `${label}.width`),
+      };
+    }),
     seed: readInteger(record, 'seed', 0, SEED_MAX),
     settings: readObject(record.settings ?? {}, 'settings'),
     steps: readInteger(record, 'steps', 1),
@@ -197,7 +209,14 @@ const readRequest = (request: unknown) => {
   }
 
   if (request.version !== GRAPH_EXPORT_VERSION) {
-    throw new GraphExportRequestError(`Unsupported request version ${JSON.stringify(request.version)}; expected 1.`);
+    const migration =
+      request.version === 1
+        ? ' Replace each filename in reference_images with { image_name, width, height } from the upload response.'
+        : '';
+
+    throw new GraphExportRequestError(
+      `Unsupported version ${JSON.stringify(request.version)}. Use version ${GRAPH_EXPORT_VERSION}.${migration}`
+    );
   }
 
   const { capabilities, cases, models } = request;

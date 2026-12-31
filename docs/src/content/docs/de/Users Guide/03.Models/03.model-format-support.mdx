@@ -50,10 +50,13 @@ Fehler des Lesers abgelehnt; ist die Datei unvollständig oder beschädigt, lade
 | [Ideogram 4](/users-guide/models/local-models/ideogram4/) | ✓ | ✓ | ✓ | ✓ | R | R | ✓ | ✓ | ✗ | im Diffusers-Ordner |
 | [ERNIE-Image](/users-guide/models/local-models/ernie-image/) | ✓ | ✓ | L | L | L | L | ✗ | ✓ | ✗ | ✗ |
 | [MOSS-Image](/users-guide/models/local-models/moss-image/) | ✓ | ✓ | torchao-Build von unsloth ✓, andere R | ✓ | R | R | R | ✓ | ✗ | ✗ |
+| [SenseNova](/users-guide/models/local-models/sensenova/) | ✓ (nativer BF16-Ordner) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Wan 2.2](/users-guide/video-generation/wan-22/) | ✓ | ✓ | ✓ | ✓ | R | L | ✓ | ✓ | ✗ | ✗ |
 | [LTX-2](/users-guide/video-generation/ltx-2/) (nur 2.5) | offizielles Layout ✓, Diffusers-Layout ✗ | ✓ | L | ✓ | L | ✓ | ✗ | ✓ | ✗ | ✗ |
 | [MiniMax H3](/users-guide/video-generation/minimax-h3/) | ✓ | ✓ | L | ✓ | L | L | ✗ | R | ✗ | ✗ |
 | [MiniMax-H3-Image](/users-guide/models/local-models/minimax-h3-image/) | ✓ | pruned ✓ | R | ✓ | R | R | R | R | ✗ | ✗ |
+
+SenseNova unterstützt nur den ursprünglichen, auf mehrere Dateien verteilten BF16-Checkpoint. FP8-, INT8-ConvRot- und GGUF-Modelle werden nicht unterstützt.
 
 - **int8** bezeichnet die `int8_convrot`-Builds (`int8_tensorwise`) von ComfyUI; auf NVIDIA-GPUs führt [int8 Compute](/configuration/optimization/int8-compute/)
   sie auf den int8-Tensor-Cores aus. **int4** bezeichnet deren gepackte 4-Bit-Gegenstücke, `convrot_w4a4` und
@@ -196,7 +199,8 @@ im Stammverzeichnis des Ordners, etwa ein Download von `Qwen/Qwen3-4B`) wird als
 seiner Größe: 0.6B für Anima, 4B für Z-Image und FLUX.2 Klein 4B, 8B für FLUX.2 Klein 9B. Quantisierte Ordner (eine
 `quantization_config` in `config.json` oder SDNQ) und andere Größen erhalten keine Encoder-Rolle. Rollen werden bei der Installation oder bei
 Re-identify erfasst, daher erhält ein früher installierter Ordner die Rolle, wenn er neu identifiziert wird. Ein Ordner, der nur den Text-Encoder enthält (kein
-Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert.
+Tokenizer im Stammverzeichnis), wird weiterhin als Qwen3-Encoder installiert und verwendet dann den
+Qwen3-Tokenizer, der mit InvokeAI ausgeliefert wird.
 
 Die Rolle hängt nur von Architektur und Größe ab, daher wird auch jeder Qwen3-Fine-Tune dieser Größe (Chat, abliterated, distilled)
 angeboten, und die Konditionierung folgt seinen Gewichten. Animas eigener Encoder ist Qwen3-0.6B Base (`qwen_3_06b_base`); ein
@@ -259,6 +263,36 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 - Ein Diffusers-`AutoencoderTiny`-Ordner (zum Beispiel das `madebyollin/taesdxl`-Repository als Ganzes) wird als
   VAE installiert und nicht für Vorschauen verwendet. Installieren Sie stattdessen die Einzeldatei.
 
+## Upscaler
+
+| Upscaler | Diffusers | Einzeldatei (bf16) | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | – | ✓ | ✓ | R |
+
+- Kandinsky ImageSR läuft im Workflow-Knoten **Kandinsky ImageSR Upscale**. Der Diffusers-Ordner bringt sein eigenes
+  FLUX.1-VAE mit; die GGUF- und INT8-Builds enthalten nur den Transformer und brauchen ein am Knoten angeschlossenes
+  FLUX.1-VAE. Der Transformer läuft unabhängig von `precision` in bf16, da seine eingebackenen Tabellen nur so laufen.
+- Die Einzeldateien werden an der eingebetteten Transformer-Konfiguration erkannt (`kandinsky-imagesr.transformer_config`;
+  ein GGUF deklariert zusätzlich `general.architecture` `kandinsky-imagesr`) und müssen genau den Transformer
+  enthalten, den sie beschreibt. Ein GGUF dieser Architektur, dessen Konfiguration fehlt oder ungültig ist, oder eine
+  Datei, deren Konfiguration oder Tensoren nicht passen, wird abgelehnt (**R**). Eine Safetensors-Datei ohne die
+  eingebettete Konfiguration wird nicht erkannt.
+- **int8** bedeutet den veröffentlichten INT8-ConvRot-Build (`int8_tensorwise`); andere Quantisierungsmarker, auch
+  int4, werden abgelehnt (**R**). **GGUF**-Blockquantisierungen werden akzeptiert, wenn InvokeAI sie
+  dekodieren kann (zum Beispiel Q4_0 bis Q8_0 und Q2_K bis Q6_K); Q8_1, Q8_K und Q1_0, die es nicht dekodieren kann,
+  werden abgelehnt (**R**), ebenso `Q8_CR` und `Q4_CR` aus ComfyUI-GGUF.
+- Es laden nur die eingebackenen Veröffentlichungen: Ein Transformer, dessen Konfiguration nicht eingebacken ist
+  (`baked_visual_modulation` false oder fehlend), wird abgelehnt (**R**), ebenso ein TorchAO-quantisierter, mit einer
+  Meldung, die die Quantisierung nennt.
+- Tensoren müssen als FP16, BF16 oder FP32 gespeichert sein, ausgenommen die int8-Gewichte des INT8-Builds samt ihren
+  Markern und die dekodierbaren Blockquantisierungen des GGUF. Alles andere, auch FP64, FP8 und unquantisierte Ganzzahlen, wird
+  abgelehnt (**R**), auch im VAE des Diffusers-Ordners. Die Prüfung läuft beim Laden des Modells erneut.
+  Dieses VAE muss aus unquantisierten Safetensors-Gewichten bestehen, die genau zu seiner Konfiguration passen, ohne
+  fehlende oder zusätzliche Tensoren, und die Konfiguration muss `act_fn`, `norm_num_groups`, die Blocktypen und den Latent-Raum des FLUX.1-VAE
+  behalten (`latent_channels`, `scaling_factor`, `shift_factor`), mit drei Eingangs- und drei Ausgangskanälen, und das VAE muss um den Faktor 8 herunterskalieren;
+  `.bin`-Gewichte werden abgelehnt (**R**). Ein Pipeline-Ordner ohne seinen `vae`-Ordner wird als
+  unvollständig abgelehnt (**R**).
+
 ## LoRAs und Adapter
 
 | Familie | LoRA | ControlNet | Andere Adapter |
@@ -275,6 +309,7 @@ Starter-Modelle tun, braucht keinen Namen. TAEF2, TAEQI2.1 und TAEW2.2 werden al
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; auch CLIP-L/G; DoRA wird abgelehnt; auf Hauptmodellen in Diffusers, nativen safetensors und GGUF) | ✗ | |
 | Ideogram 4 | ✓ (Dateien von ai-toolkit/ComfyUI, kohya und diffusers sowie Diffusers-Ordner, auch LoKR; DoRA wird abgelehnt, LoHA wird nicht erkannt; die Header-Skalierung einer diffusers-Datei wird angewendet, Header mit `rank_pattern`/`alpha_pattern`, einem `peft_type` ungleich LoRA oder fehlerhaftem JSON werden abgelehnt) | ✗ | |
 | MOSS-Image | ✓ (Dateien von diffusers/PEFT, ComfyUI/ai-toolkit und kohya sowie Diffusers-Ordner; auch LyCORIS LoKr und LoHa sowie DoRA, wie auf der Familienseite vermerkt) | ✗ | |
+| SenseNova | ✗ | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
 FLUX.1 und FLUX.2 akzeptieren außerdem ComfyUI/OneTrainer-PEFT-LoRAs, deren Modulnamen mit `diffusion_model.` beginnen.
