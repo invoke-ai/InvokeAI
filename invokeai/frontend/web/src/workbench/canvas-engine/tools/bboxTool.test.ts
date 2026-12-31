@@ -112,18 +112,18 @@ describe('bbox tool: move gesture', () => {
     expect(h.previewOf()).toBeNull();
   });
 
-  it('bypasses model-grid snapping while alt is held but stays on whole pixels', () => {
+  it('bypasses model-grid snapping while ctrl is held but stays on whole pixels', () => {
     const h = createHarness(makeDoc());
     const tool = createBboxTool();
-    down(tool, h.ctx, pointer(60, 60, { alt: true }));
-    move(tool, h.ctx, pointer(75.4, 75.6, { alt: true }));
+    down(tool, h.ctx, pointer(60, 60, { ctrl: true }));
+    move(tool, h.ctx, pointer(75.4, 75.6, { ctrl: true }));
     expect(h.previewOf()).toEqual({ height: 96, width: 96, x: 31, y: 32 });
 
-    up(tool, h.ctx, pointer(75.4, 75.6, { alt: true }));
+    up(tool, h.ctx, pointer(75.4, 75.6, { ctrl: true }));
     expect(h.commits[0]?.forward).toEqual({ bbox: { height: 96, width: 96, x: 31, y: 32 }, type: 'setCanvasBbox' });
   });
 
-  it('keeps the live frame on whole pixels when grid snapping is disabled', () => {
+  it('temporarily snaps to the model grid with ctrl when grid snapping is disabled', () => {
     const h = createHarness(makeDoc());
     const tool = createBboxTool();
     h.ctx.stores.snapToGrid.set(false);
@@ -132,6 +132,11 @@ describe('bbox tool: move gesture', () => {
     move(tool, h.ctx, pointer(75.4, 75.6));
 
     expect(h.previewOf()).toEqual({ height: 96, width: 96, x: 31, y: 32 });
+    move(tool, h.ctx, pointer(75.4, 75.6, { ctrl: true }));
+    expect(h.previewOf()).toEqual({ height: 96, width: 96, x: 32, y: 32 });
+    move(tool, h.ctx, pointer(75.4, 75.6));
+    expect(h.previewOf()).toEqual({ height: 96, width: 96, x: 31, y: 32 });
+    expect(h.ctx.stores.snapToGrid.get()).toBe(false);
   });
 
   it('constrains movement to the dominant axis while shift is held', () => {
@@ -174,17 +179,17 @@ describe('bbox tool: move gesture', () => {
 describe('bbox tool: resize gesture', () => {
   it.each([
     ['grid snapping is disabled', false, false],
-    ['Alt bypasses the model grid', true, true],
-  ])('keeps the live frame on whole pixels when %s', (_label, snapToGrid, alt) => {
+    ['Ctrl bypasses the model grid', true, true],
+  ])('keeps the live frame on whole pixels when %s', (_label, snapToGrid, ctrl) => {
     const h = createHarness(makeDoc());
     const tool = createBboxTool();
     h.ctx.stores.snapToGrid.set(snapToGrid);
 
-    down(tool, h.ctx, pointer(112, 112, { alt }));
-    move(tool, h.ctx, pointer(130.4, 130.6, { alt }));
+    down(tool, h.ctx, pointer(112, 112, { ctrl }));
+    move(tool, h.ctx, pointer(130.4, 130.6, { ctrl }));
 
     expect(h.previewOf()).toEqual({ height: 115, width: 114, x: 16, y: 16 });
-    up(tool, h.ctx, pointer(130.4, 130.6, { alt }));
+    up(tool, h.ctx, pointer(130.4, 130.6, { ctrl }));
     expect(h.commits[0]?.forward).toEqual({
       bbox: { height: 115, width: 114, x: 16, y: 16 },
       type: 'setCanvasBbox',
@@ -229,13 +234,36 @@ describe('bbox tool: resize gesture', () => {
     expect(out.bbox.width).toBe(out.bbox.height);
   });
 
-  it('mirrors the resize across the frame center while ctrl is held', () => {
+  it('temporarily unlocks a locked frame while shift is held during a resize', () => {
+    const h = createHarness(makeDoc());
+    const tool = createBboxTool();
+    const aspect = { aspectLocked: true, aspectRatio: 1 };
+    h.ctx.stores.bboxOptions.set(aspect);
+    h.ctx.stores.snapToGrid.set(false);
+
+    down(tool, h.ctx, pointer(112, 112));
+    move(tool, h.ctx, pointer(144, 120));
+    expect(h.previewOf()).toEqual({ height: 128, width: 128, x: 16, y: 16 });
+    move(tool, h.ctx, pointer(144, 120, { shift: true }));
+    expect(h.previewOf()).toEqual({ height: 104, width: 128, x: 16, y: 16 });
+    move(tool, h.ctx, pointer(144, 120));
+    expect(h.previewOf()).toEqual({ height: 128, width: 128, x: 16, y: 16 });
+
+    up(tool, h.ctx, pointer(144, 120, { shift: true }));
+    expect(h.commits[0]?.forward).toEqual({
+      bbox: { height: 104, width: 128, x: 16, y: 16 },
+      type: 'setCanvasBbox',
+    });
+    expect(h.ctx.stores.bboxOptions.get()).toEqual(aspect);
+  });
+
+  it('mirrors the resize across the frame center while alt is held', () => {
     const h = createHarness(makeDoc());
     const tool = createBboxTool();
 
     down(tool, h.ctx, pointer(112, 112));
-    move(tool, h.ctx, pointer(128, 128, { ctrl: true }));
-    up(tool, h.ctx, pointer(128, 128, { ctrl: true }));
+    move(tool, h.ctx, pointer(128, 128, { alt: true }));
+    up(tool, h.ctx, pointer(128, 128, { alt: true }));
 
     // Both sides move 16: 96 + 32 = 128 per axis, center held at (64,64).
     expect(h.commits[0]?.forward).toEqual({
@@ -244,27 +272,28 @@ describe('bbox tool: resize gesture', () => {
     });
   });
 
-  it('accepts meta as the mirror modifier (⌘ on macOS)', () => {
+  it('snaps a resize to the model grid with meta when grid snapping is disabled', () => {
     const h = createHarness(makeDoc());
     const tool = createBboxTool();
+    h.ctx.stores.snapToGrid.set(false);
 
     down(tool, h.ctx, pointer(112, 112));
-    move(tool, h.ctx, pointer(128, 128, { meta: true }));
-    up(tool, h.ctx, pointer(128, 128, { meta: true }));
+    move(tool, h.ctx, pointer(130, 130, { meta: true }));
+    up(tool, h.ctx, pointer(130, 130, { meta: true }));
 
     expect(h.commits[0]?.forward).toEqual({
-      bbox: { height: 128, width: 128, x: 0, y: 0 },
+      bbox: { height: 112, width: 112, x: 16, y: 16 },
       type: 'setCanvasBbox',
     });
   });
 
-  it('leaves a move gesture unmirrored while ctrl is held', () => {
+  it('leaves a move gesture unmirrored while alt is held', () => {
     const h = createHarness(makeDoc());
     const tool = createBboxTool();
 
-    down(tool, h.ctx, pointer(60, 60, { ctrl: true }));
-    move(tool, h.ctx, pointer(76, 76, { ctrl: true }));
-    up(tool, h.ctx, pointer(76, 76, { ctrl: true }));
+    down(tool, h.ctx, pointer(60, 60, { alt: true }));
+    move(tool, h.ctx, pointer(76, 76, { alt: true }));
+    up(tool, h.ctx, pointer(76, 76, { alt: true }));
 
     expect(h.commits[0]?.forward).toEqual({ bbox: { height: 96, width: 96, x: 32, y: 32 }, type: 'setCanvasBbox' });
   });

@@ -17,7 +17,7 @@ const ADJUST_BRUSH = IS_MAC_OS
   : gesture('adjustBrush', ['alt'], 'rightDrag');
 const CANCEL = gesture('cancel', ['esc']);
 const POLYGON_HINTS = [gesture('placePoint', [], 'click'), gesture('closePolygon', ['enter']), CANCEL];
-/** Alt held before or during a drag skips snapping to the grid (bbox, move, transform). */
+/** Alt held before or during a drag skips snapping to the grid. */
 const FREE_OF_GRID = gesture('ignoreGrid', ['alt'], 'drag');
 /** C: hold for the Frame tool until release; a quick tap keeps it selected. */
 const FRAME_KEY = gesture('frameKey', ['c']);
@@ -89,8 +89,8 @@ export const getCanvasShortcutHints = ({
       gesture('moveFrame', [], 'drag'),
       gesture('resizeFrame', [], 'handleDrag'),
       gesture('constrainFrame', ['shift'], 'drag'),
-      gesture('resizeFromCenter', ['ctrl'], 'handleDrag'),
-      FREE_OF_GRID,
+      gesture('resizeFromCenter', ['alt'], 'handleDrag'),
+      gesture('invertGridSnap', [MOD_KEY_LABEL], 'drag'),
       FRAME_KEY
     );
   } else if (tool === 'move') {
