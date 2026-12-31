@@ -1,10 +1,10 @@
 """Class for Flux model loading in InvokeAI."""
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from functools import reduce
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Final, Optional
 
 import accelerate
 import torch
@@ -76,6 +76,7 @@ from invokeai.backend.model_manager.load.load_default import (
     _model_declared_skip_patterns,
     resolve_submodel_path,
 )
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils import (
     convert_flux2_bfl_to_diffusers,
@@ -112,6 +113,7 @@ from invokeai.backend.model_manager.util.model_util import (
     convert_bundle_to_flux_transformer_checkpoint,
 )
 from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, record_bnb_import_failure
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     full_precision_hints_respected,
@@ -237,6 +239,29 @@ class FluxVAELoader(ModelLoader):
         return model
 
 
+FLUX2_VAE_STOCK_WIDTHS: Final = (128, 256, 512, 512)
+
+
+def flux2_vae_widths(shapes: Mapping[str, Sequence[int]]) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The encoder's and the decoder's `block_out_channels` of a FLUX.2 VAE checkpoint, from its tensors' shapes by key.
+
+    A side has the widths (first, 2 * first, last, last), as the stock VAE and the small-decoder one do: the encoder's
+    first is its `conv_in`'s output and its last its final norm's, the decoder's last is its `conv_in`'s output and its
+    first its final norm's. The keys are diffusers' (`conv_norm_out`) or BFL's (`norm_out`, which
+    `convert_flux2_vae_bfl_to_diffusers` renames; `conv_in` is the same in both). A side whose tensors are missing has
+    the stock widths."""
+
+    def widths(side: str) -> tuple[int, ...]:
+        norm = shapes.get(f"{side}.conv_norm_out.weight") or shapes.get(f"{side}.norm_out.weight")
+        conv_in = shapes.get(f"{side}.conv_in.weight")
+        if norm is None or conv_in is None:
+            return FLUX2_VAE_STOCK_WIDTHS
+        first, last = (int(conv_in[0]), int(norm[0])) if side == "encoder" else (int(norm[0]), int(conv_in[0]))
+        return (first, first * 2, last, last)
+
+    return widths("encoder"), widths("decoder")
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Flux2, type=ModelType.VAE, format=ModelFormat.Diffusers)
 class Flux2VAEDiffusersLoader(ModelLoader):
     """Class to load FLUX.2 VAE models in diffusers format (AutoencoderKLFlux2 with 32 latent channels)."""
@@ -299,43 +324,17 @@ class Flux2VAELoader(ModelLoader):
         if is_bfl_format:
             sd = convert_flux2_vae_bfl_to_diffusers(sd)
 
-        # FLUX.2 VAE configuration (32 latent channels).
-        # The standard FLUX.2 VAE uses block_out_channels=(128,256,512,512) for both
-        # encoder and decoder. The "small decoder" variant from
-        # black-forest-labs/FLUX.2-small-decoder keeps the full encoder but uses a
-        # narrower decoder with channels (96,192,384,384). AutoencoderKLFlux2 only
-        # exposes a single block_out_channels, so we build the model with the
-        # encoder's channels and, if the decoder differs, replace just the decoder
-        # submodule with a matching one before loading the state dict.
-        encoder_block_out_channels = (128, 256, 512, 512)
-        decoder_block_out_channels = encoder_block_out_channels
-        if "encoder.conv_in.weight" in sd and "encoder.conv_norm_out.weight" in sd:
-            enc_last = int(sd["encoder.conv_norm_out.weight"].shape[0])
-            enc_first = int(sd["encoder.conv_in.weight"].shape[0])
-            encoder_block_out_channels = (enc_first, enc_first * 2, enc_last, enc_last)
-        if "decoder.conv_in.weight" in sd and "decoder.conv_norm_out.weight" in sd:
-            dec_last = int(sd["decoder.conv_in.weight"].shape[0])
-            dec_first = int(sd["decoder.conv_norm_out.weight"].shape[0])
-            decoder_block_out_channels = (dec_first, dec_first * 2, dec_last, dec_last)
+        # The standard FLUX.2 VAE uses block_out_channels=(128,256,512,512) for both encoder and decoder. The
+        # "small decoder" variant from black-forest-labs/FLUX.2-small-decoder keeps the full encoder but uses a
+        # narrower decoder with channels (96,192,384,384), which the config records as `decoder_block_out_channels`.
+        encoder_widths, decoder_widths = flux2_vae_widths({key: tensor.shape for key, tensor in sd.items()})
 
         with SilenceWarnings():
             with accelerate.init_empty_weights():
-                model = AutoencoderKLFlux2(block_out_channels=encoder_block_out_channels)
-                if decoder_block_out_channels != encoder_block_out_channels:
-                    # Rebuild the decoder with the smaller channel widths.
-                    from diffusers.models.autoencoders.vae import Decoder
-
-                    cfg = model.config
-                    model.decoder = Decoder(
-                        in_channels=cfg.latent_channels,
-                        out_channels=cfg.out_channels,
-                        up_block_types=cfg.up_block_types,
-                        block_out_channels=decoder_block_out_channels,
-                        layers_per_block=cfg.layers_per_block,
-                        norm_num_groups=cfg.norm_num_groups,
-                        act_fn=cfg.act_fn,
-                        mid_block_add_attention=cfg.mid_block_add_attention,
-                    )
+                model = AutoencoderKLFlux2(
+                    block_out_channels=encoder_widths,
+                    decoder_block_out_channels=None if decoder_widths == encoder_widths else decoder_widths,
+                )
 
         # Convert to bfloat16 and load
         for k in sd.keys():
@@ -938,6 +937,7 @@ def _with_unrotated_int8_default(header_layers: Mapping[str, Any]) -> dict[str, 
 class FluxCheckpointModel(ModelLoader):
     """Class to load main models."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16
@@ -954,20 +954,27 @@ class FluxCheckpointModel(ModelLoader):
         submodel_type: Optional[SubModelType] = None,
         *,
         include_host: bool,
-    ) -> tuple[int, int | None]:
+    ) -> tuple[int, HostMemoryEstimate]:
+        def whole_file() -> tuple[int, HostMemoryEstimate]:
+            size = super(FluxCheckpointModel, self).get_size_fs(config, model_path, submodel_type)
+            return size, self._mapped_safetensors_demand(config, model_path, submodel_type, size)
+
         if (
             submodel_type is not SubModelType.Transformer
             or not model_path.is_file()
             or model_path.suffix != ".safetensors"
         ):
-            return super().get_size_fs(config, model_path, submodel_type), None
+            return whole_file()
         header = read_safetensors_header(model_path)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return super().get_size_fs(config, model_path, submodel_type), None
+            return whole_file()
         selected = _transformer_of_flux_bundle(header)
         source_bytes = safetensors_payload_bytes(model_path, selected)
-        if not include_host:
-            return source_bytes, None
+        # The transformer is a subset, but the mapping covers the whole file.
+        demand = self._mapped_safetensors_demand(config, model_path, submodel_type, source_bytes)
+        # A mapped demand needs no scale figure: the converted scales are a few kB, within its construction bytes.
+        if not include_host or demand is not None:
+            return source_bytes, demand
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()
@@ -1059,11 +1066,18 @@ class FluxCheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 11.5 GiB file stays
-            # 11.5 GiB resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 11.5 GiB file stays 11.5 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"FLUX: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-                "per forward)"
+                packed_storage_line(
+                    "FLUX",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=torch.bfloat16,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 
@@ -1136,6 +1150,8 @@ class FluxGGUFCheckpointModel(ModelLoader):
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.Main, format=ModelFormat.BnbQuantizednf4b)
 class FluxBnbQuantizednf4bCheckpointModel(ModelLoader):
     """Class to load main models."""
+
+    _safetensors_readers = {SubModelType.Transformer: "mmap"}
 
     def _load_model(
         self,
@@ -1272,6 +1288,7 @@ class Flux2DiffusersModel(GenericDiffusersLoader):
 class Flux2CheckpointModel(ModelLoader):
     """Class to load FLUX.2 transformer models from single-file checkpoints (safetensors)."""
 
+    _safetensors_readers = {SubModelType.Transformer: "auto"}
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16
@@ -1452,11 +1469,18 @@ class Flux2CheckpointModel(ModelLoader):
         )
 
         if installed.int8_marked:
-            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.8 GiB file stays 8.8 GiB
-            # resident on every device. What it does not get is int8 *compute*.
+            # `Int8ConvrotLinear` holds the stored codes, so an 8.8 GiB file stays 8.8 GiB resident on every
+            # device. Whether its layers use int8 kernels or decode is `packed_compute_summary`'s to report.
             self._logger.info(
-                f"FLUX.2: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-                "per forward)"
+                packed_storage_line(
+                    "FLUX.2",
+                    "int8",
+                    kept=len(installed.int8_layers),
+                    marked=installed.int8_marked,
+                    dtype=torch.bfloat16,
+                    details=("int8_tensorwise checkpoint",),
+                    decoded_reason="protected module paths",
+                )
             )
             return model
 

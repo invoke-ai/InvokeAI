@@ -19,6 +19,7 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     hasSingleUserWork: false,
     multiuserEnabled: false,
     phase: 'ready',
+    rememberMeDays: 7,
     sessionExpired: false,
     setupRequired: false,
     strictPasswordChecking: false,

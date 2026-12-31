@@ -11,13 +11,19 @@ half-initialized module.
 """
 
 import re
-from typing import Literal
+from typing import Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from invokeai.backend.stable_diffusion.schedulers.schedulers import SCHEDULER_NAME_VALUES
 
 DEFAULTS_PRECISION = Literal["fp16", "fp32"]
+
+WEIGHT_STORAGE = Literal["default", "dense", "fp8", "fp8_invokeai", "int8", "nvfp4"]
+WEIGHT_STORAGE_VALUES: tuple[str, ...] = get_args(WEIGHT_STORAGE)
+
+# The choices the legacy `fp8_storage` switch shows as on.
+LEGACY_FP8_SWITCH_CHOICES = ("fp8", "fp8_invokeai")
 
 _COMPONENT_SLOT_PATTERN = re.compile(r"^[a-z0-9_]+$")
 MAX_DEFAULT_COMPONENTS = 16
@@ -40,6 +46,19 @@ class MainModelDefaultSettings(BaseModel):
         default=None,
         description="Store weights in FP8 to reduce VRAM usage (~50% savings). Weights are cast to compute dtype during inference.",
     )
+    weight_storage: WEIGHT_STORAGE | None = Field(
+        default=None,
+        # Left out of a dump while unset, like `components`: an older server forbids unknown fields, so a record that
+        # carries the key even as null would be skipped by it.
+        exclude_if=lambda value: value is None,
+        description=(
+            "How this model's weights should be stored: `default` keeps the loader's default representation, `dense` "
+            "requests dense weights, `fp8_invokeai`, `int8` and `nvfp4` request their matching representation, and "
+            "`fp8` preserves the legacy FP8 cast. An explicit choice - `default` included - "
+            "overrides the legacy `fp8_storage` switch; when unset, that switch decides: True -> `fp8`, otherwise "
+            "`default`."
+        ),
+    )
 
     components: dict[str, str] | None = Field(
         default=None,
@@ -55,6 +74,13 @@ class MainModelDefaultSettings(BaseModel):
     )
 
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("weight_storage", mode="before")
+    @classmethod
+    def _read_renamed_fp8_choice(cls, value: object) -> object:
+        # Earlier builds stored and accepted `fp8_scaled` for InvokeAI's own FP8 layout. A record that no longer parses
+        # is skipped, and its path then blocks a reinstall, so the old value reads as its new name.
+        return "fp8_invokeai" if value == "fp8_scaled" else value
 
     @field_validator("components")
     @classmethod
@@ -74,3 +100,34 @@ class MainModelDefaultSettings(BaseModel):
             if not model_key.strip():
                 raise ValueError(f"component {slot!r} needs a model key")
         return components
+
+
+def resolve_weight_storage(default_settings: MainModelDefaultSettings | None) -> WEIGHT_STORAGE:
+    """The effective weight-storage choice for a model's default settings.
+
+    An explicit `weight_storage` wins, `default` included; without one the legacy `fp8_storage` switch
+    decides: True asks for FP8, anything else keeps the stored precision. Settings that are absent ask
+    nothing, like an unset switch.
+    """
+    if default_settings is None:
+        return "default"
+    weight_storage = getattr(default_settings, "weight_storage", None)
+    if weight_storage is not None:
+        if not isinstance(weight_storage, str) or weight_storage not in WEIGHT_STORAGE_VALUES:
+            raise ValueError(f"Unknown weight storage choice: {weight_storage!r}")
+        return cast(WEIGHT_STORAGE, weight_storage)
+    return "fp8" if getattr(default_settings, "fp8_storage", None) is True else "default"
+
+
+def project_weight_storage(default_settings: MainModelDefaultSettings | None, api: int) -> WEIGHT_STORAGE | None:
+    """Return the selector visible to one record API dialect."""
+    if api == 0:
+        return None
+    if api == 2:
+        return getattr(default_settings, "weight_storage", None)
+    raise ValueError(f"Unknown weight storage API version: {api}")
+
+
+def project_fp8_storage(default_settings: MainModelDefaultSettings | None) -> bool | None:
+    """Return the compatibility switch shown to clients that still read it."""
+    return True if resolve_weight_storage(default_settings) in LEGACY_FP8_SWITCH_CHOICES else None

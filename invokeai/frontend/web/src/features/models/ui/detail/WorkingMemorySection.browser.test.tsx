@@ -188,6 +188,8 @@ const line = (
 
 const summary = (overrides: Partial<WorkingMemorySummary> = {}): WorkingMemorySummary => ({
   current_env_id: 'env',
+  decode_lines: [],
+  decodes_on_cpu: false,
   device_class_id: DEVICE.id,
   excluded_windows: 0,
   lines: [],
@@ -616,6 +618,57 @@ describe('WorkingMemorySection', () => {
     await expect.poll(() => document.activeElement?.textContent).toBe('models.workingMemory.calibrate');
   });
 
+  it.each([
+    ['another environment', 'old-env', ['torch'], 'models.workingMemory.helpUnusable(facts=PyTorch)'],
+    ['a GPU that is not here', 'old-env', [], 'models.workingMemory.helpUnusableNoFacts'],
+    ['an estimator the decode no longer reads', 'env', [], 'models.workingMemory.helpUnusableEstimator'],
+  ])('says why a line measured with %s is unusable', async (_, envId, facts, help) => {
+    serveSummary(summary({ lines: [line('unusable', facts, { env_id: envId })] }));
+
+    await renderSection();
+
+    await vi.waitFor(() => expect(sectionText()).toContain(help));
+  });
+
+  it('says a VAE switched to run on the CPU is why its calibration is no longer used', async () => {
+    serveSummary(summary({ decode_lines: ['decode_fp16'], lines: [line('in_use')] }));
+    await renderSection();
+    await vi.waitFor(() => expect(sectionText()).toContain('models.workingMemory.helpInUse'));
+
+    // What the server answers once the VAE is `cpu_only`: no decode line, every stored line unused, this GPU's and
+    // an older environment's alike.
+    serveSummary(
+      summary({
+        decodes_on_cpu: true,
+        lines: [line('unusable'), line('unusable', ['torch'], { env_id: 'old-env', line: 'decode_fp32' })],
+      })
+    );
+    await refreshSummary();
+
+    await vi.waitFor(() => expect(sectionText().split('models.workingMemory.helpUnusableCpu').length - 1).toBe(2));
+    expect(sectionText()).not.toContain('models.workingMemory.helpUnusableEstimator');
+    expect(sectionText()).not.toContain('models.workingMemory.helpUnusable(');
+    expect(english.models.workingMemory.helpUnusableCpu).toContain('CPU');
+  });
+
+  it('says a line of a precision the decode no longer runs in is history, and whose measurements set the status', async () => {
+    serveSummary(
+      summary({
+        decode_lines: ['decode_fp32'],
+        lines: [
+          line('unusable', [], { estimator: 'vae.strips', line: 'decode_bf16' }),
+          line('in_use', [], { estimator: 'vae.strips', line: 'decode_fp32', own_windows: 0, measured_by: [] }),
+        ],
+      })
+    );
+
+    await renderSection();
+
+    await vi.waitFor(() => expect(sectionText()).toContain('models.workingMemory.helpUnusableDtype'));
+    expect(sectionText()).not.toContain('models.workingMemory.helpUnusableEstimator');
+    expect(sectionText()).toContain('models.workingMemory.usesOthers');
+  });
+
   it('disables Calibrate for an unsupported model, naming the reason', async () => {
     api.getWorkingMemoryPlan.mockImplementation(() =>
       Promise.resolve({
@@ -634,6 +687,35 @@ describe('WorkingMemorySection', () => {
       'The inpaint variant does not generate from text alone.'
     );
     expect(sectionText()).not.toContain('models.workingMemory.neverCalibrated');
+  });
+
+  it('names the decode dtypes the plan leaves unmeasured, in the section and in the dialog', async () => {
+    api.getWorkingMemoryPlan.mockImplementation(() =>
+      Promise.resolve({
+        ...supportedPlan(),
+        not_covered: [
+          'encode: not measured',
+          'decode_bf16: the model decodes in bf16, and this calibration does not measure it',
+        ],
+      })
+    );
+    await renderSection();
+    await expect.poll(() => buttonNamed('models.workingMemory.calibrate')).toBeDefined();
+
+    const gap =
+      'models.workingMemory.decodeNotCovered(lines=models.workingMemory.pair(detail=bf16,label=models.workingMemory.operationDecode))';
+    expect(sectionText()).toContain(gap);
+    expect(sectionText()).toContain('models.workingMemory.encodeNotCovered');
+    await act(() => userEvent.click(buttonNamed('models.workingMemory.calibrate')!));
+    await expect.poll(openDialog).not.toBeNull();
+    expect(openDialog()!.textContent).toContain(gap);
+  });
+
+  it('says nothing of decodes when the plan leaves none unmeasured', async () => {
+    await renderSection();
+    await expect.poll(() => buttonNamed('models.workingMemory.calibrate')).toBeDefined();
+
+    expect(sectionText()).not.toContain('models.workingMemory.decodeNotCovered');
   });
 
   it('shows a skeleton while loading and a retryable error when a read fails', async () => {
