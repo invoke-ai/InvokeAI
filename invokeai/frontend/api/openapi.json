@@ -119887,6 +119887,26 @@
         "title": "ReferenceImageRecallParameter",
         "description": "Global reference-image configuration for recall.\n\nUsed for reference images that feed directly into the main model rather\nthan through a separate IP-Adapter / ControlNet model \u2014 for example\nFLUX.2 Klein, FLUX Kontext, Qwen Image Edit and Qwen-Image-2.1. The\nreceiving frontend picks the correct config type (``flux2_reference_image`` /\n``qwen_image_reference_image`` / ``qwen_image_2_1_reference_image`` /\n``flux_kontext_reference_image``) based on the currently-selected main model."
       },
+      "RegionalLoRAField": {
+        "properties": {
+          "lora": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "Info to load lora model"
+          },
+          "weight": {
+            "description": "Weight to apply to lora model",
+            "title": "Weight",
+            "type": "number"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The region of the image the LoRA applies to"
+          }
+        },
+        "required": ["lora", "weight", "mask"],
+        "title": "RegionalLoRAField",
+        "type": "object"
+      },
       "RemoteModelFile": {
         "properties": {
           "url": {
@@ -132728,6 +132748,14 @@
               "$ref": "#/components/schemas/LoRAField"
             },
             "title": "Loras",
+            "type": "array"
+          },
+          "regional_loras": {
+            "description": "LoRAs to apply to a region of the image only",
+            "items": {
+              "$ref": "#/components/schemas/RegionalLoRAField"
+            },
+            "title": "Regional Loras",
             "type": "array"
           }
         },

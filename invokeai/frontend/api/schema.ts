@@ -51737,6 +51737,18 @@ export type components = {
              */
             image_name: string;
         };
+        /** RegionalLoRAField */
+        RegionalLoRAField: {
+            /** @description Info to load lora model */
+            lora: components["schemas"]["ModelIdentifierField"];
+            /**
+             * Weight
+             * @description Weight to apply to lora model
+             */
+            weight: number;
+            /** @description The region of the image the LoRA applies to */
+            mask: components["schemas"]["TensorField"];
+        };
         /**
          * RemoteModelFile
          * @description Information about a downloadable file that forms part of a model.
@@ -58560,6 +58572,11 @@ export type components = {
              * @description LoRAs to apply on model loading
              */
             loras: components["schemas"]["LoRAField"][];
+            /**
+             * Regional Loras
+             * @description LoRAs to apply to a region of the image only
+             */
+            regional_loras?: components["schemas"]["RegionalLoRAField"][];
         };
         /**
          * UIComponent
