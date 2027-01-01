@@ -305,8 +305,9 @@ def test_the_unified_sequence_holds_the_padded_image_before_the_padded_caption()
     assert seen[0].shape == (1, 64, 64)
     assert torch.equal(seen[0][0, :32], seen[1][0, :32])
     assert (seen[0][0, 32:37] - seen[1][0, 32:37]).abs().amax(dim=-1).min() > 1e-3
-    # The image's own padding repeats one learned token.
-    assert torch.equal(seen[0][0, 24:32], seen[0][0, 24:25].expand(8, -1))
+    # The image's own padding repeats one learned token, up to the rounding of the image refiner block.
+    padding_spread = (seen[0][0, 24:32] - seen[0][0, 24]).abs().amax()
+    assert padding_spread < 1e-5 < 1e-3 < (seen[0][0, 23] - seen[0][0, 24]).abs().amax()
 
 
 @pytest.mark.parametrize("regional_attention", [False, True])
