@@ -1,0 +1,334 @@
+import { z } from 'zod';
+
+import { isAllowedFps, isOnFrame } from './ticks';
+
+const zId = z.string().min(1);
+const zTicks = z.number().int().nonnegative();
+const zCount = z.number().int().positive();
+
+const zTrack = z.strictObject({
+  id: zId,
+  kind: z.enum(['video', 'audio']),
+  locked: z.boolean(),
+  name: z.string(),
+  off: z.boolean(),
+  solo: z.boolean(),
+});
+
+const zClip = z.strictObject({
+  fadeIn: zTicks.optional(),
+  fadeOut: zTicks.optional(),
+  gainDb: z.number().finite().optional(),
+  id: zId,
+  linkId: zId.nullable(),
+  // Media names stay under `videoName`/`imageName`: the server's media-reference index finds only those keys.
+  source: z.strictObject({ in: zTicks, out: zTicks, stream: z.enum(['video', 'audio']), videoName: z.string().min(1) }),
+  start: zTicks,
+  trackId: zId,
+});
+
+const zTransition = z.strictObject({
+  duration: zTicks,
+  fromClipId: zId,
+  id: zId,
+  regionId: zId.nullable(),
+  toClipId: zId,
+  type: z.enum(['generate', 'dissolve', 'dip', 'wipe', 'cut']),
+});
+
+const zKeyframe = z.strictObject({
+  // Ticks from the region's start, so moving a region never rewrites its keyframes.
+  at: zTicks,
+  id: zId,
+  image: z.strictObject({ imageName: z.string().min(1) }),
+  // `sourceAt` is source time; an edge link stores the clip's source `in` (first) or `out` (last) boundary.
+  link: z
+    .strictObject({ clipId: zId, edge: z.enum(['first', 'last']).optional(), sourceAt: zTicks, videoName: z.string() })
+    .nullable(),
+  sourceChanged: z.boolean(),
+});
+
+const zSegment = z.strictObject({
+  acceptedCandidateId: zId.nullable(),
+  candidates: z.array(
+    z.strictObject({
+      id: zId,
+      queueItemId: z.string(),
+      seed: z.number().int(),
+      videoName: z.string().min(1).nullable(),
+    })
+  ),
+  id: zId,
+  outOfDate: z.boolean(),
+});
+
+const zRegion = z.strictObject({
+  attach: z.strictObject({ clipId: zId, edge: z.literal('end') }).nullable(),
+  duration: z.number().int().positive(),
+  id: zId,
+  keyframes: z.array(zKeyframe),
+  kind: z.enum(['free', 'extend', 'bridge']),
+  prompt: z.string(),
+  segments: z.array(zSegment),
+  settings: z.unknown(),
+  start: zTicks,
+  trackId: zId,
+});
+
+/** The version this build reads and writes. A newer build that changes the document's shape raises it. */
+const SCHEMA_VERSION = 1;
+
+// Strict: an older build refuses a document with fields it does not know instead of dropping them when it saves.
+const zSequenceDocument = z.strictObject({
+  clips: z.array(zClip),
+  // Set by the first video clip or region; null while the sequence holds only sound.
+  format: z
+    .strictObject({ fps: z.strictObject({ den: zCount, num: zCount }), height: zCount, width: zCount })
+    .nullable(),
+  id: zId,
+  inOut: z.strictObject({ end: zTicks, start: zTicks }).nullable(),
+  regions: z.array(zRegion),
+  schemaVersion: z.literal(SCHEMA_VERSION),
+  tracks: z.array(zTrack),
+  transitions: z.array(zTransition),
+});
+
+export type SequenceDocument = z.infer<typeof zSequenceDocument>;
+export type Track = z.infer<typeof zTrack>;
+export type Clip = z.infer<typeof zClip>;
+export type Region = z.infer<typeof zRegion>;
+export type Keyframe = z.infer<typeof zKeyframe>;
+export type Transition = z.infer<typeof zTransition>;
+
+const clipLength = (clip: Clip): number => clip.source.out - clip.source.in;
+
+export const clipEnd = (clip: Clip): number => clip.start + clipLength(clip);
+
+/** One segment per keyframe gap for a free region with 2+ keyframes; one otherwise. */
+export const segmentCount = (region: Region): number =>
+  region.kind === 'free' && region.keyframes.length >= 2 ? region.keyframes.length - 1 : 1;
+
+/** Invariants the schema cannot express; empty when the document is consistent. */
+export const validateSequence = (doc: SequenceDocument): string[] => {
+  const issues: string[] = [];
+  const ids = new Set<string>();
+  const claim = (id: string) => (ids.has(id) ? issues.push(`duplicate id ${id}`) : ids.add(id));
+  const tracks = new Map(doc.tracks.map((track) => [track.id, track]));
+  const fps = doc.format?.fps;
+  const offGrid = (...ticks: (number | undefined)[]) =>
+    fps !== undefined && ticks.some((tick) => tick !== undefined && !isOnFrame(tick, fps));
+  if (fps && !isAllowedFps(fps)) {
+    issues.push(`frame rate ${fps.num}/${fps.den} has no whole-tick frame`);
+  }
+  if (!doc.format && (doc.clips.some((clip) => clip.source.stream === 'video') || doc.regions.length > 0)) {
+    issues.push('a sequence with video clips or regions needs a format');
+  }
+  if (doc.inOut && !doc.format) {
+    issues.push('in/out needs a format');
+  }
+  if (doc.inOut && offGrid(doc.inOut.start, doc.inOut.end)) {
+    issues.push('in/out is off the sequence frame grid');
+  }
+  // In/out may pass the content's end: removing or trimming the last clip must not invalidate it.
+  if (doc.inOut && doc.inOut.start >= doc.inOut.end) {
+    issues.push('in must precede out');
+  }
+  const spans = new Map<string, { id: string; start: number; end: number }[]>();
+  const occupy = (trackId: string, id: string, start: number, end: number) => {
+    const items = spans.get(trackId) ?? [];
+    items.push({ end, id, start });
+    spans.set(trackId, items);
+  };
+
+  claim(doc.id);
+  doc.tracks.forEach((track) => claim(track.id));
+
+  const linkGroups = new Map<string, Clip[]>();
+  for (const clip of doc.clips) {
+    claim(clip.id);
+    if (tracks.get(clip.trackId)?.kind !== clip.source.stream) {
+      issues.push(`clip ${clip.id} needs a track of its ${clip.source.stream} stream`);
+    }
+    if (clip.source.in >= clip.source.out) {
+      issues.push(`clip ${clip.id} source in must precede out`);
+    }
+    if (offGrid(clip.start, clip.source.in, clip.source.out, clip.fadeIn, clip.fadeOut)) {
+      issues.push(`clip ${clip.id} is off the sequence frame grid`);
+    }
+    if ((clip.fadeIn ?? 0) + (clip.fadeOut ?? 0) > clipLength(clip)) {
+      issues.push(`clip ${clip.id} fades are longer than the clip`);
+    }
+    occupy(clip.trackId, clip.id, clip.start, clipEnd(clip));
+    if (clip.linkId !== null) {
+      const group = linkGroups.get(clip.linkId) ?? [];
+      group.push(clip);
+      linkGroups.set(clip.linkId, group);
+    }
+  }
+  for (const [linkId, group] of linkGroups) {
+    if (group.length > 2 || (group.length === 2 && group[0]!.source.stream === group[1]!.source.stream)) {
+      issues.push(`link ${linkId} must pair one video and one audio clip`);
+    }
+  }
+
+  const clipIds = new Set(doc.clips.map((clip) => clip.id));
+  for (const region of doc.regions) {
+    claim(region.id);
+    if (tracks.get(region.trackId)?.kind !== 'video') {
+      issues.push(`region ${region.id} needs a video track`);
+    }
+    if (region.attach && !clipIds.has(region.attach.clipId)) {
+      issues.push(`region ${region.id} is attached to a missing clip`);
+    }
+    occupy(region.trackId, region.id, region.start, region.start + region.duration);
+    if (
+      offGrid(
+        region.start,
+        region.duration,
+        ...region.keyframes.flatMap((keyframe) => [keyframe.at, keyframe.link?.sourceAt])
+      )
+    ) {
+      issues.push(`region ${region.id} is off the sequence frame grid`);
+    }
+    const [first, ...rest] = region.keyframes;
+    const last = rest.at(-1);
+    // A lone keyframe is a first or last frame; two or more span the whole region, so segments cover all of it.
+    if (
+      first &&
+      (last ? first.at !== 0 || last.at !== region.duration : first.at !== 0 && first.at !== region.duration)
+    ) {
+      issues.push(`region ${region.id} keyframes must sit at its start and end`);
+    }
+    // A bridge joins two frames; an extend continues to an optional last frame.
+    if (
+      (region.kind === 'bridge' && region.keyframes.length !== 2) ||
+      (region.kind === 'extend' && (region.keyframes.length > 1 || (first && first.at !== region.duration)))
+    ) {
+      issues.push(`region ${region.id} has the wrong keyframes for a ${region.kind} region`);
+    }
+    region.keyframes.forEach((keyframe, index) => {
+      claim(keyframe.id);
+      if (keyframe.link && !clipIds.has(keyframe.link.clipId)) {
+        issues.push(`keyframe ${keyframe.id} links a missing clip`);
+      }
+      if (keyframe.at > region.duration || (index > 0 && keyframe.at <= region.keyframes[index - 1]!.at)) {
+        issues.push(`keyframe ${keyframe.id} is out of order or outside region ${region.id}`);
+      }
+    });
+    if (region.segments.length !== segmentCount(region)) {
+      issues.push(`region ${region.id} needs ${segmentCount(region)} segments`);
+    }
+    for (const segment of region.segments) {
+      claim(segment.id);
+      segment.candidates.forEach((candidate) => claim(candidate.id));
+      if (
+        segment.acceptedCandidateId !== null &&
+        !segment.candidates.some((candidate) => candidate.id === segment.acceptedCandidateId)
+      ) {
+        issues.push(`segment ${segment.id} accepts a missing candidate`);
+      }
+    }
+  }
+
+  const regionsById = new Map(doc.regions.map((region) => [region.id, region]));
+  const clipsById = new Map(doc.clips.map((clip) => [clip.id, clip]));
+  const partnerOf = (clip: Clip) =>
+    clip.linkId === null ? undefined : linkGroups.get(clip.linkId)?.find((other) => other.id !== clip.id);
+  const bridged = new Set<string>();
+  const froms = new Set<string>();
+  const tos = new Set<string>();
+  // Pairs `from|to` whose overlap a blending transition allows: its clips and, on one track, their linked partners.
+  const blended = new Set<string>();
+  const overlapsBy = (from: Clip, to: Clip, duration: number) =>
+    from.trackId === to.trackId && to.start === clipEnd(from) - duration;
+  for (const transition of doc.transitions) {
+    claim(transition.id);
+    if (transition.regionId !== null) {
+      if (bridged.has(transition.regionId)) {
+        issues.push(`region ${transition.regionId} belongs to more than one transition`);
+      }
+      bridged.add(transition.regionId);
+    }
+    if (offGrid(transition.duration)) {
+      issues.push(`transition ${transition.id} is off the sequence frame grid`);
+    }
+    if (froms.has(transition.fromClipId) || tos.has(transition.toClipId)) {
+      issues.push(`transition ${transition.id} joins a clip that already has a transition on that side`);
+    }
+    froms.add(transition.fromClipId);
+    tos.add(transition.toClipId);
+    const region = transition.regionId === null ? undefined : regionsById.get(transition.regionId);
+    if (transition.regionId !== null && !region) {
+      issues.push(`transition ${transition.id} references a missing region`);
+    }
+    const [from, to] = [clipsById.get(transition.fromClipId), clipsById.get(transition.toClipId)];
+    if (!from || !to) {
+      issues.push(`transition ${transition.id} references a missing clip`);
+      continue;
+    }
+    if (from === to || from.source.stream !== 'video' || to.source.stream !== 'video') {
+      issues.push(`transition ${transition.id} needs two video clips`);
+      continue;
+    }
+    if (transition.type !== 'generate' && [from, to].some((clip) => transition.duration > clipLength(clip))) {
+      issues.push(`transition ${transition.id} is longer than a clip it joins`);
+    }
+    // Where the later clip sits: flush (cut) or overlapping by the blend, on one track. A generated transition's bridge
+    // region follows the earlier clip; the later clip may move away, and the transition then cannot blend again.
+    if (transition.type === 'cut' && (to.trackId !== from.trackId || to.start !== clipEnd(from))) {
+      issues.push(`transition ${transition.id} needs its clips to touch on one track`);
+    } else if (transition.type !== 'cut' && transition.type !== 'generate') {
+      if (transition.duration <= 0 || !overlapsBy(from, to, transition.duration)) {
+        issues.push(`transition ${transition.id} needs its clips to overlap on one video track by its duration`);
+      }
+      blended.add(`${from.id}|${to.id}`);
+      const [fromPartner, toPartner] = [partnerOf(from), partnerOf(to)];
+      if (fromPartner && toPartner && overlapsBy(fromPartner, toPartner, transition.duration)) {
+        blended.add(`${fromPartner.id}|${toPartner.id}`);
+      }
+    }
+  }
+
+  // Sweep by start, keeping only the earlier items that still run past it; a valid track keeps that set tiny.
+  for (const items of spans.values()) {
+    let running: typeof items = [];
+    for (const item of [...items].sort((a, b) => a.start - b.start)) {
+      running = running.filter((earlier) => earlier.end > item.start);
+      for (const earlier of running) {
+        if (!blended.has(`${earlier.id}|${item.id}`) && !blended.has(`${item.id}|${earlier.id}`)) {
+          issues.push(`${item.id} overlaps ${earlier.id}`);
+        }
+      }
+      running.push(item);
+    }
+  }
+
+  return issues;
+};
+
+/** `unsupported-version`: written by a newer build; keep it as it is. `invalid`: unreadable at any version. */
+export type ParseResult =
+  | { ok: true; document: SequenceDocument }
+  | { ok: false; reason: 'unsupported-version' | 'invalid'; issues: string[] };
+
+export const parseSequenceDocument = (value: unknown): ParseResult => {
+  const version = (value as { schemaVersion?: unknown } | null)?.schemaVersion;
+  // shortcut: no migrations while 1 is the only version; the first shape change adds them here.
+  if (typeof version === 'number' && version > SCHEMA_VERSION) {
+    return {
+      issues: [`schema version ${version} is newer than ${SCHEMA_VERSION}`],
+      ok: false,
+      reason: 'unsupported-version',
+    };
+  }
+  const parsed = zSequenceDocument.safeParse(value);
+  if (!parsed.success) {
+    return {
+      issues: parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`),
+      ok: false,
+      reason: 'invalid',
+    };
+  }
+  const issues = validateSequence(parsed.data);
+  return issues.length === 0 ? { document: parsed.data, ok: true } : { issues, ok: false, reason: 'invalid' };
+};

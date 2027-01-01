@@ -1,0 +1,488 @@
+import { describe, expect, it } from 'vitest';
+
+import type { SequenceDocument } from './document';
+import type { EditResult } from './edits';
+
+import { parseSequenceDocument } from './document';
+import {
+  addClip,
+  addRegion,
+  linkClips,
+  moveClip,
+  removeClip,
+  splitClip,
+  trimClip,
+  unlinkClip,
+  updateKeyframeFromSource,
+} from './edits';
+import { FORMAT_24, FRAME_24, makeClip, makeDocument, makeKeyframe, makeRegion, SECOND } from './sequence.testing';
+
+const MEDIA_24 = { fps: 24, height: 720, width: 1280 };
+
+const expectDocument = (result: EditResult): SequenceDocument => {
+  if (!result.ok) {
+    throw new Error(JSON.stringify(result.error));
+  }
+  return result.document;
+};
+
+const clipById = (doc: SequenceDocument, id: string) => doc.clips.find((clip) => clip.id === id)!;
+
+const linkedPair = makeDocument({
+  clips: [makeClip('v', { linkId: 'L' }), makeClip('a', { linkId: 'L' }, 'audio')],
+  format: FORMAT_24,
+});
+
+describe('addClip', () => {
+  it('lets only the first clip set the format, and snaps to its frames', () => {
+    const first = expectDocument(addClip(makeDocument(), makeClip('v', { start: 44_000 }), MEDIA_24));
+    const second = expectDocument(
+      addClip(first, makeClip('w', { start: 3 * SECOND }), { fps: 30, height: 1080, width: 1920 })
+    );
+
+    expect(first.format).toEqual({ fps: { den: 1, num: 24 }, height: 720, width: 1280 });
+    expect(clipById(first, 'v').start).toBe(30_000);
+    expect(second.format).toEqual(first.format);
+  });
+});
+
+describe('linked clips', () => {
+  it('move and trim together', () => {
+    const moved = expectDocument(moveClip(linkedPair, 'v', 3 * SECOND));
+    const trimmed = expectDocument(trimClip(moved, 'a', 'in', SECOND));
+
+    expect([clipById(moved, 'v').start, clipById(moved, 'a').start]).toEqual([3 * SECOND, 3 * SECOND]);
+    for (const id of ['v', 'a']) {
+      expect(clipById(trimmed, id)).toMatchObject({ source: { in: SECOND, out: 2 * SECOND }, start: 4 * SECOND });
+    }
+  });
+
+  it('split into two linked pairs', () => {
+    const split = expectDocument(splitClip(linkedPair, 'v', SECOND));
+    const rights = split.clips.filter((clip) => clip.start === SECOND);
+
+    expect(split.clips).toHaveLength(4);
+    expect([clipById(split, 'v').source.out, clipById(split, 'a').source.out]).toEqual([SECOND, SECOND]);
+    expect(rights.map((clip) => clip.source)).toEqual([
+      { in: SECOND, out: 2 * SECOND, stream: 'video', videoName: 'v.mp4' },
+      { in: SECOND, out: 2 * SECOND, stream: 'audio', videoName: 'a.mp4' },
+    ]);
+    expect(rights[0]!.linkId).toBe(rights[1]!.linkId);
+    expect(rights[0]!.linkId).not.toBe('L');
+  });
+
+  it('keep a keyframe linked to the half that still shows its frame', () => {
+    const link = { clipId: 'v', edge: 'last' as const, sourceAt: 2 * SECOND, videoName: 'v.mp4' };
+    const doc = {
+      ...linkedPair,
+      regions: [makeRegion('r', { keyframes: [makeKeyframe('k', 0, link)], start: 2 * SECOND })],
+    };
+    const split = expectDocument(splitClip(doc, 'v', SECOND));
+    const right = split.clips.find((clip) => clip.start === SECOND && clip.source.stream === 'video')!;
+
+    expect(split.regions[0]!.keyframes[0]).toMatchObject({ link: { clipId: right.id }, sourceChanged: false });
+  });
+});
+
+describe('attached regions', () => {
+  const lastFrameOf = (clipId: string, sourceAt: number) =>
+    makeKeyframe('k0', 0, { clipId, edge: 'last', sourceAt, videoName: `${clipId}.mp4` });
+
+  it('follow their clip end and flag a changed linked frame', () => {
+    const doc = makeDocument({
+      clips: [makeClip('v')],
+      format: FORMAT_24,
+      regions: [
+        makeRegion('r', {
+          attach: { clipId: 'v', edge: 'end' },
+          keyframes: [lastFrameOf('v', 2 * SECOND)],
+          start: 2 * SECOND,
+        }),
+      ],
+    });
+    const result = trimClip(doc, 'v', 'out', 1.5 * SECOND);
+    const region = expectDocument(result).regions[0]!;
+
+    expect(result).toMatchObject({ blockedRegionIds: [] });
+    expect(region.start).toBe(1.5 * SECOND);
+    expect(region.keyframes[0]!.sourceChanged).toBe(true);
+  });
+
+  it('stay put when the new place is taken, keeping the clip edit and flagging the first keyframe', () => {
+    const doc = makeDocument({
+      clips: [
+        makeClip('c', { start: SECOND, trackId: 'v2' }),
+        makeClip('x', { source: { ...makeClip('x').source, out: 2.5 * SECOND } }),
+      ],
+      format: FORMAT_24,
+      regions: [
+        makeRegion('r', {
+          attach: { clipId: 'c', edge: 'end' },
+          keyframes: [lastFrameOf('c', 2 * SECOND)],
+          start: 3 * SECOND,
+        }),
+      ],
+      tracks: [
+        ...makeDocument().tracks.slice(0, 1),
+        { id: 'v2', kind: 'video', locked: false, name: 'V2', off: false, solo: false },
+        ...makeDocument().tracks.slice(1),
+      ],
+    });
+    const free = { ...doc, clips: doc.clips.filter((clip) => clip.id !== 'x') };
+
+    const followed = expectDocument(moveClip(free, 'c', 0)).regions[0]!;
+    expect(followed).toMatchObject({ keyframes: [{ sourceChanged: false }], start: 2 * SECOND });
+
+    const result = moveClip(doc, 'c', 0);
+    const blocked = expectDocument(result);
+    expect(result).toMatchObject({ blockedRegionIds: ['r'] });
+    expect(clipById(blocked, 'c').start).toBe(0);
+    expect(blocked.regions[0]).toMatchObject({ keyframes: [{ sourceChanged: true }], start: 3 * SECOND });
+  });
+});
+
+describe('attached regions on their clip track', () => {
+  it('refuse a clip edit that would run into a region that could not move', () => {
+    const doc = makeDocument({
+      clips: [
+        makeClip('c', { source: { ...makeClip('c').source, out: SECOND } }),
+        makeClip('y', { start: 3 * SECOND }),
+      ],
+      format: FORMAT_24,
+      regions: [makeRegion('r', { attach: { clipId: 'c', edge: 'end' }, duration: 2 * SECOND, start: SECOND })],
+    });
+    expect(trimClip(doc, 'c', 'out', 2 * SECOND)).toMatchObject({
+      error: { code: 'invalid', issues: [expect.stringMatching(/overlaps/)] },
+      ok: false,
+    });
+  });
+});
+
+describe('updateKeyframeFromSource', () => {
+  it('clears sourceChanged and outdates only accepted segments that use the keyframe', () => {
+    const keyframes = [0, 1, 2, 3].map((second) => makeKeyframe(`k${second}`, second * SECOND));
+    keyframes[1] = {
+      ...keyframes[1]!,
+      link: { clipId: 'v', sourceAt: SECOND, videoName: 'v.mp4' },
+      sourceChanged: true,
+    };
+    const region = makeRegion('r', { duration: 3 * SECOND, keyframes, start: 2 * SECOND });
+    const accepted = (index: number) => ({
+      ...region.segments[index]!,
+      acceptedCandidateId: `cand${index}`,
+      candidates: [{ id: `cand${index}`, queueItemId: 'q', seed: 1, videoName: `take${index}.mp4` }],
+    });
+    const doc = makeDocument({
+      clips: [makeClip('v')],
+      format: FORMAT_24,
+      regions: [{ ...region, segments: [accepted(0), region.segments[1]!, accepted(2)] }],
+    });
+
+    const updated = expectDocument(updateKeyframeFromSource(doc, 'r', 'k1', 'fresh.png')).regions[0]!;
+
+    expect(updated.keyframes[1]).toMatchObject({ image: { imageName: 'fresh.png' }, sourceChanged: false });
+    expect(updated.segments.map((segment) => segment.outOfDate)).toEqual([true, false, false]);
+  });
+});
+
+describe('removeClip', () => {
+  it('resets the format only when no clips or regions remain', () => {
+    expect(expectDocument(removeClip(linkedPair, 'v'))).toMatchObject({ clips: [], format: null });
+
+    const withRegion = { ...linkedPair, regions: [makeRegion('r', { start: 2 * SECOND })] };
+    expect(expectDocument(removeClip(withRegion, 'v')).format).toEqual(FORMAT_24);
+  });
+
+  it('resets the format when only sound remains', () => {
+    const doc = { ...linkedPair, clips: [...linkedPair.clips, makeClip('m', { start: 4 * SECOND }, 'audio')] };
+    expect(expectDocument(removeClip(doc, 'v'))).toMatchObject({ clips: [{ id: 'm' }], format: null });
+  });
+});
+
+describe('sound before picture', () => {
+  it('keeps a sound sliver on a locked track', () => {
+    const sliver = makeClip('s', { source: { ...makeClip('s', {}, 'audio').source, out: 10_000 } }, 'audio');
+    const doc = makeDocument({ clips: [sliver] });
+    const locked = { ...doc, tracks: doc.tracks.map((track) => ({ ...track, locked: track.id === 'a1' })) };
+    const pictured = expectDocument(addClip(locked, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+    expect(clipById(pictured, 's').source.out).toBe(FRAME_24);
+  });
+
+  it('lets the first picture snap sound on a locked track', () => {
+    const doc = makeDocument({ clips: [makeClip('m', { start: 10_000 }, 'audio')] });
+    const locked = { ...doc, tracks: doc.tracks.map((track) => ({ ...track, locked: track.id === 'a1' })) };
+    const pictured = expectDocument(addClip(locked, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+    expect(clipById(pictured, 'm').start).toBe(0);
+  });
+
+  it('drops a sound sliver under half a frame when the first picture snaps, and keeps fades inside the length', () => {
+    const sound = expectDocument(splitClip(makeDocument({ clips: [makeClip('m', {}, 'audio')] }), 'm', 10_000));
+    const faded = makeClip(
+      'f',
+      {
+        fadeIn: 5.5 * FRAME_24,
+        fadeOut: 4.5 * FRAME_24,
+        source: { ...makeClip('f', {}, 'audio').source, out: 10 * FRAME_24 },
+        start: 3 * SECOND,
+      },
+      'audio'
+    );
+    const pictured = expectDocument(
+      addClip({ ...sound, clips: [...sound.clips, faded] }, makeClip('v', { start: 4 * SECOND }), MEDIA_24)
+    );
+    expect(pictured.clips.filter((clip) => clip.source.stream === 'audio').map((clip) => clip.start)).toEqual([
+      0,
+      3 * SECOND,
+    ]);
+    const { fadeIn = 0, fadeOut = 0, source } = clipById(pictured, 'f');
+    expect(fadeIn + fadeOut).toBeLessThanOrEqual(source.out - source.in);
+  });
+
+  it('leaves the format unset, then snaps the sound to the first picture without parting touching clips', () => {
+    const odd = { ...makeClip('m', {}, 'audio').source, out: 50_000 };
+    const first = expectDocument(addClip(makeDocument(), makeClip('m', { source: odd }, 'audio'), MEDIA_24));
+    const second = expectDocument(addClip(first, makeClip('n', { source: odd, start: 50_000 }, 'audio'), MEDIA_24));
+    expect(second.format).toBeNull();
+
+    const pictured = expectDocument(addClip(second, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+    expect(pictured.format).toEqual(FORMAT_24);
+    expect(clipById(pictured, 'n').start).toBe(clipById(pictured, 'm').start + clipById(pictured, 'm').source.out);
+    expect(pictured.clips.every((clip) => clip.start % FRAME_24 === 0 && clip.source.out % FRAME_24 === 0)).toBe(true);
+  });
+});
+
+describe('locked tracks', () => {
+  const lockedV1 = (doc: SequenceDocument): SequenceDocument => ({
+    ...doc,
+    tracks: doc.tracks.map((track) => (track.id === 'v1' ? { ...track, locked: true } : track)),
+  });
+  const doc = lockedV1(linkedPair);
+
+  it.each([
+    ['move', () => moveClip(doc, 'a', SECOND)],
+    ['trim', () => trimClip(doc, 'v', 'out', SECOND)],
+    ['split', () => splitClip(doc, 'v', SECOND)],
+    ['remove', () => removeClip(doc, 'a')],
+  ])('reject a %s that reaches them', (_, edit) => {
+    expect(edit()).toEqual({ error: { code: 'locked', trackId: 'v1' }, ok: false });
+  });
+
+  it('block an attached region instead of failing its clip edit', () => {
+    const link = { clipId: 'c', sourceAt: 0, videoName: 'c.mp4' };
+    const attached = lockedV1(
+      makeDocument({
+        clips: [makeClip('c', { trackId: 'v2' })],
+        format: FORMAT_24,
+        regions: [
+          makeRegion('r', {
+            attach: { clipId: 'c', edge: 'end' },
+            keyframes: [makeKeyframe('k0', 0, link)],
+            start: 2 * SECOND,
+          }),
+        ],
+        tracks: [
+          ...makeDocument().tracks.slice(0, 1),
+          { id: 'v2', kind: 'video', locked: false, name: 'V2', off: false, solo: false },
+          ...makeDocument().tracks.slice(1),
+        ],
+      })
+    );
+    const result = trimClip(attached, 'c', 'out', SECOND);
+    const trimmed = expectDocument(result);
+
+    expect(result).toMatchObject({ blockedRegionIds: ['r'] });
+    expect(clipById(trimmed, 'c').source.out).toBe(SECOND);
+    expect(trimmed.regions[0]).toMatchObject({ keyframes: [{ sourceChanged: true }], start: 2 * SECOND });
+  });
+});
+
+const withV2 = (doc: SequenceDocument): SequenceDocument => ({
+  ...doc,
+  tracks: [
+    ...doc.tracks.slice(0, 1),
+    { id: 'v2', kind: 'video', locked: false, name: 'V2', off: false, solo: false },
+    ...doc.tracks.slice(1),
+  ],
+});
+
+describe('edits on linked, attached and removed items', () => {
+  it('link and unlink clips on a locked track', () => {
+    const locked = {
+      ...linkedPair,
+      tracks: linkedPair.tracks.map((track) => ({ ...track, locked: true })),
+    };
+    const unlinked = expectDocument(unlinkClip(locked, 'v'));
+
+    expect(unlinked.clips.map((clip) => clip.linkId)).toEqual([null, null]);
+    expect(expectDocument(linkClips(unlinked, 'v', 'a')).clips[0]!.linkId).not.toBeNull();
+  });
+
+  it('reject linking a clip to itself', () => {
+    expect(linkClips(linkedPair, 'v', 'v')).toMatchObject({ error: { code: 'invalid' }, ok: false });
+  });
+
+  it('mark the first linked keyframe of a blocked region', () => {
+    const link = { clipId: 'c', sourceAt: 0, videoName: 'c.mp4' };
+    const doc = withV2(
+      makeDocument({
+        clips: [makeClip('c', { trackId: 'v2' })],
+        format: FORMAT_24,
+        regions: [
+          makeRegion('r', {
+            attach: { clipId: 'c', edge: 'end' },
+            keyframes: [makeKeyframe('k0', 0), makeKeyframe('k1', 2 * SECOND, link)],
+            start: 2 * SECOND,
+          }),
+        ],
+        tracks: makeDocument().tracks.map((track) => ({ ...track, locked: track.id === 'v1' })),
+      })
+    );
+    const region = expectDocument(trimClip(doc, 'c', 'out', SECOND)).regions[0]!;
+
+    expect(region.keyframes.map((keyframe) => keyframe.sourceChanged)).toEqual([false, true]);
+  });
+
+  it('move every region attached to one clip together', () => {
+    const doc = withV2(
+      makeDocument({
+        clips: [makeClip('c', { trackId: 'v2' })],
+        format: FORMAT_24,
+        regions: [
+          makeRegion('r1', { attach: { clipId: 'c', edge: 'end' }, duration: SECOND, start: 2 * SECOND }),
+          makeRegion('r2', { attach: { clipId: 'c', edge: 'end' }, duration: SECOND, start: 3 * SECOND }),
+        ],
+      })
+    );
+    const result = trimClip(doc, 'c', 'out', SECOND);
+
+    expect(result).toMatchObject({ blockedRegionIds: [] });
+    expect(expectDocument(result).regions.map((region) => region.start)).toEqual([SECOND, 2 * SECOND]);
+  });
+
+  it('remove a bridge region with its transition and unlink keyframes from the removed clip', () => {
+    const link = { clipId: 'v', edge: 'last' as const, sourceAt: 2 * SECOND, videoName: 'v.mp4' };
+    const doc = makeDocument({
+      clips: [makeClip('v'), makeClip('w', { start: 4 * SECOND })],
+      format: FORMAT_24,
+      regions: [
+        makeRegion('bridge', { kind: 'bridge', start: 2 * SECOND }),
+        makeRegion('r', { keyframes: [makeKeyframe('k', 0, link)], start: 6 * SECOND }),
+      ],
+      transitions: [{ duration: 0, fromClipId: 'v', id: 't', regionId: 'bridge', toClipId: 'w', type: 'generate' }],
+    });
+    const removed = expectDocument(removeClip(doc, 'v'));
+
+    expect(removed.regions.map((region) => region.id)).toEqual(['r']);
+    expect(removed.regions[0]!.keyframes[0]).toMatchObject({
+      image: { imageName: 'k.png' },
+      link: null,
+      sourceChanged: false,
+    });
+  });
+
+  it('clamp a fade to the split half that keeps it', () => {
+    const doc = { ...linkedPair, clips: [makeClip('v', { fadeIn: 1.5 * SECOND, fadeOut: 0.5 * SECOND })] };
+    const split = expectDocument(splitClip(doc, 'v', 0.5 * SECOND));
+
+    expect(clipById(split, 'v').fadeIn).toBe(0.5 * SECOND);
+  });
+});
+
+describe('integer frame grid', () => {
+  const NTSC = { den: 1001, num: 30000 };
+  const FRAME = 24_024;
+
+  it('lets an attached region with a gap follow its clip by any number of 29.97 frames', () => {
+    const doc = makeDocument({
+      clips: [makeClip('v', { source: { in: 0, out: 60 * FRAME, stream: 'video', videoName: 'v.mp4' } })],
+      format: { ...FORMAT_24, fps: NTSC },
+      regions: [makeRegion('r', { attach: { clipId: 'v', edge: 'end' }, duration: 30 * FRAME, start: 70 * FRAME })],
+    });
+    for (let frames = 1; frames < 60; frames++) {
+      const result = moveClip(doc, 'v', frames * FRAME);
+      expect(result).toMatchObject({ blockedRegionIds: [] });
+      expect(expectDocument(result).regions[0]!.start).toBe((70 + frames) * FRAME);
+    }
+  });
+
+  it('lets a region sit flush against a clip', () => {
+    const doc = makeDocument({
+      clips: [makeClip('v', { source: { in: 0, out: 61 * FRAME, stream: 'video', videoName: 'v.mp4' } })],
+      format: { ...FORMAT_24, fps: NTSC },
+      regions: [makeRegion('r', { duration: 30 * FRAME, start: 61 * FRAME })],
+    });
+    expect(parseSequenceDocument(doc).ok).toBe(true);
+  });
+
+  it('lets a first region set the format, which a later clip keeps', () => {
+    const withRegion = expectDocument(
+      addRegion(makeDocument(), makeRegion('r', { duration: 44_000 }), { fps: 16, height: 480, width: 832 })
+    );
+    const withClip = expectDocument(addClip(withRegion, makeClip('v', { start: 4 * SECOND }), MEDIA_24));
+
+    expect(withRegion.format).toEqual({ fps: { den: 1, num: 16 }, height: 480, width: 832 });
+    expect(withRegion.regions[0]!.duration).toBe(45_000);
+    expect(withClip.format).toEqual(withRegion.format);
+  });
+});
+
+describe('attached groups', () => {
+  it("move together when one group moves out of the other group's way", () => {
+    const doc = withV2(
+      makeDocument({
+        clips: linkedPair.clips,
+        format: FORMAT_24,
+        regions: [
+          makeRegion('r1', {
+            attach: { clipId: 'v', edge: 'end' },
+            duration: SECOND,
+            start: 2 * SECOND,
+            trackId: 'v2',
+          }),
+          makeRegion('r2', {
+            attach: { clipId: 'a', edge: 'end' },
+            duration: SECOND,
+            start: 3 * SECOND,
+            trackId: 'v2',
+          }),
+        ],
+      })
+    );
+    const result = moveClip(doc, 'v', 0.5 * SECOND);
+
+    expect(result).toMatchObject({ blockedRegionIds: [] });
+    expect(expectDocument(result).regions.map((region) => region.start)).toEqual([2.5 * SECOND, 3.5 * SECOND]);
+  });
+});
+
+describe('format lifecycle and snapping', () => {
+  it('clear in/out with the format so the next first item may use another rate', () => {
+    const doc = { ...makeDocument({ clips: [makeClip('v')], format: FORMAT_24 }), inOut: { end: SECOND, start: 0 } };
+    const emptied = expectDocument(removeClip(doc, 'v'));
+    const readded = expectDocument(addClip(emptied, makeClip('w'), { fps: 29.97, height: 1080, width: 1920 }));
+
+    expect(emptied.inOut).toBeNull();
+    expect(readded.format?.fps).toEqual({ den: 1001, num: 30000 });
+  });
+
+  it('refuse a media rate that is not positive and finite', () => {
+    for (const fps of [Number.NaN, 0, -24, Infinity]) {
+      expect(addClip(makeDocument(), makeClip('v'), { ...MEDIA_24, fps })).toMatchObject({
+        error: { code: 'invalid' },
+      });
+      expect(addRegion(makeDocument(), makeRegion('r'), { ...MEDIA_24, fps })).toMatchObject({
+        error: { code: 'invalid' },
+      });
+    }
+  });
+
+  it('snap fades and keyframe source times when adding', () => {
+    const clip = expectDocument(addClip(makeDocument(), makeClip('v', { fadeIn: 44_000, fadeOut: 46_000 }), MEDIA_24));
+    const link = { clipId: 'v', sourceAt: 44_000, videoName: 'v.mp4' };
+    const region = makeRegion('r', { keyframes: [makeKeyframe('k', 0, link)], start: 2 * SECOND });
+    const withRegion = expectDocument(addRegion(clip, region, MEDIA_24));
+
+    expect(clipById(clip, 'v')).toMatchObject({ fadeIn: 30_000, fadeOut: 60_000 });
+    expect(withRegion.regions[0]!.keyframes[0]!.link?.sourceAt).toBe(30_000);
+  });
+});
