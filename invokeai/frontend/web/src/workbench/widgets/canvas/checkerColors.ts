@@ -35,12 +35,17 @@ export const resolveCanvasBackgroundColors = (): { checker: CheckerColors; grid:
       return pickCheckerColor(getComputedStyle(probe).backgroundColor, fallback);
     };
     const background = read(CHECKER_TOKEN_A, DEFAULT_CHECKER_COLORS.a);
-    const coarse = read('fg.grid', fallbackGrid.coarse);
-    const isLight = getComputedStyle(document.documentElement).colorScheme === 'light';
-    const backgroundWeight = isLight ? 50 : 60;
+    const gridColor = read('fg.grid', fallbackGrid.coarse);
+    const root = document.documentElement;
+    const isLight = getComputedStyle(root).colorScheme === 'light';
+    const dimGrid = !isLight && root.dataset.theme !== 'ultradark';
+    const mixWithBackground = (weight: number) => `color-mix(in srgb, ${gridColor}, ${background} ${weight}%)`;
     return {
       checker: { a: background, b: read(CHECKER_TOKEN_B, DEFAULT_CHECKER_COLORS.b) },
-      grid: { coarse, fine: `color-mix(in srgb, ${coarse}, ${background} ${backgroundWeight}%)` },
+      grid: {
+        coarse: dimGrid ? mixWithBackground(40) : gridColor,
+        fine: mixWithBackground(isLight ? 50 : dimGrid ? 75 : 60),
+      },
     };
   } finally {
     probe.remove();
