@@ -64,6 +64,7 @@ from invokeai.app.services.intermediates.intermediates_base import Intermediates
 from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
+from invokeai.app.util.thumbnails import apply_exif_orientation
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 
 images_router = APIRouter(prefix="/v1/images", tags=["images"])
@@ -239,6 +240,7 @@ def ingest_image_bytes(
         logger=ApiDependencies.invoker.services.logger,
     )
 
+    pil_image = apply_exif_orientation(pil_image)
     if upload is not None:
         # The gallery writes PNG and replaces Image.info, including any tRNS transparency.
         if pil_image.mode == "CMYK":

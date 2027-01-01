@@ -12,7 +12,7 @@ from invokeai.app.services.model_images.model_images_common import (
 )
 from invokeai.app.util.misc import uuid_string
 from invokeai.app.util.path_safety import is_contained_filename
-from invokeai.app.util.thumbnails import make_thumbnail
+from invokeai.app.util.thumbnails import apply_exif_orientation, make_thumbnail
 
 
 class ModelImageFileStorageDisk(ModelImageFileStorageBase):
@@ -40,7 +40,7 @@ class ModelImageFileStorageDisk(ModelImageFileStorageBase):
         try:
             self._validate_storage_folders()
             image_path = self.get_path(model_key)
-            thumbnail = make_thumbnail(image, 256)
+            thumbnail = make_thumbnail(apply_exif_orientation(image), 256)
             thumbnail.save(image_path, format="webp")
 
         except Exception as e:

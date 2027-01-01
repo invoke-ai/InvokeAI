@@ -12,7 +12,7 @@ from invokeai.app.services.style_preset_images.style_preset_images_common import
 )
 from invokeai.app.services.style_preset_records.style_preset_records_common import PresetType
 from invokeai.app.util.misc import uuid_string
-from invokeai.app.util.thumbnails import make_thumbnail
+from invokeai.app.util.thumbnails import apply_exif_orientation, make_thumbnail
 
 
 class StylePresetImageFileStorageDisk(StylePresetImageFileStorageBase):
@@ -37,7 +37,7 @@ class StylePresetImageFileStorageDisk(StylePresetImageFileStorageBase):
         try:
             self._validate_storage_folders()
             image_path = self._style_preset_images_folder / (style_preset_id + ".webp")
-            thumbnail = make_thumbnail(image, 256)
+            thumbnail = make_thumbnail(apply_exif_orientation(image), 256)
             thumbnail.save(image_path, format="webp")
 
         except Exception as e:
