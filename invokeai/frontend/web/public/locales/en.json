@@ -3266,9 +3266,7 @@
       "bend": "Bend",
       "horizontalDistortion": "Horizontal distortion",
       "verticalDistortion": "Vertical distortion",
-      "smoothingWarpOn": "Apply samples the warp with bicubic interpolation. Turn Smoothing off for bilinear.",
-      "smoothingWarpOff": "Apply samples the warp with bilinear interpolation. Turn Smoothing on for bicubic.",
-      "resampleModeWarp": "Resample Mode applies only to transforms without a warp.",
+      "warpResampleHint": "A skewed, distorted or warped layer resamples only with Bilinear or Bicubic.",
       "rasterizeNotice": {
         "text": "Apply converts this text layer to pixels.",
         "shape": "Apply converts this shape layer to pixels.",

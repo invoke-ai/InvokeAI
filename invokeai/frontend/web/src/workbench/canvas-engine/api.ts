@@ -24,7 +24,12 @@ export {
   nextMaskFillColor,
   resetMaskFillColors,
 } from './document/layerFactories';
-export { willTransformApplyRasterize } from './controllers/transformBakePlan';
+export {
+  smoothedWarpFilter,
+  warpBakeFilter,
+  warpHonoursSmoothing,
+  willTransformApplyRasterize,
+} from './controllers/transformBakePlan';
 export { createVectorLayer, nextVectorLayerName } from './document/vectorLayerFactories';
 export { shapeDrawsOnLayer } from './tools/shapeTarget';
 export { transformFrameRect } from './transform/transformFrame';

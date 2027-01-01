@@ -83,6 +83,14 @@ describe('planTransformBake', () => {
       smooth,
       { filter: 'bicubic', rasterizes: true },
     ],
+    [
+      'a smoothed Bicubic choice samples bicubic',
+      image,
+      { ...smooth, resampleMode: 'bicubic' },
+      { filter: 'bicubic', space: 'layer' },
+    ],
+    ['a smoothed Bilinear choice samples bilinear', image, { ...smooth, resampleMode: 'bilinear' }, { space: 'layer' }],
+    ['smoothing off samples bilinear', image, { ...plain, resampleMode: 'bicubic' }, { space: 'layer' }],
     ['gradient rasterizes', layer('raster', { source: { type: 'gradient' } }), plain, { rasterizes: true }],
     [
       'control samples bilinear and detaches its original',
@@ -96,7 +104,7 @@ describe('planTransformBake', () => {
       smooth,
       { result: 'mask', space: 'layer', undoKeepsPixels: true },
     ],
-  ])('with a warp, %s', (_, target, options, expected) => {
+  ] as const)('with a warp, %s', (_, target, options, expected) => {
     expect(planTransformBake(target, { ...options, warped: true })).toEqual(warpPlan(expected));
   });
 });

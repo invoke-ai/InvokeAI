@@ -45,6 +45,20 @@ export interface TransformBakeOptions {
   readonly canResample: boolean;
 }
 
+/** Control maps and masks always warp bilinearly. */
+export const warpHonoursSmoothing = (layer: CanvasLayerContract): boolean => layer.type === 'raster';
+
+/** The kernel a smoothed warp samples with: the backend's Hamming and Lanczos do not exist for a warp. */
+export const smoothedWarpFilter = (resampleMode: TransformOptions['resampleMode']): WarpKernelFilter =>
+  resampleMode === 'bilinear' ? 'bilinear' : 'bicubic';
+
+/** The kernel Apply samples a warped `layer` with. */
+export const warpBakeFilter = (
+  layer: CanvasLayerContract,
+  options: Pick<TransformBakeOptions, 'resampleMode' | 'smoothing'>
+): WarpKernelFilter =>
+  options.smoothing && warpHonoursSmoothing(layer) ? smoothedWarpFilter(options.resampleMode) : 'bilinear';
+
 /** Which Apply a session takes, by layer source and whether the session warps. Vector layers never warp. */
 export const planTransformBake = (layer: CanvasLayerContract, options: TransformBakeOptions): TransformBakePlan => {
   if (layer.type === 'vector') {
@@ -55,7 +69,7 @@ export const planTransformBake = (layer: CanvasLayerContract, options: Transform
       ? {
           bakesAdjustments: false,
           detachesOriginal: false,
-          filter: 'bilinear',
+          filter: warpBakeFilter(layer, options),
           kind: 'warp',
           rasterizes: false,
           result: 'mask',
@@ -73,7 +87,7 @@ export const planTransformBake = (layer: CanvasLayerContract, options: Transform
     return {
       bakesAdjustments,
       detachesOriginal: layer.type === 'control' && layer.original !== undefined,
-      filter: options.smoothing && layer.type !== 'control' ? 'bicubic' : 'bilinear',
+      filter: warpBakeFilter(layer, options),
       kind: 'warp',
       rasterizes: !pixels,
       result: 'paint',

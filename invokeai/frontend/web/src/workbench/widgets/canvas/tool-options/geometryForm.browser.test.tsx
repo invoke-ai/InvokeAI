@@ -625,7 +625,7 @@ describe('Transform modes and warp', () => {
     expect(applyTop()).toBe(before);
   });
 
-  it('lets Smoothing choose the warp sampling of a warped text layer, which it cannot resample unwarped', async () => {
+  it('offers Bilinear and Bicubic for a warped text layer, which it cannot resample unwarped', async () => {
     const h = createModeEngine(textLayer(), 'distort', IDENTITY_WARP);
     await renderModeForm(h.engine);
     const smoothing = page.getByRole('checkbox', { name: 'Smoothing' });
@@ -633,7 +633,34 @@ describe('Transform modes and warp', () => {
 
     await h.set('transformWarp', BENT);
     await expect.element(smoothing).toBeEnabled();
-    await expect.element(page.getByText(/^Apply samples the warp with bilinear interpolation/)).toBeVisible();
+    const mode = page.getByRole('combobox', { name: 'Resample Mode' });
+    await expect.element(mode).toBeDisabled();
+
+    await h.set('transformOptions', { ...h.state.transformOptions!, resampleMode: 'lanczos', smoothing: true });
+    await expect.element(mode).toBeEnabled();
+    await expect.element(mode).toHaveTextContent('Bicubic');
+    await userEvent.click(mode);
+    for (const name of ['Hamming', 'Lanczos']) {
+      await expect.element(page.getByRole('option', { exact: true, name })).toHaveAttribute('aria-disabled', 'true');
+    }
+    await userEvent.click(page.getByRole('option', { exact: true, name: 'Bilinear' }));
+    expect(h.state.transformOptions).toMatchObject({ resampleMode: 'bilinear', smoothing: true });
+    await expect.element(mode).toHaveTextContent('Bilinear');
+  });
+
+  it.each([
+    ['a raster layer with Smoothing off', layerContract('paint'), false],
+    ['a control layer', layerContract('control', 'control'), true],
+  ])('shows the Bilinear that Apply samples with once %s is warped', async (_, layer, smoothing) => {
+    const h = createModeEngine(layer, 'distort', IDENTITY_WARP);
+    await renderModeForm(h.engine);
+    await h.set('transformOptions', { ...h.state.transformOptions!, resampleMode: 'lanczos', smoothing });
+    const mode = page.getByRole('combobox', { name: 'Resample Mode' });
+    await expect.element(mode).toHaveTextContent('Lanczos');
+
+    await h.set('transformWarp', BENT);
+    await expect.element(mode).toHaveTextContent('Bilinear');
+    await expect.element(mode).toBeDisabled();
   });
 
   it('fits a warped layer to the generation frame by its warped bounds', async () => {

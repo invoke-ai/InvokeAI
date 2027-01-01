@@ -5,7 +5,7 @@ import type {
   ToolPropertyGroup,
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
-import { Box, createListCollection, Flex, Grid, Stack, Text } from '@chakra-ui/react';
+import { createListCollection, Flex, Grid, Stack, Text } from '@chakra-ui/react';
 import { AspectRatioLockButton, AspectRatioPicker } from '@features/generation/components';
 import { getLockedAspectRatioSettings } from '@features/generation/settings';
 import { Button } from '@platform/ui/Button';
@@ -15,7 +15,10 @@ import { sharesGenerateFrameLock } from '@workbench/autoRoutePolicy';
 import {
   bboxMinSize,
   getSourceContentRect,
+  smoothedWarpFilter,
   transformFrameRect,
+  warpBakeFilter,
+  warpHonoursSmoothing,
   willTransformApplyRasterize,
 } from '@workbench/canvas-engine/api';
 import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
@@ -77,14 +80,27 @@ const GeometryPositionSettings = ({ engine }: ToolFormProps) => {
   );
 };
 
-const RESAMPLE_MODES = createListCollection({
-  items: [
-    { label: 'Bilinear', value: 'bilinear' },
-    { label: 'Bicubic', value: 'bicubic' },
-    { label: 'Hamming', value: 'hamming' },
-    { label: 'Lanczos', value: 'lanczos' },
-  ],
-});
+interface ResampleItem {
+  disabled?: boolean;
+  label: string;
+  value: TransformOptions['resampleMode'];
+}
+const RESAMPLE_ITEMS: ResampleItem[] = [
+  { label: 'Bilinear', value: 'bilinear' },
+  { label: 'Bicubic', value: 'bicubic' },
+  { label: 'Hamming', value: 'hamming' },
+  { label: 'Lanczos', value: 'lanczos' },
+];
+const RESAMPLE_MODES = createListCollection({ items: RESAMPLE_ITEMS });
+let warpResampleModes: typeof RESAMPLE_MODES | undefined;
+/**
+ * Only the modes a warp can sample with stay choosable. Built on first use: the engine's chunk can still be
+ * initialising when this module evaluates.
+ */
+const getWarpResampleModes = (): typeof RESAMPLE_MODES =>
+  (warpResampleModes ??= createListCollection<ResampleItem>({
+    items: RESAMPLE_ITEMS.map((item) => ({ ...item, disabled: smoothedWarpFilter(item.value) !== item.value })),
+  }));
 
 /**
  * Stacks every line that can show here in one cell, so showing, hiding or swapping them never moves the rows below
@@ -119,15 +135,11 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
     selected &&
     (selected.layer.type === 'raster' || selected.layer.type === 'control') &&
     (selected.layer.source.type === 'image' || selected.layer.source.type === 'paint');
-  // A warp bake honours Smoothing on every raster source, text, shape and gradient included; control maps and masks
-  // always sample bilinearly.
-  const warpHonoursSmoothing = selected?.layer.type === 'raster';
-  const smoothingAvailable = editable && (warped ? warpHonoursSmoothing : !!pixelSource);
+  const warpSmoothable = !!selected && warpHonoursSmoothing(selected.layer);
+  const smoothableWarp = warped && warpSmoothable;
+  const smoothingAvailable = editable && (warped ? warpSmoothable : !!pixelSource);
   const plainHint = options.smoothing ? t('widgets.transform.smoothingHint') : null;
-  const warpHint =
-    warpState !== 'none' && warpHonoursSmoothing
-      ? t(options.smoothing ? 'widgets.transform.smoothingWarpOn' : 'widgets.transform.smoothingWarpOff')
-      : null;
+  const warpHint = warpState !== 'none' && warpSmoothable ? t('widgets.transform.warpResampleHint') : null;
   const hintLines = useMemo(
     () => [plainHint, warpHint].filter((line): line is string => line !== null),
     [plainHint, warpHint]
@@ -143,7 +155,8 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
       }),
     [t]
   );
-  const resampleValue = useMemo(() => [options.resampleMode], [options.resampleMode]);
+  const resampleMode = warped && selected ? warpBakeFilter(selected.layer, options) : options.resampleMode;
+  const resampleValue = useMemo(() => [resampleMode], [resampleMode]);
   const fitValue = useMemo(() => [options.fitMode], [options.fitMode]);
   const setSmoothing = useCallback(
     (smoothing: boolean) => engine.interaction.set('transformOptions', { ...options, smoothing }),
@@ -200,18 +213,14 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
         onCheckedChange={setSmoothing}
       />
       <PropertyControlRow label={t('widgets.transform.resampleMode')} labelWidth="6rem">
-        {/* Kept mounted while shut so the select does not remount when the session becomes warped. */}
-        <Tooltip content={t('widgets.transform.resampleModeWarp')} disabled={!warped} keepsRootWhenDisabled>
-          <Box gridColumn="2 / -1" minW="0">
-            <Select
-              aria-label={t('widgets.transform.resampleMode')}
-              collection={RESAMPLE_MODES}
-              disabled={!smoothingAvailable || !options.smoothing || warped}
-              value={resampleValue}
-              onValueChange={setResampleMode}
-            />
-          </Box>
-        </Tooltip>
+        <Select
+          aria-label={t('widgets.transform.resampleMode')}
+          collection={smoothableWarp ? getWarpResampleModes() : RESAMPLE_MODES}
+          disabled={!smoothingAvailable || !options.smoothing}
+          gridColumn="2 / -1"
+          value={resampleValue}
+          onValueChange={setResampleMode}
+        />
       </PropertyControlRow>
       <PropertyControlRow label={t('widgets.transform.fitMode')} labelWidth="6rem">
         <Flex gap="2" gridColumn="2 / -1" minW="0">
