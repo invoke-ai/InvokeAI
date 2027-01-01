@@ -44,7 +44,7 @@ const compile = (cases: WorkingMemoryCase[]) =>
       capabilities: architectureCapabilitiesFixture,
       cases: cases.map(toGraphExportCase),
       models: MODELS,
-      version: 1,
+      version: 2,
     })
   );
 

@@ -431,7 +431,7 @@ loaded again for every image. On a 16 GB RX 9060 XT, strips make the VAE pass it
 FLUX.2 Klein 4B image-to-image generations at 1024x1024 are faster with them: 7.3 instead of 8.5 seconds. On an RTX 4090,
 strips are faster, and generations at that size take about as long either way. On Windows, a whole pass that fills the
 GPU's memory can also stall a generation for minutes. Large FLUX.2 decodes are tiled much sooner, and on NVIDIA GPUs
-large FLUX.3 reference images too, which changes the edit slightly. FLUX.2 encodes and the decodes of ERNIE-Image and
+large FLUX.2 and FLUX.3 reference images too, which changes the edit slightly. FLUX.2 encodes and the decodes of ERNIE-Image and
 Ideogram 4 are not tiled automatically, so a large one can run out of memory, or be paged into system memory on Windows.
 A FLUX.2 encode that runs out of memory is retried in tiles. Working-memory calibration then uses the
 whole-pass measurements for FLUX.2 and Ideogram 4 models, so a calibration made in strips is not used until strips are
@@ -445,7 +445,7 @@ vae_strips: false
 | --- | --- | --- | --- | --- |
 | SD 1.5, SDXL | – | decode, encode | **Latents to Image**, **Image to Latents** | – |
 | FLUX.1 | decode | decode, encode | **Latents to Image**, **Image to Latents** | decode, encode |
-| FLUX.2 | decode | decode, encode, [dev] ControlNet control and inpaint images | **Latents to Image**, **Image to Latents**, **FLUX.2 [dev] ControlNet** | decode, encode |
+| FLUX.2 | decode | decode, encode, reference images, [dev] ControlNet control and inpaint images | **Latents to Image**, **Image to Latents**, **FLUX.2 [dev] ControlNet** | decode, encode, reference images |
 | Z-Image | decode | decode, encode, ControlNet control image | **Latents to Image**, **Image to Latents**, **Z-Image ControlNet** | decode |
 | Qwen-Image | decode | decode, encode, ControlNet control and inpaint images | **Latents to Image**, **Image to Latents**, **Qwen Image ControlNet** | – |
 | Qwen-Image-2.1 | decode, encode | decode, encode | **Latents to Image**, **Image to Latents** | – |
