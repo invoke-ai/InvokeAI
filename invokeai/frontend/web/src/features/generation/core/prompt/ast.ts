@@ -1,3 +1,5 @@
+import { scanWildcardReferences } from '@features/generation/core/dynamicPrompts';
+
 export type PromptAttention = string | number;
 
 export interface PromptRange {
@@ -40,6 +42,8 @@ export type PromptAstNode =
     };
 
 const WORD_CHAR = /[\p{L}\p{N}\p{M}_]/u;
+/** A word as Compel reads it: `razor-sharp+` weights all of `razor-sharp`. */
+const WORD = /[\p{L}\p{N}\p{M}_]+(?:[-+'\u2019][\p{L}\p{N}\p{M}_]+)*/uy;
 const WHITESPACE = /\s/;
 const NUMERIC_WEIGHT = /^[+-]?\d+(?:\.\d+)?/;
 const SYMBOLIC_WEIGHT = /^(?:\++|-+)/;
@@ -133,18 +137,29 @@ const readNumericAttention = (prompt: string, start: number): { value: number; e
   return { value: Number(match), end };
 };
 
-const readWord = (prompt: string, start: number): { token: PromptToken; extraToken?: PromptToken; end: number } => {
-  const first = String.fromCodePoint(prompt.codePointAt(start) ?? 0);
-  let end = start + first.length;
+/** The prompt with letters in place of its wildcards. They expand in place, so `__animal__s` is one word to Compel. */
+const maskWildcards = (prompt: string): string => {
+  const parts: string[] = [];
+  let index = 0;
 
-  while (isWordChar(first) && end < prompt.length) {
-    const next = String.fromCodePoint(prompt.codePointAt(end) ?? 0);
-    if (!isWordChar(next)) {
-      break;
-    }
-    end += next.length;
+  for (const { range: wildcard } of scanWildcardReferences(prompt)) {
+    parts.push(prompt.slice(index, wildcard.start), 'x'.repeat(wildcard.end - wildcard.start));
+    index = wildcard.end;
   }
 
+  parts.push(prompt.slice(index));
+  // Joined at once: V8 can take linear time to index a string built with `+=`.
+  return parts.join('');
+};
+
+const readWord = (
+  prompt: string,
+  masked: string,
+  start: number
+): { token: PromptToken; extraToken?: PromptToken; end: number } => {
+  const first = String.fromCodePoint(prompt.codePointAt(start) ?? 0);
+  WORD.lastIndex = start;
+  const end = start + (WORD.exec(masked)?.[0] ?? first).length;
   const token: PromptToken = { type: 'word', value: prompt.slice(start, end), range: range(start, end) };
   const symbolic = readSymbolicAttention(prompt, end);
 
@@ -161,10 +176,11 @@ const readWord = (prompt: string, start: number): { token: PromptToken; extraTok
 
 export const tokenizePrompt = (prompt: string): PromptToken[] => {
   const tokens: PromptToken[] = [];
+  const masked = maskWildcards(prompt);
   let index = 0;
 
   while (index < prompt.length) {
-    const char = prompt[index] ?? '';
+    const char = masked[index] ?? '';
 
     if (WHITESPACE.test(char)) {
       const token = readWhitespace(prompt, index);
@@ -219,7 +235,7 @@ export const tokenizePrompt = (prompt: string): PromptToken[] => {
     }
 
     if (!PUNCTUATION.has(char)) {
-      const result = readWord(prompt, index);
+      const result = readWord(prompt, masked, index);
       tokens.push(result.token);
 
       if (result.extraToken) {
@@ -763,14 +779,34 @@ const appendAttention = (attention: PromptAttention | undefined): string => {
     : `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 };
 
-const needsAttentionBoundary = (node: PromptAstNode, next: PromptAstNode | undefined): boolean => {
+/**
+ * Punctuation that can directly follow a word weighted by a single sign. Before any other, as in `wow+!`, Compel reads
+ * the sign as text; it reads `wow++!` as a weight. `|` is here because it ends a dynamic prompt option: outside `{a|b}`,
+ * Compel reads `cat+|dog` as text.
+ */
+const WEIGHTED_WORD_END = new Set(['.', ',', '"', '=', '(', ')', '|']);
+
+const needsAttentionBoundary = (
+  node: PromptAstNode,
+  next: PromptAstNode | undefined,
+  source: string | undefined
+): boolean => {
   if ((node.type !== 'word' && node.type !== 'group') || node.attention === undefined || !next) {
     return false;
   }
   const nextText = next.type === 'word' ? next.text : next.type === 'punct' ? next.value : '';
-  return (
-    isWordChar(nextText[0]) || (typeof node.attention === 'number' ? nextText.startsWith('.') : /^[+-]/.test(nextText))
-  );
+  if (
+    isWordChar(nextText[0]) ||
+    (typeof node.attention === 'number' ? nextText.startsWith('.') : /^[+-]/.test(nextText))
+  ) {
+    return true;
+  }
+  const isSingleSign = node.attention === '+' || node.attention === '-';
+  if (node.type !== 'word' || next.type !== 'punct' || !isSingleSign || WEIGHTED_WORD_END.has(next.value)) {
+    return false;
+  }
+  // A sign typed before punctuation, as in `Disney+: a cat`, stays text when another word is adjusted.
+  return source?.slice(node.range.start, next.range.start) !== `${node.text}${node.attention}`;
 };
 
 const serializeInto = (
@@ -782,7 +818,7 @@ const serializeInto = (
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
     const start = output.value.length;
-    const needsBoundary = needsAttentionBoundary(node, nodes[index + 1]);
+    const needsBoundary = needsAttentionBoundary(node, nodes[index + 1], source);
     if (needsBoundary) {
       output.value += '(';
     }

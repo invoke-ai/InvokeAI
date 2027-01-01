@@ -7,7 +7,14 @@ describe('prompt AST', () => {
 
   it('tokenizes symbolic weights without treating hyphenated words as attention', () => {
     expect(tokenizePrompt('cat+').map((token) => token.type)).toEqual(['word', 'weight']);
-    expect(tokenizePrompt('razor-sharp').map((token) => token.type)).toEqual(['word', 'punct', 'word']);
+    expect(tokenizePrompt('razor-sharp').map((token) => token.type)).toEqual(['word']);
+    expect(tokenizePrompt("razor-sharp+ cat's-").map((token) => token.type)).toEqual([
+      'word',
+      'weight',
+      'whitespace',
+      'word',
+      'weight',
+    ]);
   });
 
   it('parses prompt function argument ranges', () => {
