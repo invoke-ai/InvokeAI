@@ -297,6 +297,7 @@ class NVFP4Linear(DequantizingLinear):
             self.bias,
             fallback=functools.partial(DequantizingLinear.forward, self),
             input_scale=getattr(self, "input_scale", None),
+            module=self,
         )
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
