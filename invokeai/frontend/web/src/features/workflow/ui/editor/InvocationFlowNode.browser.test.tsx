@@ -1512,6 +1512,9 @@ describe('InvocationFlowNode node settings', () => {
   it('puts each setting in a footer row with a handle, a switch and an add-to-form button, inverting Save to Gallery', async () => {
     const adapter = await render(graphOf(true));
 
+    for (const name of ['use_cache', 'is_intermediate']) {
+      expect(row(name)!.querySelector('[data-scope="switch"][data-part="control"]')).not.toBeNull();
+    }
     expect(row('use_cache')!.querySelector('input[type="checkbox"]')).toHaveProperty('checked', true);
     // The node is intermediate, so Save to Gallery shows off.
     expect(row('is_intermediate')!.querySelector('input[type="checkbox"]')).toHaveProperty('checked', false);

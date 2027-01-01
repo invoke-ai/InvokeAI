@@ -8,7 +8,7 @@ import type {
 import type { WorkflowNodeExecutionState as NodeExecutionState } from '@features/workflow/ui/contracts';
 import type { TFunction } from 'i18next';
 
-import { Box, Checkbox, Field, Flex, HStack, Icon, IconButton, Input, Stack, Text } from '@chakra-ui/react';
+import { Box, Field, Flex, HStack, Icon, IconButton, Input, Stack, Switch, Text } from '@chakra-ui/react';
 import { getWorkflowFieldSeedMode, isSeedInputField } from '@features/workflow/graph';
 import { ExplainedTooltip } from '@features/workflow/ui/ExplainedTooltip';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
@@ -714,7 +714,7 @@ const InputFieldActions = ({
             className="nodrag"
             color="fg.subtle"
             disabled={isResetDisabled}
-            size="xs"
+            size="sm"
             variant="ghost"
             onClick={() =>
               editGraph({
@@ -941,6 +941,8 @@ const InputFieldRow = memo(function InputFieldRow({
   );
 });
 
+const SWITCH_CHECKED_PROPS = { bg: 'accent.solid' } as const;
+
 /** A footer setting as a field row: its handle sits on the label, and it joins the form like any input. */
 const NodeSettingRow = memo(function NodeSettingRow({
   canUseCache,
@@ -1034,32 +1036,30 @@ const NodeSettingRow = memo(function NodeSettingRow({
             {connectedTitle}
           </Tooltip>
         ) : (
-          <Checkbox.Root
+          <Switch.Root
             checked={checked}
-            colorPalette="accent"
             disabled={!canEdit}
+            gap="1.5"
             minW="0"
             size="sm"
             onCheckedChange={(event) =>
               editGraph(
                 isAdminOnly
-                  ? { nodeId, type: 'setNodeUseCache', useCache: event.checked === true }
-                  : { isIntermediate: event.checked !== true, nodeId, type: 'setNodeIsIntermediate' }
+                  ? { nodeId, type: 'setNodeUseCache', useCache: event.checked }
+                  : { isIntermediate: !event.checked, nodeId, type: 'setNodeIsIntermediate' }
               )
             }
           >
-            <Checkbox.HiddenInput />
-            <Checkbox.Control />
-            <Checkbox.Label
-              color={isExposed ? 'accent.fg' : undefined}
-              css={WORKFLOW_NODE_LABEL_TEXT_CSS}
-              fontSize="xs"
-            >
+            <Switch.HiddenInput />
+            <Switch.Control _checked={SWITCH_CHECKED_PROPS}>
+              <Switch.Thumb />
+            </Switch.Control>
+            <Switch.Label color={isExposed ? 'accent.fg' : undefined} css={WORKFLOW_NODE_LABEL_TEXT_CSS} fontSize="xs">
               {label}
-            </Checkbox.Label>
-          </Checkbox.Root>
+            </Switch.Label>
+          </Switch.Root>
         )}
-        {/* Beside the checkbox, not in its label: the mark would join the checkbox's accessible name. */}
+        {/* Beside the switch, not in its label: the mark would join the switch's accessible name. */}
         {isExposed ? (
           <Icon aria-label={t('nodes.inForm')} as={LinkIcon} boxSize="3" color="accent.fg" flexShrink={0} role="img" />
         ) : null}
