@@ -15,6 +15,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.quantization import int8_convrot
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
@@ -722,6 +723,153 @@ class TestInt8ScaleValuesOnLoad:
         # The fp16 output and the fp32 Hadamard are live during a 32-row multiply that holds
         # the original fp32 coefficients, their promoted fp64 copy, and the fp64 product.
         assert admitted >= 257 * 1536 * 2 + 64 * 64 * 4 + 32 * 1536 * (4 + 8 + 8)
+
+
+class TestShapeOnlyInt8Loading:
+    @staticmethod
+    def _layer(packed: bool, *, device: str = "meta") -> torch.nn.Module:
+        return torch.nn.Linear(4, 1, bias=False, device=device) if packed else torch.nn.Embedding(1, 4, device=device)
+
+    @pytest.mark.parametrize("packed", [True, False], ids=["projection", "embedding"])
+    @pytest.mark.parametrize("case", ["meta-weight", "meta-scale", "real-neighbor", "real-target"])
+    def test_a_real_load_cannot_use_meta_weights_or_scales(self, packed: bool, case: str) -> None:
+        model = torch.nn.Module()
+        layer = self._layer(packed, device="cpu" if case == "real-target" else "meta")
+        model.layer = layer
+        weight_device = "cpu" if case == "meta-scale" else "meta"
+        scale_device = "cpu" if case == "meta-weight" else "meta"
+        sd = {
+            "layer.weight": torch.ones((1, 4), dtype=torch.int8, device=weight_device),
+            "layer.weight_scale": torch.ones((), device=scale_device),
+        }
+        if case == "real-neighbor":
+            model.neighbor = self._layer(packed)
+            sd["neighbor.weight"] = torch.ones((1, 4))
+        marker = {"layer": {"format": "int8_tensorwise"}}
+
+        with pytest.raises(ValueError, match=r"layer.*materialized weight and weight_scale"):
+            if packed:
+                swap_in_int8_linears(model, sd, marker)
+            else:
+                split_int8_convrot_layers(sd, marker, torch.float32, model=model)
+        assert model.layer is layer
+
+    def test_a_stripped_mixed_format_model_stays_on_meta_through_install(self, monkeypatch) -> None:
+        def fail_if_building_matrix(*_args, **_kwargs):
+            pytest.fail("Shape-only install built a Hadamard matrix")
+
+        monkeypatch.setattr(int8_convrot, "build_regular_hadamard", fail_if_building_matrix)
+        model = torch.nn.Module()
+        model.proj = self._layer(True)
+        model.embed = self._layer(False)
+        sd = {
+            "proj.weight": torch.empty(1, 2, dtype=torch.int8, device="meta"),
+            "proj.weight_scale": torch.empty(1, device="meta"),
+            "embed.weight": torch.empty(1, 4, dtype=torch.int8, device="meta"),
+            "embed.weight_scale": torch.empty((), device="meta"),
+        }
+        markers = {
+            "proj": {"format": "convrot_w4a4", "convrot_groupsize": 4},
+            "embed": {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 4},
+        }
+
+        install_int8_convrot_layers(
+            model, sd, markers, torch.float16, architecture="stripped", reserve=lambda *_args, **_kwargs: None
+        )
+        model.load_state_dict(sd, strict=True, assign=True)
+
+        assert isinstance(model.proj, Int4ConvrotLinear)
+        assert model.proj.weight.is_meta and model.proj.weight.shape == (1, 2)
+        assert model.embed.weight.is_meta and model.embed.weight.shape == (1, 4)
+        assert model.embed.weight.dtype is torch.float16
+
+    def test_widening_int4_does_not_turn_a_mixed_load_into_shape_only(self) -> None:
+        model = torch.nn.Module()
+        model.embed = self._layer(False)
+        model.proj = self._layer(True)
+        sd = {
+            "embed.weight": torch.empty(1, 2, dtype=torch.int8, device="meta"),
+            "embed.weight_scale": torch.ones(()),
+            "proj.weight": torch.empty(1, 4, dtype=torch.int8, device="meta"),
+            "proj.weight_scale": torch.empty((), device="meta"),
+        }
+        markers = {"embed": {"format": "int4_tensorwise"}, "proj": {"format": "int8_tensorwise"}}
+        with pytest.raises(ValueError, match=r"proj.*materialized weight and weight_scale"):
+            split_int8_convrot_layers(sd, markers, torch.float32, model=model)
+
+    def test_dense_install_still_requires_concrete_values(self) -> None:
+        model = torch.nn.Module()
+        model.layer = self._layer(True)
+        sd = {
+            "layer.weight": torch.empty(1, 4, dtype=torch.int8, device="meta"),
+            "layer.weight_scale": torch.empty((), device="meta"),
+        }
+        with pytest.raises(ValueError, match=r"layer.*materialized weight and weight_scale"):
+            split_int8_convrot_layers(
+                sd, {"layer": {"format": "int8_tensorwise"}}, torch.float32, model=model, dense=True
+            )
+
+    @pytest.mark.parametrize("case", ["meta", "partial", "overflow"])
+    def test_a_deferred_reader_must_materialize_and_validate_payloads(self, case: str) -> None:
+        model = torch.nn.Module()
+        layer = self._layer(True)
+        model.layer = layer
+        sd = {
+            "layer.weight": torch.empty(1, 4, dtype=torch.int8, device="meta"),
+            "layer.weight_scale": torch.empty((), device="meta"),
+        }
+        payload = {
+            "layer.weight": torch.full((1, 4), 2, dtype=torch.int8),
+            "layer.weight_scale": torch.tensor(3e38),
+        }
+        requests: list[int] = []
+
+        def read(key: str) -> torch.Tensor:
+            assert requests
+            if case == "meta" or (case == "partial" and key.endswith("weight_scale")):
+                return sd[key]
+            return payload[key]
+
+        error = r"reader did not materialize 'layer\.weight" if case in ("meta", "partial") else r"layer.*non-finite"
+        with pytest.raises(ValueError, match=error):
+            install_int8_convrot_layers(
+                model,
+                sd,
+                {"layer": {"format": "int8_tensorwise"}},
+                torch.float32,
+                architecture="deferred",
+                reserve=lambda cache_bytes, **_kwargs: requests.append(cache_bytes),
+                read=read,
+            )
+        assert model.layer is layer
+
+
+@pytest.mark.parametrize("query_fails", [False, True], ids=["too-small", "unavailable"])
+def test_standalone_rotation_checks_host_headroom_before_allocating(query_fails: bool, monkeypatch) -> None:
+    def host_headroom() -> int:
+        if query_fails:
+            raise OSError("headroom unavailable")
+        return 0
+
+    def fail_if_building_matrix(*_args, **_kwargs):
+        pytest.fail("Rotation preflight allocated without host headroom")
+
+    model = torch.nn.Module()
+    original = torch.nn.Linear(4, 1, bias=False)
+    model.proj = original
+    sd = {"proj.weight": torch.tensor([[2, 0, 0, 0]], dtype=torch.int8), "proj.weight_scale": torch.tensor(40000.0)}
+    marker = {"proj": {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 4}}
+    with monkeypatch.context() as limited:
+        limited.setattr(MemoryManager, "host_memory_available", staticmethod(host_headroom))
+        limited.setattr(int8_convrot, "build_regular_hadamard", fail_if_building_matrix)
+        with pytest.raises(MemoryError, match=r"host memory.*INT8 layer 'proj'"):
+            swap_in_int8_linears(model, sd, marker, dtype=torch.float16)
+    assert model.proj is original
+
+    monkeypatch.setattr(MemoryManager, "host_memory_available", staticmethod(lambda: 2**20))
+    swap_in_int8_linears(model, sd, marker, dtype=torch.float16)
+    assert isinstance(model.proj, Int8ConvrotLinear)
+    assert model.proj.weight is sd["proj.weight"]
 
 
 class TestTheSharedInstall:

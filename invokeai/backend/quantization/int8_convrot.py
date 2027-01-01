@@ -62,6 +62,7 @@ from typing import Any, TypeVar
 import numpy as np
 import torch
 
+from invokeai.backend.model_manager.memory_capacity import require_host_scratch
 from invokeai.backend.quantization.dense_decode import (
     cast_dense_aliases,
     finite_check_scratch_bytes,
@@ -84,7 +85,6 @@ from invokeai.backend.quantization.int8_matmul import (
     can_use_int8_matmul,
     int8_linear,
 )
-from invokeai.backend.util.devices import _host_memory_available
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
 from invokeai.backend.util.weight_transfer import copy_weight_to_device
@@ -1326,6 +1326,20 @@ def _can_stay_int8(path: str, weight: Any, model: torch.nn.Module | None, skip_p
         return True
 
 
+def _is_shape_only_state_dict(sd: Mapping[str, Any], model: torch.nn.Module | None) -> bool:
+    """A stripped checkpoint can describe an empty model without supplying any parameter values."""
+    return (
+        bool(sd)
+        and all(isinstance(tensor, torch.Tensor) and tensor.is_meta for tensor in sd.values())
+        and (model is None or all(parameter.is_meta for parameter in model.parameters()))
+    )
+
+
+def _require_materialized_int8_payload(path: str, weight: torch.Tensor, scale: torch.Tensor) -> None:
+    if weight.is_meta or scale.is_meta:
+        raise ValueError(f"INT8 layer '{path}' needs materialized weight and weight_scale for validation.")
+
+
 def split_int8_convrot_layers(
     sd: dict[str, Any],
     quantized: dict[str, dict[str, Any]],
@@ -1347,8 +1361,12 @@ def split_int8_convrot_layers(
     rotation are both present, so the decode is unambiguous, and the affected tensors are the small
     ones (norms, timestep MLPs). Refusing would reject a checkpoint that loads correctly for the
     sake of a saving measured in megabytes.
+
+    A wholly meta state dict may build the layout of an empty model in default storage mode.
+    Its widened tensors describe the decoded shapes and dtypes.
     """
     surviving = {} if dense else _surviving_int8_layers(sd, quantized, model, skip_patterns)
+    shape_only = not dense and _is_shape_only_state_dict(sd, model)
     dense_aliases: dict[str, str] = {}
     if dense:
         if model is None:
@@ -1358,6 +1376,11 @@ def split_int8_convrot_layers(
     for path in paths:
         marker = quantized[path]
         if path in surviving:
+            if not shape_only and marker.get("format") == INT8_TENSORWISE_FORMAT:
+                weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
+                if weight is not None and scale is not None:
+                    # A split can drop a real scale from shared INT4 state; it was still a real load at entry.
+                    _require_materialized_int8_payload(path, weight, scale)
             continue
         if dense and dense_aliases[path] != path:
             sd[f"{path}.weight"] = sd[f"{dense_aliases[path]}.weight"]
@@ -1377,15 +1400,23 @@ def split_int8_convrot_layers(
                 f"{tuple(weight.shape)}. Both are defined over a weight's input dimension, so there is nothing to "
                 "undo here."
             )
-        decoded = dequantize_convrot_weight(
-            weight, scale, layout.convrot, dtype, layout.group_size, packed_int4=layout.packed_int4
-        )
-        if dense or not layout.packed_int4:
-            require_finite_dense_weight(decoded, architecture=architecture, path=path, source="int8", dtype=dtype)
-        if not layout.packed_int4 and not decoded.numel() and scale.is_floating_point():
-            require_finite_dense_weight(
-                scale, architecture=architecture, path=path, source="int8 weight_scale", dtype=dtype
+        if shape_only:
+            check_int8_rotation_width(path, layout, weight)
+            unpacked_shape = (weight.shape[0], weight.shape[1] * 2) if layout.packed_int4 else weight.shape
+            shape = torch.broadcast_shapes(unpacked_shape, as_column_scale(weight, scale).shape)
+            decoded = torch.empty(shape, dtype=dtype, device=weight.device)
+        else:
+            if dense or not layout.packed_int4:
+                _require_materialized_int8_payload(path, weight, scale)
+            decoded = dequantize_convrot_weight(
+                weight, scale, layout.convrot, dtype, layout.group_size, packed_int4=layout.packed_int4
             )
+            if dense or not layout.packed_int4:
+                require_finite_dense_weight(decoded, architecture=architecture, path=path, source="int8", dtype=dtype)
+            if not layout.packed_int4 and not decoded.numel() and scale.is_floating_point():
+                require_finite_dense_weight(
+                    scale, architecture=architecture, path=path, source="int8 weight_scale", dtype=dtype
+                )
         sd[f"{path}.weight"] = decoded
         del sd[f"{path}.weight_scale"]
     return surviving
@@ -1605,8 +1636,6 @@ def _check_packed_int8_values(
     path: str, weight: torch.Tensor, scale: torch.Tensor, layout: ConvrotLayout, dtype: torch.dtype
 ) -> bool:
     """Check scaling and report whether a retained rotation needs an actual decode."""
-    if weight.is_meta or scale.is_meta:
-        raise ValueError(f"INT8 layer '{path}' needs materialized weight and weight_scale for validation.")
     if not weight.numel():
         if scale.is_floating_point():
             require_finite_dense_weight(
@@ -1692,8 +1721,8 @@ def _check_rotated_int8_values(
     )
     if reserve is not None:
         reserve_host_room(reserve, 0, peak)
-    elif peak > _host_memory_available():
-        raise MemoryError(f"INT8 layer '{path}' requires {peak / 2**20:.2f} MiB to validate its rotation.")
+    else:
+        require_host_scratch(peak, operation=f"validating INT8 layer '{path}' rotation")
 
     with torch.no_grad(), torch.autocast(device_type=device.type, enabled=False):
         hadamard = build_regular_hadamard(group_size, rotation_dtype)
@@ -1731,13 +1760,15 @@ def swap_in_int8_linears(
 
     Pass only what :func:`split_int8_convrot_layers` returned: every layer refused below is one that
     split would have dequantized instead. Validate retained INT8 values in the requested compute dtype
-    or, for callers building directly in that dtype, the replaced Linear's dtype.
+    or, for callers building directly in that dtype, the replaced Linear's dtype. A wholly meta
+    state dict for an empty model is checked for layout alone.
     """
+    shape_only = _is_shape_only_state_dict(sd, model)
     for path, marker in quantized.items():
         fmt = marker.get("format")
         weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
         layout = check_int8_layer_layout(path, marker, weight, scale)
-        assert weight is not None
+        assert weight is not None and scale is not None
         parent, attribute, target = _resolve_int8_target(model, path)
         decoded = (weight.shape[0], weight.shape[1] * (2 if layout.packed_int4 else 1))
         if decoded != (target.out_features, target.in_features):
@@ -1765,7 +1796,8 @@ def swap_in_int8_linears(
                 weight=weight, weight_scale=scale, convrot=layout.convrot, bias=bias, group_size=layout.group_size
             )
         else:
-            assert scale is not None
+            if not shape_only:
+                _require_materialized_int8_payload(path, weight, scale)
             layer = Int8ConvrotLinear(
                 weight=weight,
                 weight_scale=scale,
@@ -1775,7 +1807,7 @@ def swap_in_int8_linears(
                 full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
             compute_dtype = dtype if dtype is not None else target.weight.dtype
-            if _check_packed_int8_values(path, weight, scale, layout, compute_dtype):
+            if not shape_only and _check_packed_int8_values(path, weight, scale, layout, compute_dtype):
                 _check_rotated_int8_values(path, weight, scale, layout.group_size, compute_dtype, reserve)
         setattr(parent, attribute, layer)
 
@@ -2001,6 +2033,8 @@ def install_int8_convrot_layers(
         marked = pinned
         for key in [key for key, tensor in sd.items() if tensor.is_meta]:
             sd[key] = read(key)
+            if sd[key].is_meta:
+                raise ValueError(f"{architecture}: the reader did not materialize '{key}'.")
             if key not in marked and is_castable_float(sd[key]):
                 sd[key] = sd[key].to(dtype)
     surviving = split_int8_convrot_layers(
