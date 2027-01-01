@@ -788,7 +788,8 @@ Run `C` -> `D:0` -> enqueue `D`. Run `D` -> done.
 - For **CollectInvocation**: merge incoming `collection` values first, then gather `item` inputs. A direct
   `Iterate.item` edge uses its closed canonical stream ledger, preserving stream sequence order; an open stream is not
   hydrated, and a missing stream falls back to the materialized source result for legacy snapshots. Materialized inputs
-  are still grouped by iteration path, so hydration only sees inputs belonging to that collector exec node.
+  are still grouped by iteration path, so hydration only sees inputs belonging to that collector exec node. The
+  invariants below define the order of the items.
 - For **IfInvocation**: hydrate `condition` and the branch inputs attached by the current execution mode. Eager shapes
   admit and evaluate both branch paths, but attach and hydrate only the selected input edge/value; lazy candidates run
   only the selected path. Legacy snapshots retain their recorded projection. As a defensive guard against inconsistent
@@ -968,9 +969,13 @@ active invocation can also grow; the compact record is not universally a single 
   private planner closes empty streams for the exact fresh source/Iterate/body/Collect, exact two- or three-stream
   fan-in, and exact two-branch body-mediated fan-in shapes; broader body-mediated fan-in, four or more streams, and
   other fallback shapes retain materializer compatibility ownership.
-- Collectors wait for available direct Iterate streams to close, then aggregate their ledger values in stream order;
-  order across sources is unspecified, and repeated values are preserved. They may also merge incoming `collection`
-  inputs during runtime hydration. A missing ledger remains a legacy snapshot
+- Collectors wait for available direct Iterate streams to close, then aggregate their ledger values in stream order.
+  Items are ordered by iteration path; sources at the same path follow the order of the collector's input edges in the
+  source graph, except that a directly collected `Iterate.item` precedes the other items of its iteration. A graph
+  therefore collects in the same order on every run; random execution node IDs never decide it. The bounded fan-in
+  planners group by branch instead, ordered by the ID of the node that feeds each branch's `Iterate`. Repeated values
+  are preserved. Collectors may also merge incoming `collection` inputs during runtime hydration. A missing ledger
+  remains a legacy snapshot
   fallback; stale legacy Iterate result mirrors do not override durable effects. Collectors nested under iterators
   preserve enclosing iteration paths, so downstream consumers materialize per enclosing iteration instead of receiving
   a mixed collection from unrelated outer iterations.

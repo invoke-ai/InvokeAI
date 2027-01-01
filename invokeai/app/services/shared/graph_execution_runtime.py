@@ -100,6 +100,8 @@ class _ExecutionRuntime:
 
     def _sort_collect_input_edges(self, input_edges: list[Edge], field_name: str) -> list[Edge]:
         matching_edges = [edge for edge in input_edges if edge.destination.field == field_name]
+        if len(matching_edges) < 2:
+            return matching_edges
         fan_in = self._state._get_direct_iterate_collect_nodes()
         if isinstance(fan_in, _DirectIterateCollectFanIn):
             matching_edges.sort(
@@ -120,7 +122,19 @@ class _ExecutionRuntime:
                 )
             )
         else:
-            matching_edges.sort(key=lambda edge: (self.get_iteration_path(edge.source.node_id), edge.source.node_id))
+            # Execution node IDs are random per run, so sources within a frame follow the edge order of the source graph.
+            source_ids = self._state.prepared_source_mapping
+            collector_id = source_ids[matching_edges[0].destination.node_id]
+            edge_positions = {
+                (edge.source.node_id, edge.source.field): position
+                for position, edge in enumerate(self._state.graph._get_input_edges(collector_id, field_name))
+            }
+            matching_edges.sort(
+                key=lambda edge: (
+                    self.get_iteration_path(edge.source.node_id),
+                    edge_positions[(source_ids[edge.source.node_id], edge.source.field)],
+                )
+            )
         return matching_edges
 
     def _get_copied_result_value(self, edge: Edge) -> Any:
@@ -160,14 +174,12 @@ class _ExecutionRuntime:
                 if stable_body_fan_in
                 else ""
             )
-            item_exec_id = "" if stable_direct_fan_in or stable_body_fan_in else edge.source.node_id
             stream_info = self._state._stream_for_iterate_edge(edge)
             if stream_info is None:
                 item_values.append(
                     (
                         item_source_id,
                         (*self.get_iteration_path(edge.source.node_id), 0),
-                        item_exec_id,
                         self._get_copied_result_value(edge),
                     )
                 )
@@ -179,7 +191,6 @@ class _ExecutionRuntime:
                     (
                         item_source_id,
                         (*self.get_iteration_path(edge.source.node_id), 0),
-                        item_exec_id,
                         self._get_copied_result_value(edge),
                     )
                 )
@@ -190,14 +201,12 @@ class _ExecutionRuntime:
                 continue
             consumed_streams.add(stream_id)
             item_values.extend(
-                (item_source_id, (*parent_path, sequence), item_exec_id, copydeep(value))
+                (item_source_id, (*parent_path, sequence), copydeep(value))
                 for sequence, value in enumerate(stream.values)
             )
-        if stable_direct_fan_in or stable_body_fan_in:
-            item_values.sort(key=lambda item: (item[0], item[1]))
-        else:
-            item_values.sort(key=lambda item: (item[1], item[2]))
-        output_collection.extend(value for _source_id, _path, _exec_id, value in item_values)
+        # Stable: items at the same path keep the order of `item_edges`.
+        item_values.sort(key=lambda item: (item[0], item[1]))
+        output_collection.extend(value for _source_id, _path, value in item_values)
         return output_collection
 
     def _set_node_inputs(

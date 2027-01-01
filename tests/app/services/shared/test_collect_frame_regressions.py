@@ -1,7 +1,7 @@
 """Collect grouping must follow the iteration frame of its inputs, whatever depth or wrapper each input arrives through.
 
 Each Collect execution is read separately: several executions at one iteration path is itself the failure, and a dict
-keyed by path would hide it. Order across different sources in one Collect is unspecified, so items are compared sorted.
+keyed by path would hide it. The grouping tests compare items sorted; the item order has its own tests.
 """
 
 import json
@@ -75,8 +75,7 @@ def _sorted_items(items: list[AnyValue]) -> list[AnyValue]:
     return sorted(items, key=repr)
 
 
-def _collect_runs(graph: Graph, compatibility: bool, *sinks: str) -> dict[str, Runs]:
-    """Execute `graph` to completion and return each sink's executions, normalized."""
+def _execute(graph: Graph, compatibility: bool) -> GraphExecutionState:
     state = GraphExecutionState(graph=graph)
     state._execution_scheduler = _ExecutionScheduler(state) if compatibility else _GenericGraphSchedulerAdapter(state)
     expected_scheduler = _ExecutionScheduler if compatibility else _GenericGraphSchedulerAdapter
@@ -87,6 +86,12 @@ def _collect_runs(graph: Graph, compatibility: bool, *sinks: str) -> dict[str, R
             break
         state.complete(node.id, node.invoke(Mock()))
     assert state.is_complete() and not state.has_error()
+    return state
+
+
+def _collect_runs(graph: Graph, compatibility: bool, *sinks: str) -> dict[str, Runs]:
+    """Execute `graph` to completion and return each sink's executions, normalized."""
+    state = _execute(graph, compatibility)
     return {
         name: _sorted_runs(
             [
@@ -101,6 +106,76 @@ def _collect_runs(graph: Graph, compatibility: bool, *sinks: str) -> dict[str, R
 
 def _sorted_runs(runs: Runs) -> Runs:
     return sorted(((path, _sorted_items(items)) for path, items in runs), key=repr)
+
+
+def _collected_in_order(graph: Graph, compatibility: bool) -> list[AnyValue]:
+    """Execute `graph` to completion and return the items of its only `out` execution as collected."""
+    state = _execute(graph, compatibility)
+    (execution,) = state._prepared_registry().get_prepared_ids("out")
+    return state.results[execution].collection
+
+
+# The order tests wire many sources: ordering by a random execution ID would pass a short list by chance. The sources
+# are added to the graph, and named, in a different order than they are wired.
+def test_collect_keeps_the_edge_order_of_its_sources(compatibility_scheduler: bool) -> None:
+    wired = ["global", "right", "left", "top", "bottom", "center"]
+    graph = Graph()
+    for name in sorted(wired):
+        graph.add_node(Value(id=name, value=name))
+    graph.add_node(Collect(id="out"))
+    for name in wired:
+        graph.add_edge(create_edge(name, "value", "out", "item"))
+
+    assert _collected_in_order(graph, compatibility_scheduler) == wired
+
+
+def test_collect_orders_by_iteration_before_edge_order(compatibility_scheduler: bool) -> None:
+    graph = _graph(
+        ["1", "2", "3"],
+        1,
+        [
+            Value(id="root_a", value="root a"),
+            Value(id="root_b", value="root b"),
+            *(Marked(id=name, marker=name) for name in "abc"),
+            Collect(id="out"),
+        ],
+        """
+        it0.item -> c.value
+        it0.item -> a.value
+        it0.item -> b.value
+        c.value -> out.item
+        root_b.value -> out.item
+        a.value -> out.item
+        b.value -> out.item
+        root_a.value -> out.item
+        """,
+    )
+
+    assert _collected_in_order(graph, compatibility_scheduler) == [
+        *["root b", "root a"],
+        *["c1", "a1", "b1"],
+        *["c2", "a2", "b2"],
+        *["c3", "a3", "b3"],
+    ]
+
+
+def test_collect_interleaves_direct_iterate_streams_after_root_items(compatibility_scheduler: bool) -> None:
+    roots = ["d", "a", "c", "b"]
+    streams = ["z", "x", "y"]
+    graph = Graph()
+    for name in sorted(streams):
+        graph.add_node(Concat(id=f"{name}_src", first=[f"{name}1", f"{name}2"]))
+        graph.add_node(Iterate(id=f"{name}_it"))
+    for name in sorted(roots):
+        graph.add_node(Value(id=name, value=name))
+    graph.add_node(Collect(id="out"))
+    for name in streams:
+        graph.add_edge(create_edge(f"{name}_src", "collection", f"{name}_it", "collection"))
+        graph.add_edge(create_edge(f"{name}_it", "item", "out", "item"))
+    for name in roots:
+        graph.add_edge(create_edge(name, "value", "out", "item"))
+
+    assert _collected_in_order(graph, compatibility_scheduler) == [*roots, "z1", "x1", "y1", "z2", "x2", "y2"]
 
 
 def test_plain_iterate_collect_prepared_path_lookups_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:

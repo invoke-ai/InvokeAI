@@ -694,7 +694,7 @@ def test_normalize_control_lllite_to_list() -> None:
 
 
 def test_normalize_control_lllite_sorts_by_model_key() -> None:
-    """Apply order must be deterministic: collect-node input order follows random node ids."""
+    """The result must not depend on the order the adapters are wired in."""
     field_a = _lllite_field("key-a")
     field_b = _lllite_field("key-b")
     assert AnimaDenoiseInvocation._normalize_control_lllite([field_b, field_a]) == [field_a, field_b]

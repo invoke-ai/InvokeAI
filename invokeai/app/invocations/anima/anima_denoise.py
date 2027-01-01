@@ -355,11 +355,10 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
         model key, so two adapters using the same model in one run would share
         cond/multiplier state and clobber each other's bindings.
 
-        The list is sorted by model key: the frontend fans adapters into a
-        `collect` node whose output order follows graph node ids (random
-        UUIDs), not user intent, and composition is weakly order-sensitive
+        The list is sorted by model key: composition is weakly order-sensitive
         (each adapter's delta sees the perturbations of adapters applied after
-        it). Sorting makes the cascade deterministic and reproducible.
+        it), and the order adapters are wired in carries no user intent.
+        Sorting makes the cascade independent of it.
         """
         if control_lllite is None:
             lllite_fields: list[AnimaLLLiteField] = []
@@ -432,9 +431,9 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
 
         Strength 0 drops an image entirely; a model left with no image is not loaded and its bundled LoRA is not
         applied, so it generates exactly what no adapter does. The images of one model are attended together and
-        its LoRA is applied once. Sorted, as in `_normalize_control_lllite`, so the result does not depend on collect
-        order, which follows execution order: across models by key, and within a model by image and settings, since
-        the order of the concatenated tokens changes the attention's reduction order and so the low bits.
+        its LoRA is applied once. Sorted, as in `_normalize_control_lllite`, so the result does not depend on the order
+        the adapters are wired in: across models by key, and within a model by image and settings, since the order of
+        the concatenated tokens changes the attention's reduction order and so the low bits.
         """
         if ip_adapter is None:
             fields: list[AnimaIPAdapterField] = []
