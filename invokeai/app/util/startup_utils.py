@@ -244,6 +244,11 @@ def apply_monkeypatches(attention_backend: ATTENTION_BACKEND = "auto") -> None:
 
     install_rocm_sdpa_guard()
 
+    # MIOpen can't compile BatchNorm kernels on Windows. Use torch's own kernel for them there.
+    from invokeai.backend.util.rocm_batch_norm import install_rocm_batch_norm_workaround
+
+    install_rocm_batch_norm_workaround()
+
     # Rank torch's exact SDPA kernels flash, cuDNN, memory-efficient, math for every model in the process, with a
     # pinned kernel ahead of them. The calls SageAttention does not serve use this order too.
     pinned = SDPA_KERNELS.get(attention_backend)

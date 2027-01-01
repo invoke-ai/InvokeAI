@@ -1,11 +1,15 @@
 """PatchMatch Infill node behavior, with the native PatchMatch library replaced by a recording stand-in."""
 
+from contextlib import nullcontext
+from types import SimpleNamespace
+
 import pytest
+import torch
 from PIL import Image, ImageChops
 
 from invokeai.app.invocations import infill as infill_module
 from invokeai.app.invocations.fields import ImageField
-from invokeai.app.invocations.infill import InfillPatchMatchInvocation
+from invokeai.app.invocations.infill import InfillPatchMatchInvocation, LaMaInfillInvocation
 from invokeai.backend.image_util.infill_methods.patchmatch import PatchMatch
 
 FILL_COLOR = (200, 10, 10)
@@ -67,3 +71,27 @@ def test_patchmatch_returns_the_original_image_when_patchmatch_is_unavailable(
 
     assert result.size == image.size
     assert ImageChops.difference(result, image).getbbox() is None
+
+
+@pytest.mark.parametrize(("miopen_broken", "device"), [(True, torch.device("cpu")), (False, None)])
+def test_lama_runs_on_the_cpu_only_where_miopen_cannot_run_it(
+    monkeypatch: pytest.MonkeyPatch, miopen_broken: bool, device: torch.device | None
+) -> None:
+    class SolidFill(torch.nn.Module):
+        def forward(self, image: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+            return torch.ones_like(image)
+
+    requested: list[torch.device | None] = []
+
+    def load_remote_model(source, loader, execution_device=None):
+        requested.append(execution_device)
+        return nullcontext(SolidFill())
+
+    monkeypatch.setattr(infill_module, "miopen_batch_norm_is_broken", lambda: miopen_broken)
+    node = LaMaInfillInvocation(image=ImageField(image_name="unused"))
+    node._context = SimpleNamespace(models=SimpleNamespace(load_remote_model=load_remote_model))
+
+    result = node.infill(_left_opaque_image(16, 8))
+
+    assert requested == [device]
+    assert result.getpixel((0, 0)) == (255, 255, 255)

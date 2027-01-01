@@ -1,6 +1,7 @@
 from abc import abstractmethod
 from typing import Literal, get_args
 
+import torch
 from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
@@ -15,6 +16,7 @@ from invokeai.backend.image_util.infill_methods.mosaic import infill_mosaic
 from invokeai.backend.image_util.infill_methods.patchmatch import PatchMatch, infill_patchmatch
 from invokeai.backend.image_util.infill_methods.tile import infill_tile
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.rocm_batch_norm import miopen_batch_norm_is_broken
 
 logger = InvokeAILogger.get_logger()
 
@@ -144,6 +146,8 @@ class LaMaInfillInvocation(InfillImageProcessorInvocation):
         with self._context.models.load_remote_model(
             source=LAMA_MODEL_URL,
             loader=LaMA.load_jit_model,
+            # LaMa is TorchScript, so the BatchNorm workaround can't reach it.
+            execution_device=torch.device("cpu") if miopen_batch_norm_is_broken() else None,
         ) as model:
             lama = LaMA(model)
             return lama(image)

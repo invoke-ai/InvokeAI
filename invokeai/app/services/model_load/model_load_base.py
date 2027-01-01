@@ -4,6 +4,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+import torch
+
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
@@ -87,6 +89,7 @@ class ModelLoadServiceBase(ABC):
         part_of: Optional[tuple[str, str]] = None,
         *,
         estimate_host_bytes: Callable[[Path], int] | None = None,
+        execution_device: Optional[torch.device] = None,
     ) -> LoadedModelWithoutConfig:
         """
         Load and cache a local model using the default loader for its format or a custom loader.
@@ -98,6 +101,8 @@ class ModelLoadServiceBase(ABC):
           part_of: (model key, part name) for a part of an installed model, dropped along with that model.
           estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
               the path. Called only on a cache miss when host-memory admission applies.
+          execution_device: Device to run this model on instead of the cache's own. Applies on a cache miss; a model
+              already cached keeps the device it was loaded for.
 
         Returns:
           A `LoadedModelWithoutConfig` handle without a `config` attribute.

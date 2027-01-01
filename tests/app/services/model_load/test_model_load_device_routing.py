@@ -275,6 +275,23 @@ def test_path_load_keeps_execution_device_for_movable_dict(tmp_path: Path, monke
         cache.shutdown()
 
 
+def test_path_load_runs_a_torchscript_model_on_the_requested_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "scripted.pt"
+    torch.jit.script(torch.nn.Linear(2, 2)).save(path)
+    cache, service = _integrated_path_load(monkeypatch, path.stat().st_size)
+    try:
+        loaded = service.load_model_from_path(
+            path, loader=lambda p: torch.jit.load(p, map_location="cpu"), execution_device=torch.device("cpu")
+        )
+        with loaded as model:
+            assert loaded.compute_device == torch.device("cpu")
+            assert model(torch.ones(1, 2)).device == torch.device("cpu")
+    finally:
+        cache.shutdown()
+
+
 @pytest.mark.parametrize(("headroom_bytes", "admitted"), [(1024, True), (1023, False)])
 def test_path_load_admits_exact_fit_and_refuses_one_byte_short(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headroom_bytes: int, admitted: bool

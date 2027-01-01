@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Type
 
+import torch
 from safetensors.torch import load_file as safetensors_load_file
 
 from invokeai.app.services.config import InvokeAIAppConfig
@@ -441,6 +442,7 @@ class ModelLoadService(ModelLoadServiceBase):
         part_of: Optional[tuple[str, str]] = None,
         *,
         estimate_host_bytes: Callable[[Path], int] | None = None,
+        execution_device: Optional[torch.device] = None,
     ) -> LoadedModelWithoutConfig:
         # Resolve the calling thread's cache once so the whole load uses a single device's cache.
         ram_cache = self.ram_cache
@@ -488,7 +490,9 @@ class ModelLoadService(ModelLoadServiceBase):
                 lambda _: (0, (estimate_host_bytes or _estimate_path_size)(model_path)), host_only=True
             )
             # The admission claim shields the record until this retrieval's own claim takes over.
-            admission_claim = ram_cache.put(key=cache_key, model=loader(model_path), claim_admission=True)
+            admission_claim = ram_cache.put(
+                key=cache_key, model=loader(model_path), execution_device=execution_device, claim_admission=True
+            )
             try:
                 cache_record, first_use_claim = ram_cache.get_with_first_use_claim(key=cache_key)
             except BaseException as exc:
