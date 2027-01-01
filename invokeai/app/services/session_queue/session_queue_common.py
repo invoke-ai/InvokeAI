@@ -226,6 +226,17 @@ class QueueItemLineage(NamedTuple):
     retried_from_item_id: Optional[int]
 
 
+class QueueItemStatus(NamedTuple):
+    """The minimal status and ownership projection for a queue item."""
+
+    item_id: int
+    batch_id: str
+    user_id: str
+    status: QUEUE_ITEM_STATUS
+    error_type: Optional[str]
+    has_error_message: bool
+
+
 class ItemIdsResult(BaseModel):
     """Response containing ordered item ids with metadata for optimistic updates."""
 
@@ -233,6 +244,14 @@ class ItemIdsResult(BaseModel):
     total_count: int = Field(
         description="Number of ids in item_ids. Equals the number of matching items only when no limit is given; "
         "use the queue status for totals"
+    )
+
+
+class ActiveItemIdsResult(ItemIdsResult):
+    """Active hydration ids and the distinct roots actually executing in the same read."""
+
+    executing_root_item_ids: list[int] | None = Field(
+        description="Distinct root iteration ids of in-progress items in an origin-scoped read; null for unscoped lists"
     )
 
 
@@ -365,8 +384,8 @@ class SessionQueueItem(BaseModel):
     project_id: Optional[str] = Field(
         default=None, description="The project this queue item was enqueued for, if any; its outputs inherit it"
     )
-    user_display_name: Optional[str] = Field(
-        default=None, description="The display name of the user who created this queue item, if available"
+    user_username: Optional[str] = Field(
+        default=None, description="The username of the user who created this queue item, if available"
     )
     user_email: Optional[str] = Field(
         default=None, description="The email of the user who created this queue item, if available"
@@ -453,7 +472,7 @@ class SessionQueueItemSummary(BaseModel):
     destination: str | None = Field(description="The destination of this queue item")
     batch_id: str = Field(description="The ID of the batch associated with this queue item")
     user_id: str = Field(description="The ID of the user who created this queue item")
-    user_display_name: Optional[str] = Field(description="The display name of the user who created this queue item")
+    user_username: Optional[str] = Field(description="The username of the user who created this queue item")
     user_email: Optional[str] = Field(description="The email of the user who created this queue item")
     field_values: Optional[list[NodeFieldValue]] = Field(description="The batch field values used for this queue item")
     # Carried because the list rows decide from it whether to offer a retry: a child item of a

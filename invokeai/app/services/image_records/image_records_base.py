@@ -11,6 +11,7 @@ from invokeai.app.services.image_records.image_records_common import (
     ImageRecordChanges,
     ResourceOrigin,
 )
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
@@ -128,8 +129,10 @@ class ImageRecordStorageBase(ABC):
         user_id: Optional[str] = None,
         image_subfolder: str = "",
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> datetime:
-        """Saves an image record."""
+        """Saves an image record, created now unless `created_at`, a UTC moment, says when."""
         pass
 
     @abstractmethod

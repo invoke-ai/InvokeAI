@@ -3,23 +3,33 @@
 import errno
 import filecmp
 import gc
+import itertools
 import locale
+import math
 import os
 import re
 import ssl
+import stat
 import threading
 import time
+import uuid
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from copy import deepcopy
+from dataclasses import dataclass
+from enum import Enum
+from functools import partial
 from pathlib import Path
 from queue import Empty, Queue
 from shutil import copy2, copytree, move, rmtree
 from tempfile import mkdtemp
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, NamedTuple, Optional, Tuple, Type, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Type, Union
 from urllib.parse import urljoin, urlparse
 
 import requests
 import torch
 import yaml
+from filelock import FileLock, Timeout
 from huggingface_hub import constants as hf_constants
 from huggingface_hub import get_token as hf_get_token
 from pydantic.networks import AnyHttpUrl
@@ -36,7 +46,9 @@ from invokeai.app.services.download import (
 )
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_install.install_staging_ledger import (
+    INSTALL_ACTIVE_SENTINEL,
     INSTALL_MARKER_FILENAME,
+    INSTALL_RECOVERY_SENTINEL,
     InstallStaging,
     InstallStagingLedger,
     part_resume_metadata,
@@ -57,13 +69,24 @@ from invokeai.app.services.model_install.model_install_common import (
     StringLikeSource,
     URLModelSource,
 )
+from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBase
+from invokeai.app.services.model_operations import (
+    ModelOperationConflictError,
+    claim_model_key,
+    model_conversion_lock,
+)
 from invokeai.app.services.model_records import DuplicateModelException, ModelRecordServiceBase, UnknownModelException
 from invokeai.app.services.model_records.missing_models import find_missing_models
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
-from invokeai.app.util.no_replace import rename_noreplace
+from invokeai.app.services.orphaned_models.orphaned_models_service import CONVERSION_SCRATCH_DIRNAME
+from invokeai.app.services.shared.database.queries.models import has_conflicting_model_name
+from invokeai.app.util.misc import uuid_string
+from invokeai.app.util.no_replace import FileSignature, file_signature, rename_noreplace
 from invokeai.app.util.path_safety import is_plain_filename
 from invokeai.app.util.ssrf import UnsafeDownloadURLException
+from invokeai.backend.ltx2.checkpoint_layout import ROLE_TRANSFORMER, classify_roles
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base
+from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalApiModelDefaultSettings,
@@ -72,8 +95,13 @@ from invokeai.backend.model_manager.configs.external_api import (
 from invokeai.backend.model_manager.configs.factory import (
     AnyModelConfig,
     ModelConfigFactory,
+    unsupported_weight_storage_preference,
+    validate_weight_storage_choice,
 )
+from invokeai.backend.model_manager.configs.identification_utils import FolderOfModelFilesError
+from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Config
 from invokeai.backend.model_manager.configs.unknown import Unknown_Config
+from invokeai.backend.model_manager.load.load_default import _clear_exception_tracebacks
 from invokeai.backend.model_manager.metadata import (
     AnyModelRepoMetadata,
     HuggingFaceMetadataFetch,
@@ -89,14 +117,18 @@ from invokeai.backend.model_manager.metadata.metadata_base import (
     is_commit_hash,
     revision_unavailable_message,
 )
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 from invokeai.backend.model_manager.search import ModelSearch
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
+    Krea2VariantType,
+    LTX2VariantType,
     ModelRepoVariant,
     ModelSourceType,
     ModelType,
 )
 from invokeai.backend.model_manager.util.lora_metadata_extractor import apply_lora_metadata
+from invokeai.backend.quantization.dense_weights import DENSE_STORAGES, DenseStorage
 from invokeai.backend.util import InvokeAILogger
 from invokeai.backend.util.catch_sigint import catch_sigint
 from invokeai.backend.util.devices import TorchDevice
@@ -150,10 +182,153 @@ class _InstallCancelledBeforeTransfer(Exception):
     """Raised when a cancellation request wins before file transfer becomes protected."""
 
 
+class _QuantizedCopyCancelled(Exception):
+    """The quantized-copy job was cancelled before its managed checkpoint was published."""
+
+
 # Filesystems cap a single path component at 255 bytes. A source that lists many explicit files
 # (an LTX-2 component folder names eight) would otherwise produce a folder name that cannot be
 # created; the combined name is only a label, so it is shortened past this point with a count.
 _MAX_COMBINED_SUBFOLDER_NAME = 96
+_QUANTIZED_COPY_LOCK = ".invokeai_quantized_copy.lock"
+_QUANTIZED_COPY_STAGING_MARKER = ".invokeai_quantized_copy_owner"
+_QUANTIZED_COPY_STAGING_RE = re.compile(r"quantized_copy_([0-9]+)_([a-z0-9_]{8})\Z")
+_QUANTIZED_COPY_SERIALIZER_DIRNAME = ".serializer"
+_QUANTIZED_COPY_SERIALIZER_MARKER = ".invokeai_quantized_copy_serializer_owner"
+_SAFETENSORS_TEMP_FILE_RE = re.compile(r"\.tmp[A-Za-z0-9]{6}\Z")
+
+
+@dataclass
+class _OwnedQuantizedCopyStaging:
+    path: Path
+    root_identity: tuple[int, int]
+    identity: tuple[int, int]
+    checkpoint_signature: FileSignature | None = None
+
+
+def _quantized_copy_staging_marker(job_id: int, checkpoint_name: str) -> bytes:
+    return f"invokeai-quantized-copy-staging-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii")
+
+
+def _quantized_copy_serializer_marker(job_id: int, checkpoint_name: str) -> bytes:
+    return f"invokeai-quantized-copy-serializer-v1\n{job_id}\n{checkpoint_name}\n".encode("ascii")
+
+
+@contextmanager
+def _quantized_copy_scratch_lock(scratch_root: Path) -> Iterator[None]:
+    """Serialize writing and recovery even when the two processes see different PIDs."""
+    lock_path = scratch_root.with_name(_QUANTIZED_COPY_LOCK)
+    if lock_path.is_symlink():
+        raise InvalidModelConfigException(f"Quantized-copy lock cannot be a symbolic link: {lock_path}")
+    # Keep a stable file outside the scratch tree and never truncate an existing path.
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(lock_path, flags, 0o666)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+            raise InvalidModelConfigException(f"Quantized-copy lock must be a regular file with one link: {lock_path}")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK, errno.EWOULDBLOCK}:
+                raise ModelOperationConflictError("Quantized-copy staging is in use. Retry later.") from e
+            raise
+        current = lock_path.lstat()
+        if (
+            not stat.S_ISREG(current.st_mode)
+            or getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or current.st_nlink != 1
+            or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+        ):
+            raise InvalidModelConfigException(f"Quantized-copy lock changed or is not a regular file: {lock_path}")
+        yield
+    finally:
+        os.close(fd)
+
+
+def _conversion_scratch_claim_lock(models_path: Path, root: Path) -> AbstractContextManager[None] | None:
+    scratch_root = models_path.resolve() / CONVERSION_SCRATCH_DIRNAME
+    if root.absolute() == scratch_root:
+        return _quantized_copy_scratch_lock(scratch_root)
+    try:
+        if root.samefile(scratch_root):
+            return _quantized_copy_scratch_lock(scratch_root)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return None
+
+
+def _read_owned_marker(path: Path) -> tuple[os.stat_result, bytes] | None:
+    """Read a regular no-follow ownership marker without accepting unbounded contents."""
+    try:
+        marker_stat = path.lstat()
+        if not stat.S_ISREG(marker_stat.st_mode):
+            return None
+        marker_fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            opened_stat = os.fstat(marker_fd)
+            if not stat.S_ISREG(opened_stat.st_mode) or file_signature(opened_stat) != file_signature(marker_stat):
+                return None
+            marker_bytes = os.read(marker_fd, 129)
+        finally:
+            os.close(marker_fd)
+        if file_signature(path.lstat()) != file_signature(marker_stat):
+            return None
+    except OSError:
+        return None
+    if len(marker_bytes) > 128:
+        return None
+    return marker_stat, marker_bytes
+
+
+def _directory_has_identity(path: Path, identity: tuple[int, int]) -> bool:
+    try:
+        current = path.lstat()
+        return (
+            stat.S_ISDIR(current.st_mode)
+            and not getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and (current.st_dev, current.st_ino) == identity
+            and path.resolve(strict=True) == path
+        )
+    except OSError:
+        return False
+
+
+def _remove_owned_directory_files(
+    directory: Path,
+    signatures: dict[str, FileSignature],
+    owner_marker: str,
+    directory_checks: tuple[tuple[Path, tuple[int, int]], ...],
+    protected_paths: tuple[Path, ...],
+) -> bool:
+    """Remove an exact, signed set of regular children with the ownership marker last."""
+
+    def safe_to_remove() -> bool:
+        return not any(path.exists() or path.is_symlink() for path in protected_paths) and all(
+            _directory_has_identity(path, expected_identity) for path, expected_identity in directory_checks
+        )
+
+    remaining = set(signatures)
+    if {path.name for path in directory.iterdir()} != remaining:
+        return False
+    for name in sorted(remaining - {owner_marker}) + ([owner_marker] if owner_marker in remaining else []):
+        if not safe_to_remove() or {path.name for path in directory.iterdir()} != remaining:
+            return False
+        child_path = directory / name
+        child_stat = child_path.lstat()
+        if not stat.S_ISREG(child_stat.st_mode) or file_signature(child_stat) != signatures[name]:
+            return False
+        child_path.unlink()
+        remaining.remove(name)
+    return not remaining and safe_to_remove() and not any(directory.iterdir())
+
 
 # How long the idle install thread blocks on its queue before rechecking the stop event, which bounds how long
 # stop() waits.
@@ -187,6 +362,228 @@ def _combined_subfolder_name(subfolder_names: List[str]) -> str:
 
 
 _TRANSIENT_HTTP_STATUSES = frozenset({408, 429})
+
+# The suffix the download queue gives a file until it is complete (see `in_progress_path`).
+_IN_PROGRESS_SUFFIX = in_progress_path(Path("x")).suffix
+# Beside the cache directories, on the same filesystem: the private directories `download_and_cache_model` downloads
+# into (`dl-<uuid>`, each guarded by a `dl-<uuid>.lock` file held while its writer lives), and the lock files of the
+# cache directories (one per cache directory, named like it).
+_CACHE_STAGING_DIR = ".staging"
+# Only entries of `.staging` named like this (a staging directory or its lock file) are the installer's: a cache
+# directory may be shared or custom, so anything else in there is somebody else's and never touched.
+_CACHE_STAGING_OR_LOCK_NAME = re.compile(r"(dl-[0-9a-f]{32})(\.lock)?")
+_CACHE_LOCK_DIR = ".locks"
+# Orphans (left by a crashed process) older than this are removed; active writers keep touching their files.
+_CACHE_ORPHAN_MAX_AGE_SECONDS = 24 * 3600
+# Lock files are exactly this mode (filelock sets an explicit mode regardless of the umask): a reaper may create a
+# writer's lock file, so another account sharing the cache must be able to open it. The `.locks` and `.staging`
+# directories follow the umask, so a cache shared across accounts needs a group-writable cache directory and a
+# suitable umask.
+_CACHE_LOCK_MODE = 0o666
+_CACHE_LOCK_WAIT_SECONDS = 30
+# A lock wait is logged as a warning, naming the lock file, from this round on.
+_CACHE_LOCK_WARN_ROUND = 2
+# Files a file manager adds to a directory; never a model.
+_CACHE_NOISE_FILES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+
+
+def _new_staging_name() -> str:
+    return f"dl-{uuid.uuid4().hex}"
+
+
+def _is_link(path: Path) -> bool:
+    """A symlink or a Windows junction: both lead out of the directory they sit in."""
+    return path.is_symlink() or path.is_junction()
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    """Which directory a name is right now (its link itself, not what it leads to). Raises what `os.lstat` raises."""
+    status = os.lstat(path)
+    return status.st_dev, status.st_ino
+
+
+def _confirmed_gone(path: Path) -> bool:
+    """Whether a path is positively known not to exist: `os.lstat` says so. Any other failure (a missing search
+    permission on the parent, say) leaves it unknown, which is not the same as gone; `os.path.lexists` reports every
+    error as 'gone'."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _is_real_directory(entry: "os.DirEntry[str]") -> bool:
+    """A directory that is one itself, not a symlink or junction leading to one. `os.scandir` reports a junction as a
+    directory, and `Path.rglob` walks into it, so every walk of the cache decides with this."""
+    return entry.is_dir(follow_symlinks=False) and not entry.is_junction()
+
+
+class _EntryState(Enum):
+    COMPLETE = "complete"  # a finished download: the only state that is, or may be published as, an entry
+    IGNORED = "ignored"  # a file a file manager adds to a directory: never an entry, left where it is
+    LEGACY_PARTIAL = "legacy-partial"  # named like an unfinished download (`.downloading`): an older version's leftover
+    PARTIAL = "partial"  # a directory with an unfinished download inside: an older version would take it as the entry
+    UNKNOWN = "unknown"  # a part of it could not be read, so what it is cannot be told
+
+
+class _Classification(NamedTuple):
+    state: _EntryState
+    # The unfinished file (PARTIAL, LEGACY_PARTIAL) or the path that could not be read (UNKNOWN), and the first error
+    # reading it. `transient` marks a result a concurrent set-aside explains: after the scan the top-level entry is gone
+    # or is no longer the directory that was scanned (this version's publisher only ever renames top-level entries
+    # away), so a failure below one that is still the same is a fault, however it is reported. `dangling` marks a
+    # top-level link whose target is gone; `unfinished_link` one that leads to a download that is not finished (a
+    # directory that is not, or a file named like an unfinished one).
+    where: Optional[Path] = None
+    error: Optional[OSError] = None
+    transient: bool = False
+    dangling: bool = False
+    unfinished_link: bool = False
+
+
+def _classify_cache_entry(entry: Path) -> _Classification:
+    """What a name in a cache directory is. The one rule behind lookup, publishing and setting aside.
+
+    A directory is scanned with `os.scandir`, which reports an unreadable directory (`Path.rglob` skips it silently,
+    so an unfinished repo with an unreadable part would look finished); a part that cannot be read makes the entry
+    UNKNOWN, unless an unfinished file is found anyway. A link to a file is a finished download, unless the file it
+    leads to is named like an unfinished one. A link to a directory is scanned through the link, read-only; links
+    inside are leaves and never followed. Such a link is served only if what it leads to is finished; otherwise the
+    entry is UNKNOWN and not transient, so it is neither served, set aside nor downloaded beside: the user made the
+    link, and only the user can fix it.
+
+    An open directory iterator on POSIX yields nothing, and raises nothing, once the directory is renamed away and
+    removed, and a scan of a tree that was replaced meanwhile fails below a name that still exists. Every scan
+    therefore counts only if the name still is the directory it started with afterwards; otherwise the entry is
+    UNKNOWN and transient.
+    """
+    if entry.name.lower() in _CACHE_NOISE_FILES:
+        return _Classification(_EntryState.IGNORED)
+    if entry.name.endswith(_IN_PROGRESS_SUFFIX):
+        return _Classification(_EntryState.LEGACY_PARTIAL, entry)
+    try:
+        linked = _is_link(entry)
+        if not entry.is_dir():
+            if entry.exists():
+                if linked and os.path.realpath(entry).endswith(_IN_PROGRESS_SUFFIX):
+                    error = OSError(errno.EIO, "unfinished download", str(entry))
+                    return _Classification(_EntryState.UNKNOWN, entry, error, unfinished_link=True)
+                return _Classification(_EntryState.COMPLETE)
+            error = FileNotFoundError(errno.ENOENT, "dangling link" if linked else "no longer there", str(entry))
+            return _Classification(_EntryState.UNKNOWN, entry, error, transient=not linked, dangling=linked)
+        before = _identity(entry)
+    except OSError as error:
+        return _Classification(_EntryState.UNKNOWN, entry, error, transient=_confirmed_gone(entry))
+    scanned = _scan_directory(entry)
+    try:
+        replaced = _identity(entry) != before
+    except OSError as error:
+        if not _confirmed_gone(entry):
+            return _Classification(_EntryState.UNKNOWN, entry, error)
+        replaced = True
+    if replaced:
+        error = FileNotFoundError(errno.ENOENT, "set aside while it was read", str(entry))
+        return _Classification(_EntryState.UNKNOWN, entry, error, transient=True)
+    if linked and scanned.state is not _EntryState.COMPLETE:
+        error = scanned.error or OSError(errno.EIO, "unfinished download", str(entry))
+        return _Classification(_EntryState.UNKNOWN, entry, error, unfinished_link=True)
+    return scanned
+
+
+def _scan_directory(entry: Path) -> _Classification:
+    """The state of a directory tree from reading it alone. Whether the tree was replaced meanwhile is for the caller
+    to check; this result is only as good as that."""
+    first_failure: Optional[tuple[Path, OSError]] = None
+    pending = [entry]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as children:
+                for child in children:
+                    if child.name.endswith(_IN_PROGRESS_SUFFIX):
+                        return _Classification(_EntryState.PARTIAL, Path(child.path))
+                    if _is_real_directory(child):
+                        pending.append(Path(child.path))
+        except OSError as error:
+            first_failure = first_failure or (directory, error)
+    if first_failure is None:
+        return _Classification(_EntryState.COMPLETE)
+    where, error = first_failure
+    return _Classification(_EntryState.UNKNOWN, where, error)
+
+
+def _unreadable_entry_error(entry: Path, found: _Classification) -> OSError:
+    """The error for an entry whose state cannot be told, to be raised `from found.error`. It keeps the errno of the
+    first failure and names the entry, the path that failed and what to fix: nothing is downloaded or published
+    beside an entry that may be complete, and a retry fails the same way until it is fixed."""
+    assert found.error is not None and found.where is not None
+    code = found.error.errno or errno.EIO
+    if found.unfinished_link:
+        reason = f"{found.where} is a link to a download that is unfinished or cannot be read"
+        fix = "Remove the link or fix what it leads to"
+    elif found.dangling:
+        reason = f"{found.where} is a dangling link (its target is gone)"
+        fix = "Remove the dangling link or restore its target"
+    else:
+        reason = f"{found.where} cannot be read ({found.error.strerror or found.error})"
+        if code in (errno.EACCES, errno.EPERM):
+            fix = "Fix the permissions of that path"
+        elif code == errno.ENOENT:
+            fix = "That path is listed but cannot be opened (too long, or a name the system cannot open): remove or rename it"
+        else:
+            fix = "Make that path readable again, or remove it if it is not needed"
+    return OSError(
+        code, f"Cannot tell whether the cached download {entry} is complete: {reason}. {fix}, then try again."
+    )
+
+
+def _refusal_to_cache(downloaded: Path, found: _Classification) -> ValueError:
+    """Why a finished download cannot be published."""
+    if _is_link(downloaded):
+        reason = "it is a symlink or junction, and the cache holds only what a download wrote itself"
+    elif found.state is _EntryState.IGNORED:
+        reason = "it is a file a file manager adds to folders, which the cache never returns"
+    elif found.state is _EntryState.LEGACY_PARTIAL:
+        reason = (
+            f"its name ends in {_IN_PROGRESS_SUFFIX!r}, which marks an unfinished download that the cache never returns"
+        )
+    elif found.state is _EntryState.PARTIAL:
+        reason = f"it contains the unfinished download {found.where}"
+    else:
+        reason = f"{found.where} cannot be read ({found.error})"
+    return ValueError(f"A download named {downloaded.name!r} cannot be cached: {reason}.")
+
+
+def _newest_mtime(path: Path) -> float:
+    """The latest modification time of a file, or of anything inside a directory. A symlink or junction inside is
+    skipped: what it leads to is somebody else's, and may be large or fresh."""
+    try:
+        newest = os.lstat(path).st_mtime
+        if _is_link(path) or not path.is_dir():
+            return newest
+        pending = [path]
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as children:
+                    for child in children:
+                        if child.is_symlink() or child.is_junction():
+                            continue
+                        try:
+                            newest = max(newest, child.stat(follow_symlinks=False).st_mtime)
+                        except FileNotFoundError:
+                            continue
+                        if child.is_dir(follow_symlinks=False):
+                            pending.append(Path(child.path))
+            except FileNotFoundError:
+                continue
+        return newest
+    except FileNotFoundError:
+        return 0.0
+    except OSError:
+        return time.time()
 
 
 def _is_certificate_failure(excp: BaseException) -> bool:
@@ -253,6 +650,8 @@ class ModelInstallService(ModelInstallServiceBase):
         self._app_config = app_config
         self._record_store = record_store
         self._event_bus = event_bus
+        self._invoker: Optional[Invoker] = None
+        self._model_load: Optional[ModelLoadServiceBase] = None
         self._logger = InvokeAILogger.get_logger(name=self.__class__.__name__)
         self._install_jobs: List[ModelInstallJob] = []
         self._install_queue: Queue[ModelInstallJob] = Queue()
@@ -270,9 +669,10 @@ class ModelInstallService(ModelInstallServiceBase):
         self._download_cache: Dict[int, ModelInstallJob] = {}
         self._remote_download_operations: set[int] = set()
         self._remote_download_condition = threading.Condition(self._lock)
-        # Per-source locks serializing download_and_cache_model() so parallel (multi-GPU) sessions
-        # that need the same remote model (e.g. the LaMa infill model) don't race to download into
-        # the same cache directory. _download_cache_locks_guard protects the dict itself.
+        # Per-source locks so parallel (multi-GPU) sessions of this process that need the same remote model (e.g. the
+        # LaMa infill model) download it once instead of once each. Correctness across threads and processes comes from
+        # the cache directory's lock file (see download_and_cache_model). _download_cache_locks_guard protects the
+        # dict itself.
         self._download_cache_locks: Dict[str, threading.Lock] = {}
         self._download_cache_locks_guard = threading.Lock()
         # Import helpers may call into the download queue, so they must run without _lock held. Reserve sources under
@@ -283,7 +683,11 @@ class ModelInstallService(ModelInstallServiceBase):
         self._session = session
         self._install_thread: Optional[threading.Thread] = None
         self._next_job_id = 0
-        self._ledger = InstallStagingLedger(app_config.models_path, self._logger)
+        self._ledger = InstallStagingLedger(
+            app_config.models_path,
+            self._logger,
+            claim_lock=partial(_conversion_scratch_claim_lock, app_config.models_path),
+        )
 
     @staticmethod
     def _staging_of(job: ModelInstallJob) -> InstallStaging:
@@ -298,6 +702,7 @@ class ModelInstallService(ModelInstallServiceBase):
             download_parts=job.download_parts,
             resume_files=job._resume_metadata,
             recovery_required=job._recovery_required,
+            weight_storage_if_supported=job.weight_storage_if_supported,
             revision=job._source_revision,
             hf_endpoint=job._source_hf_endpoint or self._hf_endpoint_of(job.source, []),
         )
@@ -379,6 +784,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 source=source,
                 config_in=config_in,
                 local_path=tmpdir,
+                weight_storage_if_supported=entry.weight_storage_if_supported,
             )
             job._staging = staging
             job._source_revision = entry.revision
@@ -733,18 +1139,544 @@ class ModelInstallService(ModelInstallServiceBase):
     def event_bus(self) -> Optional["EventServiceBase"]:  # noqa D102
         return self._event_bus
 
-    # make the invoker optional here because we don't need it and it
-    # makes the installer harder to use outside the web app
+    def _quantized_copy_source(
+        self, key: str, *, check_folder_roles: bool = True
+    ) -> tuple[AnyModelConfig, Path, tuple[object, ...]]:
+        """Resolve and snapshot an installed checkpoint or full LTX-2.5 folder transformer."""
+        from invokeai.backend.model_manager.load.quantized_copy import quantized_copy_formats
+
+        record = self.record_store.get_model(key)
+        is_ltx_folder = isinstance(record, Main_Diffusers_LTX2_Config)
+        if not isinstance(record, Checkpoint_Config_Base) and not is_ltx_folder:
+            raise InvalidModelConfigException(
+                "Only installed single-file checkpoints or full LTX-2.5 folders can be copied."
+            )
+        recorded_path = Path(record.path)
+        if is_ltx_folder and ".." in recorded_path.parts:
+            raise InvalidModelConfigException("The installed model path cannot contain parent-directory traversal.")
+        models_root = self.app_config.models_path.resolve()
+        candidate = recorded_path if recorded_path.is_absolute() else models_root / recorded_path
+        if candidate.is_symlink():
+            raise InvalidModelConfigException("The installed checkpoint path cannot be a symbolic link.")
+        try:
+            source_root = candidate.resolve(strict=True)
+        except OSError as e:
+            raise InvalidModelConfigException(f"The installed model path is unavailable: {e}") from e
+        if is_ltx_folder and candidate != source_root:
+            raise InvalidModelConfigException("The installed model path cannot traverse symbolic links.")
+        if not recorded_path.is_absolute() or candidate.is_relative_to(models_root):
+            if not source_root.is_relative_to(models_root):
+                raise InvalidModelConfigException(
+                    "The installed checkpoint path resolves outside the models directory."
+                )
+        if source_root.is_symlink():
+            raise InvalidModelConfigException("The installed model path cannot be a symbolic link.")
+
+        folder_stat: os.stat_result | None = None
+        if is_ltx_folder:
+            if not quantized_copy_formats(record):
+                raise InvalidModelConfigException(
+                    "This model's weight storage choices include no quantized format a copy can be written in."
+                )
+            if not source_root.is_dir():
+                raise InvalidModelConfigException("The installed LTX-2.5 model path must be a folder.")
+            transformer_name = record.components.get(ROLE_TRANSFORMER)
+            if transformer_name is None:
+                raise InvalidModelConfigException("The LTX-2.5 folder has no transformer role to copy.")
+            if not is_plain_filename(transformer_name):
+                raise InvalidModelConfigException("The LTX-2.5 transformer path must be a plain filename.")
+
+            if check_folder_roles:
+                transformer_candidates: list[Path] = []
+                for path in source_root.glob("*.safetensors"):
+                    try:
+                        path_stat = path.lstat()
+                    except OSError as e:
+                        raise InvalidModelConfigException(f"An LTX-2.5 component file cannot be inspected: {e}") from e
+                    if stat.S_ISLNK(path_stat.st_mode):
+                        raise InvalidModelConfigException("LTX-2.5 component files cannot be symbolic links.")
+                    if not stat.S_ISREG(path_stat.st_mode):
+                        continue
+                    try:
+                        roles = classify_roles(read_safetensors_header(path))
+                    except (OSError, ValueError):
+                        continue
+                    if ROLE_TRANSFORMER in roles:
+                        transformer_candidates.append(path)
+                if len(transformer_candidates) != 1 or transformer_candidates[0].name != transformer_name:
+                    raise InvalidModelConfigException(
+                        "The LTX-2.5 folder must contain exactly one transformer matching its recorded transformer role."
+                    )
+            candidate_transformer = source_root / transformer_name
+            if candidate_transformer.is_symlink():
+                raise InvalidModelConfigException("The LTX-2.5 transformer cannot be a symbolic link.")
+            try:
+                transformer_stat = candidate_transformer.lstat()
+            except OSError as e:
+                raise InvalidModelConfigException(f"The LTX-2.5 transformer file is unavailable: {e}") from e
+            if not stat.S_ISREG(transformer_stat.st_mode):
+                raise InvalidModelConfigException("The LTX-2.5 transformer path must be a regular file.")
+            source_path = candidate_transformer.resolve(strict=True)
+            if source_path.parent != source_root:
+                raise InvalidModelConfigException("The LTX-2.5 transformer must remain inside its model folder.")
+            folder_stat = source_root.stat()
+        else:
+            source_path = source_root
+            if source_path.is_symlink() or not source_path.is_file():
+                raise InvalidModelConfigException("The installed checkpoint path must be a regular file.")
+        try:
+            stat_result = source_path.stat()
+        except OSError as e:
+            raise InvalidModelConfigException(f"The installed checkpoint file cannot be inspected: {e}") from e
+        identity = (
+            record.key,
+            record.model_dump_json(exclude_none=False),
+            None if folder_stat is None else (folder_stat.st_dev, folder_stat.st_ino, folder_stat.st_mtime_ns),
+            source_path.as_posix(),
+            stat_result.st_dev,
+            stat_result.st_ino,
+            stat_result.st_size,
+            stat_result.st_mtime_ns,
+            stat_result.st_ctime_ns,
+        )
+        return record, source_path, identity
+
+    def quantized_copy_options(self, key: str) -> dict[str, str | None]:
+        """Return export availability by storage choice using checkpoint metadata only."""
+        from invokeai.backend.model_manager.load.quantized_copy import QuantizedCopyBusyError, quantized_copy_options
+
+        execution_device = self._quantized_copy_execution_device()
+        record, source_path, _ = self._quantized_copy_source(key)
+        try:
+            return quantized_copy_options(
+                record, source_path, execution_device=execution_device, wait_for_model_lock=False
+            )
+        except QuantizedCopyBusyError as e:
+            raise ModelOperationConflictError(str(e)) from e
+        except ValueError as e:
+            # Unsupported families and invalid checkpoint metadata are ordinary unavailable choices in the UI.
+            return {storage: str(e) for storage in DENSE_STORAGES}
+
+    def _quantized_copy_execution_device(self) -> torch.device:
+        """Get the execution device used by model loading for quantized-copy planning."""
+        if self._model_load is None:
+            raise RuntimeError("The model load service is unavailable for quantized-copy options.")
+        return self._model_load.ram_cache.execution_device
+
+    def save_quantized_copy(self, key: str, name: str, weight_storage: DenseStorage) -> ModelInstallJob:
+        """Queue a source-preserving quantized copy on the bounded install worker."""
+        self._wait_for_restore_complete()
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("A non-empty name is required for the quantized copy.")
+        name = name.strip()
+        if len(name) > 255 or any(char in name for char in "/\\") or any(ord(char) < 32 for char in name):
+            raise ValueError("The quantized-copy name must be at most 255 characters and cannot contain path controls.")
+        if weight_storage not in DENSE_STORAGES:
+            raise InvalidModelConfigException(f"Unsupported quantized-copy format: {weight_storage!r}.")
+        from invokeai.backend.model_manager.load.quantized_copy import quantized_copy_options
+
+        execution_device = self._quantized_copy_execution_device()
+        record, source_path, source_identity = self._quantized_copy_source(key)
+        options = quantized_copy_options(record, source_path, execution_device=execution_device)
+        if (reason := options.get(weight_storage, "This storage format is not supported.")) is not None:
+            raise InvalidModelConfigException(reason)
+        # The metadata-only option probe may have overlapped a record edit or file replacement.
+        if self._quantized_copy_source(key, check_folder_roles=False)[2] != source_identity:
+            raise InvalidModelConfigException("The source model changed while its copy options were being checked.")
+        self.record_store.assert_unique_name_for_registration(name)
+
+        job = ModelInstallJob(
+            id=self._next_id(),
+            operation="quantized_copy",
+            stage="waiting",
+            progress=0,
+            source_model_key=key,
+            quantized_copy_weight_storage=weight_storage,
+            source=LocalModelSource(path=source_path),
+            config_in=ModelRecordChanges(name=name),
+            local_path=source_path,
+        )
+        job._quantized_copy_source_identity = source_identity
+        job._staging = InstallStaging(self._ledger)
+        with self._install_condition:
+            self._assert_quantized_copy_name_available_locked(name)
+            if not self._queue_install_job_locked(job):
+                raise InstallDownloadConflictError(
+                    "The model installer is stopping and cannot accept a quantized copy."
+                )
+            self._install_jobs.append(job)
+        return job
+
+    def _quantized_copy_scratch_root(self) -> Path:
+        """Return a same-filesystem scratch root hidden from model discovery."""
+        models_root = self.app_config.models_path.resolve()
+        scratch_root = models_root / CONVERSION_SCRATCH_DIRNAME
+        if scratch_root.is_symlink():
+            raise InvalidModelConfigException(f"Quantized-copy scratch path cannot be a symbolic link: {scratch_root}")
+        scratch_root.mkdir(parents=True, exist_ok=True)
+        if not scratch_root.resolve().is_relative_to(models_root):
+            raise InvalidModelConfigException(
+                f"Quantized-copy scratch path resolves outside models directory: {scratch_root}"
+            )
+        if os.stat(scratch_root).st_dev != os.stat(models_root).st_dev:
+            raise InvalidModelConfigException(
+                "Quantized-copy scratch and installed models must be on the same filesystem."
+            )
+        return scratch_root
+
+    @contextmanager
+    def _claim_quantized_copy_scratch(self, scratch_root: Path, root_identity: tuple[int, int]) -> Iterator[None]:
+        with _quantized_copy_scratch_lock(scratch_root):
+            if (
+                not _directory_has_identity(scratch_root, root_identity)
+                or scratch_root.stat().st_dev != scratch_root.parent.stat().st_dev
+            ):
+                raise InvalidModelConfigException(f"Quantized-copy scratch root changed: {scratch_root}")
+            try:
+                claim = self._ledger.claim_locked_conversion_scratch(scratch_root)
+            except FileExistsError as e:
+                raise ModelOperationConflictError("Quantized-copy staging is in use or protected for recovery.") from e
+            try:
+                yield
+            finally:
+                try:
+                    claim.release()
+                except OSError as e:
+                    self._logger.warning(f"Could not release quantized-copy scratch claim {scratch_root}: {e}")
+
+    @contextmanager
+    def _quantized_copy_staging(
+        self, scratch_root: Path, root_identity: tuple[int, int], job_id: int, cleanup: ExitStack
+    ) -> Iterator[_OwnedQuantizedCopyStaging]:
+        staging_path = Path(mkdtemp(prefix=f"quantized_copy_{job_id}_", dir=scratch_root))
+        staging = _OwnedQuantizedCopyStaging(staging_path, root_identity, _identity(staging_path))
+        failed = False
+        try:
+            yield staging
+        except BaseException as e:
+            # Loader frames can keep mmap-backed weights alive and prevent Windows from unlinking the checkpoint.
+            _clear_exception_tracebacks(e)
+            failed = True
+            raise
+        finally:
+            try:
+                self._recover_abandoned_quantized_copy_staging(owned_staging=staging)
+            except Exception as e:
+                if failed and isinstance(e, OSError):
+                    # A raising closure can still hold its mapping until the worker handles the error.
+                    cleanup.callback(self._retry_quantized_copy_staging_cleanup, staging)
+                else:
+                    self._logger.warning(f"Could not safely clean quantized-copy staging {staging_path}: {e}")
+
+    def _retry_quantized_copy_staging_cleanup(self, staging: _OwnedQuantizedCopyStaging) -> None:
+        try:
+            if not _confirmed_gone(staging.path):
+                with self._claim_quantized_copy_scratch(staging.path.parent, staging.root_identity):
+                    self._recover_abandoned_quantized_copy_staging(owned_staging=staging)
+        except Exception as e:
+            self._logger.warning(f"Could not safely clean quantized-copy staging {staging.path}: {e}")
+
+    @staticmethod
+    def _preflight_quantized_copy_noreplace(destination: Path) -> None:
+        """Exercise both atomic no-replace publication and its collision refusal on the models filesystem."""
+        unsupported = "Quantized-copy publication requires atomic no-replace rename support on the models filesystem."
+        # An interrupted probe leaves only the names owned serializer cleanup already recognizes.
+        source = destination.with_name(".tmp000000")
+        with source.open("xb") as file:
+            file.write(b"preflight")
+        try:
+            rename_noreplace(source, destination)
+        except OSError as e:
+            raise InvalidModelConfigException(
+                f"{unsupported} Use a filesystem that supports atomic no-replace rename, then retry."
+            ) from e
+        if source.exists() or destination.read_bytes() != b"preflight":
+            raise InvalidModelConfigException(unsupported)
+
+        with source.open("xb") as file:
+            file.write(b"must remain")
+        try:
+            rename_noreplace(source, destination)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            raise InvalidModelConfigException(
+                f"{unsupported} Use a filesystem that supports atomic no-replace rename, then retry."
+            ) from e
+        else:
+            raise InvalidModelConfigException(unsupported)
+        if source.read_bytes() != b"must remain" or destination.read_bytes() != b"preflight":
+            raise InvalidModelConfigException(unsupported)
+        source.unlink()
+        destination.unlink()
+
+    def _assert_quantized_copy_name_available_locked(self, name: str, excluding: ModelInstallJob | None = None) -> None:
+        """Reject a normalized name already held by a non-terminal quantized-copy job; caller holds _lock."""
+        names = (
+            job.config_in.name
+            for job in self._install_jobs
+            if job is not excluding
+            and job.operation == "quantized_copy"
+            and not job.in_terminal_state
+            and job.config_in.name is not None
+        )
+        if has_conflicting_model_name(names, name):
+            raise DuplicateModelException(f"A quantized copy named {name!r} is already queued or running.")
+
+    def _recover_abandoned_quantized_copy_staging(
+        self, *, owned_staging: _OwnedQuantizedCopyStaging | None = None
+    ) -> None:
+        """Remove only unregistered, unprotected quantized-copy temp directories under an exclusive scratch claim."""
+        models_root = self.app_config.models_path.resolve()
+        scratch_root = models_root / CONVERSION_SCRATCH_DIRNAME
+        try:
+            root_stat = scratch_root.lstat()
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            self._logger.warning(f"Could not inspect quantized-copy scratch root {scratch_root}: {e}")
+            return
+        if (
+            not stat.S_ISDIR(root_stat.st_mode)
+            or getattr(root_stat, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            self._logger.warning(f"Preserving changed or non-directory quantized-copy scratch root {scratch_root}")
+            return
+
+        root_identity = (root_stat.st_dev, root_stat.st_ino)
+        root_recovery_sentinel = scratch_root.parent / f".{scratch_root.name}{INSTALL_RECOVERY_SENTINEL}"
+
+        try:
+            if owned_staging is None:
+                root_claim = scratch_root.with_name(f".{scratch_root.name}{INSTALL_ACTIVE_SENTINEL}")
+                if _confirmed_gone(root_claim) and not any(
+                    _QUANTIZED_COPY_STAGING_RE.fullmatch(path.name) for path in scratch_root.iterdir()
+                ):
+                    return
+                claim = self._claim_quantized_copy_scratch(scratch_root, root_identity)
+            else:
+                if root_identity != owned_staging.root_identity:
+                    return
+                claim = nullcontext()
+            with claim:
+                if root_recovery_sentinel.exists() or root_recovery_sentinel.is_symlink():
+                    self._logger.warning(f"Preserving recovery-protected quantized-copy scratch root {scratch_root}")
+                    return
+                if (
+                    not _directory_has_identity(scratch_root, root_identity)
+                    or os.stat(scratch_root).st_dev != os.stat(models_root).st_dev
+                ):
+                    self._logger.warning(f"Preserving changed quantized-copy scratch root {scratch_root}")
+                    return
+
+                registered_paths: list[Path] = []
+                for model_path in self.record_store.get_model_paths():
+                    if not model_path:
+                        continue
+                    path = Path(model_path)
+                    if not path.is_absolute():
+                        path = models_root / path
+                    path = Path(os.path.abspath(path))
+                    registered_paths.append(path)
+                    resolved = path.resolve()
+                    if resolved != path:
+                        registered_paths.append(resolved)
+
+                for staging_path in scratch_root.iterdir() if owned_staging is None else (owned_staging.path,):
+                    match = _QUANTIZED_COPY_STAGING_RE.fullmatch(staging_path.name)
+                    if match is None:
+                        continue
+                    try:
+                        staging_stat = staging_path.lstat()
+                    except OSError:
+                        continue
+                    if not stat.S_ISDIR(staging_stat.st_mode) or stat.S_ISLNK(staging_stat.st_mode):
+                        continue
+                    staging_identity = (staging_stat.st_dev, staging_stat.st_ino)
+                    if owned_staging is not None and staging_identity != owned_staging.identity:
+                        continue
+                    active_claim = scratch_root / f".{staging_path.name}{INSTALL_ACTIVE_SENTINEL}"
+                    recovery_claim = scratch_root / f".{staging_path.name}{INSTALL_RECOVERY_SENTINEL}"
+                    staging_absolute = Path(os.path.abspath(staging_path))
+                    if any(
+                        path == staging_absolute
+                        or path.is_relative_to(staging_absolute)
+                        or staging_absolute.is_relative_to(path)
+                        for path in registered_paths
+                    ):
+                        continue
+
+                    try:
+                        if (
+                            any(path.exists() or path.is_symlink() for path in (active_claim, recovery_claim))
+                            or root_recovery_sentinel.exists()
+                            or root_recovery_sentinel.is_symlink()
+                            or not _directory_has_identity(scratch_root, root_identity)
+                            or not _directory_has_identity(staging_path, staging_identity)
+                            or staging_path.resolve(strict=True).parent != scratch_root
+                        ):
+                            continue
+                        marker_path = staging_path / _QUANTIZED_COPY_STAGING_MARKER
+                        marker = _read_owned_marker(marker_path)
+                        if marker is None:
+                            continue
+                        marker_stat, marker_bytes = marker
+                        checkpoint_name = next(
+                            (
+                                name
+                                for name in (
+                                    "checkpoint.safetensors",
+                                    "checkpoint-distilled.safetensors",
+                                    "checkpoint-raw.safetensors",
+                                )
+                                if marker_bytes == _quantized_copy_staging_marker(int(match.group(1)), name)
+                            ),
+                            None,
+                        )
+                        if checkpoint_name is None:
+                            continue
+
+                        outer_signatures = {_QUANTIZED_COPY_STAGING_MARKER: file_signature(marker_stat)}
+                        serializer_path = staging_path / _QUANTIZED_COPY_SERIALIZER_DIRNAME
+                        serializer_signatures: dict[str, FileSignature] | None = None
+                        serializer_identity: tuple[int, int] | None = None
+                        safe_tree = True
+                        for nested_path in staging_path.iterdir():
+                            nested_stat = nested_path.lstat()
+                            if nested_path.name == _QUANTIZED_COPY_STAGING_MARKER:
+                                if not stat.S_ISREG(nested_stat.st_mode) or file_signature(
+                                    nested_stat
+                                ) != file_signature(marker_stat):
+                                    safe_tree = False
+                                    break
+                            elif nested_path.name == checkpoint_name:
+                                if not stat.S_ISREG(nested_stat.st_mode):
+                                    safe_tree = False
+                                    break
+                                checkpoint_signature = file_signature(nested_stat)
+                                if (
+                                    owned_staging is not None
+                                    and checkpoint_signature != owned_staging.checkpoint_signature
+                                ):
+                                    self._ledger.retain_recovery(staging_path)
+                                    safe_tree = False
+                                    break
+                                outer_signatures[checkpoint_name] = checkpoint_signature
+                            elif nested_path.name == _QUANTIZED_COPY_SERIALIZER_DIRNAME:
+                                if not stat.S_ISDIR(nested_stat.st_mode) or stat.S_ISLNK(nested_stat.st_mode):
+                                    safe_tree = False
+                                    break
+                                serializer_identity = (nested_stat.st_dev, nested_stat.st_ino)
+                                serializer_marker_path = nested_path / _QUANTIZED_COPY_SERIALIZER_MARKER
+                                serializer_marker = _read_owned_marker(serializer_marker_path)
+                                serializer_children = list(nested_path.iterdir())
+                                if serializer_marker is None and serializer_children:
+                                    safe_tree = False
+                                    break
+                                serializer_signatures = {}
+                                serializer_output_count = 0
+                                serializer_temp_count = 0
+                                for serializer_child in serializer_children:
+                                    serializer_child_stat = serializer_child.lstat()
+                                    if not stat.S_ISREG(serializer_child_stat.st_mode):
+                                        safe_tree = False
+                                        break
+                                    if serializer_child.name == _QUANTIZED_COPY_SERIALIZER_MARKER:
+                                        if serializer_marker is None or serializer_marker[
+                                            1
+                                        ] != _quantized_copy_serializer_marker(int(match.group(1)), checkpoint_name):
+                                            safe_tree = False
+                                            break
+                                    elif serializer_child.name == checkpoint_name:
+                                        serializer_output_count += 1
+                                    elif _SAFETENSORS_TEMP_FILE_RE.fullmatch(serializer_child.name):
+                                        serializer_temp_count += 1
+                                    else:
+                                        safe_tree = False
+                                        break
+                                    serializer_signatures[serializer_child.name] = file_signature(serializer_child_stat)
+                                if (
+                                    not safe_tree
+                                    or serializer_output_count > 1
+                                    or serializer_temp_count > 1
+                                    or (
+                                        serializer_marker is not None
+                                        and serializer_signatures.get(_QUANTIZED_COPY_SERIALIZER_MARKER)
+                                        != file_signature(serializer_marker[0])
+                                    )
+                                ):
+                                    safe_tree = False
+                                    break
+                            else:
+                                safe_tree = False
+                                break
+                        if not safe_tree:
+                            self._logger.warning(
+                                f"Preserving quantized-copy staging {staging_path}: its contents changed or are unrecognized."
+                            )
+                            continue
+
+                        protected_paths = (root_recovery_sentinel, active_claim, recovery_claim)
+                        root_and_staging = ((scratch_root, root_identity), (staging_path, staging_identity))
+                        if serializer_signatures is not None:
+                            assert serializer_identity is not None
+                            if not _remove_owned_directory_files(
+                                serializer_path,
+                                serializer_signatures,
+                                _QUANTIZED_COPY_SERIALIZER_MARKER,
+                                (*root_and_staging, (serializer_path, serializer_identity)),
+                                protected_paths,
+                            ):
+                                continue
+                            if not _directory_has_identity(serializer_path, serializer_identity) or any(
+                                path.exists() or path.is_symlink() for path in protected_paths
+                            ):
+                                continue
+                            serializer_path.rmdir()
+
+                        if not _remove_owned_directory_files(
+                            staging_path,
+                            outer_signatures,
+                            _QUANTIZED_COPY_STAGING_MARKER,
+                            root_and_staging,
+                            protected_paths,
+                        ):
+                            continue
+                        try:
+                            if _directory_has_identity(staging_path, staging_identity) and not any(
+                                path.exists() or path.is_symlink() for path in protected_paths
+                            ):
+                                staging_path.rmdir()
+                        finally:
+                            if all(_directory_has_identity(path, identity) for path, identity in root_and_staging):
+                                with marker_path.open("xb") as ownership_marker:
+                                    ownership_marker.write(marker_bytes)
+                    except OSError as e:
+                        if owned_staging is not None:
+                            raise
+                        self._logger.warning(f"Could not safely recover quantized-copy staging {staging_path}: {e}")
+        except (FileExistsError, ModelOperationConflictError):
+            if owned_staging is not None:
+                raise
+            self._logger.info(f"Preserving quantized-copy staging while scratch root is claimed: {scratch_root}")
+
+    # The installer remains usable on its own in scripts and tests.
     def start(self, invoker: Optional[Invoker] = None) -> None:
         """Start the installer thread."""
 
         with self._lock:
             if self._running:
                 raise Exception("Attempt to start the installer service twice")
+            self._invoker = invoker
+            self._model_load = invoker.services.model_manager.load if invoker is not None else None
             self._startup_error = None
             self._restore_completed_event.clear()
             try:
-                self._ledger.sweep_stale_claims()
+                self._ledger.sweep_stale_claims(excluded_root=self.app_config.models_path / CONVERSION_SCRATCH_DIRNAME)
+                try:
+                    self._recover_abandoned_quantized_copy_staging()
+                except Exception as error:
+                    self._logger.warning(f"Quantized-copy staging recovery was skipped after an error: {error}")
                 self._start_installer_thread()
                 self._ledger.remove_dangling_staging(
                     (self._app_config.models_path / model.path).resolve()
@@ -810,23 +1742,39 @@ class ModelInstallService(ModelInstallServiceBase):
             with self._lock:
                 if job.in_terminal_state or self._active_install_job is job:
                     continue
-                if self._requires_recovery(job):
+                if job.operation == "quantized_copy":
+                    job.cancel()
+                    cancel_copy = True
+                else:
+                    cancel_copy = False
+                if cancel_copy:
+                    multifile_job = None
+                    download_callback_pending = False
+                    downloads_complete = False
+                    preserve_download_status = None
+                else:
+                    multifile_job = job._multifile_job
+                    download_callback_pending = any(cached_job is job for cached_job in self._download_cache.values())
+                    downloads_complete = multifile_job is not None and multifile_job.complete
+                    preserve_download_status = (
+                        job.status
+                        if multifile_job is None and job.status in {InstallStatus.PAUSED, InstallStatus.DOWNLOADS_DONE}
+                        else None
+                    )
+                if not cancel_copy and self._requires_recovery(job):
                     self._logger.warning(f"Preserving recovery data for job {job.id} during shutdown")
                     continue
-                multifile_job = job._multifile_job
-                download_callback_pending = any(cached_job is job for cached_job in self._download_cache.values())
-                downloads_complete = multifile_job is not None and multifile_job.complete
-                preserve_download_status = (
-                    job.status
-                    if multifile_job is None and job.status in {InstallStatus.PAUSED, InstallStatus.DOWNLOADS_DONE}
-                    else None
-                )
                 if preserve_download_status is None and multifile_job is None:
-                    job.cancel()
+                    if not cancel_copy:
+                        job.cancel()
                 elif preserve_download_status is None and downloads_complete:
                     job.status = InstallStatus.DOWNLOADS_DONE
                 elif preserve_download_status is None:
                     job.status = InstallStatus.PAUSED
+
+            if cancel_copy:
+                self._signal_job_cancelled(job)
+                continue
 
             staging = self._staging_of(job)
             if preserve_download_status is not None:
@@ -886,9 +1834,9 @@ class ModelInstallService(ModelInstallServiceBase):
         staging.protect_source(model_path)
         registered = False
         try:
-            model_id = self._register(model_path, config)
+            registered_info = self._register(model_path, config)
             registered = True
-            return model_id
+            return registered_info.key
         finally:
             # Registering a recovered source resolves the recovery data it held.
             staging.release(preserve_recovery=False, completed=registered)
@@ -975,9 +1923,9 @@ class ModelInstallService(ModelInstallServiceBase):
                 staging.begin_transfer()
                 return True
 
-            model_id = self._install_path_with_info(model_path, config, info, before_transfer=begin_transfer)
+            registered_info = self._install_path_with_info(model_path, config, info, before_transfer=begin_transfer)
             installed = True
-            return model_id
+            return registered_info.key
         except InstallRecoveryRequiredError:
             preserve_source = True
             raise
@@ -990,7 +1938,10 @@ class ModelInstallService(ModelInstallServiceBase):
         config: ModelRecordChanges,
         info: AnyModelConfig,
         before_transfer: Optional[Callable[[], bool]] = None,
-    ) -> str:
+        *,
+        expected_file_signature: Optional[FileSignature] = None,
+        source_is_owned_staging: bool = False,
+    ) -> AnyModelConfig:
         # The key names the directory the model is moved into. `ModelRecordChanges` validates a client-supplied key,
         # but a caller can build one without validation, so check again here - before anything is created or moved.
         if not is_plain_filename(info.key):
@@ -1002,8 +1953,26 @@ class ModelInstallService(ModelInstallServiceBase):
             raise InstallCancellationConflictError(
                 f"Cannot install model to {dest_dir}: another install or orphan cleanup is using it."
             ) from e
-        with dest_claim:
-            return self._install_path_with_info_claimed(model_path, config, info, before_transfer)
+        registered_info: Optional[AnyModelConfig] = None
+        try:
+            with dest_claim:
+                registered_info = self._install_path_with_info_claimed(
+                    model_path,
+                    config,
+                    info,
+                    before_transfer,
+                    expected_file_signature=expected_file_signature,
+                    source_is_owned_staging=source_is_owned_staging,
+                )
+        except Exception as cleanup_error:
+            if registered_info is None:
+                raise
+            self._logger.error(
+                f"Model {registered_info.key} was registered successfully, but failed to release the active install "
+                f"claim for {dest_dir}: {cleanup_error}"
+            )
+        assert registered_info is not None
+        return registered_info
 
     def _install_path_with_info_claimed(
         self,
@@ -1011,10 +1980,18 @@ class ModelInstallService(ModelInstallServiceBase):
         config: ModelRecordChanges,
         info: AnyModelConfig,
         before_transfer: Optional[Callable[[], bool]],
-    ) -> str:
+        *,
+        expected_file_signature: Optional[FileSignature] = None,
+        source_is_owned_staging: bool = False,
+    ) -> AnyModelConfig:
         dest_dir = self.app_config.models_path / info.key
         moved: list[tuple[Path, Path]] = []
+        quantized_copy = expected_file_signature is not None
+        if not quantized_copy and not source_is_owned_staging:
+            self._assert_install_source_unregistered(model_path)
         source_is_directory = model_path.is_dir()
+        if quantized_copy and (source_is_directory or model_path.is_symlink() or not model_path.is_file()):
+            raise ValueError("Atomic no-replace transfer requires one regular checkpoint file.")
         destination_created = False
         pending_dest: Optional[Path] = None
         try:
@@ -1029,11 +2006,36 @@ class ModelInstallService(ModelInstallServiceBase):
             self._ledger.mark_recovery_required(dest_dir)
             if before_transfer is not None and not before_transfer():
                 raise _InstallCancelledBeforeTransfer()
-            dest_path = dest_dir / model_path.name if model_path.is_file() else dest_dir
-            if model_path.is_file():
+            dest_path = dest_dir / model_path.name if quantized_copy or model_path.is_file() else dest_dir
+            if quantized_copy or model_path.is_file():
                 try:
-                    self._move_with_retries(model_path, dest_path)
+                    if quantized_copy:
+                        source_stat = model_path.lstat()
+                        if (
+                            not stat.S_ISREG(source_stat.st_mode)
+                            or file_signature(source_stat) != expected_file_signature
+                        ):
+                            raise InvalidModelConfigException(
+                                "The staged quantized-copy checkpoint changed before it could be published."
+                            )
+                        rename_noreplace(model_path, dest_path)
+                        try:
+                            destination_signature = file_signature(dest_path.lstat())
+                        except OSError as e:
+                            raise InstallRecoveryRequiredError(
+                                f"Install recovery required because the transferred checkpoint cannot be verified at "
+                                f"{dest_path}: {e}"
+                            ) from e
+                        if destination_signature != expected_file_signature:
+                            raise InstallRecoveryRequiredError(
+                                f"Install recovery required after the staged checkpoint changed during transfer. "
+                                f"Source: {model_path.resolve()}; destination: {dest_path.resolve()}."
+                            )
+                    else:
+                        self._move_with_retries(model_path, dest_path)
                 except Exception as move_error:
+                    if isinstance(move_error, InstallRecoveryRequiredError):
+                        raise
                     if dest_path.exists() or dest_path.is_symlink():
                         raise InstallRecoveryRequiredError(
                             f"Install recovery required after {move_error}. Source: {model_path.resolve()}; "
@@ -1114,11 +2116,217 @@ class ModelInstallService(ModelInstallServiceBase):
                     ) from transfer_error
             raise
 
-        return self._register(
-            dest_path,
-            config,
-            info,
+        try:
+            if expected_file_signature is not None:
+                return self._register(
+                    dest_path,
+                    config,
+                    info,
+                    require_unique_name=True,
+                    expected_file_signature=expected_file_signature,
+                )
+            return self._register(dest_path, config, info)
+        except Exception as registration_error:
+            if expected_file_signature is not None:
+                self._rollback_failed_copy_registration(
+                    model_path, dest_dir, dest_path, info, expected_file_signature, registration_error
+                )
+            raise
+
+    def _assert_install_source_unregistered(self, source_path: Path) -> None:
+        """Refuse to move a path already owned by a model record, including path aliases."""
+        source_spelling = source_path if source_path.is_absolute() else Path.cwd() / source_path
+        source_stat = source_spelling.stat()
+        source_absolute = Path(os.path.abspath(source_spelling))
+        source_resolved = source_spelling.resolve()
+        source_entry = Path(os.path.abspath(source_spelling.parent.resolve() / source_spelling.name))
+        source_is_directory = stat.S_ISDIR(source_stat.st_mode)
+        models_root = self.app_config.models_path.resolve()
+        directory_identity_cache: dict[Path, Optional[tuple[int, int]]] = {}
+
+        def directory_identity(path: Path) -> Optional[tuple[int, int]]:
+            if path not in directory_identity_cache:
+                try:
+                    path_stat = path.stat()
+                except OSError:
+                    identity = None
+                else:
+                    identity = (
+                        (path_stat.st_dev, path_stat.st_ino)
+                        if stat.S_ISDIR(path_stat.st_mode) and path_stat.st_ino != 0
+                        else None
+                    )
+                directory_identity_cache[path] = identity
+            return directory_identity_cache[path]
+
+        source_directory_identity = (
+            (source_stat.st_dev, source_stat.st_ino) if source_is_directory and source_stat.st_ino != 0 else None
         )
+        source_ancestor_identities: set[tuple[int, int]] = set()
+        for ancestor in source_entry.parents:
+            if identity := directory_identity(ancestor):
+                source_ancestor_identities.add(identity)
+
+        for recorded_path in self.record_store.get_model_paths():
+            if not recorded_path:
+                continue
+            registered_spelling = Path(recorded_path)
+            if not registered_spelling.is_absolute():
+                registered_spelling = models_root / registered_spelling
+            registered = Path(os.path.abspath(registered_spelling))
+            registered_resolved = registered_spelling.resolve()
+            registered_entry = Path(os.path.abspath(registered_spelling.parent.resolve() / registered_spelling.name))
+            try:
+                registered_stat = registered_spelling.stat()
+            except OSError:
+                registered_stat = None
+            registered_is_directory = registered_stat is not None and stat.S_ISDIR(registered_stat.st_mode)
+            same_file = (
+                registered_stat is not None
+                and source_stat.st_dev == registered_stat.st_dev
+                and source_stat.st_ino != 0
+                and source_stat.st_ino == registered_stat.st_ino
+            )
+            registered_directory_identity = (
+                (registered_stat.st_dev, registered_stat.st_ino)
+                if registered_is_directory and registered_stat.st_ino != 0
+                else None
+            )
+            registered_ancestor_matches_source = (
+                registered_directory_identity is not None
+                and registered_directory_identity in source_ancestor_identities
+            )
+            source_ancestor_matches_registered = source_directory_identity is not None and any(
+                directory_identity(ancestor) == source_directory_identity for ancestor in registered_entry.parents
+            )
+            source_paths = (source_absolute, source_entry, source_resolved)
+            registered_paths = (registered, registered_entry, registered_resolved)
+            overlaps = (
+                any(
+                    source_candidate == registered_candidate
+                    for source_candidate in source_paths
+                    for registered_candidate in registered_paths
+                )
+                or same_file
+                or registered_ancestor_matches_source
+                or source_ancestor_matches_registered
+                or (
+                    registered_is_directory
+                    and (
+                        any(
+                            source_candidate.is_relative_to(registered_candidate)
+                            for source_candidate in source_paths
+                            for registered_candidate in registered_paths
+                        )
+                    )
+                )
+                or (
+                    source_is_directory
+                    and (
+                        any(
+                            registered_candidate.is_relative_to(source_candidate)
+                            for source_candidate in source_paths
+                            for registered_candidate in registered_paths
+                        )
+                    )
+                )
+            )
+            if overlaps:
+                raise InvalidModelConfigException(
+                    f"Cannot install a model from {source_spelling}: the source path is already registered."
+                )
+
+    def _is_owned_downloader_path(self, source_path: Path, staging: InstallStaging) -> bool:
+        """Check whether a remote download stays inside its claimed private staging directory."""
+        staging_path = staging.tmpdir
+        if staging_path is None or staging_path.is_symlink():
+            return False
+        try:
+            models_root = self.app_config.models_path.resolve()
+            staging_stat = staging_path.lstat()
+            if not stat.S_ISDIR(staging_stat.st_mode) or staging_path.parent.resolve() != models_root:
+                return False
+            staging_root = staging_path.resolve()
+            source_resolved = source_path.resolve()
+            return staging_root.is_relative_to(models_root) and source_resolved.is_relative_to(staging_root)
+        except (OSError, RuntimeError):
+            return False
+
+    def _rollback_failed_copy_registration(
+        self,
+        staged_path: Path,
+        destination_dir: Path,
+        destination_path: Path,
+        info: AnyModelConfig,
+        expected_signature: FileSignature,
+        registration_error: Exception,
+    ) -> None:
+        """Restore this job's staged checkpoint when registration failed before a record referenced it."""
+        try:
+            relative_path = destination_path.relative_to(self.app_config.models_path.resolve()).as_posix()
+            if self.record_store.search_by_path(relative_path):
+                raise RuntimeError("a model record already references the destination")
+            if self.record_store.exists(info.key):
+                record = self.record_store.get_model(info.key)
+                if record.path == relative_path:
+                    raise RuntimeError("the destination was registered before the error was reported")
+        except UnknownModelException:
+            pass
+        except Exception as lookup_error:
+            self._ledger.retain_recovery(destination_dir)
+            raise InstallRecoveryRequiredError(
+                f"Install recovery required after registration failed ({registration_error}). Could not verify whether "
+                f"{destination_path.resolve()} is registered: {lookup_error}."
+            ) from registration_error
+
+        quarantine_path = destination_dir / f".copy-recovery-{uuid_string()}"
+        try:
+            # Move the current occupant out of TemporaryDirectory before inspecting it. If an unrelated process
+            # replaced our file after registration failed, the object cannot be swept up with our staging directory.
+            rename_noreplace(destination_path, quarantine_path)
+            quarantined_signature = file_signature(quarantine_path.lstat())
+            if quarantined_signature != expected_signature:
+                try:
+                    rename_noreplace(quarantine_path, destination_path)
+                except Exception as restore_error:
+                    raise OSError(
+                        f"The destination was replaced and the replacement remains quarantined at {quarantine_path}: "
+                        f"{restore_error}"
+                    ) from restore_error
+                raise OSError("the destination no longer contains the checkpoint transferred by this job")
+
+            # A collision at the old staging name is also preserved. Never let TemporaryDirectory remove an
+            # unrecognized staged occupant during stack unwinding.
+            try:
+                rename_noreplace(quarantine_path, staged_path)
+            except Exception as restore_error:
+                recovery_tree = destination_dir / f".copy-recovery-staging-{uuid_string()}"
+                try:
+                    # A path collision means the temporary directory may contain an unrecognized file. Move the whole
+                    # directory into the protected destination so TemporaryDirectory cleanup cannot delete it.
+                    rename_noreplace(staged_path.parent, recovery_tree)
+                except Exception as preserve_error:
+                    raise OSError(
+                        f"The staged checkpoint remains quarantined at {quarantine_path}, and its temporary tree at "
+                        f"{staged_path.parent} could not be preserved: {preserve_error}"
+                    ) from restore_error
+                raise OSError(
+                    f"The staged path could not be restored ({restore_error}). Its temporary tree and checkpoint "
+                    f"were retained for recovery at {recovery_tree} and {quarantine_path}."
+                ) from restore_error
+
+            if destination_dir.exists():
+                remaining = list(destination_dir.iterdir())
+                if remaining:
+                    raise OSError(f"unexpected destination artifacts remain: {', '.join(str(p) for p in remaining)}")
+                destination_dir.rmdir()
+            self._ledger.clear_recovery(destination_dir)
+        except Exception as rollback_error:
+            self._ledger.retain_recovery(destination_dir)
+            raise InstallRecoveryRequiredError(
+                f"Install recovery required after registration failed ({registration_error}). Could not safely restore "
+                f"the job's checkpoint from {destination_path} to {staged_path}: {rollback_error}."
+            ) from registration_error
 
     def heuristic_import(
         self,
@@ -1126,6 +2334,7 @@ class ModelInstallService(ModelInstallServiceBase):
         config: Optional[ModelRecordChanges] = None,
         access_token: Optional[str] = None,
         inplace: Optional[bool] = False,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         """Install a model using pattern matching to infer the type of source."""
         source_obj = self._guess_source(source)
@@ -1133,42 +2342,58 @@ class ModelInstallService(ModelInstallServiceBase):
             source_obj.inplace = inplace
         elif isinstance(source_obj, HFModelSource) or isinstance(source_obj, URLModelSource):
             source_obj.access_token = access_token
-        return self.import_model(source_obj, config)
+        return self.import_model(source_obj, config, weight_storage_if_supported=weight_storage_if_supported)
 
-    def import_model(self, source: ModelSource, config: Optional[ModelRecordChanges] = None) -> ModelInstallJob:  # noqa D102
+    def import_model(
+        self,
+        source: ModelSource,
+        config: Optional[ModelRecordChanges] = None,
+        *,
+        weight_storage_if_supported: bool = False,
+    ) -> ModelInstallJob:  # noqa D102
         self._wait_for_restore_complete()
 
         source_key = str(source)
         with self._install_condition:
-            known_job_ids = {job.id for job in self._install_jobs if job.source == source}
+            known_job_ids = {
+                job.id for job in self._install_jobs if job.source == source and job.operation == "install"
+            }
             while source_key in self._pending_sources:
                 self._install_condition.wait()
 
             # Prefer a live job. Waiting can leave this source with both a job that was registered while we waited
             # and has since gone terminal, and a live one; returning the dead one would report a failure for a
             # source that is actively installing.
-            similar_jobs = [job for job in self._install_jobs if job.source == source and not job.in_terminal_state]
+            similar_jobs = [
+                job
+                for job in self._install_jobs
+                if job.source == source and job.operation == "install" and not job.in_terminal_state
+            ]
             if similar_jobs:
                 self._logger.warning(f"There is already an active install job for {source}. Not enqueuing.")
                 return similar_jobs[0]
 
             # No live job, but a concurrent owner may have registered one for us while we waited. Return it even if
             # it is already terminal - we asked at the same time it did, so we get the same answer.
-            new_jobs = [job for job in self._install_jobs if job.source == source and job.id not in known_job_ids]
+            new_jobs = [
+                job
+                for job in self._install_jobs
+                if job.source == source and job.operation == "install" and job.id not in known_job_ids
+            ]
             if new_jobs:
                 return new_jobs[0]
             self._pending_sources.add(source_key)
 
         try:
             if isinstance(source, LocalModelSource):
-                install_job = self._import_local_model(source, config)
+                install_job = self._import_local_model(source, config, weight_storage_if_supported)
                 self._put_in_queue(install_job)  # synchronously install
             elif isinstance(source, HFModelSource):
-                install_job = self._import_from_hf(source, config)
+                install_job = self._import_from_hf(source, config, weight_storage_if_supported)
             elif isinstance(source, URLModelSource):
-                install_job = self._import_from_url(source, config)
+                install_job = self._import_from_url(source, config, weight_storage_if_supported)
             elif isinstance(source, ExternalModelSource):
-                install_job = self._import_external_model(source, config)
+                install_job = self._import_external_model(source, config, weight_storage_if_supported)
                 self._put_in_queue(install_job)
             else:
                 raise ValueError(f"Unsupported model source: '{type(source)}'")
@@ -1188,7 +2413,7 @@ class ModelInstallService(ModelInstallServiceBase):
         return self._install_jobs
 
     def get_job_by_source(self, source: ModelSource) -> List[ModelInstallJob]:  # noqa D102
-        return [x for x in self._install_jobs if x.source == source]
+        return [x for x in self._install_jobs if x.source == source and x.operation == "install"]
 
     def get_job_by_id(self, id: int) -> ModelInstallJob:  # noqa D102
         jobs = [x for x in self._install_jobs if x.id == id]
@@ -1296,6 +2521,8 @@ class ModelInstallService(ModelInstallServiceBase):
 
     def pause_job(self, job: ModelInstallJob) -> None:
         """Pause the indicated job, preserving partial downloads."""
+        if job.operation == "quantized_copy":
+            raise InstallDownloadConflictError("Quantized-copy jobs cannot be paused.")
         with self._lock:
             if job.id in self._remote_download_operations:
                 raise InstallDownloadConflictError(
@@ -1317,6 +2544,8 @@ class ModelInstallService(ModelInstallServiceBase):
 
     def resume_job(self, job: ModelInstallJob) -> None:
         """Resume a previously paused job."""
+        if job.operation == "quantized_copy":
+            raise InstallDownloadConflictError("Quantized-copy jobs cannot be resumed.")
         if not self._begin_remote_download_operation(job, require_paused=True):
             return
         self._logger.info(f"Resuming {job.source}")
@@ -1343,6 +2572,8 @@ class ModelInstallService(ModelInstallServiceBase):
 
     def restart_failed(self, job: ModelInstallJob) -> None:
         """Restart failed or non-resumable downloads for a job, with every other file missing from staging."""
+        if job.operation == "quantized_copy":
+            raise InstallDownloadConflictError("Quantized-copy jobs cannot be retried.")
         if self._requires_recovery(job):
             raise InstallRecoveryRequiredError("Cannot restart an install that requires recovery.")
         if not isinstance(job.source, (HFModelSource, URLModelSource)):
@@ -1355,6 +2586,8 @@ class ModelInstallService(ModelInstallServiceBase):
 
     def restart_file(self, job: ModelInstallJob, file_source: str) -> None:
         """Restart a specific file download for a job, with every other file missing from staging."""
+        if job.operation == "quantized_copy":
+            raise InstallDownloadConflictError("Quantized-copy jobs cannot be retried by file.")
         if self._requires_recovery(job):
             raise InstallRecoveryRequiredError("Cannot restart an install that requires recovery.")
         if not isinstance(job.source, (HFModelSource, URLModelSource)):
@@ -1507,7 +2740,10 @@ class ModelInstallService(ModelInstallServiceBase):
         self._app_config.legacy_models_yaml_path = None
 
     def unregister(self, key: str) -> None:  # noqa D102
-        self.record_store.del_model(key)
+        if self._model_load is None:
+            self.record_store.del_model(key)
+        else:
+            self._model_load.apply_record_deletion(key, lambda: self.record_store.del_model(key))
 
     def delete(self, key: str) -> None:  # noqa D102
         """Unregister the model. Delete its files only if they are within our models directory."""
@@ -1544,6 +2780,10 @@ class ModelInstallService(ModelInstallServiceBase):
     @classmethod
     def _download_cache_path(cls, source: Union[str, AnyHttpUrl], app_config: InvokeAIAppConfig) -> Path:
         escaped_source = slugify(str(source))
+        # A source's directory sits beside the shared dot directories and inside the cache root: a name that is one
+        # of them, or that leads out of the root, would make the source's lookups and cleanups act on those.
+        if escaped_source in (_CACHE_STAGING_DIR, _CACHE_LOCK_DIR) or not escaped_source.strip("."):
+            raise ValueError(f"{str(source)!r} cannot be used as a download cache source.")
         return app_config.download_cache_path / escaped_source
 
     def download_and_cache_model(
@@ -1553,54 +2793,300 @@ class ModelInstallService(ModelInstallServiceBase):
         """Download the model file located at source to the models cache and return its Path."""
         model_path = self._download_cache_path(str(source), self._app_config)
 
-        # We expect the cache directory to contain one and only one downloaded file or directory.
-        # We don't know the file's name in advance, as it is set by the download
-        # content-disposition header.
-        if model_path.exists():
-            contents: List[Path] = list(model_path.iterdir())
-            if len(contents) > 0:
-                return contents[0]
+        # The cache directory holds one and only one downloaded file or directory, named by the download (the
+        # content-disposition header, or the repo folder), so its name is not known in advance.
+        #
+        # Every call downloads into a private staging directory of its own, so no two writers (threads or server
+        # processes) ever share a file, and publishes the finished top-level entry with one rename. A partial
+        # download or a metadata failure therefore leaves nothing in the cache directory that a later call could take
+        # for a finished model: an entry this version writes is always complete. (An older version could leave a
+        # repo directory interrupted between parts; it cannot be told apart from a finished one.) A completed entry
+        # is never replaced or moved away, so looking for one needs no lock and no write access.
+        #
+        # What decides the directory's contents runs under a lock file across processes (in `.locks` beside the cache
+        # directories, so it is never an entry): publishing, which checks the directory again. The first publisher
+        # wins; a later download is discarded. The downloads run outside that lock.
+        #
+        # A writer's staging directory sits in the shared `.staging` directory beside the cache directories (same
+        # filesystem, so the publishing rename is atomic) and is guarded by its own lock file for as long as the
+        # writer lives. A cache hit never reaps, so it stays lock-free and write-free. A miss reaps orphans, which
+        # bounds how long a crashed writer's leftovers occupy disk: unguarded staging directories nothing has
+        # written to for a day (any source). Publishing sets the unfinished entries of an older version aside
+        # whatever their age (see `_publish_cache_entry`).
+        #
+        # An entry that cannot be read (a permission, a dangling link, a link to an unfinished repo) fails the call
+        # before anything is downloaded, and publishing refuses to publish beside one: it may be a complete entry,
+        # and the directory must never hold two. The lock-free lookup treats it as a miss, as a publisher may be
+        # setting the entry aside just then.
+        #
+        # A source directory, `.staging` or `.locks` that is a symlink or junction is checked right before anything in
+        # the cache is renamed or removed through it, and again under the lock before publishing (a link made in between
+        # is not guarded against). Under the lock, publishing first checks that the staging directory is still the one
+        # this call made, and refuses a download that is itself a link. Hits write nothing, so a linked source directory
+        # holding a finished entry is served. A link to a repo directory or file is served only if what it leads to is
+        # finished; otherwise it fails the call like any entry that cannot be read. The cleanup removes the staging
+        # directory (and its lock file) only if it is still the one this call created, reached through a real
+        # `.staging`: a swapped one is left alone.
+        #
+        # The per-process lock only avoids downloading the same source twice in one process (parallel multi-GPU
+        # sessions requesting the same model, e.g. the LaMa infill model). It is keyed by the cache directory, so
+        # every spelling of one source shares it.
+        # A hit needs neither lock, so it never waits for another thread's download of the same source.
+        cached = self._completed_cache_entry(model_path)
+        if cached is not None:
+            return cached
 
-        # Serialize concurrent downloads of the same source. Parallel multi-GPU sessions can each
-        # request the same remote model (e.g. the LaMa infill model) at once; without this lock they
-        # both download into the same cache directory and collide on the final rename, which fails on
-        # Windows with "WinError 32: the file is being used by another process". The other waiters
-        # find the completed download on the post-lock re-check below and skip downloading.
-        with self._download_cache_lock(str(source)):
-            if model_path.exists():
-                contents = list(model_path.iterdir())
-                if len(contents) > 0:
-                    return contents[0]
+        with self._download_cache_lock(str(model_path)):
+            cached = self._completed_cache_entry(model_path, fail_on_unreadable=True)
+            if cached is not None:
+                return cached
 
-            model_path.mkdir(parents=True, exist_ok=True)
-            model_source = self._guess_source(str(source))
-            remote_files, _ = self._remote_files_from_source(model_source)
-            # Handle multiple subfolders for HFModelSource
-            subfolders = model_source.subfolders if isinstance(model_source, HFModelSource) else []
-            job = self._multifile_download(
-                dest=model_path,
-                remote_files=remote_files,
-                subfolder=model_source.subfolder
-                if isinstance(model_source, HFModelSource) and len(subfolders) <= 1
-                else None,
-                subfolders=subfolders if len(subfolders) > 1 else None,
-            )
-            files_string = "file" if len(remote_files) == 1 else "files"
-            self._logger.info(f"Queuing model download: {source} ({len(remote_files)} {files_string})")
-            self._download_queue.wait_for_job(job)
-            if job.complete:
+            self._reject_linked_cache_directories(model_path)
+            file_lock = self._cache_file_lock(model_path)
+            self._reap_staging_orphans(model_path.parent / _CACHE_STAGING_DIR)
+
+            staging = model_path.parent / _CACHE_STAGING_DIR / _new_staging_name()
+            staging_lock = FileLock(staging.with_name(f"{staging.name}.lock"), mode=_CACHE_LOCK_MODE)
+            created: Optional[tuple[int, int]] = None
+            try:
+                staging.mkdir(parents=True)
+                created = _identity(staging)
+                staging_lock.acquire()
+                model_source = self._guess_source(str(source))
+                remote_files, _ = self._remote_files_from_source(model_source)
+                # Handle multiple subfolders for HFModelSource
+                subfolders = model_source.subfolders if isinstance(model_source, HFModelSource) else []
+                job = self._multifile_download(
+                    dest=staging,
+                    remote_files=remote_files,
+                    subfolder=model_source.subfolder
+                    if isinstance(model_source, HFModelSource) and len(subfolders) <= 1
+                    else None,
+                    subfolders=subfolders if len(subfolders) > 1 else None,
+                )
+                files_string = "file" if len(remote_files) == 1 else "files"
+                self._logger.info(f"Queuing model download: {source} ({len(remote_files)} {files_string})")
+                self._download_queue.wait_for_job(job)
+                if not job.complete:
+                    raise Exception(job.error)
                 assert job.download_path is not None
-                return job.download_path
-            else:
-                raise Exception(job.error)
+                with self._holding_cache_file_lock(file_lock, model_path):
+                    # Before publishing touches anything (it also moves partials into `staging`): the directory
+                    # that was downloaded into must still be the one this call made.
+                    if created is None or not self._is_own_staging(staging, created):
+                        raise ValueError(
+                            f"The staging directory {staging} was replaced during the download; nothing was "
+                            "cached. Try again."
+                        )
+                    entry = self._publish_cache_entry(staging / job.download_path.name, model_path, staging)
+                return entry
+            finally:
+                try:
+                    # Only the directory this call created is removed: `.staging` may have been swapped for a link
+                    # meanwhile, and the same name behind it is somebody else's.
+                    ours = created is not None and self._is_own_staging(staging, created)
+                    if ours:
+                        rmtree(staging, ignore_errors=True)
+                    elif created is not None and not _confirmed_gone(staging):
+                        self._logger.warning(f"Not removing {staging}: it is no longer the directory this call made.")
+                finally:
+                    staging_lock.release()
+                if ours:
+                    if staging.exists():
+                        self._logger.warning(f"Could not remove {staging}; it is removed once it is a day old.")
+                    else:
+                        # Best effort: on Windows a reaper that opened the lock file meanwhile denies the unlink, and
+                        # that must neither replace the result nor hide the download's error.
+                        self._discard(Path(staging_lock.lock_file))
 
-    def _download_cache_lock(self, source: str) -> threading.Lock:
-        """Return the lock that serializes downloads for a given source, creating it on first use."""
+    @staticmethod
+    def _is_own_staging(staging: Path, created: tuple[int, int]) -> bool:
+        """Whether `staging` is still the directory made under `created`, reached through a real `.staging`."""
+        try:
+            return not _is_link(staging.parent) and _identity(staging) == created
+        except OSError:
+            return False
+
+    @staticmethod
+    def _reject_linked_cache_directories(model_path: Path) -> None:
+        """Refuse a source directory, `.staging` or `.locks` that is a symlink or junction. Every rename, set-aside
+        and removal in the cache would act on whatever the link leads to, outside the cache; a link is user-made, so
+        it is reported rather than worked around."""
+        for directory in (model_path, model_path.parent / _CACHE_STAGING_DIR, model_path.parent / _CACHE_LOCK_DIR):
+            if _is_link(directory):
+                raise ValueError(
+                    f"The download cache directory {directory} is a symlink or junction, which is not supported. "
+                    "Remove the link or replace it with a real directory."
+                )
+
+    @staticmethod
+    def _cache_file_lock(model_path: Path) -> FileLock:
+        """The cross-process lock of one cache directory. Its file sits in a dot directory beside the cache
+        directories, which no source name can collide with (`_download_cache_path` rejects those), and bears the
+        directory's name unchanged: a suffix could push a name that fits the filesystem's limit over it."""
+        lock_dir = model_path.parent / _CACHE_LOCK_DIR
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        return FileLock(lock_dir / model_path.name, mode=_CACHE_LOCK_MODE)
+
+    @contextmanager
+    def _holding_cache_file_lock(self, lock: FileLock, model_path: Path) -> Iterator[None]:
+        """Hold `lock`, waiting as long as another process holds it (publishing is quick) and saying so meanwhile."""
+        for waited in itertools.count(1):
+            try:
+                lock.acquire(timeout=_CACHE_LOCK_WAIT_SECONDS)
+                break
+            except Timeout:
+                log = self._logger.warning if waited >= _CACHE_LOCK_WARN_ROUND else self._logger.info
+                log(f"Waiting for another process using {model_path} (lock file {lock.lock_file})")
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def _publish_cache_entry(self, downloaded: Path, model_path: Path, staging: Path) -> Path:
+        """Rename a finished download into the cache directory unless a completed entry is there; return the entry.
+
+        The caller holds the cache directory's lock file, so nothing else changes the directory meanwhile, and has
+        checked that `staging` is the directory it made. A rename only: a copy fallback would show readers, who take no
+        lock, a half-written entry that looks complete.
+
+        The directory is published into only when every entry in it is positively known: a complete one is returned
+        as the result, unfinished ones (an older version's, whatever their age) are set aside into `staging`, which
+        is removed with it, and one that cannot be read stops the publication with its error, as it may be a complete
+        entry and the directory must never hold two. What is published is itself complete by the same rule, so a
+        later lookup finds it.
+
+        An unfinished directory has to be set aside (an older version would take it for the entry, and it may carry the
+        target's name); a leftover `.downloading` file only clutters, and lookup skips it, so one that cannot be moved
+        (an older version still holds it open) is logged and left.
+        """
+        # A download never produces a link; one here was put there, and renaming it would publish external data.
+        found = _classify_cache_entry(downloaded)
+        if _is_link(downloaded) or found.state is not _EntryState.COMPLETE:
+            raise _refusal_to_cache(downloaded, found) from found.error
+        # The link check made before the download is stale by now: nothing may be renamed or removed through a link.
+        self._reject_linked_cache_directories(model_path)
+        must_move: list[Path] = []
+        clutter: list[Path] = []
+        if model_path.exists():
+            for entry in model_path.iterdir():
+                found = _classify_cache_entry(entry)
+                if found.state is _EntryState.COMPLETE:
+                    return entry
+                if found.state is _EntryState.UNKNOWN:
+                    raise _unreadable_entry_error(entry, found) from found.error
+                if found.state is _EntryState.PARTIAL:
+                    must_move.append(entry)
+                elif found.state is _EntryState.LEGACY_PARTIAL:
+                    clutter.append(entry)
+        model_path.mkdir(parents=True, exist_ok=True)
+        for entry in must_move:
+            self._rename_with_retries(entry, staging / f"stale-{uuid.uuid4().hex}")
+        for entry in clutter:
+            try:
+                self._rename_with_retries(entry, staging / f"stale-{uuid.uuid4().hex}", attempts=1)
+            except PermissionError as error:
+                # Held open by an older version's writer. Later calls are lock-free hits and never revisit it.
+                self._logger.warning(
+                    f"Could not set aside the unfinished download {entry}: {error}. It is safe to delete once no "
+                    "older InvokeAI version is running."
+                )
+        target = model_path / downloaded.name
+        self._rename_with_retries(downloaded, target)
+        return target
+
+    @staticmethod
+    def _rename_with_retries(src: Path, dst: Path, attempts: int = 5) -> None:
+        """Rename `src` to the free name `dst`, never copying. On Windows a scanner or indexer can briefly hold a
+        freshly written file, so a PermissionError is retried with the backoff of `_move_with_retries`."""
+        delay = _MOVE_RETRY_DELAY_SECONDS
+        for tries_left in range(attempts, 0, -1):
+            try:
+                os.rename(src, dst)
+                return
+            except PermissionError:
+                if tries_left == 1:
+                    raise
+                time.sleep(delay)
+                delay *= 2
+
+    @staticmethod
+    def _reap_staging_orphans(staging_root: Path) -> None:
+        """Remove the installer's staging entries (directories, or files of set-aside partials) nothing has written to
+        for a day, unless their writer still holds their lock, and lock files whose entry is gone. Anything not named
+        like one (see `_CACHE_STAGING_OR_LOCK_NAME`) or a symlink or junction is left alone. The caller has refused a
+        linked `.staging`."""
+        cutoff = time.time() - _CACHE_ORPHAN_MAX_AGE_SECONDS
+        try:
+            stems = {m.group(1) for e in staging_root.iterdir() if (m := _CACHE_STAGING_OR_LOCK_NAME.fullmatch(e.name))}
+        except OSError:
+            return
+        for stem in sorted(stems):
+            entry = staging_root / stem
+            lock = FileLock(entry.with_name(f"{stem}.lock"), mode=_CACHE_LOCK_MODE)
+            try:
+                if _is_link(entry):
+                    continue
+                with lock.acquire(timeout=0):
+                    if not _confirmed_gone(entry) and _newest_mtime(entry) < cutoff:
+                        ModelInstallService._discard(entry)
+                if _confirmed_gone(entry):
+                    ModelInstallService._discard(Path(lock.lock_file))
+            except (Timeout, OSError):
+                continue
+
+    @staticmethod
+    def _discard(path: Path) -> None:
+        """Remove a file or directory; best effort. A link is removed itself, never what it points to."""
+        try:
+            if _is_link(path):
+                try:
+                    os.unlink(path)
+                except OSError:  # a directory symlink or junction on Windows
+                    os.rmdir(path)
+            elif path.is_dir():
+                rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _completed_cache_entry(model_path: Path, fail_on_unreadable: bool = False) -> Optional[Path]:
+        """The finished download in a cache directory, or None.
+
+        Older versions downloaded into the cache directory itself and left `.downloading` files, or directories
+        holding one, when stopped; none of these is a usable model. By default an entry that cannot be read, or that
+        vanished (a publisher can set an unfinished one aside while this runs), is a miss, never a path to return.
+        With `fail_on_unreadable` (the caller is about to download, and publishing would refuse anyway) an entry that
+        stays unreadable raises instead, unless a finished one is found or the entry itself vanished or was replaced
+        while it was read.
+        """
+        try:
+            entries = list(model_path.iterdir()) if model_path.exists() else []
+        except OSError as error:
+            if fail_on_unreadable and not _confirmed_gone(model_path):
+                failure = _Classification(_EntryState.UNKNOWN, model_path, error)
+                raise _unreadable_entry_error(model_path, failure) from error
+            return None
+        unreadable: Optional[tuple[Path, _Classification]] = None
+        for entry in entries:
+            found = _classify_cache_entry(entry)
+            if found.state is _EntryState.COMPLETE:
+                return entry
+            if found.state is _EntryState.UNKNOWN and not found.transient:
+                unreadable = unreadable or (entry, found)
+        if unreadable is not None and fail_on_unreadable:
+            raise _unreadable_entry_error(*unreadable) from unreadable[1].error
+        return None
+
+    def _download_cache_lock(self, key: str) -> threading.Lock:
+        """Return the lock that serializes downloads into one cache directory, creating it on first use."""
         with self._download_cache_locks_guard:
-            lock = self._download_cache_locks.get(source)
+            lock = self._download_cache_locks.get(key)
             if lock is None:
                 lock = threading.Lock()
-                self._download_cache_locks[source] = lock
+                self._download_cache_locks[key] = lock
             return lock
 
     def _remote_files_from_source(
@@ -1728,6 +3214,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 should_process = not self._stop_event.is_set()
                 if should_process:
                     self._active_install_job = job
+            copy_cleanup = ExitStack()
             try:
                 if not should_process:
                     continue
@@ -1739,21 +3226,32 @@ class ModelInstallService(ModelInstallServiceBase):
                     self._signal_job_errored(job)
 
                 elif job.waiting or job.downloads_done:
-                    self._register_or_install(job)
+                    if job.operation == "quantized_copy":
+                        self._save_quantized_copy_job(job, copy_cleanup)
+                    else:
+                        self._register_or_install(job)
 
+            except _QuantizedCopyCancelled:
+                job.cancel()
+                self._signal_job_cancelled(job)
             except Exception as e:
                 # Expected errors include InvalidModelConfigException, DuplicateModelException, OSError, but we must
                 # gracefully handle _any_ error here.
-                self._set_error(job, e)
-                if job._recovery_required:
-                    try:
-                        self._write_install_marker(job, status=InstallStatus.ERROR)
-                    except Exception as marker_error:
-                        self._logger.error(
-                            f"Failed to persist install recovery marker in {self._staging_of(job).tmpdir}: {marker_error}"
-                        )
+                if job.complete:
+                    self._logger.error(f"Model install {job.id} is registered; post-commit cleanup failed: {e}")
+                else:
+                    self._set_error(job, e)
+                    if job._recovery_required:
+                        try:
+                            self._write_install_marker(job, status=InstallStatus.ERROR)
+                        except Exception as marker_error:
+                            self._logger.error(
+                                f"Failed to persist install recovery marker in {self._staging_of(job).tmpdir}: "
+                                f"{marker_error}"
+                            )
 
             finally:
+                copy_cleanup.close()
                 if should_process:
                     with self._lock:
                         if self._active_install_job is job:
@@ -1776,6 +3274,206 @@ class ModelInstallService(ModelInstallServiceBase):
             self._staging_of(job).begin_transfer()
             job._install_phase = "transferring"
             return True
+
+    def _check_quantized_copy_cancelled(self, job: ModelInstallJob) -> None:
+        with self._lock:
+            if job._cancel_requested or self._stop_event.is_set():
+                raise _QuantizedCopyCancelled()
+
+    def _assert_quantized_copy_source_unchanged(self, job: ModelInstallJob) -> tuple[AnyModelConfig, Path]:
+        assert job.source_model_key is not None
+        record, source_path, identity = self._quantized_copy_source(job.source_model_key, check_folder_roles=False)
+        if identity != job._quantized_copy_source_identity:
+            raise InvalidModelConfigException(
+                "The source model changed while the quantized copy was waiting or running. Submit a new copy request."
+            )
+        return record, source_path
+
+    @staticmethod
+    def _assert_quantized_copy_checkpoint_unchanged(
+        checkpoint_path: Path, expected_signature: FileSignature, stage: str
+    ) -> None:
+        """Reject any staged checkpoint replacement since it was captured for probing."""
+        try:
+            checkpoint_stat = checkpoint_path.lstat()
+        except OSError as e:
+            raise InvalidModelConfigException(
+                f"The staged quantized-copy checkpoint became unavailable during {stage}: {e}"
+            ) from e
+        if not stat.S_ISREG(checkpoint_stat.st_mode) or file_signature(checkpoint_stat) != expected_signature:
+            raise InvalidModelConfigException(
+                f"The staged quantized-copy checkpoint changed during {stage}; refusing to publish it."
+            )
+
+    def _save_quantized_copy_job(self, job: ModelInstallJob, cleanup: ExitStack) -> None:
+        """Encode, probe, verify and atomically register a copy while retaining the source unchanged."""
+        from invokeai.backend.model_manager.load.quantized_copy import verify_quantized_copy, write_quantized_copy
+
+        assert job.source_model_key is not None
+        assert job.quantized_copy_weight_storage is not None
+        if self._model_load is None:
+            raise RuntimeError("The model load service is unavailable for quantized-copy verification.")
+
+        source_key = job.source_model_key
+        storage = job.quantized_copy_weight_storage
+        copy_name = job.config_in.name
+        assert copy_name is not None
+        with self._lock:
+            self._assert_quantized_copy_name_available_locked(copy_name, excluding=job)
+        self.record_store.assert_unique_name_for_registration(copy_name)
+        with model_conversion_lock(), claim_model_key(source_key):
+            self._check_quantized_copy_cancelled(job)
+            self._signal_job_running(job)
+            source_record, source_path = self._assert_quantized_copy_source_unchanged(job)
+
+            scratch_root = self._quantized_copy_scratch_root()
+            root_stat = scratch_root.lstat()
+            root_identity = (root_stat.st_dev, root_stat.st_ino)
+            with self._claim_quantized_copy_scratch(scratch_root, root_identity):
+                with self._quantized_copy_staging(scratch_root, root_identity, job.id, cleanup) as staging:
+                    staging_path = staging.path
+                    checkpoint_name = (
+                        "checkpoint-distilled.safetensors"
+                        if source_record.base is BaseModelType.LTX2
+                        and source_record.variant is LTX2VariantType.Distilled
+                        else (
+                            "checkpoint-raw.safetensors"
+                            if source_record.base is BaseModelType.Krea2
+                            and source_record.variant is Krea2VariantType.Base
+                            else "checkpoint.safetensors"
+                        )
+                    )
+                    with (staging_path / _QUANTIZED_COPY_STAGING_MARKER).open("xb") as marker:
+                        marker.write(_quantized_copy_staging_marker(job.id, checkpoint_name))
+                    checkpoint_path = staging_path / checkpoint_name
+                    serializer_dir = staging_path / _QUANTIZED_COPY_SERIALIZER_DIRNAME
+                    serializer_dir.mkdir(mode=0o700)
+                    serializer_marker = serializer_dir / _QUANTIZED_COPY_SERIALIZER_MARKER
+                    with serializer_marker.open("xb") as marker:
+                        marker.write(_quantized_copy_serializer_marker(job.id, checkpoint_name))
+                    serialized_checkpoint_path = serializer_dir / checkpoint_name
+                    self._preflight_quantized_copy_noreplace(serialized_checkpoint_path)
+                    try:
+                        self._check_quantized_copy_cancelled(job)
+                        self._set_quantized_copy_progress(job, "encoding", 0)
+
+                        def report_progress(value: float) -> None:
+                            if not math.isfinite(value):
+                                raise ValueError("Quantized-copy progress must be a finite number.")
+                            self._set_quantized_copy_progress(job, "encoding", max(0.0, min(1.0, value)))
+
+                        write_quantized_copy(
+                            source_record,
+                            source_path,
+                            serialized_checkpoint_path,
+                            storage,
+                            ram_cache=self._model_load.ram_cache,
+                            check_cancelled=lambda: self._check_quantized_copy_cancelled(job),
+                            report_progress=report_progress,
+                        )
+                        self._check_quantized_copy_cancelled(job)
+                        try:
+                            checkpoint_stat = serialized_checkpoint_path.lstat()
+                        except OSError as e:
+                            raise InvalidModelConfigException(
+                                f"Quantized-copy encoder did not create a regular checkpoint file: {e}"
+                            ) from e
+                        if not stat.S_ISREG(checkpoint_stat.st_mode) or checkpoint_stat.st_size == 0:
+                            raise InvalidModelConfigException(
+                                "Quantized-copy encoder did not create a regular checkpoint file."
+                            )
+                        rename_noreplace(serialized_checkpoint_path, checkpoint_path)
+                        checkpoint_signature = file_signature(checkpoint_path.lstat())
+                        staging.checkpoint_signature = checkpoint_signature
+                        serializer_marker.unlink()
+                        serializer_dir.rmdir()
+                        self._assert_quantized_copy_source_unchanged(job)
+
+                        self._set_quantized_copy_progress(job, "probing", 0)
+                        copy_config = ModelRecordChanges(
+                            key=uuid_string(),
+                            name=job.config_in.name,
+                            description=source_record.description,
+                            source=source_path.as_posix(),
+                            source_type=ModelSourceType.Path,
+                            source_url=source_record.source_url,
+                            source_urls=source_record.source_urls,
+                            variant=source_record.variant,
+                            trigger_phrases=source_record.trigger_phrases,
+                            default_settings=MainModelDefaultSettings(weight_storage="default"),
+                        )
+                        info = self._probe(checkpoint_path, copy_config)
+                        info = info.model_copy(
+                            update={
+                                "source_url": source_record.source_url,
+                                "source_urls": source_record.source_urls,
+                                "trigger_phrases": source_record.trigger_phrases,
+                            }
+                        )
+                        self._check_quantized_copy_cancelled(job)
+                        self._assert_quantized_copy_checkpoint_unchanged(
+                            checkpoint_path, checkpoint_signature, "probing"
+                        )
+                        self._set_quantized_copy_progress(job, "probing", 1)
+
+                        self._assert_quantized_copy_source_unchanged(job)
+                        self._set_quantized_copy_progress(job, "verifying", 0)
+                        verify_quantized_copy(
+                            source_record,
+                            checkpoint_path,
+                            storage,
+                            ram_cache=self._model_load.ram_cache,
+                            app_config=self.app_config,
+                            probed_config=info,
+                        )
+                        self._check_quantized_copy_cancelled(job)
+                        self._assert_quantized_copy_checkpoint_unchanged(
+                            checkpoint_path, checkpoint_signature, "verification"
+                        )
+                        self._assert_quantized_copy_source_unchanged(job)
+                        self._set_quantized_copy_progress(job, "verifying", 1)
+
+                        self._set_quantized_copy_progress(job, "registering", 0)
+                        with claim_model_key(info.key):
+                            self._assert_quantized_copy_source_unchanged(job)
+
+                            def before_transfer() -> bool:
+                                self._check_quantized_copy_cancelled(job)
+                                self._assert_quantized_copy_source_unchanged(job)
+                                self._assert_quantized_copy_checkpoint_unchanged(
+                                    checkpoint_path, checkpoint_signature, "publication"
+                                )
+                                with self._lock:
+                                    if job._cancel_requested or self._stop_event.is_set():
+                                        return False
+                                    job._install_phase = "transferring"
+                                return True
+
+                            try:
+                                registered_info = self._install_path_with_info(
+                                    checkpoint_path,
+                                    copy_config,
+                                    info,
+                                    before_transfer=before_transfer,
+                                    expected_file_signature=checkpoint_signature,
+                                )
+                            except _InstallCancelledBeforeTransfer:
+                                job.cancel()
+                                self._signal_job_cancelled(job)
+                                return
+                        job.config_out = registered_info
+                        self._set_quantized_copy_progress(job, "registering", 1)
+                        self._signal_job_completed(job)
+                    except InstallRecoveryRequiredError:
+                        job._recovery_required = True
+                        raise
+
+    @staticmethod
+    def _set_quantized_copy_progress(
+        job: ModelInstallJob, stage: Literal["encoding", "probing", "verifying", "registering"], progress: float
+    ) -> None:
+        job.stage = stage
+        job.progress = progress
 
     def _register_or_install(self, job: ModelInstallJob) -> None:
         with self._lock:
@@ -1833,15 +3531,20 @@ class ModelInstallService(ModelInstallServiceBase):
             if cancel_before_start:
                 self._signal_job_cancelled(job)
                 return
-            key = self._register(job.local_path, job.config_in)
+            info = self._probe_install_job(job)
+            registered_info = self._register(job.local_path, job.config_in, info)
         else:
             try:
-                info = self._probe(Path(job.local_path), job.config_in)  # type: ignore
-                key = self._install_path_with_info(
+                info = self._probe_install_job(job)
+                source_is_owned_staging = isinstance(
+                    job.source, (HFModelSource, URLModelSource)
+                ) and self._is_owned_downloader_path(Path(job.local_path), staging)
+                registered_info = self._install_path_with_info(
                     Path(job.local_path),
                     job.config_in,
                     info,
                     before_transfer=lambda: self._begin_install_transfer(job),
+                    source_is_owned_staging=source_is_owned_staging,
                 )
             except _InstallCancelledBeforeTransfer:
                 with self._lock:
@@ -1860,7 +3563,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 staging.end_transfer()
                 raise
             staging.end_transfer()
-        job.config_out = self.record_store.get_model(key)
+        job.config_out = registered_info
         self._signal_job_completed(job)
 
     def _register_external_model(self, job: ModelInstallJob) -> None:
@@ -1924,8 +3627,17 @@ class ModelInstallService(ModelInstallServiceBase):
             file_size=0,
         )
 
+        choice = getattr(job.config_in.default_settings, "weight_storage", None)
+        job.skipped_weight_storage = validate_weight_storage_choice(config, choice, job.weight_storage_if_supported)
+
         if existing_external is not None:
-            self.record_store.replace_model(existing_external.key, config)
+            if self._model_load is None:
+                self.record_store.replace_model(existing_external.key, config)
+            else:
+                self._model_load.apply_record_change(
+                    existing_external.key,
+                    lambda: self.record_store.replace_model(existing_external.key, config),
+                )
         else:
             self.record_store.add_model(config)
 
@@ -2001,7 +3713,24 @@ class ModelInstallService(ModelInstallServiceBase):
         found_models = search.search(self._app_config.models_path)
         self._logger.info(f"{len(found_models)} new models registered")
 
-    def _probe(self, model_path: Path, config: Optional[ModelRecordChanges] = None):
+    def _probe_install_job(self, job: ModelInstallJob) -> AnyModelConfig:
+        config = job.config_in.default_settings
+        choice = getattr(config, "weight_storage", None)
+        info = self._probe(
+            Path(job.local_path), job.config_in, weight_storage_if_supported=job.weight_storage_if_supported
+        )
+        job.skipped_weight_storage = unsupported_weight_storage_preference(
+            info, choice, job.weight_storage_if_supported
+        )
+        return info
+
+    def _probe(
+        self,
+        model_path: Path,
+        config: Optional[ModelRecordChanges] = None,
+        *,
+        weight_storage_if_supported: bool = False,
+    ) -> AnyModelConfig:
         config = config or ModelRecordChanges()
         # A caller may name the key it wants, and the key names a directory under `models_path` and a file under
         # `model_images`. `ModelRecordChanges` deliberately does not validate it (it is the update body too, and is
@@ -2011,12 +3740,15 @@ class ModelInstallService(ModelInstallServiceBase):
             raise InvalidModelConfigException(f"Invalid model key {config.key!r}: it must be a plain filename")
         hash_algo = self._app_config.hashing_algorithm
         fields = config.model_dump()
+        if config.default_settings is not None and "weight_storage" in config.default_settings.model_fields_set:
+            fields.setdefault("default_settings", {})["weight_storage"] = config.default_settings.weight_storage
 
         result = ModelConfigFactory.from_model_on_disk(
             mod=model_path,
             override_fields=deepcopy(fields),
             hash_algo=hash_algo,
             allow_unknown=self.app_config.allow_unknown_models,
+            weight_storage_if_supported=weight_storage_if_supported,
         )
 
         if result.config is None:
@@ -2025,6 +3757,13 @@ class ModelInstallService(ModelInstallServiceBase):
             # both wrong and useless to whoever has to work out why the install failed.
             if invalid := result.invalid_matches:
                 reason = f"Model at {model_path} cannot be used: {invalid[0]}"
+                if isinstance(invalid[0], FolderOfModelFilesError):
+                    # The downloaded staging folder of a remote install is deleted, so scanning it is no way out.
+                    # `source_type` is None for a path installed directly, which is local.
+                    if config.source_type in (ModelSourceType.Url, ModelSourceType.HFRepoID):
+                        reason += " Install the files in it one by one."
+                    else:
+                        reason += " Install the files in it one by one, for example by scanning the folder."
             else:
                 reason = f"Could not identify model for {model_path}"
             self._logger.error(f"{reason}, detailed results: {result.details}")
@@ -2035,24 +3774,51 @@ class ModelInstallService(ModelInstallServiceBase):
         return result.config
 
     def _register(
-        self, model_path: Path, config: Optional[ModelRecordChanges] = None, info: Optional[AnyModelConfig] = None
-    ) -> str:
+        self,
+        model_path: Path,
+        config: Optional[ModelRecordChanges] = None,
+        info: Optional[AnyModelConfig] = None,
+        *,
+        require_unique_name: bool = False,
+        expected_file_signature: Optional[FileSignature] = None,
+    ) -> AnyModelConfig:
         config = config or ModelRecordChanges()
 
         info = info or self._probe(model_path, config)
+        registration_path = model_path
 
-        # Apply LoRA metadata if applicable
-        model_images_path = self.app_config.models_path / "model_images"
-        apply_lora_metadata(info, model_path.resolve(), model_images_path)
+        if expected_file_signature is not None:
+            try:
+                path_stat = registration_path.lstat()
+                actual_signature = file_signature(path_stat)
+            except OSError as e:
+                raise InstallRecoveryRequiredError(
+                    f"Install recovery required because the transferred checkpoint is unavailable at "
+                    f"{registration_path}: {e}"
+                ) from e
+            if not stat.S_ISREG(path_stat.st_mode) or actual_signature != expected_file_signature:
+                raise InstallRecoveryRequiredError(
+                    f"Install recovery required because the transferred checkpoint changed before registration at "
+                    f"{registration_path}."
+                )
+            # Quantized copies are known checkpoint configs, so LoRA metadata extraction does not apply. Keep the
+            # original path unresolved so a replaced symlink cannot redirect registration outside the models root.
+            recovery_root = registration_path.parent
+        else:
+            # Apply LoRA metadata if applicable
+            model_images_path = self.app_config.models_path / "model_images"
+            apply_lora_metadata(info, model_path.resolve(), model_images_path)
 
-        model_path = model_path.resolve()
-        recovery_root = model_path if model_path.is_dir() else model_path.parent
+            model_path = model_path.resolve()
+            recovery_root = model_path if model_path.is_dir() else model_path.parent
 
         # Models in the Invoke-managed models dir should use relative paths.
         if model_path.is_relative_to(self.app_config.models_path):
             model_path = model_path.relative_to(self.app_config.models_path)
 
         info.path = model_path.as_posix()
+        if expected_file_signature is not None:
+            info.source = info.path
 
         if isinstance(info, Checkpoint_Config_Base) and info.config_path is not None:
             # Checkpoints have a config file needed for conversion. Same handling as the model weights - if it's in the
@@ -2061,9 +3827,26 @@ class ModelInstallService(ModelInstallServiceBase):
             if legacy_config_path.is_relative_to(self.app_config.legacy_conf_path):
                 legacy_config_path = legacy_config_path.relative_to(self.app_config.legacy_conf_path)
             info.config_path = legacy_config_path.as_posix()
-        self.record_store.add_model(info)
+        if expected_file_signature is not None:
+            try:
+                path_stat = registration_path.lstat()
+                actual_signature = file_signature(path_stat)
+            except OSError as e:
+                raise InstallRecoveryRequiredError(
+                    f"Install recovery required because the transferred checkpoint is unavailable at "
+                    f"{registration_path}: {e}"
+                ) from e
+            if not stat.S_ISREG(path_stat.st_mode) or actual_signature != expected_file_signature:
+                raise InstallRecoveryRequiredError(
+                    f"Install recovery required because the transferred checkpoint changed before registration at "
+                    f"{registration_path}."
+                )
+        if require_unique_name:
+            registered_info = self.record_store.add_model(info, require_unique_name=True)
+        else:
+            registered_info = self.record_store.add_model(info)
         self._ledger.clear_recovery(recovery_root)
-        return info.key
+        return registered_info
 
     def _next_id(self) -> int:
         with self._lock:
@@ -2077,7 +3860,10 @@ class ModelInstallService(ModelInstallServiceBase):
         return ModelRepoVariant.FP16 if precision == torch.float16 else None
 
     def _import_local_model(
-        self, source: LocalModelSource, config: Optional[ModelRecordChanges] = None
+        self,
+        source: LocalModelSource,
+        config: Optional[ModelRecordChanges] = None,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         job = ModelInstallJob(
             id=self._next_id(),
@@ -2085,6 +3871,7 @@ class ModelInstallService(ModelInstallServiceBase):
             config_in=config or ModelRecordChanges(),
             local_path=Path(source.path),
             inplace=source.inplace or False,
+            weight_storage_if_supported=weight_storage_if_supported,
         )
         job._staging = InstallStaging(self._ledger)
         return job
@@ -2093,6 +3880,7 @@ class ModelInstallService(ModelInstallServiceBase):
         self,
         source: HFModelSource,
         config: Optional[ModelRecordChanges] = None,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         remote_files, metadata = self._remote_files_from_source(source)
         return self._import_remote_model(
@@ -2100,12 +3888,14 @@ class ModelInstallService(ModelInstallServiceBase):
             config=config,
             remote_files=remote_files,
             metadata=metadata,
+            weight_storage_if_supported=weight_storage_if_supported,
         )
 
     def _import_from_url(
         self,
         source: URLModelSource,
         config: Optional[ModelRecordChanges] = None,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         remote_files, metadata = self._remote_files_from_source(source)
         return self._import_remote_model(
@@ -2113,12 +3903,14 @@ class ModelInstallService(ModelInstallServiceBase):
             config=config,
             metadata=metadata,
             remote_files=self._pin_new_hf_file_download(source, remote_files),
+            weight_storage_if_supported=weight_storage_if_supported,
         )
 
     def _import_external_model(
         self,
         source: ExternalModelSource,
         config: Optional[ModelRecordChanges] = None,
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         job = ModelInstallJob(
             id=self._next_id(),
@@ -2126,6 +3918,7 @@ class ModelInstallService(ModelInstallServiceBase):
             config_in=config or ModelRecordChanges(),
             local_path=self._app_config.models_path,
             inplace=True,
+            weight_storage_if_supported=weight_storage_if_supported,
         )
         job._staging = InstallStaging(self._ledger)
         return job
@@ -2136,6 +3929,7 @@ class ModelInstallService(ModelInstallServiceBase):
         remote_files: List[RemoteModelFile],
         metadata: Optional[AnyModelRepoMetadata],
         config: Optional[ModelRecordChanges],
+        weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
         if len(remote_files) == 0:
             raise ValueError(f"{source}: No downloadable files found")
@@ -2160,6 +3954,7 @@ class ModelInstallService(ModelInstallServiceBase):
             local_path=staging.tmpdir,  # local path may change once the download has started due to content-disposition handling
             bytes=0,
             total_bytes=0,
+            weight_storage_if_supported=weight_storage_if_supported,
         )
         install_job._staging = staging
         install_job._source_hf_endpoint = source_hf_endpoint
@@ -2625,7 +4420,8 @@ class ModelInstallService(ModelInstallServiceBase):
     def _signal_job_running(self, job: ModelInstallJob) -> None:
         job.status = InstallStatus.RUNNING
         self._logger.info(f"Model install started: {job.source}")
-        self._write_install_marker(job, status=InstallStatus.RUNNING)
+        if job.operation != "quantized_copy":
+            self._write_install_marker(job, status=InstallStatus.RUNNING)
         if self._event_bus:
             self._event_bus.emit_model_install_started(job)
 
@@ -2661,11 +4457,11 @@ class ModelInstallService(ModelInstallServiceBase):
         assert job.config_out
         self._logger.info(f"Model install complete: {job.source}")
         self._logger.debug(f"{job.local_path} registered key {job.config_out.key}")
-        self._staging_of(job).delete_marker()
         if self._event_bus:
             assert job.local_path is not None
             assert job.config_out is not None
             self._event_bus.emit_model_install_complete(job)
+        self._staging_of(job).delete_marker()
 
     def _signal_job_errored(self, job: ModelInstallJob) -> None:
         self._logger.error(f"Model install error: {job.source}\n{job.error_type}: {job.error}")
@@ -2690,7 +4486,7 @@ class ModelInstallService(ModelInstallServiceBase):
         This used to be more useful, but the number of supported model
         sources has been reduced to HuggingFace alone.
         """
-        if re.match(r"^https?://huggingface.co/[^/]+/[^/]+$", url.lower()):
+        if re.match(r"^https?://huggingface.co/[^/]+/[^/]+(/tree/[^/]+)?/?$", url.lower()):
             return HuggingFaceMetadataFetch
         raise ValueError(f"Unsupported model source: '{url}'")
 

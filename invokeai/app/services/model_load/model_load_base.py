@@ -7,7 +7,7 @@ from typing import Callable, Iterable, Optional
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
-from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
+from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, SubModelType
 
 
 class ModelLoadServiceBase(ABC):
@@ -19,12 +19,15 @@ class ModelLoadServiceBase(ABC):
         model_config: AnyModelConfig,
         submodel_type: Optional[SubModelType] = None,
         user_id: Optional[str] = None,
+        *,
+        model_family: Optional[BaseModelType] = None,
     ) -> LoadedModel:
         """
         Given a model's configuration, load it and return the LoadedModel object.
 
         :param model_config: Model configuration record (as returned by ModelRecordBase.get_model())
         :param submodel: For main (pipeline models), the submodel to fetch.
+        :param model_family: Runtime family consuming a shared component, for its opt-in dtype policy.
         :param user_id: The user whose action triggered the load, threaded into the model load
             events so they can be routed to that user's UI (defaults to the system user).
         """
@@ -44,6 +47,10 @@ class ModelLoadServiceBase(ABC):
         that read fails too, the change counts as load-affecting. An interrupt (a `BaseException` that is not an
         `Exception`) propagates without the read-back or any drop, but loads that overlapped are still re-checked.
         The caller must not hold MODEL_LOAD_LOCK."""
+
+    @abstractmethod
+    def apply_record_deletion(self, key: str, delete: Callable[[], None]) -> None:
+        """Fence a record deletion, evicting its cached models and publishing output invalidation."""
 
     @abstractmethod
     def drop_cached_models(self, keys: Iterable[str]) -> int:
@@ -74,23 +81,24 @@ class ModelLoadServiceBase(ABC):
 
     @abstractmethod
     def load_model_from_path(
-        self, model_path: Path, loader: Optional[Callable[[Path], AnyModel]] = None
+        self,
+        model_path: Path,
+        loader: Optional[Callable[[Path], AnyModel]] = None,
+        part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
-        Load the model file or directory located at the indicated Path.
-
-        This will load an arbitrary model file into the RAM cache. If the optional loader
-        argument is provided, the loader will be invoked to load the model into
-        memory. Otherwise the method will call safetensors.torch.load_file() or
-        torch.load() as appropriate to the file suffix.
-
-        Be aware that this returns a LoadedModelWithoutConfig object, which is the same as
-        LoadedModel, but without the config attribute.
+        Load and cache a local model using the default loader for its format or a custom loader.
 
         Args:
-          model_path: A pathlib.Path to a checkpoint-style models file
-          loader: A Callable that expects a Path and returns a Dict[str, Tensor]
+          model_path: Path to the model file or directory.
+          loader: Callable that takes a `Path`. For managed device placement, return a CPU `torch.nn.Module`.
+              A plain checkpoint dictionary stays in RAM and its handle reports CPU as `compute_device`.
+          part_of: (model key, part name) for a part of an installed model, dropped along with that model.
+          estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
+              the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
-          A LoadedModel object.
+          A `LoadedModelWithoutConfig` handle without a `config` attribute.
         """

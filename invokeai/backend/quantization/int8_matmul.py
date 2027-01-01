@@ -54,6 +54,7 @@ from invokeai.backend.util.triton_kernels import (
     is_missing_triton,
     relative_error,
 )
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 logger = InvokeAILogger.get_logger(__name__)
 
@@ -136,6 +137,22 @@ def _unavailable_reason(device: torch.device) -> tuple[str, int] | None:
     return (kernels, logging.WARNING) if isinstance(kernels, str) else None
 
 
+def static_refusal_reason(device: torch.device) -> str | None:
+    """Why the int8 kernels cannot run on ``device``, or None where the static checks pass.
+
+    Read-only, for reporting at load time: it does not record the verdict in ``_available`` and never logs. It imports
+    Triton, so ask only where int8 compute is on. A retired device reports its retirement; the health store is keyed
+    by indexed devices, so an index-less CUDA device is normalized for that lookup.
+    """
+    from invokeai.backend.util.devices import TorchDevice
+
+    if (reason := _unavailable_reason(device)) is not None:
+        return reason[0]
+    if _health.is_retired(TorchDevice.normalize(device)):
+        return "int8 compute was disabled on this device after a failure"
+    return None
+
+
 def _kernels_available(device: torch.device) -> bool:
     available = _available.get(device)
     if available is None:
@@ -212,7 +229,9 @@ def int8_linear(
     out = torch.empty((rows.shape[0], out_features), dtype=x.dtype, device=device)
     # The kernels' streamed weight copy is released when this returns: the comparison below runs the dequantized
     # path, which streams the weight itself.
-    failure, unvalidated = _run_kernels(kernels, rows, weight.to(device), weight_scale.to(device), bias, out)
+    failure, unvalidated = _run_kernels(
+        kernels, rows, copy_weight_to_device(weight, device), copy_weight_to_device(weight_scale, device), bias, out
+    )
     if failure is None and unvalidated:
         failure = _synchronize_kernels(device)
     if failure is None:
@@ -247,7 +266,7 @@ def _run_kernels(
 ) -> tuple[tuple[FailureOutcome, str] | None, dict[tuple, tuple[torch.Tensor, torch.Tensor]]]:
     """Launch the kernels chunk by chunk into ``out``: the first failure, and the last rows of every chunk whose
     tuning key is not validated yet, as views of ``rows`` and ``out``."""
-    bias = bias.to(rows.device) if bias is not None else None
+    bias = copy_weight_to_device(bias, rows.device) if bias is not None else None
     chunk = _chunk_rows(weight.shape[0])
     unvalidated: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
     for start in range(0, rows.shape[0], chunk):

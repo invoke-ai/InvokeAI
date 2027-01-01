@@ -1,9 +1,10 @@
 """Tests for the Qwen Image denoise invocation."""
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -11,6 +12,7 @@ from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchE
 
 from invokeai.app.invocations.qwen_image import qwen_image_denoise
 from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+from invokeai.backend.model_manager.taxonomy import ModelFormat, QwenImageVariantType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
@@ -124,6 +126,14 @@ class TestMaybeClampRefLatentSize:
         ref = torch.randn(1, 16, 64, 64)
         result = QwenImageDenoiseInvocation._maybe_clamp_ref_latent_size(ref)
         assert result.shape == (1, 16, 64, 64)
+        assert result is ref
+
+    def test_size_rounded_above_budget_unchanged(self):
+        """An 1850x1000 image is encoded at 1408x768, which rounding puts 3% above 1024²."""
+        import torch
+
+        ref = torch.randn(1, 16, 96, 176)
+        result = QwenImageDenoiseInvocation._maybe_clamp_ref_latent_size(ref)
         assert result is ref
 
     def test_native_resolution_landscape_clamped(self):
@@ -277,6 +287,7 @@ class _TinyQwenImageTransformer:
     """Stands in for `QwenImageTransformer2DModel`: the config the node reads before it sets the schedule."""
 
     config = SimpleNamespace(patch_size=2, out_channels=16)
+    transformer_blocks = torch.nn.ModuleList()
 
 
 def _run_to_scheduler(monkeypatch, model_path: Path, width: int, height: int, shift: float | None = None) -> float:
@@ -387,3 +398,298 @@ def test_the_first_preview_is_sent_inside_the_transformer_lock(monkeypatch, tmp_
         node._run_diffusion(context)
 
     assert events == ["lock", "preview", "unlock"]
+
+
+class _Forward(Exception):
+    """Ends a run at the first transformer forward, once the input it was handed is recorded."""
+
+
+class _RecordingTransformer(torch.nn.Module):
+    """Stands in for `QwenImageTransformer2DModel`: records what the first forward receives."""
+
+    def __init__(self, zero_cond_t: bool) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(patch_size=2, out_channels=16, zero_cond_t=zero_cond_t)
+        self.seen: dict = {}
+
+    def forward(self, hidden_states, img_shapes, **_kwargs):
+        self.seen = {"sequence": hidden_states.shape[1], "img_shapes": img_shapes}
+        raise _Forward
+
+
+def _first_forward_input(
+    monkeypatch, *, variant: QwenImageVariantType, zero_cond_t: bool, with_reference: bool
+) -> dict:
+    """What the transformer receives for a 64x64 image: 16 noisy tokens. The connected reference is 128x64 pixels, 8 tokens,
+    which the zeros placeholder (a copy of the noisy size, 16 tokens) is not."""
+    transformer = _RecordingTransformer(zero_cond_t)
+    monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _RecordingTransformer)
+    monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(
+        QwenImageDenoiseInvocation, "_load_text_conditioning", lambda self, **_kwargs: (torch.zeros(1, 4, 8), None)
+    )
+    loaded = MagicMock()
+    loaded.model = transformer
+    loaded.model_on_device = MagicMock(return_value=nullcontext((None, transformer)))
+    context = MagicMock()
+    context.models.load.return_value = loaded
+    context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Checkpoint, variant=variant)
+    context.models.get_absolute_path.return_value = Path("qwen_image.safetensors")
+    context.tensors.load.return_value = torch.zeros(1, 16, 8, 4)
+    node = QwenImageDenoiseInvocation.model_construct(
+        latents=None,
+        reference_latents=SimpleNamespace(latents_name="reference") if with_reference else None,
+        denoise_mask=None,
+        control=None,
+        denoising_start=0.0,
+        denoising_end=1.0,
+        transformer=SimpleNamespace(transformer=SimpleNamespace(), loras=[]),
+        positive_conditioning=SimpleNamespace(conditioning_name="pos"),
+        negative_conditioning=None,
+        cfg_scale=1.0,
+        width=64,
+        height=64,
+        steps=2,
+        seed=0,
+        shift=None,
+    )
+
+    with pytest.raises(_Forward):
+        node._run_diffusion(context)
+
+    return transformer.seen
+
+
+@pytest.mark.parametrize(
+    ("variant", "zero_cond_t", "with_reference", "tokens", "segments"),
+    [
+        # 2508 and 2509: Edit builds without zero_cond_t that still take the reference patches (diffusers' pipelines).
+        (QwenImageVariantType.Edit, False, True, 16 + 8, 2),
+        (QwenImageVariantType.Edit, True, True, 16 + 8, 2),
+        # 2511 without a reference keeps the zeros segment it was trained on; a build without zero_cond_t has none.
+        (QwenImageVariantType.Edit, True, False, 16 + 16, 2),
+        (QwenImageVariantType.Edit, False, False, 16, 1),
+        # A Generate model ignores a connected reference.
+        (QwenImageVariantType.Generate, False, True, 16, 1),
+    ],
+    ids=[
+        "edit-reference",
+        "edit-zero-cond-t-reference",
+        "edit-zero-cond-t-no-reference",
+        "edit-no-reference",
+        "generate",
+    ],
+)
+def test_the_transformer_gets_reference_patches_after_the_noisy_ones_for_edit_models(
+    monkeypatch, variant: QwenImageVariantType, zero_cond_t: bool, with_reference: bool, tokens: int, segments: int
+) -> None:
+    seen = _first_forward_input(monkeypatch, variant=variant, zero_cond_t=zero_cond_t, with_reference=with_reference)
+
+    # 16 noisy tokens, then the 8-token reference (16 for the zeros placeholder).
+    assert seen["sequence"] == tokens
+    assert len(seen["img_shapes"][0]) == segments
+
+
+def test_a_shift_of_zero_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:
+    # The workflow editor sends 0 for an optional float field left alone; log(0) would crash the run.
+    model_path = tmp_path / "qwen-image.gguf"
+    auto = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=None)
+    zero = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=0.0)
+
+    assert zero == pytest.approx(0.5 + 0.4 * 3840 / 7936, abs=1e-12)  # the stock fit at 4096 tokens
+    assert zero == auto
+
+
+def test_a_negative_shift_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:
+    # The field has no lower bound; log() of a negative shift would crash the run.
+    model_path = tmp_path / "qwen-image.gguf"
+    auto = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=None)
+    negative = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=-1.0)
+
+    assert negative == pytest.approx(0.5 + 0.4 * 3840 / 7936, abs=1e-12)
+    assert negative == auto
+
+
+class _GuidanceTransformer(torch.nn.Module):
+    """Stands in for `QwenImageTransformer2DModel` (the class the node checks it against is replaced by it): the
+    config the node reads, and a forward that answers the positive prompt with `cond` and the negative one with
+    `uncond`, told apart by the value the prompt embeddings are filled with."""
+
+    config = SimpleNamespace(patch_size=2, out_channels=16)
+
+    def __init__(self, cond: torch.Tensor, uncond: torch.Tensor) -> None:
+        super().__init__()
+        self.cond, self.uncond = cond, uncond
+        self.forwards = 0
+        self.inputs: list[torch.Tensor] = []
+
+    def forward(self, hidden_states: torch.Tensor, encoder_hidden_states: torch.Tensor, **_kwargs):
+        self.forwards += 1
+        self.inputs.append(hidden_states)
+        answer = self.cond if encoder_hidden_states[0, 0, 0] == 1 else self.uncond
+        return (answer.to(hidden_states.dtype),)
+
+
+def _guided_step(
+    monkeypatch,
+    tmp_path: Path,
+    cond: torch.Tensor,
+    uncond: torch.Tensor,
+    transformer_out: list[_GuidanceTransformer] | None = None,
+    **fields,
+) -> tuple[torch.Tensor, int]:
+    """Run a denoise on a 64 x 64 frame (16 tokens of 64 features) and return the prediction the Euler step took, and
+    the number of transformer forwards. By default it runs half of a two-step schedule, which is one step (a
+    single-step schedule has no terminal shift to stretch), so the result is the initial noise plus the sigma interval
+    times the prediction; with `denoising_end=1.0` it runs both steps and the returned value mixes them. Pass a list as
+    `transformer_out` to get the transformer, whose `inputs` show the latents entering each forward."""
+    original_set_timesteps = FlowMatchEulerDiscreteScheduler.set_timesteps
+    schedules: list[torch.Tensor] = []
+
+    def recording_set_timesteps(self, *args, **kwargs) -> None:
+        original_set_timesteps(self, *args, **kwargs)
+        schedules.append(self.sigmas.clone())
+
+    monkeypatch.setattr(FlowMatchEulerDiscreteScheduler, "set_timesteps", recording_set_timesteps)
+    monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _GuidanceTransformer)
+    transformer = _GuidanceTransformer(cond, uncond)
+    if transformer_out is not None:
+        transformer_out.append(transformer)
+    context = SimpleNamespace(
+        models=SimpleNamespace(
+            load=lambda _identifier: SimpleNamespace(
+                model=transformer, model_on_device=lambda **_kwargs: nullcontext((None, transformer))
+            ),
+            get_config=lambda _identifier: SimpleNamespace(format=ModelFormat.Checkpoint),
+            get_absolute_path=lambda _config: tmp_path / "qwen_image.safetensors",
+        ),
+        conditioning=SimpleNamespace(
+            load=lambda name: ConditioningFieldData(
+                conditionings=[
+                    QwenImageConditioningInfo(prompt_embeds=torch.full((1, 4, 8), 1.0 if name == "pos" else 2.0))
+                ]
+            )
+        ),
+        util=SimpleNamespace(sd_step_callback=lambda *_args: None),
+    )
+    node_fields = {
+        "latents": None,
+        "reference_latents": None,
+        "denoise_mask": None,
+        "denoising_start": 0.0,
+        "denoising_end": 0.5,
+        "transformer": SimpleNamespace(transformer=SimpleNamespace(), loras=[]),
+        "positive_conditioning": SimpleNamespace(conditioning_name="pos"),
+        "negative_conditioning": SimpleNamespace(conditioning_name="neg"),
+        "cfg_scale": 4.0,
+        "width": 64,
+        "height": 64,
+        "steps": 2,
+        "seed": 0,
+        "shift": None,
+    }
+    node_fields.update(fields)
+    node = QwenImageDenoiseInvocation.model_construct(**node_fields)
+    noise = node._get_noise(
+        batch_size=1,
+        num_channels_latents=16,
+        height=64,
+        width=64,
+        dtype=torch.bfloat16,
+        device=torch.device("cpu"),
+        seed=0,
+    )
+    noise = QwenImageDenoiseInvocation._pack_latents(noise, 1, 16, 8, 8).float()
+
+    result = node._run_diffusion(context)
+
+    result = QwenImageDenoiseInvocation._pack_latents(result.squeeze(2), 1, 16, 8, 8).float()
+    dt = (schedules[0][1] - schedules[0][0]).item()
+    return (result - noise) / dt, transformer.forwards
+
+
+def _cond_and_uncond() -> tuple[torch.Tensor, torch.Tensor]:
+    generator = torch.Generator().manual_seed(7)
+    # Unequal per-token magnitudes, so a rescale along the wrong axis cannot match the per-token one.
+    scales = torch.linspace(0.5, 3.0, 16).view(1, 16, 1)
+    return torch.randn(1, 16, 64, generator=generator) * scales, torch.randn(1, 16, 64, generator=generator)
+
+
+def test_cfg_normalize_rescales_each_guided_token_to_the_conditional_norm(monkeypatch, tmp_path) -> None:
+    cond, uncond = _cond_and_uncond()
+
+    prediction, _ = _guided_step(monkeypatch, tmp_path, cond, uncond, cfg_normalize=True)
+
+    guided = uncond.double() + 4.0 * (cond.double() - uncond.double())
+    expected = guided * (cond.double().norm(dim=-1, keepdim=True) / guided.norm(dim=-1, keepdim=True))
+    torch.testing.assert_close(prediction.double(), expected, rtol=5e-2, atol=0.1)
+    # Fixture sanity: the guidance inflates every token, so the rescale has something to undo.
+    assert guided.norm(dim=-1).gt(1.5 * cond.double().norm(dim=-1)).all()
+
+
+def test_cfg_is_not_rescaled_unless_cfg_normalize_is_set(monkeypatch, tmp_path) -> None:
+    cond, uncond = _cond_and_uncond()
+
+    prediction, _ = _guided_step(monkeypatch, tmp_path, cond, uncond)
+
+    expected = uncond.double() + 4.0 * (cond.double() - uncond.double())
+    torch.testing.assert_close(prediction.double(), expected, rtol=5e-2, atol=0.1)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"cfg_scale": 1.0}, {"negative_conditioning": None}],
+    ids=["scale-not-above-one", "no-negative-conditioning"],
+)
+def test_cfg_needs_a_scale_above_one_and_a_negative_prompt_with_or_without_cfg_normalize(
+    monkeypatch, tmp_path, fields
+) -> None:
+    cond, uncond = _cond_and_uncond()
+
+    prediction, forwards = _guided_step(monkeypatch, tmp_path, cond, uncond, cfg_normalize=True, **fields)
+
+    assert forwards == 1
+    torch.testing.assert_close(prediction.double(), cond.double(), rtol=5e-2, atol=0.1)
+
+
+@pytest.mark.parametrize("first_scale", [1.0, 0.5])
+def test_cfg_normalize_leaves_a_step_at_or_below_scale_one_of_a_mixed_schedule_unchanged(
+    monkeypatch, tmp_path, first_scale: float
+) -> None:
+    cond, uncond = _cond_and_uncond()
+    seen: dict[bool, list[torch.Tensor]] = {}
+    results: dict[bool, torch.Tensor] = {}
+    for normalize in (False, True):
+        recorded: list[_GuidanceTransformer] = []
+        # The whole schedule runs. The latents entering step 2 are what step 1 produced, so they show step 1.
+        results[normalize], _ = _guided_step(
+            monkeypatch,
+            tmp_path,
+            cond,
+            uncond,
+            transformer_out=recorded,
+            cfg_normalize=normalize,
+            cfg_scale=[first_scale, 4.0],
+            denoising_end=1.0,
+        )
+        seen[normalize] = recorded[0].inputs
+
+    # Forwards alternate cond, uncond per step; index 2 is the first forward of step 2.
+    assert len(seen[False]) == 4
+    assert torch.equal(seen[True][2], seen[False][2])
+    assert not torch.equal(seen[False][2], seen[False][0])  # step 1 did move the latents
+    # Step 2 runs at scale 4, where the rescale applies.
+    assert not torch.equal(results[True], results[False])
+
+
+def test_cfg_normalize_keeps_a_token_the_guidance_cancels_at_zero(monkeypatch, tmp_path) -> None:
+    cond, uncond = _cond_and_uncond()
+    # With CFG 4, 1.0 + 4 * (0.75 - 1.0) is exactly 0 in BF16, so token 0 has no direction to rescale.
+    cond[:, 0, :] = 0.75
+    uncond[:, 0, :] = 1.0
+
+    prediction, _ = _guided_step(monkeypatch, tmp_path, cond, uncond, cfg_normalize=True)
+
+    assert not prediction.isnan().any()
+    assert torch.count_nonzero(prediction[:, 0, :]) == 0

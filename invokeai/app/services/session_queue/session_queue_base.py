@@ -4,6 +4,7 @@ from typing import Any, Coroutine, Optional
 
 from invokeai.app.services.session_queue.session_queue_common import (
     QUEUE_ITEM_STATUS,
+    ActiveItemIdsResult,
     Batch,
     BatchStatus,
     CancelAllExceptCurrentResult,
@@ -23,6 +24,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
     QueueItemDeliveryResult,
     QueueItemLineage,
     QueueItemOwner,
+    QueueItemStatus,
     RetryItemsResult,
     SessionQueueCountsByDestination,
     SessionQueueItem,
@@ -55,7 +57,14 @@ class SessionQueueBase(ABC):
 
     @abstractmethod
     def enqueue_batch(
-        self, queue_id: str, batch: Batch, prepend: bool, user_id: str = "system", *, all_or_none: bool = False
+        self,
+        queue_id: str,
+        batch: Batch,
+        prepend: bool,
+        user_id: str = "system",
+        *,
+        all_or_none: bool = False,
+        request_fingerprint: Optional[str] = None,
     ) -> Coroutine[Any, Any, EnqueueBatchResult]:
         """Enqueues all permutations of a batch for execution for a specific user. A queue without room for all of
         them takes as many as fit, or with `all_or_none` none of them. A repeat with the batch's idempotency key
@@ -69,9 +78,14 @@ class SessionQueueBase(ABC):
 
     @abstractmethod
     def get_enqueue_receipt(
-        self, queue_id: str, idempotency_key: str, user_id: str = "system"
+        self,
+        queue_id: str,
+        idempotency_key: str,
+        user_id: str = "system",
+        *,
+        request_fingerprint: Optional[str] = None,
     ) -> Optional[EnqueueBatchReceipt]:
-        """Get an idempotent enqueue result owned by the user, if it exists."""
+        """Get an idempotent enqueue result owned by the user, if it exists; a supplied fingerprint must match."""
         pass
 
     @abstractmethod
@@ -311,6 +325,23 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
+    def get_active_queue_item_ids(
+        self,
+        queue_id: str,
+        owner_id: Optional[str] = None,
+        origin_prefix: Optional[str] = None,
+    ) -> ActiveItemIdsResult:
+        """Gets all executing ids, then waiting parent ids, descending within each group through the status index.
+
+        If owner_id or origin_prefix is provided, restricts the read to that scope. Without an origin prefix,
+        returns at most 50 newest waiting parents and no executing root metadata (None). With an origin prefix,
+        retains all matching waiting roots of executing children, even beyond 50, then fills any remaining
+        capacity with the newest ordinary waiting parents. Distinct executing root ids are returned in
+        ascending order (an empty list when none are executing).
+        Pending and terminal items are excluded. total_count counts the ids returned."""
+        pass
+
+    @abstractmethod
     def get_queue_item_lineage(self, queue_id: str, origin_prefix: str) -> list[QueueItemLineage]:
         """The status, origin and retry source of every item whose origin starts with `origin_prefix` (ignoring
         case), in no order."""
@@ -325,6 +356,11 @@ class SessionQueueBase(ABC):
     @abstractmethod
     def get_queue_item_summaries_by_ids(self, queue_id: str, item_ids: list[int]) -> list[SessionQueueItemSummary]:
         """Gets lightweight queue item summaries in the requested item ID order."""
+        pass
+
+    @abstractmethod
+    def get_queue_item_statuses_by_ids(self, queue_id: str, item_ids: list[int]) -> list[QueueItemStatus]:
+        """Gets status, batch, owner and error-presence fields for existing queue items in requested ID order."""
         pass
 
     @abstractmethod

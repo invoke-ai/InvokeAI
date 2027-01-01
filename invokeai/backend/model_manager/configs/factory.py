@@ -37,7 +37,11 @@ from invokeai.backend.model_manager.configs.controlnet import (
     ControlNet_Diffusers_SD2_Config,
     ControlNet_Diffusers_SDXL_Config,
 )
-from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.default_settings import (
+    WEIGHT_STORAGE,
+    WEIGHT_STORAGE_VALUES,
+    MainModelDefaultSettings,
+)
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.configs.flux_redux import FLUXRedux_Checkpoint_Config
 from invokeai.backend.model_manager.configs.gemma2_encoder import (
@@ -48,7 +52,11 @@ from invokeai.backend.model_manager.configs.gemma4_encoder import (
     Gemma4Encoder_Gemma4Encoder_LTX2_Config,
     Gemma4Encoder_GGUF_LTX2_Config,
 )
-from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.configs.identification_utils import (
+    FolderOfModelFilesError,
+    InvalidMatchError,
+    NotAMatchError,
+)
 from invokeai.backend.model_manager.configs.ip_adapter import (
     IPAdapter_Checkpoint_Anima_Config,
     IPAdapter_Checkpoint_FLUX_Config,
@@ -58,6 +66,11 @@ from invokeai.backend.model_manager.configs.ip_adapter import (
     IPAdapter_InvokeAI_SD1_Config,
     IPAdapter_InvokeAI_SD2_Config,
     IPAdapter_InvokeAI_SDXL_Config,
+)
+from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
+    KandinskyImageSR_Checkpoint_Config,
+    KandinskyImageSR_Diffusers_Config,
+    KandinskyImageSR_GGUF_Config,
 )
 from invokeai.backend.model_manager.configs.llava_onevision import LlavaOnevision_Diffusers_Config
 from invokeai.backend.model_manager.configs.lora import (
@@ -82,6 +95,7 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_Krea2_Config,
     LoRA_LyCORIS_LTX2_Config,
     LoRA_LyCORIS_MiniMaxH3_Config,
+    LoRA_LyCORIS_MiniMaxH3Image_Config,
     LoRA_LyCORIS_MossImage_Config,
     LoRA_LyCORIS_QwenImage21_Config,
     LoRA_LyCORIS_QwenImage_Config,
@@ -107,11 +121,13 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_LTX2_Config,
     Main_Checkpoint_MiniMaxH3_Config,
+    Main_Checkpoint_MiniMaxH3Image_Config,
     Main_Checkpoint_MossImage_Config,
     Main_Checkpoint_QwenImage21_Config,
     Main_Checkpoint_QwenImage_Config,
     Main_Checkpoint_SD1_Config,
     Main_Checkpoint_SD2_Config,
+    Main_Checkpoint_SD3_Config,
     Main_Checkpoint_SDXL_Config,
     Main_Checkpoint_SDXLRefiner_Config,
     Main_Checkpoint_Wan_Config,
@@ -125,6 +141,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_LTX2_Config,
     Main_Diffusers_MiniMaxH3_Config,
+    Main_Diffusers_MiniMaxH3Image_Config,
     Main_Diffusers_MossImage_Config,
     Main_Diffusers_QwenImage21_Config,
     Main_Diffusers_QwenImage_Config,
@@ -133,6 +150,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_SD3_Config,
     Main_Diffusers_SDXL_Config,
     Main_Diffusers_SDXLRefiner_Config,
+    Main_Diffusers_SenseNova_Config,
     Main_Diffusers_Wan_Config,
     Main_Diffusers_ZImage_Config,
     Main_GGUF_Anima_Config,
@@ -201,7 +219,11 @@ from invokeai.backend.model_manager.configs.t5_encoder import (
     T5Encoder_SDNQ_Config,
     T5Encoder_T5Encoder_Config,
 )
-from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
+from invokeai.backend.model_manager.configs.text_llm import (
+    TextLLM_Checkpoint_Config,
+    TextLLM_Diffusers_Config,
+    TextLLM_Qwen3VLEncoder_Config,
+)
 from invokeai.backend.model_manager.configs.textual_inversion import (
     TI_File_SD1_Config,
     TI_File_SD2_Config,
@@ -245,12 +267,18 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import (
     WanT5Encoder_WanT5Encoder_Config,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
+from invokeai.backend.model_manager.search import MODEL_FOLDER_MARKER_FILES
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
     ModelFormat,
     ModelSourceType,
     ModelType,
     variant_type_adapter,
+)
+from invokeai.backend.quantization.fp8_scaled import (
+    INVOKEAI_GENERATED_FP8_HINT,
+    header_is_mxfp8,
+    parse_quantization_metadata,
 )
 from invokeai.backend.quantization.gguf.loaders import COMFY_QUANT_KEY_PREFIX, parse_gguf_convrot_markers
 
@@ -264,10 +292,16 @@ _BUNDLED_COMPONENT_KEY_PREFIXES = ("cond_stage_model.", "conditioner.", "first_s
 # Where a diffusers folder keeps its denoiser. A single-component folder (a ControlNet) keeps it at the root.
 _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
 
+# The `.safetensors` twins of the LoRA/embedding markers in MODEL_FOLDER_MARKER_FILES. Not in that set: ModelSearch
+# treats these as single files. Identification still spares a folder that holds one.
+_SAFETENSORS_FOLDER_MARKERS = frozenset({"pytorch_lora_weights.safetensors", "learned_embeds.safetensors"})
+
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
 
-def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
+def _denoiser_stores_float8_weights(
+    mod: ModelOnDisk, *, mxfp8_is_lossy: bool = True, skip_generated_fp8_default: bool = False
+) -> bool:
     """Whether the denoiser's weights are stored in a float8 the storage cast can reproduce, judged by the safetensors
     headers and never by a file name.
 
@@ -284,6 +318,13 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
     layers the file ships in full precision, a lossy trade rather than the lossless keep a scaled-fp8 file gets, so
     it is left to the user instead of switched on. An nvfp4 file that also stores scaled fp8 weights (Qwen-Image's
     nvfp4 build) still counts.
+
+    A file whose fp8 weights all carry an MX block-scale grid (MXFP8, `header_is_mxfp8`) does not count either. The
+    loaders unpack its block-scaled layers to bf16, and FP8 Storage would cast them back to fp8 without the block
+    scale: blocks whose scale is far below 1 flush to zero. Like bf16, it is left to the user, who can still switch it
+    on knowingly. A file that mixes MX layers with scaled fp8 layers still counts: its scaled layers stay packed, the
+    model then holds fp8 weights and the cast is skipped, so the MX layers are never re-encoded. `mxfp8_is_lossy` is
+    False for Wan, whose loader never re-encodes a layer it unpacked with its scale.
     """
     if mod.path.is_file():
         candidates = [mod.path]
@@ -295,6 +336,8 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
         ]
 
     stores_float8 = False
+    stores_invoke_scaled_fp8 = False
+    denoiser_header: dict[str, Any] = {}
     for path in candidates:
         if path.suffix != ".safetensors":
             continue
@@ -304,12 +347,18 @@ def _denoiser_stores_float8_weights(mod: ModelOnDisk) -> bool:
             logger.debug(f"Could not read the safetensors header of {path} to look for float8 weights: {e}")
             continue
         denoiser = {key: info for key, info in header.items() if not key.startswith(_BUNDLED_COMPONENT_KEY_PREFIXES)}
+        denoiser_header.update(denoiser)
+        if skip_generated_fp8_default:
+            stores_invoke_scaled_fp8 = stores_invoke_scaled_fp8 or any(
+                isinstance(hint, dict) and hint.get(INVOKEAI_GENERATED_FP8_HINT) is True
+                for hint in parse_quantization_metadata(mod.metadata(path)).values()
+            )
         stores_float8 = stores_float8 or any(
             isinstance(info, dict) and info.get("dtype") in _FP8_SAFETENSORS_DTYPES
             for key, info in denoiser.items()
             if not key.endswith("_scale")
         )
-    return stores_float8
+    return stores_float8 and not stores_invoke_scaled_fp8 and not (mxfp8_is_lossy and header_is_mxfp8(denoiser_header))
 
 
 def _identified_default_settings(
@@ -321,8 +370,9 @@ def _identified_default_settings(
     # this module. `Config_Base` would not do — it declares none of base/type/format, which only a concrete
     # class does (enforced by `__pydantic_init_subclass__`).
     config: "AnyModelConfig",
+    weight_storage_if_supported: bool = False,
 ) -> SettingsT | None:
-    """Layer the settings sent with an install, and FP8 Storage for a float8 denoiser, over the recommended defaults.
+    """Layer install settings and applicable storage defaults over the model's recommendations.
 
     An install setting wins over detection in both directions. Fields the settings class does not have (a main-model
     field sent along with a LoRA install) are dropped, since nothing would read them.
@@ -344,11 +394,64 @@ def _identified_default_settings(
 
     # Imported here, not at module scope: `model_loader_registry` imports this module, so the reverse edge would close
     # a cycle. Identification runs long after import time, and the import is a `sys.modules` hit after the first.
-    from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
+    from invokeai.backend.model_manager.load.fp8_capability import (
+        fp8_storage_verdict,
+        weight_storage_options_for_config,
+    )
+
+    options = weight_storage_options_for_config(config)
+    migrated = "dense" in options
+    selector_requested = "weight_storage" in requested
+    selector_reset = selector_requested and requested["weight_storage"] is None
+    selector_supported = "weight_storage" in settings_cls.model_fields
+    skipped = unsupported_weight_storage_preference(
+        config, requested.get("weight_storage"), weight_storage_if_supported, options=options
+    )
+
+    if skipped is not None:
+        selector_requested = False
+        update.pop("weight_storage", None)
+        update.pop("fp8_storage", None)
+    elif selector_requested and not selector_reset:
+        choice = requested["weight_storage"]
+        if choice != "default" and choice not in options:
+            available = ", ".join(options)
+            raise ValueError(
+                f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
+                f"{config.format.value}. Supported choices are: {available}."
+            )
+        if choice == "default":
+            # Some model types have no selector field. Default is still a valid neutral install choice for them.
+            if selector_supported:
+                update["weight_storage"] = choice
+            update.pop("fp8_storage", None)
+        elif selector_supported:
+            update["weight_storage"] = choice
+            # The old switch remains true only when it itself expresses the legacy FP8 choice.
+            update["fp8_storage"] = True if choice == "fp8" else None
+        else:
+            # Non-selector settings can still honor the legacy FP8 action where their loader supports it.
+            update["fp8_storage"] = True
+    elif selector_reset:
+        # An explicit selector reset wins over a conflicting compatibility switch.
+        update.pop("fp8_storage", None)
 
     if not fp8_storage_verdict(config.base, config.type, config.format).supported:
         update.pop("fp8_storage", None)
-    elif "fp8_storage" not in update and _denoiser_stores_float8_weights(mod):
+    elif (
+        not selector_requested
+        and "fp8_storage" not in update
+        and not migrated
+        and _denoiser_stores_float8_weights(
+            # Wan is lossless: `_load_from_singlefile` in load/model_loaders/wan.py passes a `skip=` that keeps every scaled
+            # layer out of the cast.
+            mod,
+            mxfp8_is_lossy=config.base != BaseModelType.Wan,
+            skip_generated_fp8_default=(
+                config.base is BaseModelType.LTX2 and getattr(config, "generation", None) == "2.5"
+            ),
+        )
+    ):
         logger.info(f"{mod.name}: denoiser weights are stored in float8, enabling FP8 Storage by default")
         update["fp8_storage"] = True
 
@@ -356,6 +459,55 @@ def _identified_default_settings(
         return recommended
     current = recommended.model_dump() if recommended is not None else {}
     return settings_cls.model_validate({**current, **update})
+
+
+def unsupported_weight_storage_preference(
+    config: "AnyModelConfig",
+    choice: Any,
+    weight_storage_if_supported: bool,
+    *,
+    options: tuple[WEIGHT_STORAGE, ...] | None = None,
+) -> WEIGHT_STORAGE | None:
+    """Return a known, unsupported storage token only when an install explicitly allows skipping it."""
+    if not weight_storage_if_supported or choice not in WEIGHT_STORAGE_VALUES or choice == "default":
+        return None
+
+    if options is None:
+        from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+        options = weight_storage_options_for_config(config)
+
+    return choice if choice not in options else None
+
+
+def validate_weight_storage_choice(
+    config: "AnyModelConfig", choice: Any, weight_storage_if_supported: bool
+) -> WEIGHT_STORAGE | None:
+    """Validate one requested choice and return it when preference mode skips it."""
+    if choice is None or choice == "default":
+        return None
+
+    from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
+
+    options = weight_storage_options_for_config(config)
+    skipped = unsupported_weight_storage_preference(config, choice, weight_storage_if_supported, options=options)
+    if choice not in options and skipped is None:
+        available = ", ".join(options)
+        raise ValueError(
+            f"Weight storage choice {choice!r} is unavailable for {config.base.value}/{config.type.value}/"
+            f"{config.format.value}. Supported choices are: {available}."
+        )
+    return skipped
+
+
+def _validate_weight_storage_choice(
+    config: "AnyModelConfig", override_fields: dict[str, Any] | None, weight_storage_if_supported: bool = False
+) -> None:
+    requested = (override_fields or {}).get("default_settings") or {}
+    if not isinstance(requested, dict) or "weight_storage" not in requested:
+        return
+
+    validate_weight_storage_choice(config, requested["weight_storage"], weight_storage_if_supported)
 
 
 app_config = get_config()
@@ -390,14 +542,11 @@ _MAX_SEARCH_DEPTH = 2
 # classes are resolved from the installed Diffusers/Transformers exports below.
 _PINNED_MODEL_CLASS_MARKERS = {
     "Krea2Pipeline",
-    # MiniMax H3 classes exist only in an unreleased diffusers branch (vendored under
-    # invokeai/backend/minimax_h3); the installed diffusers cannot resolve them.
-    "MiniMaxH3ModularPipeline",
-    "MiniMaxH3Transformer3DModel",
-    "AutoencoderKLMiniMaxH3",
-    "AutoencoderKLMiniMaxH3Audio",
     # MOSS-Image's pipeline is remote code upstream; its classes are vendored under invokeai/backend/moss_image.
     "MOSSImagePipeline",
+    # Kandinsky ImageSR's pipeline lives in kandinskylab's own package; its transformer is vendored under
+    # invokeai/backend/kandinsky_image_sr.
+    "KandinskyImageSRPipeline",
 }
 
 
@@ -441,6 +590,8 @@ def _is_known_model_marker(config_name: str, config: Any) -> bool:
     ):
         return True
     model_type = config.get("model_type")
+    if model_type == "neo_chat" and config.get("architectures") == ["NEOChatModel"]:
+        return True
     if isinstance(model_type, str) and model_type in CONFIG_MAPPING_NAMES:
         return True
     architectures = config.get("architectures")
@@ -471,8 +622,10 @@ AnyModelConfig = Annotated[
         Annotated[Main_Diffusers_Krea2_Config, Main_Diffusers_Krea2_Config.get_tag()],
         Annotated[Main_Diffusers_Flux3_Config, Main_Diffusers_Flux3_Config.get_tag()],
         Annotated[Main_Diffusers_MiniMaxH3_Config, Main_Diffusers_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Diffusers_MiniMaxH3Image_Config, Main_Diffusers_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Diffusers_LTX2_Config, Main_Diffusers_LTX2_Config.get_tag()],
         Annotated[Main_Diffusers_MossImage_Config, Main_Diffusers_MossImage_Config.get_tag()],
+        Annotated[Main_Diffusers_SenseNova_Config, Main_Diffusers_SenseNova_Config.get_tag()],
         # Main (Pipeline) - checkpoint format
         # IMPORTANT: FLUX.2 must be checked BEFORE FLUX.1 because FLUX.2 has specific validation
         # that will reject FLUX.1 models, but FLUX.1 validation may incorrectly match FLUX.2 models
@@ -492,6 +645,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Checkpoint_Flux3_Config, Main_Checkpoint_Flux3_Config.get_tag()],
         Annotated[Main_Checkpoint_Anima_Config, Main_Checkpoint_Anima_Config.get_tag()],
         Annotated[Main_Checkpoint_MiniMaxH3_Config, Main_Checkpoint_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Checkpoint_MiniMaxH3Image_Config, Main_Checkpoint_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Checkpoint_LTX2_Config, Main_Checkpoint_LTX2_Config.get_tag()],
         Annotated[Main_Checkpoint_MossImage_Config, Main_Checkpoint_MossImage_Config.get_tag()],
         # Main (Pipeline) - quantized formats
@@ -511,6 +665,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_GGUF_LTX2_Config, Main_GGUF_LTX2_Config.get_tag()],
         Annotated[Main_GGUF_MossImage_Config, Main_GGUF_MossImage_Config.get_tag()],
         Annotated[Main_GGUF_Anima_Config, Main_GGUF_Anima_Config.get_tag()],
+        Annotated[Main_Checkpoint_SD3_Config, Main_Checkpoint_SD3_Config.get_tag()],
         Annotated[Main_GGUF_SD3_Config, Main_GGUF_SD3_Config.get_tag()],
         # IMPORTANT: FLUX.2 must be listed BEFORE FLUX.1 here. An ambiguous SDNQ transformer
         # checkpoint (prefixed FLUX.2 keys) can look like a FLUX.1 main model, so FLUX.2 must get
@@ -575,9 +730,9 @@ AnyModelConfig = Annotated[
         Annotated[ControlNet_Diffusers_SD2_Config, ControlNet_Diffusers_SD2_Config.get_tag()],
         Annotated[ControlNet_Diffusers_SDXL_Config, ControlNet_Diffusers_SDXL_Config.get_tag()],
         Annotated[ControlNet_Diffusers_FLUX_Config, ControlNet_Diffusers_FLUX_Config.get_tag()],
+        # LoRA and Control LoRA: one recognition per file decides between these classes, in the precedence of
+        # `LORA_FAMILIES` (invokeai/backend/patches/lora_conversions/lora_families.py).
         # LoRA - LyCORIS format
-        # IMPORTANT: FLUX.2 must be checked BEFORE FLUX.1 because FLUX.2 has specific validation
-        # that will reject FLUX.1 models, but FLUX.1 validation may incorrectly match FLUX.2 models
         Annotated[LoRA_LyCORIS_SD1_Config, LoRA_LyCORIS_SD1_Config.get_tag()],
         Annotated[LoRA_LyCORIS_SD2_Config, LoRA_LyCORIS_SD2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_SDXL_Config, LoRA_LyCORIS_SDXL_Config.get_tag()],
@@ -587,45 +742,20 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_LyCORIS_Krea2_Config, LoRA_LyCORIS_Krea2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_QwenImage_Config, LoRA_LyCORIS_QwenImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_QwenImage21_Config, LoRA_LyCORIS_QwenImage21_Config.get_tag()],
-        # FLUX.3 names modules FLUX.1/FLUX.2 lack; `flux_format_from_state_dict` keeps their probes off its files
-        # (locked in by ``test_flux3_lora_probe_independence.py``).
         Annotated[LoRA_LyCORIS_Flux3_Config, LoRA_LyCORIS_Flux3_Config.get_tag()],
-        # MiniMax H3 keys on H3-exclusive submodules (fused ``attn.qkv_proj``,
-        # ``adaln_proj.linear``) and rejects other architectures' signatures, so it
-        # is mutually exclusive with Wan/Anima regardless of order (locked in by
-        # ``test_minimax_h3_lora_probe_independence.py``).
         Annotated[LoRA_LyCORIS_LTX2_Config, LoRA_LyCORIS_LTX2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MiniMaxH3_Config, LoRA_LyCORIS_MiniMaxH3_Config.get_tag()],
-        # MOSS-Image keys on its blocks' `proj.q`..`ffn_down` and its embedder and modulation modules, which no other
-        # supported transformer has; Z-Image's probe, whose block prefixes admit its files, rejects them, so the two are
-        # mutually exclusive regardless of order (locked in by `test_moss_image_lora_probe_independence.py`).
+        Annotated[LoRA_LyCORIS_MiniMaxH3Image_Config, LoRA_LyCORIS_MiniMaxH3Image_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MossImage_Config, LoRA_LyCORIS_MossImage_Config.get_tag()],
-        # ERNIE-Image keys on its `self_attention` / `mlp` block names and top-level modules, which Z-Image's probe now
-        # rejects, so the two are mutually exclusive regardless of order (locked in by
-        # `test_ernie_image_lora_probe_independence.py`).
         Annotated[LoRA_LyCORIS_ErnieImage_Config, LoRA_LyCORIS_ErnieImage_Config.get_tag()],
-        # Ideogram 4 shares Z-Image's block names; it needs a patched weight at an Ideogram 4 width, which
-        # Z-Image's probe now rejects, so the two are mutually exclusive regardless of order (locked in by
-        # `test_ideogram4_lora_probe_independence.py`).
         Annotated[LoRA_LyCORIS_Ideogram4_Config, LoRA_LyCORIS_Ideogram4_Config.get_tag()],
-        # SD 3 shares Qwen-Image's diffusers attention names; it is told apart by its width (1536 / 2432 against
-        # 3072), which Qwen-Image's probe now checks too, so the two are mutually exclusive regardless of order
-        # (locked in by `test_sd3_lora_probe_independence.py`).
         Annotated[LoRA_LyCORIS_SD3_Config, LoRA_LyCORIS_SD3_Config.get_tag()],
-        # Wan and Anima both target ``blocks.X`` shapes; their LoRA probes are
-        # mutually exclusive — Wan rejects Anima's ``_proj``/``mlp``/
-        # ``adaln_modulation`` markers, Anima requires at least one of those
-        # markers (see ``has_cosmos_dit_*_keys_strict``). Order between these
-        # two doesn't affect correctness; mutual exclusivity is locked in by
-        # ``test_wan_lora_probe_independence.py``.
         Annotated[LoRA_LyCORIS_Wan_Config, LoRA_LyCORIS_Wan_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Anima_Config, LoRA_LyCORIS_Anima_Config.get_tag()],
         # LoRA - OMI format
         Annotated[LoRA_OMI_SDXL_Config, LoRA_OMI_SDXL_Config.get_tag()],
         Annotated[LoRA_OMI_FLUX_Config, LoRA_OMI_FLUX_Config.get_tag()],
         # LoRA - diffusers format
-        # IMPORTANT: FLUX.2 must be checked BEFORE FLUX.1 because FLUX.2 has specific validation
-        # that will reject FLUX.1 models, but FLUX.1 validation may incorrectly match FLUX.2 models
         Annotated[LoRA_Diffusers_SD1_Config, LoRA_Diffusers_SD1_Config.get_tag()],
         Annotated[LoRA_Diffusers_SD2_Config, LoRA_Diffusers_SD2_Config.get_tag()],
         Annotated[LoRA_Diffusers_SDXL_Config, LoRA_Diffusers_SDXL_Config.get_tag()],
@@ -636,7 +766,7 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_Diffusers_MossImage_Config, LoRA_Diffusers_MossImage_Config.get_tag()],
         Annotated[LoRA_Diffusers_Ideogram4_Config, LoRA_Diffusers_Ideogram4_Config.get_tag()],
         Annotated[LoRA_Diffusers_ZImage_Config, LoRA_Diffusers_ZImage_Config.get_tag()],
-        # ControlLoRA - diffusers format
+        # ControlLoRA - LyCORIS format
         Annotated[ControlLoRA_LyCORIS_FLUX_Config, ControlLoRA_LyCORIS_FLUX_Config.get_tag()],
         Annotated[ControlLoRA_LyCORIS_Krea2_Config, ControlLoRA_LyCORIS_Krea2_Config.get_tag()],
         # T5 Encoder - all formats
@@ -709,6 +839,9 @@ AnyModelConfig = Annotated[
         Annotated[T2IAdapter_Diffusers_SDXL_Config, T2IAdapter_Diffusers_SDXL_Config.get_tag()],
         # Misc models
         Annotated[Spandrel_Checkpoint_Config, Spandrel_Checkpoint_Config.get_tag()],
+        Annotated[KandinskyImageSR_Diffusers_Config, KandinskyImageSR_Diffusers_Config.get_tag()],
+        Annotated[KandinskyImageSR_GGUF_Config, KandinskyImageSR_GGUF_Config.get_tag()],
+        Annotated[KandinskyImageSR_Checkpoint_Config, KandinskyImageSR_Checkpoint_Config.get_tag()],
         Annotated[CLIPEmbed_Diffusers_G_Config, CLIPEmbed_Diffusers_G_Config.get_tag()],
         Annotated[CLIPEmbed_Diffusers_L_Config, CLIPEmbed_Diffusers_L_Config.get_tag()],
         Annotated[CLIPEmbed_Checkpoint_G_Config, CLIPEmbed_Checkpoint_G_Config.get_tag()],
@@ -720,6 +853,7 @@ AnyModelConfig = Annotated[
         Annotated[LlavaOnevision_Diffusers_Config, LlavaOnevision_Diffusers_Config.get_tag()],
         Annotated[TextLLM_Diffusers_Config, TextLLM_Diffusers_Config.get_tag()],
         Annotated[TextLLM_Checkpoint_Config, TextLLM_Checkpoint_Config.get_tag()],
+        Annotated[TextLLM_Qwen3VLEncoder_Config, TextLLM_Qwen3VLEncoder_Config.get_tag()],
         Annotated[ExternalApiModelConfig, ExternalApiModelConfig.get_tag()],
         # Unknown model (fallback)
         Annotated[Unknown_Config, Unknown_Config.get_tag()],
@@ -763,8 +897,9 @@ class ModelClassificationResult:
     def invalid_matches(self) -> list[InvalidMatchError]:
         """Rejections from config classes that recognised the model but found it unusable.
 
-        Non-empty means `config` is None because the file is broken, not because it is unidentifiable
-        — callers can report the specific reason instead of a generic "could not identify".
+        Non-empty means `config` is None because Invoke refused the model (a broken file, or a folder that is
+        not one model), not because it is unidentifiable — callers can report the specific reason instead of a
+        generic "could not identify".
         """
         return [r for r in self.details.values() if isinstance(r, InvalidMatchError)]
 
@@ -853,6 +988,18 @@ class ModelConfigFactory:
         return None
 
     @staticmethod
+    def _plain_folder_refusal(mod: ModelOnDisk) -> FolderOfModelFilesError | None:
+        """The refusal for a folder that matched no config class and is not a model folder, or None.
+
+        Installing it as one Unknown model would move or register the whole folder for no usable model.
+        """
+        if not mod.path.is_dir() or any(
+            (mod.path / name).is_file() for name in (*MODEL_FOLDER_MARKER_FILES, *_SAFETENSORS_FOLDER_MARKERS)
+        ):
+            return None
+        return FolderOfModelFilesError("it is a folder of model files, not one model Invoke recognizes.")
+
+    @staticmethod
     def from_dict(fields: dict[str, Any]) -> AnyModelConfig:
         """Return the appropriate config object from raw dict values."""
         model = AnyModelConfigValidator.validate_python(fields)
@@ -922,7 +1069,7 @@ class ModelConfigFactory:
             path: The path to validate
 
         Raises:
-            ValueError: If the path doesn't look like a model
+            ValueError: If the path doesn't look like a model, or a root config file is nested too deeply to read
         """
         if path.is_file():
             # For files, just check the extension
@@ -946,9 +1093,11 @@ class ModelConfigFactory:
                     config = json.loads(config_path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
-                recognized_root_config = _is_known_model_marker(config_name, config)
-                if recognized_root_config:
-                    break
+                except RecursionError as e:
+                    # Not skipped: without its root config a pipeline folder is claimed by one of its components.
+                    raise ValueError(f"{config_path} is not valid JSON: it is nested too deeply to read") from e
+                # Every root config is read, so that which one is unreadable does not depend on the set's order.
+                recognized_root_config = recognized_root_config or _is_known_model_marker(config_name, config)
             if recognized_root_config:
                 return
 
@@ -1020,6 +1169,7 @@ class ModelConfigFactory:
         override_fields: dict[str, Any] | None = None,
         hash_algo: HASHING_ALGORITHMS = "blake3_single",
         allow_unknown: bool = True,
+        weight_storage_if_supported: bool = False,
     ) -> ModelClassificationResult:
         """Classify a model on disk and return the best matching model config.
 
@@ -1062,7 +1212,10 @@ class ModelConfigFactory:
         for candidate_class in filter(lambda x: x is not Unknown_Config, Config_Base.CONFIG_CLASSES):
             candidate_name = candidate_class.__name__
             try:
-                candidate_fields = fields
+                # A copy per candidate: candidates pop the overrides they consume, and FLUX.2 LoRA configs fill in a
+                # detected variant. Sharing one dict would hand later candidates whatever earlier ones left behind,
+                # so an override would reach a config or not depending on the set's iteration order.
+                candidate_fields = dict(fields)
                 # Preserve the explicit encoder choice for InvokeAI IP-Adapter probes; this field is not part of
                 # the common model record changes, but re-identification can carry it from the stored config.
                 if (
@@ -1070,7 +1223,7 @@ class ModelConfigFactory:
                     and "image_encoder_model_id" in override_fields
                     and "image_encoder_model_id" in candidate_class.model_fields
                 ):
-                    candidate_fields = {**fields, "image_encoder_model_id": override_fields["image_encoder_model_id"]}
+                    candidate_fields["image_encoder_model_id"] = override_fields["image_encoder_model_id"]
                 # Technically, from_model_on_disk returns a Config_Base, but in practice it will always be a member of
                 # the AnyModelConfig union.
                 candidate = candidate_class.from_model_on_disk(mod, candidate_fields)
@@ -1101,6 +1254,10 @@ class ModelConfigFactory:
                 # as "unidentifiable": falling back to Unknown_Config here would register a file we know
                 # to be broken as a normal model record, so the rejection wins over allow_unknown.
                 return ModelClassificationResult(config=None, details=details)
+            if refusal := ModelConfigFactory._plain_folder_refusal(mod):
+                # Whether or not Unknown is allowed, the specific reason beats the generic one.
+                details["plain_folder"] = refusal
+                return ModelClassificationResult(config=None, details=details)
             if not allow_unknown:
                 # No matches and we are not allowed to fall back to Unknown_Config
                 return ModelClassificationResult(config=None, details=details)
@@ -1108,11 +1265,14 @@ class ModelConfigFactory:
                 # Fall back to Unknown_Config
                 # This should always succeed as Unknown_Config.from_model_on_disk never raises NotAMatch
                 config = Unknown_Config.from_model_on_disk(mod, fields)
+                _validate_weight_storage_choice(config, override_fields, weight_storage_if_supported)
                 details[Unknown_Config.__name__] = config
                 return ModelClassificationResult(config=config, details=details)
 
         matches.sort(key=ModelConfigFactory.matches_sort_key)
         config = matches[0]
+
+        _validate_weight_storage_choice(config, override_fields, weight_storage_if_supported)
 
         # Now do any post-processing needed for specific model types/bases/etc.
         match config.type:
@@ -1128,6 +1288,7 @@ class ModelConfigFactory:
                     mod,
                     override_fields,
                     config=config,
+                    weight_storage_if_supported=weight_storage_if_supported,
                 )
             case ModelType.ControlNet | ModelType.T2IAdapter | ModelType.ControlLoRa:
                 config.default_settings = _identified_default_settings(
@@ -1136,6 +1297,7 @@ class ModelConfigFactory:
                     mod,
                     override_fields,
                     config=config,
+                    weight_storage_if_supported=weight_storage_if_supported,
                 )
             case ModelType.LoRA:
                 config.default_settings = _identified_default_settings(
@@ -1144,6 +1306,7 @@ class ModelConfigFactory:
                     mod,
                     override_fields,
                     config=config,
+                    weight_storage_if_supported=weight_storage_if_supported,
                 )
             case _:
                 pass

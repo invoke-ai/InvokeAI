@@ -32,6 +32,7 @@ from invokeai.app.services.shared.database.queries.users import UserQueries
 from invokeai.app.services.shared.database.schema.users import users as users_table
 from invokeai.app.services.users import users_default
 from invokeai.app.services.users.users_common import (
+    NEEDS_IDENTIFIER_DETAIL,
     SYSTEM_USER_ID,
     LastAdministratorError,
     SystemUserProtectedError,
@@ -50,7 +51,7 @@ def users(database: Database) -> UserService:
 
 def _make(users: UserService, email: str, *, is_admin: bool) -> str:
     user = users.create(
-        UserCreateRequest(email=email, display_name=email, password=PASSWORD, is_admin=is_admin),
+        UserCreateRequest(email=email, password=PASSWORD, is_admin=is_admin),
         strict_password_checking=False,
     )
     return user.user_id
@@ -108,9 +109,9 @@ def test_renaming_the_last_admin_is_allowed(users: UserService) -> None:
     """The guard keys on the requested values, not on the target being an admin."""
     admin = _make(users, "admin@test.com", is_admin=True)
 
-    updated = users.update(admin, UserUpdateRequest(display_name="Renamed"), strict_password_checking=False)
+    updated = users.update(admin, UserUpdateRequest(username="Renamed"), strict_password_checking=False)
 
-    assert updated.display_name == "Renamed"
+    assert updated.username == "Renamed"
     assert updated.is_admin is True
 
 
@@ -226,16 +227,19 @@ def test_concurrent_delete_and_demotion_cannot_remove_both_admins(users: UserSer
 
 
 def _while_another_transaction_holds_the_lock(
-    database: Database, change: Callable[[], None], holders_work: Callable[[Queries], None]
+    database: Database,
+    change: Callable[[], None],
+    holders_work: Callable[[Queries], None],
+    take_lock: Callable[[Queries], None] = lambda q: q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS),
 ) -> list[BaseException]:
-    """Runs `change` while another transaction holds `ADMIN_ACCOUNTS`; that transaction then does `holders_work`
-    and commits, and `change` goes on. Returns what `change` raised."""
+    """Runs `change` while another transaction holds a lock (`ADMIN_ACCOUNTS`, or what `take_lock` takes); that
+    transaction then does `holders_work` and commits, and `change` goes on. Returns what `change` raised."""
     locked = threading.Event()
     proceed = threading.Event()
 
     def hold() -> None:
         with database.queries.transaction() as q:
-            q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
+            take_lock(q)
             locked.set()
             proceed.wait(timeout=30)
             holders_work(q)
@@ -308,12 +312,38 @@ def test_a_waiting_first_admin_setup_sees_the_admin_the_lock_holder_created(
         database,
         setup,
         lambda q: q.users.insert(
-            user_id="first", email="first@test.com", display_name=None, password_hash="hash", is_admin=True
+            user_id="first", email="first@test.com", username=None, password_hash="hash", is_admin=True
         ),
     )
 
     assert [str(e) for e in errors] == ["Admin user already exists"]
     assert users.count_admins() == 1
+
+
+@pytest.mark.usefixtures("quick_hashing")
+def test_a_change_of_identifiers_waits_for_the_account_row_and_keeps_one_identifier(
+    database: Database, users: UserService
+) -> None:
+    """Two changes that each clear one of an account's two identifiers must not both pass: the change reads the
+    account only once it holds the row, so it sees what the other committed. (On SQLite the held transaction blocks
+    every other one anyway.)"""
+    pat = users.create(
+        UserCreateRequest(username="Pat", email="pat@test.com", password=PASSWORD), strict_password_checking=False
+    ).user_id
+
+    def clear_username() -> None:
+        users.update(pat, UserUpdateRequest(clear_username=True), strict_password_checking=False)
+
+    errors = _while_another_transaction_holds_the_lock(
+        database,
+        clear_username,
+        lambda q: q.users.update(pat, email=None),
+        take_lock=lambda q: q.users.lock(pat),
+    )
+
+    assert [str(e) for e in errors] == [NEEDS_IDENTIFIER_DETAIL]
+    kept = users.get(pat)
+    assert kept is not None and (kept.username, kept.email) == ("Pat", None)
 
 
 @pytest.mark.usefixtures("quick_hashing")
@@ -426,12 +456,23 @@ def test_the_system_user_cannot_be_deleted_or_deactivated(users: UserService) ->
     assert system is not None and system.is_active is True
 
 
-def test_renaming_the_system_user_is_allowed(users: UserService) -> None:
-    """Not a blanket lock on the row — only the changes that would make it dangerous."""
+@pytest.mark.parametrize(
+    "change",
+    [
+        UserUpdateRequest(username="Renamed"),
+        UserUpdateRequest(clear_username=True),
+        UserUpdateRequest(email="other@example.com"),
+        UserUpdateRequest(clear_email=True),
+    ],
+)
+def test_the_system_user_keeps_its_username_and_email(users: UserService, change: UserUpdateRequest) -> None:
+    """Its username is what boards and the queue show as the owner of everything from single-user mode."""
+    before = users.get(SYSTEM_USER_ID)
 
-    updated = users.update(SYSTEM_USER_ID, UserUpdateRequest(display_name="Renamed"), strict_password_checking=False)
+    with pytest.raises(SystemUserProtectedError):
+        users.update(SYSTEM_USER_ID, change, strict_password_checking=False)
 
-    assert updated.display_name == "Renamed"
+    assert users.get(SYSTEM_USER_ID) == before
 
 
 def test_a_system_row_carrying_a_password_still_cannot_log_in(database: Database, users: UserService) -> None:
@@ -451,6 +492,8 @@ def test_a_system_row_carrying_a_password_still_cannot_log_in(database: Database
         )
 
     assert users.authenticate("system@system.invokeai", PASSWORD) is None
+    assert users.authenticate("System", PASSWORD) is None
+    assert users.verify_password(SYSTEM_USER_ID, PASSWORD) is False
 
 
 def test_refusing_the_system_account_does_not_block_other_logins(users: UserService) -> None:

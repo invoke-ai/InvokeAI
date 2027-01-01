@@ -1,0 +1,77 @@
+---
+title: Diffusion
+lastUpdated: 2026-02-20
+sidebar:
+  order: 10
+---
+
+import { Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Diffusion process को समझने के लिए समय निकालने से आपको यह समझने में मदद मिलेगी कि InvokeAI का अधिक प्रभावी ढंग से उपयोग कैसे करें।
+
+## Image Space बनाम Latent Space
+
+Stable Diffusion दो मुख्य तरीकों से काम करता है — इमेज के साथ, और latents के साथ।
+
+<CardGrid>
+  <Card title="Image Space" icon="seti:image">
+    इमेज को pixel रूप में दर्शाता है, जिन्हें आप देखते हैं। यह अंतिम visual output है जो आपको दिखता है।
+  </Card>
+  <Card title="Latent Space" icon="puzzle">
+    Compressed inputs को दर्शाता है। Stable Diffusion इमेज को latent space में ही process करता है।
+  </Card>
+</CardGrid>
+
+:::note[VAE क्या है?]
+  एक **VAE (Variational Auto Encoder)** inputs को compress और encode करके *latent space* में ले जाने, और outputs को decode करके वापस *image space* में लाने के लिए ज़िम्मेदार है।
+:::
+
+## मुख्य Components
+
+Diffusion process को पूरी तरह समझने के लिए, हमें कुछ और शब्द समझने होंगे: **U-Net**, **CLIP**, और **conditioning**।
+
+<CardGrid>
+  <Card title="U-Net" icon="setting">
+    एक model जिसे बड़ी संख्या में ऐसी latent इमेज पर train किया गया है जिनमें random noise की ज्ञात मात्रा जोड़ी गई है। U-Net को थोड़ी noisy इमेज दी जा सकती है और यह noise के उस pattern का अनुमान लगाएगा जिसे original वापस पाने के लिए इमेज से घटाना ज़रूरी है।
+  </Card>
+  <Card title="CLIP और Conditioning" icon="document">
+    **CLIP** एक model है जो text को tokenize और encode करके **conditioning** में बदलता है। यह conditioning denoising steps के दौरान model को एक नई इमेज बनाने के लिए guide करती है।
+  </Card>
+</CardGrid>
+
+इमेज जनरेशन process के दौरान हर denoising step पर U-Net और CLIP साथ मिलकर काम करते हैं। U-Net noise हटाता है ताकि परिणाम उसके training set की इमेज जैसा हो, जबकि CLIP, U-Net को ऐसी इमेज बनाने की ओर guide करता है जो आपके prompt से सबसे अधिक मिलती-जुलती हों।
+
+## जनरेशन की प्रक्रिया
+
+<Tabs>
+  <TabItem label="Text-to-Image" icon="seti:default">
+    जब आप text-to-image से इमेज जनरेट करते हैं, तो latent space में कई steps होते हैं:
+
+    <Steps>
+      1. **Noise Generation:** चुनी गई height और width पर random noise जनरेट होता है। Noise की विशेषताएँ seed से तय होती हैं। यह noise tensor latent space में भेजा जाता है। हम इसे *noise A* कहेंगे।
+      2. **Noise Prediction:** Model के U-Net का उपयोग करके, एक noise predictor *noise A* और आपके prompt से CLIP द्वारा tokenize किए गए शब्दों (conditioning) की जाँच करता है। यह latent space में अंतिम इमेज कैसी दिख सकती है इसका अनुमान लगाने के लिए अपना noise tensor जनरेट करता है। हम इसे *noise B* कहेंगे।
+      3. **Subtraction:** Prompt के अनुरूप latent इमेज बनाने के प्रयास में *noise B* को *noise A* से घटाया जाता है। यह step चुने गए sampler steps की संख्या जितनी बार दोहराया जाता है।
+      4. **Decoding:** VAE अंतिम latent इमेज को latent space से image space में decode करता है।
+    </Steps>
+  </TabItem>
+  <TabItem label="Image-to-Image" icon="seti:image">
+    Image-to-image एक समान process है, जिसमें केवल पहला step अलग है:
+
+    <Steps>
+      1. **Encoding और Noise जोड़ना:** VAE द्वारा input इमेज को image space से latent space में encode किया जाता है। फिर input latent इमेज में noise जोड़ा जाता है।
+         * **Denoising Strength** तय करती है कि कितने noise steps जोड़े जाते हैं, और हर step पर कितना noise जोड़ा जाता है।
+         * `0` की strength का मतलब है 0 steps और कोई noise नहीं जोड़ा जाता, जिससे इमेज अपरिवर्तित रहती है।
+         * `1` की strength से इमेज पूरी तरह noise से बदल जाती है और denoising steps का पूरा set चलाया जाता है।
+      2. **Noise Prediction:** Model के U-Net का उपयोग करके, एक noise predictor noisy latent इमेज और आपके prompt की conditioning की जाँच करता है। यह अंतिम इमेज का अनुमान लगाने के लिए अपना noise tensor जनरेट करता है।
+      3. **Subtraction:** Prompt के अनुरूप latent इमेज बनाने के प्रयास में अनुमानित noise को मौजूदा noise से घटाया जाता है। यह step बाकी sampler steps के लिए दोहराया जाता है।
+      4. **Decoding:** VAE अंतिम latent इमेज को latent space से image space में decode करता है।
+    </Steps>
+  </TabItem>
+</Tabs>
+
+## सारांश
+
+<Card title="सब कुछ एक साथ" icon="star">
+- एक **Model** CLIP prompt tokenizer, VAE, और एक U-Net प्रदान करता है (जहाँ prompt और शुरुआती noise tensor दिए जाने पर noise prediction होता है)।
+- एक **Noise Scheduler** (जैसे `DPM++ 2M Karras`) चुने गए sampler steps में latent इमेज से noise घटाने का schedule तय करता है। आमतौर पर ऊँचे sampler steps पर कम noise घटाया जाता है।
+</Card>

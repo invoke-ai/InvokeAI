@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from typing import Any, Literal, Optional, Self
 
@@ -13,6 +12,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_dir,
     raise_if_not_file,
     raise_if_quantized_beyond_fp8,
+    raise_if_sdnq_settings_unreadable,
     state_dict_has_any_keys_ending_with,
     state_dict_has_any_keys_starting_with,
 )
@@ -21,6 +21,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, 
 from invokeai.backend.model_manager.util.llamacpp_t5 import is_llamacpp_t5_encoder_state_dict
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.sdnq.detection import folder_has_sdnq_keys
+from invokeai.backend.quantization.sdnq.loaders import read_sdnq_quantization_config
 from invokeai.backend.t5.t5_tokenizer import T5_VOCAB_SIZE
 
 # The width of T5 v1.1 XXL, the encoder FLUX.1 and SD 3 condition on.
@@ -34,6 +35,15 @@ def _safetensors_dir_has_sdnq_keys(directory) -> bool:
     shards, since sharding routinely separates a weight from its scale.
     """
     return folder_has_sdnq_keys(directory)
+
+
+def _marker_names_sdnq(directory: Path) -> bool:
+    """True if `directory` holds a readable `quantization_config.json` that names SDNQ. An unreadable one says nothing;
+    the tensor names then decide."""
+    try:
+        return read_sdnq_quantization_config(directory).get("quant_method") == "sdnq"
+    except (OSError, ValueError):
+        return False
 
 
 class T5Encoder_T5Encoder_Config(Config_Base):
@@ -57,7 +67,16 @@ class T5Encoder_T5Encoder_Config(Config_Base):
 
         cls.raise_if_doesnt_have_unquantized_config_file(mod)
 
+        cls._raise_if_sdnq_quantized(mod.path / "text_encoder_2")
+
         return cls(**override_fields)
+
+    @classmethod
+    def _raise_if_sdnq_quantized(cls, te_dir: Path) -> None:
+        # A sharded SDNQ export has the index file too, and its packed integers would load as weights. Such a folder is
+        # `T5Encoder_SDNQ_Config`'s alone, also when that config refuses it.
+        if _marker_names_sdnq(te_dir) or folder_has_sdnq_keys(te_dir):
+            raise NotAMatchError("text_encoder_2 is SDNQ-quantized; use T5Encoder_SDNQ_Config")
 
     @classmethod
     def raise_if_doesnt_have_unquantized_config_file(cls, mod: ModelOnDisk) -> None:
@@ -143,6 +162,8 @@ class T5Encoder_SDNQ_Config(Config_Base):
         if cls.resolve_tokenizer_dir(mod.path) is None:
             raise NotAMatchError("no tokenizer_2 folder resolvable for this SDNQ T5 encoder layout")
 
+        raise_if_sdnq_settings_unreadable(te_dir)
+
         return cls(**override_fields)
 
     @staticmethod
@@ -184,15 +205,8 @@ class T5Encoder_SDNQ_Config(Config_Base):
 
     @classmethod
     def _raise_if_not_sdnq_quantized(cls, te_dir) -> None:
-        quant_config_path = te_dir / "quantization_config.json"
-        if quant_config_path.exists():
-            try:
-                with open(quant_config_path, "r", encoding="utf-8") as f:
-                    quant_config = json.load(f)
-            except (OSError, ValueError):
-                quant_config = {}
-            if quant_config.get("quant_method") == "sdnq":
-                return
+        if _marker_names_sdnq(te_dir):
+            return
 
         if _safetensors_dir_has_sdnq_keys(te_dir):
             return

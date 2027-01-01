@@ -59,6 +59,7 @@ from invokeai.backend.model_manager.configs.main import Main_Diffusers_LTX2_Conf
 from invokeai.backend.model_manager.taxonomy import BaseModelType, LTX2VariantType, ModelFormat, ModelType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import LTX2ConditioningInfo
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_working_memory import estimate_audio_working_memory_ltx2
 
 
 def _identifier(key: str = "transformer") -> ModelIdentifierField:
@@ -534,6 +535,110 @@ def test_a_gguf_transformer_reserves_its_dequant_transient() -> None:
 
     # At least the bfloat16 copy of the weight it dequantizes, beyond what the same dense model reserves.
     assert reserved(packed) - reserved(torch.zeros(128, 64, dtype=torch.bfloat16)) >= 128 * 64 * 2
+
+
+@pytest.mark.parametrize("generated", [False, True], ids=["retained-fp8", "generated-fp8"])
+@pytest.mark.parametrize("fp8_matmul_enabled", [False, True], ids=["fp8-compute-off", "fp8-compute-on"])
+@pytest.mark.parametrize("patch_fp8_layer", [False, True], ids=["dense-only-target", "fp8-target"])
+def test_scaled_fp8_ltx_reserves_sidecar_patches_and_cast_scratch(
+    monkeypatch, generated: bool, fp8_matmul_enabled: bool, patch_fp8_layer: bool
+) -> None:
+    """FP8 linears always sidecar-patch; their fallback decode scratch remains needed when FP8 compute is enabled."""
+    import invokeai.app.invocations.ltx2.ltx2_denoise as denoise_module
+    import invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_linear as custom_linear
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_linear import (
+        CustomLinear,
+    )
+    from invokeai.backend.patches.layers.full_layer import FullLayer
+    from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+    from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
+
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", staticmethod(lambda: torch.device("cpu")))
+    monkeypatch.setattr(custom_linear, "is_fp8_matmul_enabled", lambda: fp8_matmul_enabled)
+    monkeypatch.setattr(custom_linear, "device_supports_fp8_matmul", lambda _device: True)
+    monkeypatch.setattr(
+        denoise_module,
+        "build_denoise_state",
+        lambda **_kwargs: SimpleNamespace(video_latents=torch.zeros(1, 8, 128), audio_latents_count=4),
+    )
+
+    model = torch.nn.Module()
+    model.proj = CustomLinear(64, 128, bias=False)
+    model.dense = torch.nn.Linear(64, 128, bias=False, dtype=torch.bfloat16)
+    layer = model.proj
+    layer.weight = torch.nn.Parameter(torch.ones(128, 64, dtype=torch.float8_e4m3fn), requires_grad=False)
+    layer.register_buffer("weight_scale", torch.tensor(0.5, dtype=torch.float32), persistent=False)
+    if generated:
+        layer._fp8_generated = True
+    assert layer._can_use_fp8_matmul(torch.ones(1, 64, dtype=torch.bfloat16)) is fp8_matmul_enabled
+
+    patch_target = "proj" if patch_fp8_layer else "dense"
+    patch = ModelPatchRaw(layers={f"lora_transformer-{patch_target}": FullLayer(torch.ones(128, 64), None)})
+
+    def reserved(with_lora: bool) -> int:
+        info = MagicMock()
+        info.model = model
+        info.model_on_device = MagicMock(side_effect=_StopAtReservation)
+        context = _context()
+        context.models.load.return_value = info
+        context.models.get_config.return_value = SimpleNamespace(format=ModelFormat.Checkpoint)
+        context.conditioning.load.return_value = SimpleNamespace(
+            conditionings=[
+                LTX2ConditioningInfo(
+                    video_embeds=torch.zeros(1, 4, 8),
+                    audio_embeds=torch.zeros(1, 4, 6),
+                    attention_mask=torch.ones(1, 4, dtype=torch.int64),
+                )
+            ]
+        )
+        node = _denoise(
+            transformer=LTX2TransformerField(
+                transformer=_identifier(),
+                variant=LTX2VariantType.Distilled.value,
+                loras=[LoRAField(lora=_identifier("lora"), weight=1.0)] if with_lora else [],
+            ),
+            width=64,
+            height=64,
+            num_frames=9,
+        )
+        if with_lora:
+            monkeypatch.setattr(node, "_materialize_lora_patches", lambda _context: [(patch, 1.0, None)])
+        with pytest.raises(_StopAtReservation):
+            node.invoke(context)
+        return info.model_on_device.call_args.kwargs["working_mem_bytes"]
+
+    assert reserved(False) - LTX2DenoiseInvocation._estimate_working_memory(8, 4) == peak_fp8_cast_transient_bytes(
+        model, torch.bfloat16
+    )
+    expected_patch_bytes = 128 * 64 * 4 + 1024**3 if patch_fp8_layer else 0
+    assert reserved(True) - reserved(False) == expected_patch_bytes
+
+
+@pytest.mark.parametrize("weight", [0.0, -1.0], ids=["zero-skips-load-and-pin", "negative-weight-stays-active"])
+def test_ltx_zero_weight_lora_is_filtered_before_loading_and_cache_pinning(weight: float) -> None:
+    from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+
+    patch = ModelPatchRaw(layers={})
+    lora_info = MagicMock()
+    lora_info.model = patch
+    lora_info.model_in_ram.return_value = None
+    context = _context()
+    context.models.load.return_value = lora_info
+    lora = _identifier("lora")
+    node = _denoise(
+        transformer=LTX2TransformerField(transformer=_identifier(), loras=[LoRAField(lora=lora, weight=weight)])
+    )
+
+    patches = node._materialize_lora_patches(context)
+
+    if weight == 0:
+        assert patches == []
+        context.models.load.assert_not_called()
+        lora_info.model_in_ram.assert_not_called()
+    else:
+        assert patches == [(patch, weight, None)]
+        context.models.load.assert_called_once_with(lora)
+        lora_info.model_in_ram.assert_called_once_with()
 
 
 def test_the_refine_pass_forwards_the_noise_level_the_node_was_given(monkeypatch) -> None:
@@ -1186,6 +1291,30 @@ def _extend_with_audio(**kwargs) -> LTX2ExtendConditioningInvocation:
         vocoder=LTX2VocoderField(vocoder=_identifier("vocoder")),
         **kwargs,
     )
+
+
+@pytest.mark.parametrize(("extend", "latent_count"), [(False, 25), (True, 17)])
+def test_vocoder_keeps_the_audio_vaes_working_memory_free(
+    monkeypatch: pytest.MonkeyPatch, extend: bool, latent_count: int
+) -> None:
+    context = _ltx2_vae_context()
+    vae = context.models.load.return_value
+    vocoder = MagicMock()
+    vocoder.model_on_device.side_effect = _StopAtReservation
+    context.models.load.side_effect = lambda identifier: vocoder if identifier.key == "vocoder" else vae
+    # One second at 24 fps. The extension encodes only the last 17 frames.
+    module = ltx2_extend_conditioning if extend else ltx2_audio_conditioning
+    monkeypatch.setattr(module, "extract_audio_pcm", lambda *_a, **_k: (np.zeros((2, 16000)), 16000))
+
+    with pytest.raises(_StopAtReservation):
+        if extend:
+            _extend_with_audio(fps=24.0)._hold_soundtrack_opening(context, Path("clip.mp4"), 17, 24)
+        else:
+            _audio_conditioning(fps=24.0).invoke(context)
+
+    expected = estimate_audio_working_memory_ltx2(latent_count)
+    assert vae.model_on_device.call_args.kwargs["working_mem_bytes"] == expected
+    assert vocoder.model_on_device.call_args.kwargs.get("working_mem_bytes") == expected
 
 
 def test_an_extension_holds_the_closing_sound_of_the_clip_it_continues(monkeypatch: pytest.MonkeyPatch) -> None:

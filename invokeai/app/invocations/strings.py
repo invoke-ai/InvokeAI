@@ -21,10 +21,10 @@ class StringPosNegOutput(BaseInvocationOutput):
     title="String Split Negative",
     tags=["string", "split", "negative"],
     category="strings",
-    version="1.0.1",
+    version="1.0.2",
 )
 class StringSplitNegInvocation(BaseInvocation):
-    """Splits string into two strings, inside [] goes into negative string everthing else goes into positive string. Each [ and ] character is replaced with a space"""
+    """Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each unescaped [ adds a space to the negative string, each unescaped ] is removed"""
 
     string: str = InputField(default="", description="String to split", ui_component=UIComponent.Textarea)
 
@@ -39,7 +39,8 @@ class StringSplitNegInvocation(BaseInvocation):
                 n_string += " "
                 brackets_depth += 1
             elif char == "]" and not escaped:
-                brackets_depth -= 1
+                # an unmatched "]" must not push the depth below zero
+                brackets_depth = max(brackets_depth - 1, 0)
                 char = " "
             elif brackets_depth > 0:
                 n_string += char
@@ -65,11 +66,11 @@ class String2Output(BaseInvocationOutput):
 
 @invocation("string_split", title="String Split", tags=["string", "split"], category="strings", version="1.0.1")
 class StringSplitInvocation(BaseInvocation):
-    """Splits string into two strings, based on the first occurance of the delimiter. The delimiter will be removed from the string"""
+    """Splits string into two strings, based on the first occurrence of the delimiter. The delimiter will be removed from the string"""
 
     string: str = InputField(default="", description="String to split", ui_component=UIComponent.Textarea)
     delimiter: str = InputField(
-        default="", description="Delimiter to spilt with. blank will split on the first whitespace"
+        default="", description="Delimiter to split with. blank will split on the first whitespace"
     )
 
     def invoke(self, context: InvocationContext) -> String2Output:

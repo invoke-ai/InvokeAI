@@ -1,0 +1,30 @@
+---
+title: Bekannte Fehler
+description: Stellen, an denen sich die aktuelle Version noch nicht so verhält, wie die Dokumentation es beschreibt, mit Workarounds.
+lastUpdated: 2026-10-26
+---
+
+Diese Seite listet bekannte Fälle auf, in denen sich InvokeAI noch nicht so verhält, wie diese Dokumentation es beschreibt, oder sich nicht mehr so verhält wie v6. Jeder Eintrag erklärt, was stattdessen passiert und wie Sie das Problem umgehen. Einträge werden entfernt, sobald die Korrektur veröffentlicht ist.
+
+## v7.0.0-alpha
+
+### Zugriff über reines HTTP: Ein anderer Tab kann die ungespeicherten Änderungen eines noch geöffneten Tabs übernehmen
+
+**Dokumentiertes Verhalten:** Wenn eine Änderung noch nicht gespeichert werden kann, behält Ihr Browser sie, und der Tab, der sie vorgenommen hat, versucht es weiter, bis das Speichern gelingt. Siehe [Speichern und Synchronisieren](/users-guide/projects/introduction/#saving-and-syncing).
+
+**Aktuelles Verhalten:** Wenn Invoke über reines HTTP von einer Netzwerkadresse aus geöffnet wird (zum Beispiel `http://192.168.1.20:9090`, von einem anderen Computer oder von dem, auf dem Invoke läuft), schaltet der Browser eine Funktion ab, mit der Invoke geöffnete Tabs auseinanderhält (Web Locks). Invoke kann dann nicht feststellen, ob ein anderer Tab noch geöffnet ist. Wenn Sie Invoke in einem weiteren Tab öffnen oder einen anderen Tab neu laden, übernimmt dieser die ungespeicherten Änderungen, die ein noch geöffneter Tab hält: eine Bearbeitung, deren Speichern noch nicht abgeschlossen war, als der Tab ausgeblendet wurde, oder eine, die zurückgehalten wurde, während der Server nicht erreichbar war. Der zweite Tab speichert sie, und wenn Sie die Bearbeitung im ersten Tab rückgängig machen, wird sie nicht mehr entfernt.
+
+**Workaround:** Öffnen Sie Invoke über HTTPS oder unter `localhost` auf dem Computer, auf dem es läuft. Dort stellen Browser Web Locks bereit.
+
+### Zugriff über reines HTTP: Kopieren ist deaktiviert und einige Projektaktionen funktionieren nur in einem Tab
+
+**Dokumentiertes Verhalten:** Kopierschaltflächen legen Text und Bilder in Ihre Zwischenablage. Das Löschen eines Projekts, das Auflösen eines Speicherkonflikts und das Verwerfen von Wiederherstellungsdaten der Warteschlange warten jeweils, bis kein anderer geöffneter Tab mehr die Warteschlange dieses Projekts ausführt.
+
+**Aktuelles Verhalten:** Über reines HTTP von einer Netzwerkadresse aus schaltet der Browser neben Web Locks auch den Zugriff auf die Zwischenablage ab. Das Launchpad zeigt einen entsprechenden Hinweis an, den Sie für diese Adresse ausblenden können. Dann gilt:
+
+- Kopierschaltflächen und Kopier-Menüeinträge bleiben sichtbar, sind aber deaktiviert und weisen darauf hin, dass Kopieren HTTPS oder localhost erfordert.
+- Auf dem Canvas zeigen die Tastenkürzel zum Kopieren, Ausschneiden und Einfügen eine Meldung an, dass sie HTTPS oder localhost erfordern.
+- Das Löschen eines Projekts sowie **Discard** oder **Save as new** bei einem Speicherkonflikt funktionieren nur im aktuellen Tab. Invoke verweigert die Aktion weiterhin, solange es von Warteschlangenläufen für das Projekt weiß, kann aber Läufe in einem anderen geöffneten Tab, die es noch nicht erfasst hat, nicht sehen. Lassen Sie Invoke nur in einem Tab geöffnet, während Sie diese Aktionen ausführen.
+- Das Verwerfen von Wiederherstellungsdaten der Warteschlange wird verweigert, weil Invoke nicht bestätigen kann, dass kein anderer Tab diese Läufe noch ausführt. Sie können die Daten aber weiterhin exportieren.
+
+**Workaround:** Öffnen Sie Invoke über HTTPS oder unter `localhost` auf dem Computer, auf dem es läuft. Dort stellen Browser beides bereit.

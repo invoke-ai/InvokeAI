@@ -1,0 +1,131 @@
+---
+title: Tiny-AutoEncoder-Vorschauen
+lastUpdated: 2026-11-10
+sidebar:
+  order: 13
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components'
+
+Während ein Modell entrauscht, zeigt InvokeAI nach jedem Schritt eine Vorschau des Bildes. Standardmäßig ist die Vorschau eine lineare
+Projektion der Latents: ein Pixel pro Latent, hochskaliert, daher unscharf und mit nur ungefähren Farben. Ein
+**Tiny AutoEncoder** (TAE) ist ein kleiner Decoder von [madebyollin](https://github.com/madebyollin/taesd) (MIT-Lizenz),
+der dieselben Latents in eine Vorschau nahe am endgültigen Bild umwandelt, in wenigen zehn Millisekunden auf einer RTX 4090. Er ist für
+eine GPU gedacht; Dekodieren auf der CPU ist möglich, aber langsamer (siehe [Den Decoder auf der CPU ausführen](#running-the-decoder-on-the-cpu)).
+
+TAE-Vorschauen ändern nur, was Sie während einer laufenden Generierung sehen. Das fertige Bild wird wie immer vom VAE des Modells
+dekodiert und ist mit ein- oder ausgeschalteter Einstellung identisch.
+
+## TAE-Vorschauen aktivieren
+
+<Steps>
+1. Setzen Sie die Option in `invokeai.yaml` und starten Sie InvokeAI dann neu:
+
+   ```yaml
+   tiny_autoencoder_previews: true
+   ```
+
+   Es handelt sich um eine Servereinstellung, die standardmäßig aus ist. Siehe [Alle Einstellungen](/configuration/invokeai-yaml/#all-settings).
+
+2. Installieren Sie unter **Model Manager → Starter Models** den Tiny AutoEncoder für die Familien, mit denen Sie generieren
+   (suchen Sie nach *preview decoder*). Jeder ist 5 bis 31 MB groß. Wenn Sie nach der Familie Ihres Modells filtern, wird auch dessen
+   Decoder angezeigt, selbst wenn er unter einer anderen Familie eingeordnet ist, und ein ausgewähltes Bundle nennt seinen fehlenden Decoder
+   in seiner Zusammenfassungszeile.
+</Steps>
+
+| Starter-Modell | Vorschauen für |
+|---|---|
+| TAESD (SD 1.x/2.x preview decoder) | SD 1.x, SD 2.x |
+| TAESDXL (SDXL preview decoder) | SDXL, SDXL Refiner |
+| TAESD3 (SD3 preview decoder) | SD 3 |
+| TAEF1 (FLUX.1 preview decoder) | FLUX.1, Z-Image |
+| TAEF2 (FLUX.2 preview decoder) | FLUX.2, FLUX.3, ERNIE-Image, Ideogram 4, MOSS-Image |
+| TAEQI2.1 (Qwen-Image-2.1 preview decoder) | Qwen-Image-2.1 |
+| TAEW2.1 (Wan 2.1 VAE preview decoder) | Wan 2.2 T2V und I2V A14B, Qwen-Image, Qwen-Image Edit, Krea-2, Anima |
+| TAEW2.2 (Wan 2.2 TI2V-5B preview decoder) | Wan 2.2 TI2V-5B |
+| TAELTX2.3 (LTX-2.5 preview decoder) | LTX-2.5 |
+
+Ein TAE bedient jede Familie, die in seinem Latent Space entrauscht, Sie brauchen also nur einen pro Zeile. Wie Sie eine TAE-Datei
+installieren, die Sie bereits haben, und welche Dateien InvokeAI akzeptiert, lesen Sie unter [Vorschau-Decoder](/users-guide/models/model-format-support/#preview-decoders-tiny-autoencoders).
+
+FLUX.1, FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image, Anima und LTX-2.5 zeigen in der Vorschau das Bild, das das Modell vorhersagt, daher ist die
+Vorschau ab dem ersten Schritt sauber. Z-Image, SD 3, Qwen-Image-2.1, Qwen-Image, Krea-2, Wan 2.2 und Ideogram 4
+zeigen das aktuelle verrauschte Latent: Frühe Vorschauen zeigen scharfes Rauschen, das mit fortschreitendem Denoising verschwindet. Bei SD 1.x/2.x und
+SDXL hängt es vom Scheduler ab: DDIM, DDPM, Euler, Euler a, Heun, LMS, KDPM2, KDPM2 a und DPM++ SDE liefern ihre
+Vorhersage und eine saubere Vorschau; DPM++ 2M, 2M SDE, 3M und 2S, UniPC, DEIS, PNDM, LCM, TCD und ER-SDE zeigen das verrauschte
+Latent.
+
+Eine Videovorschau zeigt das mittlere Frame des Clips. Bei Wan 2.2 dekodiert der TAE es zusammen mit dem vorhergehenden Frame,
+das er als Kontext für ein scharfes Ergebnis benötigt; LTX-2.5 dekodiert das mittlere Frame allein.
+
+CogView4 behält die lineare Vorschau. MiniMax H3 erstellt Vorschauen immer mit seinem eigenen integrierten Decoder, unabhängig von
+dieser Einstellung.
+
+## Kosten und Fallback
+
+Dekodiert werden nur die Vorschau-Frames, die tatsächlich an die Oberfläche gesendet werden, jeweils zwischen zwei Denoising-Schritten. Vorschauen sind
+an ihrer langen Kante begrenzt: auf 512 Pixel für TAEW2.1, dessen Dekodierung bei 1024×1024 etwa 2 GB VRAM benötigen würde, und
+auf 1024 Pixel für jeden anderen TAE. Größere Generierungen werden in reduzierter Auflösung als Vorschau erstellt und in voller Größe angezeigt.
+
+Gemessen auf einer RTX 4090 in fp16 beim Dekodieren eines Latents an der Grenze:
+
+| TAE | Grenze | Zeit pro Vorschau | VRAM während der Dekodierung |
+|---|---|---|---|
+| TAESD, TAESDXL, TAESD3, TAEF1, TAEF2 | 1024 Pixel | etwa 25 ms | etwa 0,65 GB |
+| TAEQI2.1 | 1024 Pixel | etwa 25 ms | etwa 0,16 GB |
+| TAEW2.1 | 512 Pixel | etwa 10–20 ms | etwa 0,54 GB |
+| TAEW2.2 | 1024 Pixel | etwa 24 ms | etwa 0,54 GB |
+| TAELTX2.3 | 1024 Pixel | etwa 29 ms | etwa 0,27 GB |
+
+Eine Wan-2.2-Videovorschau, die zwei Latent-Frames dekodiert, dauert unter etwa 32 ms. InvokeAI reserviert dafür von 832×480 bis 1280×720 bis zu 617 MiB
+VRAM und bei 1024×1024 1093 MiB; auf einer RTX 4090 wurden bis zu 599 bzw. 1064 MiB genutzt. Auf einer CPU dauert eine Vorschau
+etwa 0,3 bis 1,1 Sekunden für ein Frame (siehe [Den Decoder auf der CPU ausführen](#running-the-decoder-on-the-cpu)).
+
+InvokeAI verteilt TAE-Vorschau-Frames so, dass Vorschauen höchstens etwa ein Zehntel der Denoising-Zeit kosten. Bei schnellen Modellen
+aktualisiert sich die Vorschau daher einige Male pro Sekunde statt nach jedem Schritt. In der Praxis sind die Kosten geringer: Auf
+einer RTX 4090 dauerte das Entrauschen eines 1024×1024-SDXL-Bildes in 30 Schritten mit TAE-Vorschauen etwa 4,44 s gegenüber 4,18 s
+ohne, also rund 6 % mehr.
+
+InvokeAI fällt von selbst auf die lineare Vorschau zurück, und die Generierung läuft immer weiter:
+
+- **Kein passender TAE installiert:** lineare Vorschauen. Das Serverprotokoll nennt einmalig, welches Starter-Modell zu installieren ist und
+  unter welcher Familie die Starter-Liste es zeigt.
+- **Der TAE passt neben dem laufenden Modell nicht in den VRAM:** lineare Vorschauen für diese Generierung, einmalig im
+  Serverprotokoll vermerkt (`Tiny AutoEncoder '...' does not fit in VRAM next to the running model`). Das ist immer dann der Fall, wenn
+  das Hauptmodell nur teilweise in den VRAM geladen ist, etwa auf Karten mit wenig VRAM. Um dort trotzdem TAE-Vorschauen zu erhalten, führen Sie den
+  Decoder auf der CPU aus.
+- **Laden oder Dekodieren des TAE schlägt fehl:** eine Warnung mit dem Fehler im Serverprotokoll, einmal pro Fehlerart,
+  danach lineare Vorschauen für den Rest dieser Generierung.
+
+## Den Decoder auf der CPU ausführen
+
+Der Schalter spielt nur eine Rolle, solange `tiny_autoencoder_previews` eingeschaltet ist. Wenn die obige Protokollzeile erscheint oder Ihre GPU so
+ausgelastet ist, dass Sie ihren Speicher lieber für das Modell freihalten möchten, öffnen Sie den TAE im **Model Manager** und schalten Sie
+**Decode previews on CPU** ein. Die Einstellung wird sofort gespeichert. Der Decoder liegt dann im System-RAM, benötigt nie VRAM und
+dekodiert in float32 auf der CPU, sodass er auch funktioniert, während das Generierungsmodell die GPU ausfüllt. Die Änderung gilt ab der
+nächsten Generierung.
+
+Dekodieren auf einer CPU kostet mehr Zeit, daher begrenzt InvokeAI den Aufwand:
+
+- Die Vorschau wird an ihrer langen Kante mit höchstens 512 Pixeln dekodiert, unabhängig von der üblichen Grenze des TAE, und in voller
+  Größe angezeigt.
+- Gemessen auf einem Ryzen 9 7900 (8 Threads, float32): TAESDXL und TAEF2 brauchen bei 512 Pixeln etwa 0,3 bis 0,4 s pro Frame
+  (1,7 s bei 1024 Pixeln, deshalb gibt es die Grenze). TAEW2.1 braucht etwa 0,8 bis 1,1 s für ein einzelnes Frame (Anima,
+  Qwen-Image, Krea-2); ein Wan-Fenster mit zwei Frames braucht bei 1024×1024 etwa 1,9 s und bei 832×480 etwa 1,0 s. TAEW2.2 und
+  TAELTX2.3 wurden nicht auf einer CPU gemessen. Langsamere CPUs brauchen länger.
+- Frames werden weiterhin nach ihren gemessenen Kosten verteilt, daher aktualisieren sich Vorschauen mit einem CPU-Decoder seltener: Auf ein Frame mit
+  0,4 s Kosten folgen rund 8 s ohne neues Frame. Das letzte Frame (100 %) wird unabhängig vom Abstand immer dekodiert.
+  Jedes Frame wird zwischen zwei Denoising-Schritten dekodiert, sodass die GPU darauf wartet: Auf einer RTX 4090 mit nur teilweise
+  im VRAM liegendem Modell (1024×1024, 30 Schritte) verlängerte ein CPU-Decoder das Denoising gegenüber linearen Vorschauen um etwa 7 % (SDXL, alle 5 s ein Frame) und 9 % (Anima, alle
+  12 s ein Frame).
+- Bei mehreren GPUs konkurriert eine CPU-Dekodierung mit der CPU-Arbeit der anderen Generierungs-Threads.
+- Eine CPU-Dekodierung braucht vorübergehend RAM, den der Model-Cache nicht mitzählt: etwa 0,3 GB für TAESDXL bei 512 Pixeln und
+  etwa 1,2 GB für ein TAEW2.1-Fenster mit zwei Frames. Meldet PyTorch, dass die Speicherzuweisung fehlgeschlagen ist, fallen die Vorschauen für den Rest
+  dieser Generierung auf linear zurück; auf einem Linux-Host mit Memory Overcommit kann stattdessen der Out-of-Memory-Killer des Systems
+  den Prozess beenden.
+
+Reine CPU-Installationen dekodieren ohnehin auf der CPU und unterliegen derselben 512-Pixel-Grenze.
+
+<Aside type="note">
+Passt mehr als ein installierter TAE zu einer Familie, verwendet InvokeAI den, dessen Name alphabetisch zuerst kommt.
+</Aside>

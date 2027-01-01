@@ -23,7 +23,9 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux2.latent_norm import bn_normalize
 from invokeai.backend.flux2.sampling_utils import pack_flux2
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
+from invokeai.backend.util.vae_strips import encode_image
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
     flux2_vae_attention_materializes,
@@ -39,8 +41,11 @@ MAX_PIXELS_MULTI_REF = 1024**2  # ~1M pixels
 REF_ENCODE_TILE_SIZE = 512
 # An untiled reference encode is taken only while its estimated peak stays within this share of the device's
 # memory. The rest is for what the cache cannot evict for it: the VAE itself, models locked by the running
-# graph, the CUDA context and allocator slack. A 1 MP reference (estimated 2.2 GB, measured 2.1 on an RTX 4090)
-# stays untiled on an 8 GB card; a 4 MP one (8.6 GB, measured 8.3) is tiled there and untiled on a 24 GB card.
+# graph, the CUDA context and allocator slack. A whole-pass encode of a 1 MP reference (estimated 2.2 GB, measured 2.1
+# on an RTX 4090) stays untiled on an 8 GB card; a 4 MP one (8.6 GB, measured 8.3) is tiled there and untiled on a
+# 24 GB card. With the `vae_strips` setting on, a CUDA or ROCm GPU runs the untiled encode in strips
+# (`invokeai.backend.util.vae_strips`) and takes about a quarter of that, so little is tiled on CUDA. On ROCm the score
+# matrix is never zero, even in chunks (`flux2_vae_attention_materializes`), so every reference is tiled there.
 UNTILED_REF_ENCODE_MAX_VRAM_FRACTION = 0.5
 
 
@@ -83,16 +88,14 @@ def reference_encode_tile_size(
     """The tile size a reference encode runs at, or None for an untiled encode.
 
     ``"if_attention_materializes"`` encodes untiled unless the mid-block attention would materialize its score
-    matrix (ROCm, MPS) or the untiled peak would not fit the device (see UNTILED_REF_ENCODE_MAX_VRAM_FRACTION).
+    matrix (ROCm, MPS) or the untiled peak exceeds the available device memory budget (see
+    UNTILED_REF_ENCODE_MAX_VRAM_FRACTION).
     """
     if tiling == "always" or flux2_vae_attention_materializes(image_tensor, vae, device):
         return REF_ENCODE_TILE_SIZE
-    if device.type == "cuda":
-        total_memory = torch.cuda.get_device_properties(device).total_memory
-    elif device.type == "xpu":
-        total_memory = int(torch.xpu.get_device_properties(device).total_memory)
-    else:
-        return None  # CPU encodes in system RAM.
+    total_memory = execution_capacity_bytes(device, purpose="reference_encode")
+    if total_memory is None:
+        return None
     untiled_estimate = estimate_vae_working_memory_flux2(
         operation="encode", image_tensor=image_tensor, vae=vae, tile_size=None, device=device
     )
@@ -137,33 +140,24 @@ def encode_reference_image(
         vae_dtype = vae_compute_dtype(vae)
         image_tensor = image_tensor.to(device=device, dtype=vae_dtype)
 
-        # Where SDPA materializes the encoder mid-block's attention matrix (ROCm, MPS), an untiled
-        # encode grows quadratically -- ~15GB at 1024px, hundreds of GB at the 2024px reference cap;
-        # on CUDA it stays linear but can still outgrow a small card (see reference_encode_tile_size).
+        # Where SDPA materializes the encoder mid-block's attention matrix whole (MPS, and ROCm builds without the
+        # chunking guard), an untiled encode grows with the square of the pixels -- an estimated 4 GiB at 1024px, 65
+        # GiB at the 2024px reference cap. With the ROCm guard the matrix is computed in chunks of at most 1 GiB, but
+        # such an encode is tiled all the same. On CUDA it stays linear but can still outgrow a small card (see
+        # reference_encode_tile_size).
         # A tiled encode is bounded by one tile. The VAE's default tile size equals its sample_size
         # (1024), which still OOMs per tile where the matrix materializes, so force a 512px tile.
-        # Save/restore the tiling config because this VAE is a shared, cached instance (e.g.
-        # the final image decode must not inherit these settings).
-        downsample = 2 ** (len(vae.config.block_out_channels) - 1)
-        prev_tiling = (vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size)
-        vae.use_tiling = tile_size is not None
-        if tile_size is not None:
-            vae.tile_sample_min_size = tile_size
-            vae.tile_latent_min_size = tile_size // downsample
-        try:
-            latent_dist = vae.encode(image_tensor, return_dict=False)[0]
+        latent_dist = encode_image(vae, image_tensor, tile_size)
 
-            # Use mode() for deterministic encoding (no sampling)
-            if hasattr(latent_dist, "mode"):
-                latents = latent_dist.mode()
-            elif hasattr(latent_dist, "sample"):
-                latents = latent_dist.sample()
-            else:
-                latents = latent_dist
-        finally:
-            vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size = prev_tiling
+        # Use mode() for deterministic encoding (no sampling)
+        if hasattr(latent_dist, "mode"):
+            latents = latent_dist.mode()
+        elif hasattr(latent_dist, "sample"):
+            latents = latent_dist.sample()
+        else:
+            latents = latent_dist
 
-        TorchDevice.empty_cache()
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
     return latents
 

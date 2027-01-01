@@ -16,7 +16,7 @@ from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
     FastAPIEvent,
-    QueueClearedEvent,
+    QueueItemsCanceledEvent,
     QueueItemStatusChangedEvent,
     UserAccessChangedEvent,
     register_events,
@@ -50,7 +50,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContextDat
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import calibration_run_id
 from invokeai.app.util.profiler import Profiler
 from invokeai.app.util.startup_utils import log_attention_backends
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.attention import attention_caller
 from invokeai.backend.util.device_pool import (
     GENERATION_DEVICE_POOL,
@@ -511,7 +511,7 @@ class DefaultSessionRunner(SessionRunnerBase):
                 # attributed to its type, which the pinned-kernel report (`attention_backend`) names.
                 # Leaving `invocation_resources` releases what the context held for the run, however it ended.
                 with (
-                    self._maybe_offload_to_idle_gpu(invocation),
+                    self._maybe_offload_to_idle_gpu(invocation, queue_item.session_id),
                     attention_caller(invocation.get_type()),
                     data.invocation_resources,
                 ):
@@ -629,7 +629,7 @@ class DefaultSessionRunner(SessionRunnerBase):
         self.workflow_call_coordinator.begin_workflow_call_boundary(invocation, queue_item, workflow_record)
 
     @contextmanager
-    def _maybe_offload_to_idle_gpu(self, invocation: BaseInvocation) -> Iterator[None]:
+    def _maybe_offload_to_idle_gpu(self, invocation: BaseInvocation, session_id: str) -> Iterator[None]:
         """Temporarily re-pin this worker thread to an idle GPU for a text-encoder node.
 
         When ``offload_text_encoders_to_idle_gpus`` is enabled and an idle generation GPU can be
@@ -669,7 +669,10 @@ class DefaultSessionRunner(SessionRunnerBase):
             # already-summarized one — so without this swap the encoder's cache hits/misses would be
             # lost to (or corrupt) another session's numbers.
             borrowed_cache = load.ram_cache if load is not None else None
-            swap_stats = borrowed_cache is not None and native_cache is not None and borrowed_cache is not native_cache
+            lent = borrowed_cache is not None and borrowed_cache is not native_cache
+            if lent:
+                borrowed_cache.begin_session(session_id)
+            swap_stats = lent and native_cache is not None
             saved_borrowed_stats = borrowed_cache.stats if swap_stats else None
             try:
                 if swap_stats:
@@ -694,10 +697,21 @@ class DefaultSessionRunner(SessionRunnerBase):
         if self._profiler is not None:
             self._profiler.start(profile_id=queue_item.session_id)
 
+        self._begin_cache_session(queue_item)
         self._offload_other_architectures(queue_item)
 
         for callback in self._on_before_run_session_callbacks:
             callback(queue_item=queue_item)
+
+    def _begin_cache_session(self, queue_item: SessionQueueItem) -> None:
+        """Tell this worker's model cache which session runs, which its VRAM offload order goes by.
+
+        A cache the session borrows is told at each borrow (`_maybe_offload_to_idle_gpu`).
+        """
+        model_manager = getattr(self._services, "model_manager", None)
+        load = model_manager.load if model_manager is not None else None
+        if load is not None:
+            load.ram_cache.begin_session(queue_item.session_id)
 
     def _offload_other_architectures(self, queue_item: SessionQueueItem) -> None:
         """Clear this worker's VRAM of models the session does not name when it switches architecture.
@@ -757,16 +771,19 @@ class DefaultSessionRunner(SessionRunnerBase):
                 )
             self._settled_item = queue_item
 
-            # We'll get a GESStatsNotFoundError if we try to log stats for an untracked graph, but in the processor
-            # we don't care about that - suppress the error.
-            with suppress(GESStatsNotFoundError):
-                self._services.performance_statistics.log_stats(queue_item.session.id)
+        except SessionQueueItemNotFoundError:
+            return
+        finally:
+            # Statistics belong to the executed session, even if its queue item was deleted.
+            try:
+                with suppress(GESStatsNotFoundError):
+                    self._services.performance_statistics.log_stats(queue_item.session.id)
+            finally:
                 self._services.performance_statistics.reset_stats(queue_item.session.id)
 
+        with suppress(SessionQueueItemNotFoundError):
             for callback in self._on_after_run_session_callbacks:
                 callback(queue_item=queue_item)
-        except SessionQueueItemNotFoundError:
-            pass
 
     def _on_before_run_node(self, invocation: BaseInvocation, queue_item: SessionQueueItem):
         """Called before a node is run.
@@ -993,7 +1010,7 @@ class DefaultSessionProcessor(SessionProcessorBase):
         self._resume_event = ThreadEvent()
         self._stop_event = ThreadEvent()
 
-        register_events(QueueClearedEvent, self._on_queue_cleared)
+        register_events(QueueItemsCanceledEvent, self._on_queue_items_canceled)
         register_events(BatchEnqueuedEvent, self._on_batch_enqueued)
         register_events(QueueItemStatusChangedEvent, self._on_queue_item_status_changed)
         register_events(UserAccessChangedEvent, self._on_user_access_changed)
@@ -1115,24 +1132,15 @@ class DefaultSessionProcessor(SessionProcessorBase):
         for worker in self._workers:
             worker.poll_now_event.set()
 
-    async def _on_queue_cleared(self, event: FastAPIEvent[QueueClearedEvent]) -> None:
-        # Cancel every worker currently running an item covered by the clear. A user-scoped
-        # clear (event.user_id set) covers only that user's items — other users' workers
-        # must keep running; setting their cancel event would stop a session whose row the
-        # clear didn't touch, abandoning it in_progress. (In-progress items in scope were
-        # also individually canceled by the service before the rows were deleted; this is
-        # the backstop for workers that claimed an item after that pass.)
+    async def _on_queue_items_canceled(self, event: FastAPIEvent[QueueItemsCanceledEvent]) -> None:
+        # Bulk cancellation and deletion identify the affected items after commit.
+        # A later generation in the same queue must not inherit an earlier clear.
         payload = event[1]
+        canceled_ids = set(payload.canceled_item_ids)
         canceled = False
         for worker in self._workers:
-            # Bound to a local for the same reason as in `_on_queue_item_status_changed`:
-            # the worker thread can clear the field between two reads of it.
             queue_item = worker.queue_item
-            if (
-                queue_item
-                and queue_item.queue_id == payload.queue_id
-                and (payload.user_id is None or queue_item.user_id == payload.user_id)
-            ):
+            if queue_item and queue_item.queue_id == payload.queue_id and queue_item.item_id in canceled_ids:
                 worker.cancel_event.set()
                 canceled = True
         if canceled:
@@ -1226,36 +1234,14 @@ class DefaultSessionProcessor(SessionProcessorBase):
                 return
 
     def _release_vram_after_session(self, worker: _SessionWorker, *, run_returned: bool) -> None:
-        """Return this worker's unoccupied cached VRAM to the driver now that its session is over.
-
-        A session that ended early -- canceled, failed in a node, or aborted by an error escaping the runner
-        (`run_returned` False) -- never ran the nodes that would release its working memory (a VAE decode, say). A
-        canceled or failed node also leaves its own working set orphaned in the caching allocator, so the GPU keeps
-        reporting the memory as used. Ask for the release explicitly. After an out-of-memory failure this matters
-        most: those blocks were the card's only headroom, and the next session can fail on its first device operation
-        that needs memory from the driver rather than from torch's allocator. On a multi-GPU box with a peer
-        mid-render the call is deferred (see `TorchDevice.empty_cache`) and runs at the first flush that finds no
-        other device mid-session. A session that ran to completion has released its own working memory along the way,
-        so it only flushes a release a peer deferred onto it -- a flag test when nothing is pending.
-
-        With `clear_vram_after_session`, every unlocked model on this worker's device also moves to
-        RAM first (it stays cached there), and the release is forced past a busy peer: deferred, it
-        would leave the freed memory with the allocator while this worker's next session budgets its
-        first load, which then loads at minimum residency. Once per session, and the user opted in.
-
-        Best effort: the session's outcome is already recorded, and neither the offload nor the forced release (which
-        raises when the device refuses it) on a sick device context may fail the worker.
-        """
+        """Release on the worker's pinned device. A cleanup failure must not change the recorded session outcome."""
         try:
             services = self._invoker.services
-            if services.configuration.clear_vram_after_session and services.model_manager.load is not None:
-                with MODEL_LOAD_LOCK.read_lock():
-                    services.model_manager.load.ram_cache.offload_models_from_vram_except(())
-                TorchDevice.empty_cache(force=True)
-            elif self._session_ended_early(worker, run_returned):
-                TorchDevice.empty_cache()
-            else:
-                TorchDevice.flush_deferred_empty_cache()
+            load = services.model_manager.load if services.configuration.clear_vram_after_session else None
+            MemoryManager.release_after_session(
+                offload_cache=load.ram_cache if load is not None else None,
+                interrupted=self._session_ended_early(worker, run_returned),
+            )
         except Exception:
             self._invoker.services.logger.warning(
                 f"Could not release cached VRAM after the session on {worker.label}", exc_info=True

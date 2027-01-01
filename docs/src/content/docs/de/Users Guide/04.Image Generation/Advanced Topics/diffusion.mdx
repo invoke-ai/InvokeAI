@@ -1,0 +1,77 @@
+---
+title: Diffusion
+lastUpdated: 2026-02-20
+sidebar:
+  order: 10
+---
+
+import { Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Wenn Sie sich die Zeit nehmen, den Diffusionsprozess zu verstehen, können Sie InvokeAI effektiver nutzen.
+
+## Bildraum vs. Latent Space
+
+Stable Diffusion arbeitet auf zwei grundlegende Arten — mit Bildern und mit Latents.
+
+<CardGrid>
+  <Card title="Bildraum" icon="seti:image">
+    Stellt Bilder in Pixelform dar, wie Sie sie betrachten. Das ist die endgültige visuelle Ausgabe, die Sie sehen.
+  </Card>
+  <Card title="Latent Space" icon="puzzle">
+    Stellt komprimierte Eingaben dar. Im Latent Space verarbeitet Stable Diffusion Bilder.
+  </Card>
+</CardGrid>
+
+:::note[Was ist ein VAE?]
+  Ein **VAE (Variational Auto Encoder)** komprimiert und kodiert Eingaben in den *Latent Space* und dekodiert Ausgaben zurück in den *Bildraum*.
+:::
+
+## Kernkomponenten
+
+Um den Diffusionsprozess vollständig zu verstehen, müssen wir einige weitere Begriffe kennen: **U-Net**, **CLIP** und **Conditioning**.
+
+<CardGrid>
+  <Card title="U-Net" icon="setting">
+    Ein Modell, das mit einer großen Zahl latenter Bilder trainiert wurde, denen bekannte Mengen zufälligen Rauschens hinzugefügt wurden. Gibt man dem U-Net ein leicht verrauschtes Bild, sagt es das Rauschmuster vorher, das vom Bild abgezogen werden muss, um das Original wiederherzustellen.
+  </Card>
+  <Card title="CLIP & Conditioning" icon="document">
+    **CLIP** ist ein Modell, das Text tokenisiert und in **Conditioning** kodiert. Dieses Conditioning leitet das Modell während der Denoising-Schritte an, ein neues Bild zu erzeugen.
+  </Card>
+</CardGrid>
+
+U-Net und CLIP arbeiten während der Bildgenerierung in jedem Denoising-Schritt zusammen. Das U-Net entfernt Rauschen, sodass das Ergebnis Bildern aus seinem Trainingsdatensatz ähnelt, während CLIP das U-Net zu Bildern hinführt, die Ihrem Prompt möglichst ähnlich sind.
+
+## Der Generierungsprozess
+
+<Tabs>
+  <TabItem label="Text-zu-Bild" icon="seti:default">
+    Wenn Sie ein Bild per Text-zu-Bild generieren, laufen im Latent Space mehrere Schritte ab:
+
+    <Steps>
+      1. **Rauscherzeugung:** Zufälliges Rauschen wird in der gewählten Höhe und Breite erzeugt. Die Eigenschaften des Rauschens werden durch den Seed bestimmt. Dieser Rauschtensor wird in den Latent Space übergeben. Wir nennen ihn *Rauschen A*.
+      2. **Rauschvorhersage:** Mithilfe des U-Nets eines Modells untersucht ein Rauschvorhersager *Rauschen A* und die von CLIP tokenisierten Wörter Ihres Prompts (Conditioning). Er erzeugt einen eigenen Rauschtensor, um vorherzusagen, wie das endgültige Bild im Latent Space aussehen könnte. Wir nennen ihn *Rauschen B*.
+      3. **Subtraktion:** *Rauschen B* wird von *Rauschen A* abgezogen, um ein latentes Bild zu erzeugen, das zum Prompt passt. Dieser Schritt wird so oft wiederholt, wie Sampler-Schritte gewählt sind.
+      4. **Dekodierung:** Das VAE dekodiert das endgültige latente Bild aus dem Latent Space in den Bildraum.
+    </Steps>
+  </TabItem>
+  <TabItem label="Bild-zu-Bild" icon="seti:image">
+    Bild-zu-Bild ist ein ähnlicher Prozess, bei dem sich nur der erste Schritt unterscheidet:
+
+    <Steps>
+      1. **Kodierung und Hinzufügen von Rauschen:** Das Eingabebild wird vom VAE aus dem Bildraum in den Latent Space kodiert. Anschließend wird dem latenten Eingabebild Rauschen hinzugefügt.
+         * **Denoising Strength** bestimmt, wie viele Rauschschritte hinzugefügt werden und wie viel Rauschen in jedem Schritt hinzukommt.
+         * Eine Stärke von `0` bedeutet 0 Schritte und kein hinzugefügtes Rauschen, was ein unverändertes Bild ergibt.
+         * Eine Stärke von `1` führt dazu, dass das Bild vollständig durch Rauschen ersetzt wird und alle Denoising-Schritte durchlaufen werden.
+      2. **Rauschvorhersage:** Mithilfe des U-Nets eines Modells untersucht ein Rauschvorhersager das verrauschte latente Bild und das Conditioning aus Ihrem Prompt. Er erzeugt einen eigenen Rauschtensor, um das endgültige Bild vorherzusagen.
+      3. **Subtraktion:** Das vorhergesagte Rauschen wird vom aktuellen Rauschen abgezogen, um ein latentes Bild zu erzeugen, das zum Prompt passt. Dieser Schritt wird für die verbleibenden Sampler-Schritte wiederholt.
+      4. **Dekodierung:** Das VAE dekodiert das endgültige latente Bild aus dem Latent Space in den Bildraum.
+    </Steps>
+  </TabItem>
+</Tabs>
+
+## Zusammenfassung
+
+<Card title="Alles zusammen" icon="star">
+- Ein **Modell** liefert den CLIP-Prompt-Tokenizer, das VAE und ein U-Net (in dem anhand eines Prompts und eines anfänglichen Rauschtensors die Rauschvorhersage stattfindet).
+- Ein **Noise Scheduler** (z. B. `DPM++ 2M Karras`) plant das Abziehen von Rauschen vom latenten Bild über die gewählten Sampler-Schritte. Bei späteren Sampler-Schritten wird in der Regel weniger Rauschen abgezogen.
+</Card>

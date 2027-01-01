@@ -17,6 +17,7 @@ from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_install.install_staging_ledger import (
     INSTALL_ACTIVE_SENTINEL,
     INSTALL_RECOVERY_SENTINEL,
+    InstallStagingLedger,
 )
 from invokeai.app.services.model_records import ModelRecordServiceSQL
 from invokeai.app.services.orphaned_models import CONVERSION_SCRATCH_DIRNAME, OrphanedModelsService
@@ -142,6 +143,72 @@ def test_a_directory_holding_a_registered_model_is_no_orphan_whatever_else_it_ho
     )
 
     assert _service(models_path, store).find_orphaned_models() == []
+
+
+@pytest.mark.parametrize(
+    ("registered_path", "delete_path"),
+    [
+        ("managed-root/child/model.safetensors", "managed-root"),
+        ("managed-root", "managed-root/child"),
+    ],
+    ids=["registered-child", "registered-ancestor"],
+)
+def test_delete_rechecks_model_paths_reported_by_a_stale_orphan_scan(
+    registered_path: str, delete_path: str, models_path: Path, store: ModelRecordServiceSQL
+) -> None:
+    root = models_path / "managed-root"
+    _write_model_file(root / "child")
+    service = _service(models_path, store)
+    [orphan] = service.find_orphaned_models()
+    assert orphan.path == root.name
+
+    store.add_model(
+        TI_File_SD1_Config(
+            path=registered_path,
+            name="managed model",
+            hash="ABC123",
+            file_size=18,
+            source="test/source/",
+            source_type=ModelSourceType.Path,
+        )
+    )
+
+    result = service.delete_orphaned_models([delete_path])
+
+    assert result[delete_path] == "error: path is registered or contains a registered model"
+    assert (root / "child" / "model.safetensors").exists()
+
+
+def test_delete_rechecks_registered_models_after_acquiring_claim(
+    models_path: Path, store: ModelRecordServiceSQL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = models_path / "newly-registered"
+    _write_model_file(root)
+    service = _service(models_path, store)
+    [orphan] = service.find_orphaned_models()
+    real_claim = InstallStagingLedger.claim
+
+    def claim_then_register(ledger: InstallStagingLedger, claim_root: Path):
+        claim = real_claim(ledger, claim_root)
+        if claim_root == root:
+            store.add_model(
+                TI_File_SD1_Config(
+                    path="newly-registered/model.safetensors",
+                    name="new copy",
+                    hash="ABC123",
+                    file_size=18,
+                    source="test/source/",
+                    source_type=ModelSourceType.Path,
+                )
+            )
+        return claim
+
+    monkeypatch.setattr(InstallStagingLedger, "claim", claim_then_register)
+
+    result = service.delete_orphaned_models([orphan.path])
+
+    assert result[orphan.path] == "error: path is registered or contains a registered model"
+    assert (root / "model.safetensors").exists()
 
 
 @pytest.mark.parametrize("root_name", ["tmpinstall_recovery", "recovered-model"])

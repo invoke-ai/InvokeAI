@@ -8,6 +8,7 @@ BFL's ModelOpt nvfp4 layout re-laid out into ComfyUI's. The forwards run in floa
 part of the hosted Windows fleet.
 """
 
+import gc
 import json
 
 import pytest
@@ -23,8 +24,9 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.model_manager.load.model_loaders import flux3 as flux3_loaders
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3CheckpointModel
 from invokeai.backend.model_manager.taxonomy import Flux3VariantType, SubModelType
+from invokeai.backend.quantization import fp8_scaled
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
-from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.quantization.nvfp4 import NVFP4Linear, NVFP4Payload
 from tests.backend.flux3.flux3_fixture import (
     QUANTIZED_SCHEMES,
     TINY_CONFIG,
@@ -36,8 +38,8 @@ from tests.backend.flux3.flux3_fixture import (
     tiny_flux3_model,
     to_native,
 )
-from tests.fixtures.loader_seams import Seam, SeamRun, prepare
-from tests.fixtures.quantized_payloads import nvfp4_codes, nvfp4_tensors
+from tests.fixtures.loader_seams import Seam, SeamRun, logged_info, prepare
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_codes, nvfp4_tensors
 from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, tensors_reading_the_file
 
 SEAM = Seam(
@@ -86,13 +88,19 @@ def _config(flow_map: bool = True, path: str = "flux3.safetensors") -> Main_Chec
 
 
 def _load(
-    monkeypatch: pytest.MonkeyPatch, build: QuantizedFlux3, observe: tuple[str, ...] = (), *, flow_map: bool = True
+    monkeypatch: pytest.MonkeyPatch,
+    build: QuantizedFlux3,
+    observe: tuple[str, ...] = (),
+    *,
+    flow_map: bool = True,
 ) -> tuple[SeamRun, torch.nn.Module]:
+    monkeypatch.setattr(flux3_loaders, "safetensors_backend", lambda _path: "mmap")
     run = prepare(SEAM, monkeypatch, state_dict=build.state_dict, metadata=build.metadata, observe=observe)
     return run, run.load(_config(flow_map), SubModelType.Transformer)
 
 
 def _refused(monkeypatch: pytest.MonkeyPatch, build: QuantizedFlux3, match: str) -> SeamRun:
+    monkeypatch.setattr(flux3_loaders, "safetensors_backend", lambda _path: "mmap")
     run = prepare(SEAM, monkeypatch, state_dict=build.state_dict, metadata=build.metadata)
     with pytest.raises(ValueError, match=match):
         run.load(_config(), SubModelType.Transformer)
@@ -161,14 +169,32 @@ def test_one_reservation_holds_the_int8_codes_at_one_byte(monkeypatch: pytest.Mo
     run, _ = _load(monkeypatch, build)
 
     assert run.reserved == [codes + 4 * scales + 4 * dense]
+    assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
+
+
+def test_the_ordered_steps_run_after_the_one_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = _load(monkeypatch, _build("fp8r"), observe=("dequantize_fp8_scaled", "cast_state_dict"))
+    assert run.order == [("dequantize_fp8_scaled", 1), ("cast_state_dict", 1)]
+
+    run, _ = _load(monkeypatch, _build("nvfp4_comfy"), observe=("cast_state_dict", "install_nvfp4_layers"))
+    assert run.order == [("cast_state_dict", 1), ("install_nvfp4_layers", 1)]
+
+    run, _ = _load(
+        monkeypatch,
+        _build("nvfp4_bfl"),
+        observe=("install_nvfp4_layers",),
+    )
+    assert run.order == [("install_nvfp4_layers", 1)]
 
 
 @pytest.mark.parametrize("scheme", ["nvfp4_comfy", "nvfp4_bfl"])
 def test_one_reservation_holds_the_nvfp4_layers_as_stored(monkeypatch: pytest.MonkeyPatch, scheme: str) -> None:
     """Counted by hand: each packed layer at its stored size (codes, grid, float32 global scale), every dense tensor at
-    the compute dtype (float32 here). The activation scales are dropped and cost nothing. BFL's layers are re-laid out
-    after the reservation, into copies of the same size."""
-    sd = _build(scheme).state_dict
+    the compute dtype (float32 here). Only the calibrated activation scale is retained. BFL's layers are re-laid
+    out after the reservation, into copies of the same size."""
+    build = _build(scheme)
+    sd = build.state_dict
+    sd["single_blocks.0.q_proj.input_scale"] = torch.tensor(0.125)
     layers = [key[: -len(".weight_scale_2")] for key in sd if key.endswith(".weight_scale_2")]
     side = {
         f"{layer}{part}" for layer in layers for part in (".weight", ".weight_scale", ".weight_scale_2", ".input_scale")
@@ -176,9 +202,10 @@ def test_one_reservation_holds_the_nvfp4_layers_as_stored(monkeypatch: pytest.Mo
     packed = sum(sd[f"{layer}.weight"].numel() + sd[f"{layer}.weight_scale"].numel() + 4 for layer in layers)
     dense = sum(t.numel() for key, t in sd.items() if key not in side)
 
-    run, _ = _load(monkeypatch, _build(scheme))
+    run, model = _load(monkeypatch, build)
 
-    assert run.reserved == [packed + 4 * dense]
+    assert run.reserved == [packed + 4 + 4 * dense]
+    assert model.get_submodule("single_transformer_blocks.0.attn.to_q").input_scale.item() == 0.125
 
 
 def test_one_reservation_holds_a_folded_fp8r_build_at_the_compute_dtype(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,13 +250,26 @@ def test_a_quantized_output_adaln_is_decoded_with_its_halves_swapped(
 
 def test_a_fused_nvfp4_qkv_splits_on_whole_scale_tiles(monkeypatch: pytest.MonkeyPatch) -> None:
     build = _build("nvfp4_comfy", fuse_qkv=True)
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", False)
+    source = "single_blocks.0.qkv"
+    build.state_dict.pop(f"{source}.input_scale")
+    build.state_dict[f"{source}.scale_input"] = torch.tensor(0.125)
+    build.state_dict[f"{source}.comfy_quant"] = comfy_quant_marker(
+        {"format": "nvfp4", "full_precision_matrix_mult": True}
+    )
 
     _, model = _load(monkeypatch, build)
+    apply_custom_layers_to_model(model)
 
     for block in _BLOCKS["nvfp4"]:
         for projection in ("to_q", "to_k", "to_v"):
             module = model.get_submodule(f"{block}.attn.{projection}")
             assert isinstance(module, NVFP4Linear) and module.out_features == HIDDEN
+            if block == "single_transformer_blocks.0":
+                assert module.input_scale.item() == 0.125
+                assert module.full_precision_matmul is True
+            else:
+                assert not hasattr(module, "input_scale") and not module.full_precision_matmul
     _assert_predicts_what_it_means(model, build, exact=True)
 
 
@@ -244,18 +284,34 @@ def test_a_comfy_nvfp4_file_is_never_re_laid_out(monkeypatch: pytest.MonkeyPatch
     _assert_predicts_what_it_means(model, build, exact=True)
 
 
-def test_the_ordered_steps_run_after_the_one_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The fold and the cast widen weights, BFL's nvfp4 re-layout copies every packed layer, and the packed layers go
-    in last; all of it inside the room."""
-    run, _ = _load(monkeypatch, _build("fp8r"), observe=("dequantize_fp8_scaled", "cast_state_dict"))
-    assert run.order == [("dequantize_fp8_scaled", 1), ("cast_state_dict", 1)]
+def test_the_modelopt_re_layout_waits_for_the_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BFL's file is memory-mapped, so its packed layers cost nothing until re-laid out; the copies are what the
+    reservation counts. When room is reserved, every payload must still hold the tensors read from the file."""
+    build = _build("nvfp4_bfl")
+    sd = dict(build.state_dict)
+    served = {
+        t.untyped_storage().data_ptr() for key, t in sd.items() if key.endswith(".weight") and t.dtype is torch.uint8
+    }
+    payloads_at_reservation: list[list[NVFP4Payload]] = []
 
-    run, _ = _load(monkeypatch, _build("nvfp4_comfy"), observe=("cast_state_dict", "install_nvfp4_layers"))
-    assert run.order == [("cast_state_dict", 1), ("install_nvfp4_layers", 1)]
+    def reserve(_bytes: int, *, host_bytes_needed: int) -> None:
+        gc.collect()
+        # Only this load's payloads: those still holding a weight this test served. A re-laid copy holds none.
+        payloads_at_reservation.append(
+            [
+                obj
+                for obj in gc.get_objects()
+                if isinstance(obj, NVFP4Payload) and obj.weight.untyped_storage().data_ptr() in served
+            ]
+        )
 
-    observe = ("relayout_modelopt_nvfp4_payloads", "install_nvfp4_layers")
-    run, _ = _load(monkeypatch, _build("nvfp4_bfl"), observe=observe)
-    assert run.order == [("relayout_modelopt_nvfp4_payloads", 1), ("install_nvfp4_layers", 1)]
+    model = flux3_loaders.flux3_transformer_from_single_file(sd, torch.float32, reserve, metadata=build.metadata)
+
+    (payloads,) = payloads_at_reservation
+    # Every served nvfp4 layer is still the tensor read from the file (a fused one as its split parts), still marked.
+    assert served and {p.weight.untyped_storage().data_ptr() for p in payloads} == served
+    assert all(p.modelopt_layout for p in payloads)
+    _assert_predicts_what_it_means(model, build, exact=True)
 
 
 def test_kept_fp8r_weights_carry_their_per_row_scale(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -275,6 +331,21 @@ def test_kept_fp8r_weights_carry_their_per_row_scale(monkeypatch: pytest.MonkeyP
     assert model.norm_out.linear.weight.dtype is torch.float32
     apply_custom_layers_to_model(model)
     _assert_predicts_what_it_means(model, build, exact=True)
+
+
+def test_a_header_only_fp8_hint_reaches_the_renamed_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The header names a native layer; its `full_precision_matrix_mult` must follow the rename onto diffusers' module,
+    or the producer's instruction is silently dropped."""
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: True)
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    build = _build("fp8r")
+    hint = {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}
+    build.metadata["_quantization_metadata"] = json.dumps({"layers": {"single_blocks.0.attn_out": hint}})
+
+    _, model = _load(monkeypatch, build)
+
+    assert model.get_submodule("single_transformer_blocks.0.attn.to_out.0")._fp8_full_precision_matmul is True
+    assert model.get_submodule("single_transformer_blocks.0.attn.to_q")._fp8_full_precision_matmul is False
 
 
 def test_an_fp8_scale_the_conversion_does_not_carry_is_refused_before_room_is_reserved(
@@ -425,3 +496,23 @@ def test_a_kept_torchao_load_does_not_copy_the_fp8_codes(monkeypatch: pytest.Mon
 
     layer = _TORCHAO_QUANTIZED[0]
     assert model.get_submodule(layer).weight.data_ptr() == build.state_dict[f"{layer}._weight_qdata"].data_ptr()
+
+
+@pytest.mark.parametrize("scheme", ["nvfp4_comfy", "int8_convrot"])
+def test_the_storage_log_states_what_was_installed_and_claims_nothing_about_compute(
+    monkeypatch: pytest.MonkeyPatch, scheme: str
+) -> None:
+    """Whether a packed layer decodes or runs natively depends on global switches, the device and a first-use check
+    the loader cannot know; its line says only what stayed packed and what was decoded."""
+    fmt, packed, blocks, detail = (
+        ("nvfp4", NVFP4Linear, _BLOCKS["nvfp4"], "")
+        if scheme == "nvfp4_comfy"
+        else ("int8", Int8ConvrotLinear, _BLOCKS["int8_convrot"], " (int8_tensorwise)")
+    )
+    marked = len(blocks) * len(_LINEARS)  # the fixture marks every linear of the blocks it quantizes, and no other
+
+    run, model = _load(monkeypatch, _build(scheme))
+
+    assert sum(isinstance(module, packed) for module in model.modules()) == marked
+    (line,) = [line for line in logged_info(run.loader._logger) if "FLUX.3" in line]
+    assert line == f"FLUX.3: kept {marked} of {marked} marked {fmt} layer(s) packed{detail}; decoded 0 to float32."

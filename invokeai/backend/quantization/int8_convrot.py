@@ -47,22 +47,31 @@ at 0.06. A loader opts into the 4-bit layouts (``accept_int4``): without a check
 to check a model family against, it keeps refusing them.
 """
 
+import contextlib
 import functools
 import json
+import math
 import struct
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
 import torch
 
+from invokeai.backend.quantization.dense_decode import (
+    cast_dense_aliases,
+    finite_check_scratch_bytes,
+    require_finite_dense_weight,
+    tensor_view_key,
+)
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     FP8_WEIGHT_DTYPES,
     INPUT_SCALE_SUFFIXES,
     WEIGHT_SCALE_SUFFIXES,
+    can_stay_quantized,
     is_castable_float,
     iter_weight_scale_pairs,
     strip_layer_path_prefix,
@@ -71,9 +80,10 @@ from invokeai.backend.quantization.int8_matmul import (
     KERNEL_ROTATION_GROUP_SIZE,
     can_use_int8_matmul,
     int8_linear,
-    is_int8_compute_enabled,
 )
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver, _source_is_mapped, reserve_host_room, state_dict_cast_bytes
+from invokeai.backend.util.weight_transfer import copy_weight_to_device
 
 logger = InvokeAILogger.get_logger(__name__)
 
@@ -155,6 +165,12 @@ def build_regular_hadamard(size: int, dtype: torch.dtype = torch.float32) -> tor
     return (h / (size**0.5)).to(dtype)
 
 
+def _hadamard_build_peak_bytes(size: int) -> int:
+    """Peak bytes :func:`build_regular_hadamard` holds while building a float32 matrix: the float64 seed, the
+    float64 product and its normalized copy, and the float32 result."""
+    return (len(_HADAMARD_SEED) ** 2 + 2 * size**2) * torch.float64.itemsize + size**2 * torch.float32.itemsize
+
+
 # One derotation matrix per (size, device, dtype), shared by every layer that needs it.
 #
 # The matrix is a constant of the scheme, so a per-module copy was pure duplication: Krea-2's
@@ -193,7 +209,7 @@ def shared_regular_hadamard(size: int, device: torch.device, dtype: torch.dtype)
     return matrix
 
 
-def parse_comfy_quant_bytes(raw: bytes) -> dict:
+def parse_comfy_quant_bytes(raw: bytes, *, strict: bool = False) -> dict:
     """Decode the raw bytes of a ``<layer>.comfy_quant`` blob into its JSON dict, or ``{}``.
 
     Tolerant on purpose, and it has to be: this runs over *every* marker in the file before the
@@ -202,26 +218,62 @@ def parse_comfy_quant_bytes(raw: bytes) -> dict:
     fp8 reader documents that and strips it -- and a strict parse turns a padded marker into
     `JSONDecodeError: Extra data` out of the middle of a load, naming neither the file nor the key.
 
-    A malformed marker is a lost hint, never a failed load: an int8 weight whose marker did not
-    parse is then caught by the orphan check in the loaders, which says what is wrong.
+    Once the layer is known to carry NVFP4, strict decoding prevents a corrupt marker from
+    silently discarding the producer's full-precision hint.
 
     Takes bytes rather than a tensor so the safetensors *header* reader -- which seeks to a blob's
     offsets and never materializes a tensor -- reads markers the same way the state-dict readers do.
     """
     try:
-        parsed = json.loads(raw.decode("utf-8", errors="replace").rstrip("\x00"))
-    except Exception:
+        parsed = json.loads(raw.decode("utf-8", errors="strict" if strict else "replace").rstrip("\x00"))
+    except (ValueError, RecursionError) as e:
+        if strict:
+            raise ValueError("invalid comfy_quant marker") from e
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    if not isinstance(parsed, dict):
+        if strict:
+            raise ValueError("expected a JSON object in comfy_quant")
+        return {}
+    return parsed
 
 
-def parse_comfy_quant_marker(blob: torch.Tensor) -> dict:
-    """Decode a ``<layer>.comfy_quant`` uint8 tensor into its JSON dict, or ``{}``."""
+def parse_comfy_quant_marker(blob: torch.Tensor, *, strict: bool = False) -> dict:
+    """Decode a ``<layer>.comfy_quant`` uint8 tensor into its JSON dict, or ``{}`` unless strict."""
+    if strict:
+        if not isinstance(blob, torch.Tensor) or blob.dtype != torch.uint8:
+            raise ValueError("expected a uint8 comfy_quant marker")
+        return parse_comfy_quant_bytes(blob.cpu().numpy().tobytes(), strict=True)
     try:
         raw = blob.cpu().numpy().tobytes()
     except Exception:
         return {}
     return parse_comfy_quant_bytes(raw)
+
+
+def full_precision_matmul_hint(path: str, *entries: Mapping[str, Any]) -> bool:
+    """An INT8 or NVFP4 producer can require decoded compute in either the marker or the header."""
+    required = False
+    for entry in entries:
+        hint = entry.get("full_precision_matrix_mult", False)
+        if not isinstance(hint, bool):
+            raise ValueError(f"Layer '{path}': full_precision_matrix_mult must be a boolean")
+        required |= hint
+    return required
+
+
+def precision_hints_for_formats(header_layers: Mapping[str, Any], formats: Iterable[str]) -> dict[str, dict[str, bool]]:
+    """Keep safety requirements for the listed formats, so absent hints cannot clear them across shards."""
+    accepted = (None, *formats)
+    return {
+        path: {"full_precision_matrix_mult": True}
+        for path, entry in header_layers.items()
+        if isinstance(entry, Mapping) and entry.get("format") in accepted and full_precision_matmul_hint(path, entry)
+    }
+
+
+def int8_precision_hints(header_layers: Mapping[str, Any]) -> dict[str, dict[str, bool]]:
+    """Keep only INT8 safety requirements, so later shards cannot clear them or declare new formats."""
+    return precision_hints_for_formats(header_layers, (INT8_TENSORWISE_FORMAT,))
 
 
 def read_comfy_quant_markers(path: Path) -> dict[str, dict[str, Any]]:
@@ -260,15 +312,18 @@ def as_column_scale(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     model loads and generates subtly wrong images -- and for every other shape it raises with a size
     mismatch that names neither the layer nor the cause.
 
-    A scalar, `[1]` or `[1, 1]` is per-tensor and broadcasts correctly as it is.
+    A scalar, `[1]` or `[1, 1]` is per-tensor and broadcasts correctly as it is, except `[1, 1]` on a 1-D
+    weight, which would add a dimension to it (`[N] * [1, 1]` is `[1, N]`).
 
-    Only for a 2-D weight. On a 1-D one -- the quantized norms a "quantize everything" repack ships
+    The column is only for a 2-D weight. On a 1-D one -- the quantized norms a "quantize everything" repack ships
     -- a `[N]` scale is already elementwise, and making it `[N, 1]` broadcasts `[N] * [N, 1]` into an
     `[N, N]` matrix: a weight the model cannot load and, before it gets there, an allocation the
     load never reserved for (a 3072-wide norm becomes 9.4M elements).
     """
     if weight.dim() == 2 and scale.dim() == 1 and scale.shape[0] == weight.shape[0]:
         return scale.unsqueeze(1)
+    if weight.dim() == 1 and scale.numel() == 1:
+        return scale.reshape(1)
     return scale
 
 
@@ -299,11 +354,13 @@ def dequantize_convrot_weight(
 
     A 2-D weight taller than `DEQUANTIZE_ROWS_PER_PASS` is decoded that many rows at a time into the result, which
     bounds the float32 intermediates. Scale, int4 packing and rotation all act within a row, so the passes decode the
-    rows one pass would.
+    rows one pass would, bit for bit where the derotation is exact. Where it is inexact, a short last pass can take
+    another BLAS kernel than a full one and differ in the last bits (measured on x86 with MKL at 512 columns: about
+    450 of the fp32 elements of a last pass of 1, 3 or 5 rows after 16384 rows; the count depends on the width).
     """
     scale = as_column_scale(weight_q, weight_scale)
     rows = weight_q.shape[0] if weight_q.dim() == 2 else 0
-    if rows <= DEQUANTIZE_ROWS_PER_PASS:
+    if weight_q.dim() != 2 or rows <= DEQUANTIZE_ROWS_PER_PASS:
         return _dequantize_convrot_rows(weight_q, scale, convrot, dtype, group_size, packed_int4)
     per_row = scale.dim() == 2 and scale.shape[0] == rows
     columns = weight_q.shape[1] * (2 if packed_int4 else 1)
@@ -314,6 +371,55 @@ def dequantize_convrot_weight(
             weight_q[block], scale[block] if per_row else scale, convrot, dtype, group_size, packed_int4
         )
     return result
+
+
+def _dequantize_convrot_peak_bytes(
+    weight_q: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, *, packed_int4: bool, convrot: bool
+) -> int:
+    """Peak bytes newly allocated while decoding one layer, excluding resident source tensors.
+
+    Packed int4 keeps the float32 unpack tensor alive through multiplication and, for convrot, through the
+    float32 derotation; those lifetimes are intentionally wider than the int8 path.
+    """
+    elements = weight_q.numel() * (2 if packed_int4 else 1)
+    float_bytes = elements * torch.float32.itemsize
+    output_bytes = elements * dtype.itemsize
+    scale_cast_bytes = 0 if scale.dtype is torch.float32 else scale.numel() * torch.float32.itemsize
+    if packed_int4:
+        multiply_peak = 2 * float_bytes + scale_cast_bytes
+        rotation_peak = (3 * float_bytes) if convrot else (2 * float_bytes + output_bytes)
+        return max(multiply_peak, rotation_peak)
+    return max(2 * float_bytes + scale_cast_bytes, float_bytes + output_bytes)
+
+
+def _dequantize_layer_peak_bytes(
+    weight_q: torch.Tensor, scale: torch.Tensor, layout: ConvrotLayout, dtype: torch.dtype
+) -> int:
+    """Peak bytes :func:`dequantize_convrot_weight` newly allocates for one layer, excluding resident source tensors
+    and the derotation matrix. A weight taller than `DEQUANTIZE_ROWS_PER_PASS` is decoded in passes, but allocates the
+    full result before the per-pass scratch, which `_dequantize_convrot_peak_bytes` sizes for one pass."""
+    if weight_q.dim() == 2 and weight_q.shape[0] > DEQUANTIZE_ROWS_PER_PASS:
+        rows = DEQUANTIZE_ROWS_PER_PASS
+        chunk_scale = scale[:rows] if scale.dim() == 2 and scale.shape[0] == weight_q.shape[0] else scale
+        output_bytes = weight_q.nelement() * (2 if layout.packed_int4 else 1) * dtype.itemsize
+        return output_bytes + _dequantize_convrot_peak_bytes(
+            weight_q[:rows], chunk_scale, dtype, packed_int4=layout.packed_int4, convrot=layout.convrot
+        )
+    return _dequantize_convrot_peak_bytes(
+        weight_q, scale, dtype, packed_int4=layout.packed_int4, convrot=layout.convrot
+    )
+
+
+def dequantize_convrot_host_bytes(
+    weight_q: torch.Tensor, scale: torch.Tensor, layout: ConvrotLayout, dtype: torch.dtype
+) -> int:
+    """Host bytes :func:`dequantize_convrot_weight` allocates to decode one marked layer to `dtype`: its result and
+    scratch, and the derotation matrix a rotated 2-D layer builds. Charged whether or not the matrix is already
+    shared, so an admission does not depend on what loaded before it."""
+    peak = _dequantize_layer_peak_bytes(weight_q, scale, layout, dtype)
+    if layout.convrot and weight_q.dim() == 2:
+        peak += _hadamard_build_peak_bytes(layout.group_size)
+    return peak
 
 
 def _dequantize_convrot_rows(
@@ -336,8 +442,122 @@ def _dequantize_convrot_rows(
     return w.to(dtype)
 
 
+@dataclass(frozen=True)
+class Int8ConvrotPayload:
+    """One layer's encoded tensors, held as the checkpoint's own storage layout says they are.
+
+    ``weight`` is the int8 ``[out, in]`` codes of the rotated weight and ``weight_scale`` the fp32
+    ``[out, 1]`` per-row scale -- the key names and shapes :class:`Int8ConvrotLinear` registers as
+    buffers, so an encoder's payload installs under it exactly as a decoded checkpoint's does, and
+    :func:`swap_in_int8_linears` can be handed either without knowing which produced it.
+    """
+
+    weight: torch.Tensor
+    weight_scale: torch.Tensor
+
+    @property
+    def out_features(self) -> int:
+        return self.weight.shape[0]
+
+    @property
+    def in_features(self) -> int:
+        return self.weight.shape[1]
+
+    def nbytes(self) -> int:
+        return sum(t.nelement() * t.element_size() for t in (self.weight, self.weight_scale))
+
+
+def quantize_dense_to_int8convrot(
+    weight: torch.Tensor,
+    name: str,
+    *,
+    row_chunk: int = CONVROT_GROUP_SIZE,
+    check_cancelled: Callable[[], None] | None = None,
+    report_progress: Callable[[float], None] | None = None,
+    cuda_candidate: bool = False,
+) -> Int8ConvrotPayload:
+    """Encode one eligible dense linear weight ``W[N, K]`` into the int8 convrot payload this scheme stores.
+
+    The numbers match an independent reference encoder (``encode_int8``): the normalized regular Hadamard
+    rotated in groups of 256 along K, one
+    fp32 scale per rotated output row -- ``max(abs(row).max(), 1e-8) / 127`` -- codes rounded to
+    nearest even and clamped to [-127, 127], IEEE fp32 throughout with autocast off. They match the
+    reference byte for byte wherever the fp32 rotation is exact. The rotation is an fp32 BLAS matmul,
+    and where it is inexact its last bit follows the BLAS's summation order, which depends on the
+    library (torch on x86 uses MKL, the reference's numpy uses OpenBLAS), the CPU, the thread count and
+    the row chunk. A code within a few ulps of a rounding tie can then differ by one, and a scale by a
+    few ulps. Measured on x86 (AMD Zen 4), torch with MKL against numpy with OpenBLAS, on fp32 randn
+    weights up to 512x4096: up to 29 of 2,097,152 codes off by one at near-ties and scales up to 12
+    ulps apart; changing the row chunk alone moved scales by up to 6 ulps. These are observations,
+    not bounds.
+
+    Rows are processed in chunks of ``row_chunk`` so a whole layer never holds an fp32 copy at once.
+    The rotation is row-independent, but a chunk's shape can select another BLAS kernel, so the chunk
+    size is one of the inputs of an inexact rotation's last bit: byte comparisons across runs need the
+    same chunk size.
+
+    Extreme finite magnitudes (fp32 near 2e38, or bf16's max) overflow the fp32 rotation, as they do
+    the reference's, which emits a non-finite scale with undefined codes there; the encoder refuses
+    such weights instead. The refusal triggers when the fp32 rotation overflows: always when an exact
+    rotated value leaves fp32's range, and for some summation orders already when only a partial sum
+    does.
+
+    ``K`` must be a positive multiple of 256 -- the rotation group divides no other width -- and the
+    weight must be a 2-D fp32/bf16/fp16 tensor of finite values. Anything else is refused naming
+    ``name``; such a layer stays dense.
+    """
+    if weight.dim() != 2:
+        raise ValueError(f"int8_convrot layer '{name}': expected a 2-D [out, in] weight, got {tuple(weight.shape)}.")
+    rows, cols = weight.shape
+    if cols % CONVROT_GROUP_SIZE or not rows or not cols:
+        raise ValueError(
+            f"int8_convrot layer '{name}': a {rows}x{cols} weight cannot be rotated -- the input width must be a "
+            f"positive multiple of {CONVROT_GROUP_SIZE} so the Hadamard groups divide it. Leave such a layer dense."
+        )
+    if weight.dtype not in (torch.float32, torch.bfloat16, torch.float16):
+        raise ValueError(
+            f"int8_convrot layer '{name}': expected an fp32/bf16/fp16 weight, got {weight.dtype}. Only dense "
+            "compute-dtype weights are encoded; anything else stays as the build ships it."
+        )
+    if row_chunk < 1:
+        raise ValueError(f"int8_convrot layer '{name}': row_chunk must be at least 1, got {row_chunk}.")
+
+    with torch.no_grad(), torch.autocast(device_type=weight.device.type, enabled=False):
+        device = weight.device
+        rotation = build_regular_hadamard(CONVROT_GROUP_SIZE).to(device)
+        # Fixed chunks pin cuBLAS reduction order, and a device divisor avoids Python-scalar reciprocal lowering.
+        scale_divisor = torch.tensor(127.0, dtype=torch.float32, device=device) if cuda_candidate else None
+        codes = torch.empty(rows, cols, dtype=torch.int8, device=device)
+        scales = torch.empty(rows, 1, dtype=torch.float32, device=device)
+        chunks = math.ceil(rows / row_chunk)
+        for index, start in enumerate(range(0, rows, row_chunk)):
+            check_cancelled and check_cancelled()
+            stop = min(start + row_chunk, rows)
+            source = weight[start:stop]
+            rotated = (source.float().reshape(-1, CONVROT_GROUP_SIZE) @ rotation).reshape(stop - start, cols)
+            maximum = rotated.abs().amax(dim=1, keepdim=True).clamp_min(1e-8)
+            scale = maximum / scale_divisor if scale_divisor is not None else maximum / 127.0
+            # A non-finite scale has two causes, and the refusal says which: a NaN or an infinite
+            # source weight, or finite weights of extreme magnitude whose fp32 rotation overflowed
+            # (the rotated partial sums leave fp32's range). The source check runs only on this
+            # path, so the common path keeps its single pass.
+            if not torch.isfinite(scale).all():
+                if torch.isfinite(source).all():
+                    raise ValueError(
+                        f"int8_convrot layer '{name}': finite weights of extreme magnitude overflow the fp32 "
+                        "rotation, so their scale would be non-finite; refusing to quantize them. Leave such a "
+                        "layer dense."
+                    )
+                raise ValueError(f"int8_convrot layer '{name}': has non-finite weights; refusing to quantize them.")
+            rotated.div_(scale).round_().clamp_(-127.0, 127.0)
+            codes[start:stop] = rotated.to(torch.int8)
+            scales[start:stop] = scale
+            report_progress and report_progress((index + 1) / chunks)
+    return Int8ConvrotPayload(weight=codes, weight_scale=scales)
+
+
 class Int8ConvrotLinear(DequantizingLinear):
-    """A linear layer storing Comfy int8_tensorwise(+convrot) weights, dequantized per forward.
+    """A linear layer storing Comfy int8_tensorwise(+convrot) weights, dequantized per forward unless int8 compute runs it.
 
     The int8 weight and fp32 scale are registered as PERSISTENT buffers named ``weight`` and
     ``weight_scale`` — exactly the converted checkpoint's key names — so ``load_state_dict``
@@ -348,7 +568,7 @@ class Int8ConvrotLinear(DequantizingLinear):
 
     The model cache wraps this module as ``CustomInt8ConvrotLinear`` (see
     ``AUTOCAST_MODULE_TYPE_MAPPING``), which enables sidecar LoRA patches and lets a partial
-    load leave some int8 buffers on the CPU — the per-call ``.to(device)`` then streams them
+    load leave some int8 buffers on the CPU — each forward then streams them
     (at half the bf16 byte count, being moved before they are widened) instead of failing outright. Fully-resident operation remains
     the intended regime (~20 GiB free VRAM for H3's pruned transformer); streamed layers pay a
     per-forward PCIe cost, and an unquantized model is still the better citizen on small cards.
@@ -388,7 +608,7 @@ class Int8ConvrotLinear(DequantizingLinear):
             self.bias = None
 
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        # `.to(device)` is a no-op in the intended fully-resident regime; under partial load
+        # The transfer is a no-op in the intended fully-resident regime. Under partial load
         # the model cache may leave these buffers on the CPU, in which case this call streams
         # the int8 weight to the compute device per forward (see the class docstring). The move
         # and the cast stay two steps: a single `.to(device=, dtype=)` from the CPU converts on
@@ -400,8 +620,14 @@ class Int8ConvrotLinear(DequantizingLinear):
         # per-call transient at ~two weight-sized tensors (~620 MB peak for the fused-SwiGLU
         # fc1 in bf16) instead of tripling through an fp32 intermediate (~1.5 GiB). An fp32
         # compute dtype still gets the exact fp32 path for free.
+        #
+        # fp16 is the exception: a tiny row's scale can fall below fp16's subnormal range, and the
+        # compute-dtype multiply then flushes the product to zero and decodes zeros (see
+        # `_dequantize_fp16_rows`), so the fp16 decode runs in fp32 row chunks and casts once per chunk.
+        if dtype is torch.float16:
+            return _dequantize_fp16_rows(self.weight, self.weight_scale, self.convrot, self.group_size, device)
         return _scale_and_derotate(
-            self.weight.to(device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
+            copy_weight_to_device(self.weight, device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
         )
 
     @property
@@ -437,6 +663,14 @@ class Int8ConvrotLinear(DequantizingLinear):
         for most shapes, and 2 MiB under on the two that make cuBLAS take a workspace (10240x3840 and 3840x10240),
         against a 3 GiB reservation floor.
 
+        The fp16 decode keeps the bound with a different shape: the fp16 result is one weight-sized tensor,
+        and beside it the fp32 scratch is one row chunk -- at most ``out_features // 8`` rows widened and
+        derotated at once, two fp32 chunk buffers together at most one weight-sized fp16 tensor, so the
+        peak stays near three of these four bytes per element (less without convrot). A layer shorter
+        than eight rows passes one row at a time, which is a larger fraction of the estimate and a tiny
+        absolute transient; the reservation is sized by the largest layer, so the estimate holds where it
+        is charged.
+
         This also bounds the int8 compute path, which only rotated layers take: it quantizes at most
         ``2 * out_features`` rows at a time, so its int8 activation copy plus a streamed int8 weight stay below
         these two weights (see ``int8_matmul``).
@@ -453,12 +687,74 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
     ``weight`` must be a fresh tensor the caller does not keep -- a widening cast always is -- because it is
     scaled in place: that keeps the peak at the derotation's two weight-sized tensors instead of adding a third.
     """
-    weight.mul_(as_column_scale(weight, scale).to(device=weight.device, dtype=weight.dtype))
+    if not weight.is_floating_point():
+        # Not a widening cast, so `weight` may be the stored codes themselves and the scaling would overwrite them.
+        raise TypeError(
+            f"cannot dequantize to {weight.dtype}: the layer's input must be floating point. A forward that casts "
+            "its input to a quantized layer's `weight.dtype` ends up here."
+        )
+    _scale_weight_in_place(weight, scale)
     if not convrot:
         return weight
     out_features, in_features = weight.shape
     hadamard = shared_regular_hadamard(group_size, weight.device, weight.dtype)
     return (weight.view(out_features, in_features // group_size, group_size) @ hadamard).view(out_features, in_features)
+
+
+def _scale_weight_in_place(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """Apply a row scale in the weight's compute dtype, matching the runtime decode before derotation."""
+    weight.mul_(copy_weight_to_device(as_column_scale(weight, scale), weight.device, dtype=weight.dtype))
+    return weight
+
+
+def _dequantize_fp16_rows(
+    weight_q: torch.Tensor, weight_scale: torch.Tensor, convrot: bool, group_size: int, device: torch.device
+) -> torch.Tensor:
+    """The fp16 fallback decode: the row scale and the derotation applied in fp32 row chunks, cast once per chunk.
+
+    The compute-dtype decode widens the codes and multiplies the scale there -- exact for the codes, and
+    ~0.2% of rounding against the ~0.4-0.8% int8 floor for the scale -- but fp16 cannot carry a tiny
+    row's scale: a constant row of 1e-6 has the scale 1e-6/127 ~ 7.9e-9, below fp16's smallest
+    subnormal (5.96e-8), so the widened codes times that scale flush to zero and the round trip decodes
+    zeros. Here the codes are widened in fp32, scaled and derotated in fp32, and each row chunk cast to
+    fp16 once -- the fp32 decode's arithmetic, cast once per chunk instead of once for the weight.
+    A row chunk can take another BLAS kernel
+    than the whole-weight fp32 decode, so where the derotation is inexact the last bits can differ.
+
+    Autocast is off around it: the model cache forwards under autocast, and autocast recasts the
+    decode's fp32 matmuls -- CPU to bf16, CUDA to fp16 (measured: the decoded weight then differs
+    from the fp32 decode's by up to 2.7e-2) -- which would answer an fp16 request with wrongly-
+    rounded values. Meta devices carry no compute for autocast to recast, and ``torch.autocast``
+    rejects ``device_type="meta"``, so the guard is skipped there. The codes stream from the
+    weight's device a chunk at a time under partial load, as the compute-dtype path does for the
+    whole weight. A per-tensor scale (scalar, ``[1]``, ``[1, 1]``) broadcasts whole and a per-row
+    scale is sliced per chunk, as :func:`dequantize_convrot_weight` does. Rows pass at most
+    ``out_features // 8`` at a time, capped at :data:`DEQUANTIZE_ROWS_PER_PASS`, so the two fp32
+    chunk buffers stay inside the headroom :meth:`Int8ConvrotLinear.dequant_transient_bytes`
+    reserves beside the result.
+    """
+    rows, cols = weight_q.shape
+    # torch.autocast rejects device_type="meta"; everywhere else the guard applies.
+    autocast_guard = (
+        torch.autocast(device_type=device.type, enabled=False) if device.type != "meta" else contextlib.nullcontext()
+    )
+    with autocast_guard:
+        result = torch.empty((rows, cols), dtype=torch.float16, device=device)
+        scale = copy_weight_to_device(as_column_scale(weight_q, weight_scale), device)
+        # Slice only per-row scales, as dequantize_convrot_weight does: a per-tensor scale
+        # (scalar, [1], [1, 1] -- layouts check_int8_scale_layout supports) broadcasts whole, and a
+        # chunked slice of it is out of range or empty from the second chunk on.
+        per_row = scale.dim() == 2 and scale.shape[0] == rows
+        hadamard = shared_regular_hadamard(group_size, device, torch.float32) if convrot else None
+        chunk = max(1, min(rows // 8, DEQUANTIZE_ROWS_PER_PASS))
+        for start in range(0, rows, chunk):
+            stop = min(start + chunk, rows)
+            w = copy_weight_to_device(weight_q[start:stop], device).to(torch.float32)
+            w.mul_(scale[start:stop] if per_row else scale)
+            if hadamard is not None:
+                w = (w.view(stop - start, cols // group_size, group_size) @ hadamard).view(stop - start, cols)
+            result[start:stop].copy_(w)
+    return result
 
 
 class Int4ConvrotLinear(DequantizingLinear):
@@ -505,7 +801,10 @@ class Int4ConvrotLinear(DequantizingLinear):
     def _dequantized_weight(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         # Unpacked on the compute device: under partial load only the packed half byte per element crosses the bus.
         return _scale_and_derotate(
-            unpack_int4_codes(self.weight.to(device), dtype), self.weight_scale, self.convrot, self.group_size
+            unpack_int4_codes(copy_weight_to_device(self.weight, device), dtype),
+            self.weight_scale,
+            self.convrot,
+            self.group_size,
         )
 
     def dequant_transient_bytes(self, compute_dtype: torch.dtype) -> int:
@@ -527,7 +826,11 @@ class Int4ConvrotLinear(DequantizingLinear):
 
 
 def extract_int8_convrot_markers(
-    sd: dict[str, Any], *, accept_int4: bool = False, header_layers: Mapping[str, Any] | None = None
+    sd: dict[str, Any],
+    *,
+    accept_int4: bool = False,
+    header_layers: Mapping[str, Any] | None = None,
+    allow_header_only: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """Pop every ``int8_tensorwise`` marker -- and with ``accept_int4`` every packed int4 one -- out of ``sd``,
     keyed by the layer path it names.
@@ -541,8 +844,9 @@ def extract_int8_convrot_markers(
     decodes them. ``header_layers`` -- the safetensors ``_quantization_metadata`` entries, in ``sd``'s key
     space -- adds layers a file names only in its header, as the Starnodes converter writes every one of
     them (see :func:`marker_from_header_entry`). A per-tensor marker wins over a header entry for the same
-    layer, and a header entry only counts where the layer's weight actually is int8: a stale or bundled
-    header entry naming a dense weight is not a marker.
+    layer's format and rotation. A full-precision hint from either location must be honored, even
+    when the family requires per-tensor markers (``allow_header_only=False``). A header entry only
+    counts where the layer's weight actually is int8.
 
     Use this when the loader intends to keep the weights quantized and swap in :class:`Int8ConvrotLinear`
     or :class:`Int4ConvrotLinear`, which is what every loader here does.
@@ -550,15 +854,22 @@ def extract_int8_convrot_markers(
     formats = accepted_convrot_formats(accept_int4)
     markers = {}
     marker_keys = [k for k in sd if isinstance(k, str) and k.endswith(COMFY_QUANT_SUFFIX)]
-    # Every layer with a per-tensor marker, claimed or not: a header entry never overrides one.
+    headers = header_layers or {}
     marked = {key[: -len(COMFY_QUANT_SUFFIX)] for key in marker_keys}
     for key in marker_keys:
         marker = parse_comfy_quant_marker(sd[key])
         if marker.get("format") not in formats:
             continue
-        markers[key[: -len(COMFY_QUANT_SUFFIX)]] = marker
+        path = key[: -len(COMFY_QUANT_SUFFIX)]
+        if marker["format"] == INT8_TENSORWISE_FORMAT:
+            header = headers.get(path, {})
+            if isinstance(header, Mapping) and full_precision_matmul_hint(path, marker, header):
+                marker["full_precision_matrix_mult"] = True
+        markers[path] = marker
         del sd[key]
-    for path, entry in (header_layers or {}).items():
+    if not allow_header_only:
+        return markers
+    for path, entry in headers.items():
         if path in marked or getattr(sd.get(f"{path}.weight"), "dtype", None) is not torch.int8:
             continue
         marker = marker_from_header_entry(path, entry, formats)
@@ -659,10 +970,9 @@ def reject_int8_layers_a_plain_fold_cannot_decode(sd: Mapping[str, Any], what: s
 
     Read from the *per-tensor* marker only. The safetensors header names formats as well, but
     Comfy-Org's header entries carry neither ``convrot`` nor the group size beside per-tensor markers
-    that do (see ``flux.py``, where the per-layer marker wins for that reason), so a header entry is
-    not evidence that a layer is safe to fold — consulting one would let a header-named rotated build
-    straight through. Every caller here still has the markers
-    in ``sd``: the two folds run before anything pops them, and the Mistral seam checks ahead of
+    that do (see :func:`marker_from_header_entry`), so a header entry is not evidence that a layer is safe to
+    fold — consulting one would let a header-named rotated build straight through. Every caller here still has the
+    markers in ``sd``: the two folds run before anything pops them, and the Mistral seam checks ahead of
     ``extract_fp8_scaled_layers`` for the same reason.
 
     Narrower than :func:`reject_unmarked_int8_weights` in two ways, because it runs before a model
@@ -922,6 +1232,8 @@ def split_int8_convrot_layers(
     *,
     model: torch.nn.Module | None = None,
     skip_patterns: Iterable[str] = (),
+    dense: bool = False,
+    architecture: str = "checkpoint",
 ) -> dict[str, dict[str, Any]]:
     """Dequantize in place the marked layers that cannot stay int8; return the ones that can.
 
@@ -935,11 +1247,26 @@ def split_int8_convrot_layers(
     ones (norms, timestep MLPs). Refusing would reject a checkpoint that loads correctly for the
     sake of a saving measured in megabytes.
     """
-    surviving = _surviving_int8_layers(sd, quantized, model, skip_patterns)
-    for path, marker in quantized.items():
+    surviving = {} if dense else _surviving_int8_layers(sd, quantized, model, skip_patterns)
+    dense_aliases: dict[str, str] = {}
+    if dense:
+        if model is None:
+            raise ValueError(f"{architecture}: Dense int8 decoding requires the built model for validation.")
+        dense_aliases = validate_dense_int8_layers(sd, quantized, model, architecture=architecture)
+    paths = quantized
+    for path in paths:
+        marker = quantized[path]
         if path in surviving:
             continue
+        if dense and dense_aliases[path] != path:
+            sd[f"{path}.weight"] = sd[f"{dense_aliases[path]}.weight"]
+            del sd[f"{path}.weight_scale"]
+            continue
         weight, scale = sd[f"{path}.weight"], sd[f"{path}.weight_scale"]
+        if weight.dtype != torch.int8:
+            # As the int8 linears refuse it: a repack that stored the weight dense but left its marker would be
+            # multiplied by a scale it no longer needs.
+            raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
         check_int8_scale_layout(path, weight, scale)
         layout = marker_layout(marker)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
@@ -948,11 +1275,85 @@ def split_int8_convrot_layers(
                 f"{tuple(weight.shape)}. Both are defined over a weight's input dimension, so there is nothing to "
                 "undo here."
             )
-        sd[f"{path}.weight"] = dequantize_convrot_weight(
+        decoded = dequantize_convrot_weight(
             weight, scale, layout.convrot, dtype, layout.group_size, packed_int4=layout.packed_int4
         )
+        if dense:
+            require_finite_dense_weight(decoded, architecture=architecture, path=path, source="int8", dtype=dtype)
+        sd[f"{path}.weight"] = decoded
         del sd[f"{path}.weight_scale"]
     return surviving
+
+
+def validate_dense_int8_layers(
+    sd: Mapping[str, Any],
+    quantized: Mapping[str, Mapping[str, Any]],
+    model: torch.nn.Module,
+    *,
+    architecture: str = "checkpoint",
+) -> dict[str, str]:
+    """Check every forced int8 decode against the source layout and destination before any layer is widened."""
+    groups: dict[tuple[Any, ...], list[str]] = {}
+    for path, marker in quantized.items():
+        weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
+        if weight is None or scale is None:
+            raise ValueError(
+                f"'{path}' is marked {marker.get('format')} but is missing its "
+                f"{'weight' if weight is None else 'weight_scale'}."
+            )
+        if weight.dtype is not torch.int8 or weight.dim() == 0:
+            raise ValueError(f"'{path}' is marked quantized but expected an int8 weight tensor, got {weight.dtype}.")
+        layout = marker_layout(marker)
+        if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
+            raise ValueError(
+                f"'{path}' is marked {'convrot' if layout.convrot else 'packed int4'} but its weight is "
+                f"{tuple(weight.shape)}. Both are defined over a weight's input dimension, so there is nothing to "
+                "undo here."
+            )
+        check_int8_scale_layout(path, weight, scale)
+        check_int8_rotation_width(path, layout, weight)
+        groups.setdefault(tensor_view_key(weight), []).append(path)
+        try:
+            target = model.get_submodule(path)
+        except AttributeError:
+            raise ValueError(f"{architecture} int8 layer '{path}' names no module in the built model.") from None
+        expected = getattr(target, "weight", None)
+        if not isinstance(expected, torch.Tensor):
+            raise ValueError(f"{architecture} int8 layer '{path}' names a module with no weight tensor.")
+        shape = list(weight.shape)
+        if layout.packed_int4:
+            shape[-1] *= 2
+        decoded_shape = tuple(shape)
+        if tuple(expected.shape) != decoded_shape:
+            raise ValueError(
+                f"{architecture} int8 layer '{path}' decodes to {decoded_shape}, but the built module expects "
+                f"{tuple(expected.shape)}. The checkpoint is misidentified."
+            )
+        bias = sd.get(f"{path}.bias")
+        if (bias is None) != (getattr(target, "bias", None) is None):
+            raise ValueError(
+                f"{architecture} int8 layer '{path}' has {'no' if bias is None else 'a'} bias, but the built module "
+                f"has {'one' if getattr(target, 'bias', None) is None else 'none'}. The checkpoint is "
+                "misidentified."
+            )
+    aliases = {path: path for paths in groups.values() for path in paths}
+    for paths in groups.values():
+        if len(paths) < 2:
+            continue
+        canonical_layout = marker_layout(quantized[paths[0]])
+        canonical_scale = tensor_view_key(sd[f"{paths[0]}.weight_scale"])
+        if any(
+            marker_layout(quantized[path]) != canonical_layout
+            or tensor_view_key(sd[f"{path}.weight_scale"]) != canonical_scale
+            for path in paths[1:]
+        ):
+            raise ValueError(
+                f"{architecture} Dense cannot preserve aliased int8 weight '{paths[0]}' because its aliases have "
+                "different layouts or scale storage."
+            )
+        for path in paths[1:]:
+            aliases[path] = paths[0]
+    return aliases
 
 
 def predict_int8_cast_size(
@@ -962,13 +1363,14 @@ def predict_int8_cast_size(
     *,
     model: torch.nn.Module | None = None,
     skip_patterns: Iterable[str] = (),
+    dense: bool = False,
+    keep_fp8: bool = False,
 ) -> int:
     """Bytes the state dict will occupy once the split and :func:`cast_unquantized` have run.
 
-    Loaders call this to size their ``make_room()`` reservation, and call it *before* the split so
-    that the tensors the split widens are already reserved for when they appear. (The split's own
-    fp32 transient is absorbed by that reservation's slack rather than modelled: it widens one layer
-    at a time, and at most ``DEQUANTIZE_ROWS_PER_PASS`` rows of it at once.)
+    Loaders call this to size their cache reservation *before* the split so
+    that the tensors the split widens are already reserved for when they appear. The installer adds
+    the split's float32 decode peak separately; this function remains the final state-dict target.
 
     Three widths are in play and only one of them is ``dtype.itemsize``. A payload that stays int8
     occupies one byte, and charging it two asks the cache to free ~12 GB a Krea-2 build never uses.
@@ -978,8 +1380,10 @@ def predict_int8_cast_size(
     by exactly the layers the split widened. A packed int4 payload the split widens comes out with
     twice the elements it is stored with, so it is charged for those.
     """
-    surviving = _surviving_int8_layers(sd, quantized, model, skip_patterns)
-    pinned = _pinned_quantized_keys(surviving)
+    surviving = {} if dense else _surviving_int8_layers(sd, quantized, model, skip_patterns)
+    pinned = _pinned_quantized_keys(surviving) | _retained_fp8_keys(
+        sd, keep_fp8=keep_fp8 and not dense, model=model, skip_patterns=skip_patterns
+    )
     widening = {path: marker for path, marker in quantized.items() if path not in surviving}
     # Elements per stored element once widened: two codes per byte for a packed int4 payload.
     dequantized_weights = {
@@ -1020,6 +1424,27 @@ def _surviving_int8_layers(
 def _pinned_quantized_keys(quantized: Mapping[str, Any]) -> set[str]:
     """The state-dict keys that must reach ``load_state_dict`` exactly as stored."""
     return {key for path in quantized for key in (f"{path}.weight", f"{path}.weight_scale")}
+
+
+def _retained_fp8_keys(
+    sd: Mapping[str, Any],
+    *,
+    keep_fp8: bool,
+    model: torch.nn.Module | None,
+    skip_patterns: Iterable[str],
+) -> set[str]:
+    """Plain FP8 weights a mixed int8 cast leaves for the FP8-capable Linear path."""
+    if not keep_fp8:
+        return set()
+    patterns = tuple(skip_patterns)
+    return {
+        key
+        for key, tensor in sd.items()
+        if isinstance(key, str)
+        and key.endswith(".weight")
+        and getattr(tensor, "dtype", None) in FP8_WEIGHT_DTYPES
+        and can_stay_quantized(key, tensor, model, patterns)
+    }
 
 
 def check_int8_layer_layout(
@@ -1081,11 +1506,7 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
 
     Pass only what :func:`split_int8_convrot_layers` returned: every layer refused below is one that
     split would have dequantized instead.
-
-    With ``int8_compute`` on, logs how many of the layers its kernels do not cover, so a model that
-    gains little from the setting says why.
     """
-    installed: list[Int8ConvrotLinear] = []
     for path, marker in quantized.items():
         fmt = marker.get("format")
         weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
@@ -1124,21 +1545,21 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
                 convrot=layout.convrot,
                 bias=bias,
                 group_size=layout.group_size,
-                full_precision_matmul=bool(marker.get("full_precision_matrix_mult", False)),
+                full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
-            installed.append(layer)
         setattr(parent, attribute, layer)
-    uncovered = [layer for layer in installed if not layer.int8_matmul_eligible]
-    if uncovered and is_int8_compute_enabled():
-        marked = sum(layer.full_precision_matmul for layer in uncovered)
-        logger.info(
-            f"int8_compute: {len(uncovered)} of {len(installed)} int8 layer(s) keep dequantizing per forward "
-            f"({marked} marked full_precision_matrix_mult, {len(uncovered) - marked} not rotated in groups of "
-            f"{KERNEL_ROTATION_GROUP_SIZE})."
-        )
 
 
-def cast_unquantized(sd: dict[str, Any], dtype: torch.dtype, quantized: dict[str, dict[str, Any]]) -> None:
+def cast_unquantized(
+    sd: dict[str, Any],
+    dtype: torch.dtype,
+    quantized: dict[str, dict[str, Any]],
+    *,
+    dense: bool = False,
+    keep_fp8: bool = False,
+    model: torch.nn.Module | None = None,
+    skip_patterns: Iterable[str] = (),
+) -> None:
     """Cast the dense float tensors to the compute dtype, leaving the quantized payloads alone.
 
     An int8 weight cast to bf16 is no longer int8, and its float32 scale is what
@@ -1149,10 +1570,25 @@ def cast_unquantized(sd: dict[str, Any], dtype: torch.dtype, quantized: dict[str
     raises ``IndexError: tensors used as indices must be long, byte or bool`` inside the forward,
     and a bool mask cast to bf16 changes what the mask means without raising at all.
     """
-    pinned = _pinned_quantized_keys(quantized)
+    patterns = tuple(skip_patterns)
+    pinned = _pinned_quantized_keys(quantized) | _retained_fp8_keys(
+        sd, keep_fp8=keep_fp8 and not dense, model=model, skip_patterns=patterns
+    )
+    if dense:
+        groups: dict[tuple[Any, ...], list[str]] = {}
+        for key, tensor in sd.items():
+            if isinstance(key, str) and key.endswith(".weight") and getattr(tensor, "dtype", None) in FP8_WEIGHT_DTYPES:
+                groups.setdefault(tensor_view_key(tensor), []).append(key[: -len(".weight")])
+        aliases = {path: paths[0] for paths in groups.values() for path in paths}
+        cast_dense_aliases(sd, dtype, aliases, skip_keys=pinned)
+        return
     for key in sd:
-        if key not in pinned and is_castable_float(sd[key]):
-            sd[key] = sd[key].to(dtype)
+        tensor = sd[key]
+        if key in pinned or not is_castable_float(tensor):
+            continue
+        if keep_fp8 and can_stay_quantized(key, tensor, model, patterns):
+            continue
+        sd[key] = tensor.to(dtype)
 
 
 def install_int8_convrot_layers(
@@ -1162,10 +1598,14 @@ def install_int8_convrot_layers(
     dtype: torch.dtype,
     *,
     architecture: str,
-    reserve: Callable[[int], None],
+    reserve: HostMemoryReserver,
     skip_patterns: Iterable[str] = (),
     extra_reserved_bytes: int = 0,
+    extra_host_bytes: int = 0,
     read: Callable[[str], torch.Tensor] | None = None,
+    source_tensors_mapped: bool | Collection[int] = False,
+    dense: bool = False,
+    keep_fp8: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Take a marked int8 or int4 checkpoint from state dict to installed ``Int8ConvrotLinear`` and
     ``Int4ConvrotLinear`` modules.
@@ -1190,30 +1630,258 @@ def install_int8_convrot_layers(
     Written down once because getting it partially right is silent: Z-Image and the PiD decoder each
     skipped step 1 and loaded a mixed checkpoint's fp8 weights unscaled, with nothing in the log.
 
-    ``reserve`` is the cache's ``make_room``; ``extra_reserved_bytes`` is for a loader whose file
+    ``reserve`` requests construction admission. ``extra_reserved_bytes`` is for a loader whose file
     also holds layers of another scheme -- Krea-2 and Z-Image add what their nvfp4 layers will cost,
     so the one reservation covers the whole load. ``read`` is for a loader that hands over the file's header as
     ``meta`` tensors: steps 1 and 2 need only keys, shapes and dtypes, so each ``meta`` entry is read through it after
-    the reservation, and no payload lands on an unreserved cache. Returns the layers that stayed int8.
+    the reservation, and no payload lands on an unreserved cache. ``source_tensors_mapped`` marks file-backed source
+    tensors whose pages remain retained while decoded outputs and dtype-cast dense tensors are installed. Returns the
+    layers that stayed int8.
     """
+    patterns = tuple(skip_patterns)
     reject_foreign_quantization_scales(sd, quantized, architecture, model)
-    reserve(
-        predict_int8_cast_size(sd, dtype, quantized, model=model, skip_patterns=skip_patterns) + extra_reserved_bytes
+    if dense:
+        validate_dense_int8_layers(sd, quantized, model, architecture=architecture)
+    reserved_bytes = predict_int8_cast_size(
+        sd,
+        dtype,
+        quantized,
+        model=model,
+        skip_patterns=patterns,
+        dense=dense,
+        keep_fp8=keep_fp8,
     )
+    reserved_bytes += extra_reserved_bytes
+    source_bytes = sum(tensor.nelement() * tensor.element_size() for tensor in sd.values() if not tensor.is_meta)
+    has_meta = read is not None and any(tensor.is_meta for tensor in sd.values())
+    materialized_source_bytes = source_bytes
+    read_peak = source_bytes
+    surviving = {} if dense else _surviving_int8_layers(sd, quantized, model, patterns)
+    pinned = _pinned_quantized_keys(quantized) | _retained_fp8_keys(
+        sd, keep_fp8=keep_fp8 and not dense, model=model, skip_patterns=patterns
+    )
+    if has_meta:
+        held = source_bytes
+        for key, tensor in sd.items():
+            if not tensor.is_meta:
+                continue
+            raw_bytes = tensor.nelement() * tensor.element_size()
+            if key not in pinned and is_castable_float(tensor):
+                target_bytes = tensor.nelement() * dtype.itemsize
+                if tensor.dtype != dtype:
+                    read_peak = max(read_peak, held + raw_bytes + target_bytes)
+                else:
+                    target_bytes = raw_bytes
+                    read_peak = max(read_peak, held + raw_bytes)
+            else:
+                target_bytes = raw_bytes
+                read_peak = max(read_peak, held + raw_bytes)
+            held += target_bytes
+        materialized_source_bytes = held
+    dequant_delta, dequant_peak, dequant_output_bytes = _predict_int8_dequant_peak(
+        sd,
+        quantized,
+        surviving,
+        dtype,
+        materialized_source_bytes,
+        source_tensors_mapped=source_tensors_mapped,
+        dense=dense,
+    )
+    cast_sd = {key: tensor for key, tensor in sd.items() if key not in pinned and is_castable_float(tensor)}
+    if has_meta:
+        cast_peak = 0
+        mapped_cast_bytes = 0
+    elif source_tensors_mapped is True:
+        # Dense cast destinations remain live after the split; mapped source pages do not count as allocated RAM.
+        mapped_cast_bytes = sum(
+            tensor.nelement() * dtype.itemsize for tensor in cast_sd.values() if tensor.dtype != dtype
+        )
+        cast_peak = 0
+    else:
+        _, cast_peak = state_dict_cast_bytes(cast_sd, dtype, in_place=True, source_tensors_mapped=source_tensors_mapped)
+        mapped_cast_bytes = 0
+    del cast_sd
+    int8_target_bytes = reserved_bytes - extra_reserved_bytes
+    if source_tensors_mapped is True:
+        # Mapped source pages remain retained while the split and cast replace their state-dict entries. Count the
+        # complete decoded outputs and cast destinations, rather than crediting their source bytes as reclaimed.
+        mapped_peak = max(dequant_peak, dequant_output_bytes + mapped_cast_bytes + extra_host_bytes)
+        host_bytes_needed = max(0, mapped_peak, read_peak - source_bytes)
+    elif isinstance(source_tensors_mapped, Collection):
+        mapped_source_bytes = sum(
+            tensor.nelement() * tensor.element_size()
+            for tensor in sd.values()
+            if isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped)
+        )
+        anonymous_source_bytes = source_bytes - mapped_source_bytes
+        mapped_pinned_bytes = sum(
+            tensor.nelement() * tensor.element_size()
+            for key, tensor in sd.items()
+            if key in pinned and isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped)
+        )
+        mapped_dequant_source_bytes = 0
+        for path in quantized:
+            if path in surviving:
+                continue
+            for suffix in ("weight", "weight_scale"):
+                tensor = sd.get(f"{path}.{suffix}")
+                if isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped):
+                    mapped_dequant_source_bytes += tensor.nelement() * tensor.element_size()
+        # Mapped inputs were never charged to the anonymous baseline, so the split cannot credit their release.
+        post_dequant_live_bytes = anonymous_source_bytes + dequant_delta + mapped_dequant_source_bytes
+        if not has_meta:
+            cast_peak += max(0, post_dequant_live_bytes)
+        cast_final_delta = 0
+        mapped_unchanged_cast_bytes = 0
+        for key, tensor in sd.items():
+            if key not in pinned and isinstance(tensor, torch.Tensor) and is_castable_float(tensor):
+                target_bytes = tensor.nelement() * dtype.itemsize
+                if _source_is_mapped(tensor, source_tensors_mapped):
+                    if tensor.dtype != dtype:
+                        cast_final_delta += target_bytes
+                    else:
+                        mapped_unchanged_cast_bytes += target_bytes
+                else:
+                    cast_final_delta += target_bytes - tensor.nelement() * tensor.element_size()
+            del tensor
+        post_cast_live_bytes = post_dequant_live_bytes + cast_final_delta + extra_host_bytes
+        mixed_peak = max(
+            dequant_peak,
+            cast_peak,
+            post_cast_live_bytes,
+        )
+        host_bytes_needed = max(
+            0,
+            mixed_peak - anonymous_source_bytes,
+            int8_target_bytes - anonymous_source_bytes - mapped_pinned_bytes - mapped_unchanged_cast_bytes,
+        )
+    else:
+        if not has_meta:
+            cast_peak += materialized_source_bytes + dequant_delta
+        host_peak = max(int8_target_bytes, dequant_peak, cast_peak)
+        host_peak = max(host_peak, read_peak)
+        host_bytes_needed = max(0, host_peak - source_bytes, int8_target_bytes - source_bytes + extra_host_bytes)
+    host_bytes_needed += _decode_hadamard_bytes(sd, quantized, surviving)
+    reserve_host_room(reserve, reserved_bytes, host_bytes_needed)
     if read is not None:
         # The reservation is each tensor at its width after the cast, so a dense tensor is cast as it arrives: reading
         # an fp32 file's dense tensors first and casting them afterwards holds twice what was reserved, in anonymous
         # memory. The marked layers' payloads stay as stored for the split to keep or decode. No local holds the payload:
         # it would keep the stored tensor alive through the next read.
-        marked = _pinned_quantized_keys(quantized)
+        marked = pinned
         for key in [key for key, tensor in sd.items() if tensor.is_meta]:
             sd[key] = read(key)
             if key not in marked and is_castable_float(sd[key]):
                 sd[key] = sd[key].to(dtype)
-    surviving = split_int8_convrot_layers(sd, quantized, dtype, model=model, skip_patterns=skip_patterns)
-    cast_unquantized(sd, dtype, surviving)
+    surviving = split_int8_convrot_layers(
+        sd, quantized, dtype, model=model, skip_patterns=patterns, dense=dense, architecture=architecture
+    )
+    cast_unquantized(
+        sd,
+        dtype,
+        surviving,
+        dense=dense,
+        keep_fp8=keep_fp8,
+        model=model,
+        skip_patterns=patterns,
+    )
     swap_in_int8_linears(model, sd, surviving)
     return surviving
+
+
+def _decode_hadamard_bytes(
+    sd: Mapping[str, Any], quantized: Mapping[str, dict[str, Any]], surviving: Mapping[str, Any]
+) -> int:
+    """Host bytes for the derotation matrices the split builds, one per group size it decodes.
+
+    Charged whether or not :func:`shared_regular_hadamard` already holds them, so an admission does not depend on
+    what loaded before it. Refuses a rotation that cannot be undone, so it is not reported as a lack of memory.
+    """
+    sizes: set[int] = set()
+    for path, marker in quantized.items():
+        weight = sd.get(f"{path}.weight")
+        layout = marker_layout(marker)
+        if path in surviving or weight is None or not layout.convrot or weight.dim() != 2:
+            continue
+        check_int8_rotation_width(path, layout, weight)
+        sizes.add(layout.group_size)
+    return sum(_hadamard_build_peak_bytes(size) for size in sizes)
+
+
+def _predict_int8_dequant_peak(
+    sd: Mapping[str, Any],
+    quantized: Mapping[str, dict[str, Any]],
+    surviving: Mapping[str, Any],
+    dtype: torch.dtype,
+    materialized_source_bytes: int,
+    *,
+    source_tensors_mapped: bool | Collection[int] = False,
+    dense: bool = False,
+) -> tuple[int, int, int]:
+    """Return net split growth, peak bytes and total decoded outputs, keeping decode locals out of later casts."""
+    dequant_delta = 0
+    dequant_peak = 0
+    completed_outputs = 0
+    if isinstance(source_tensors_mapped, Collection):
+        mapped_source_bytes = sum(
+            tensor.nelement() * tensor.element_size()
+            for tensor in sd.values()
+            if isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped)
+        )
+        # Mapped pages are reclaimable, but every other source tensor remains live while decode allocates.
+        anonymous_source_bytes = materialized_source_bytes - mapped_source_bytes
+        remaining_anonymous_source_bytes = anonymous_source_bytes
+    else:
+        anonymous_source_bytes = 0
+        remaining_anonymous_source_bytes = 0
+    for path, marker in quantized.items():
+        if path in surviving:
+            continue
+        weight = sd.get(f"{path}.weight")
+        if weight is None:
+            continue
+        layout = marker_layout(marker)
+        elements = weight.nelement() * (2 if layout.packed_int4 else 1)
+        output_bytes = elements * dtype.itemsize
+        old_bytes = weight.nelement() * weight.element_size()
+        scale = sd.get(f"{path}.weight_scale")
+        if scale is not None:
+            old_bytes += scale.nelement() * scale.element_size()
+            transient_peak = _dequantize_layer_peak_bytes(weight, scale, layout, dtype)
+        else:
+            transient_peak = output_bytes
+        if dense:
+            transient_peak = max(transient_peak, output_bytes + finite_check_scratch_bytes((elements,)))
+        sources_mapped = source_tensors_mapped is True or (
+            _source_is_mapped(weight, source_tensors_mapped)
+            and (scale is None or _source_is_mapped(scale, source_tensors_mapped))
+        )
+        if isinstance(source_tensors_mapped, Collection):
+            mapped_layer_bytes = 0
+            if not sources_mapped:
+                if _source_is_mapped(weight, source_tensors_mapped):
+                    mapped_layer_bytes += weight.nelement() * weight.element_size()
+                if isinstance(scale, torch.Tensor) and _source_is_mapped(scale, source_tensors_mapped):
+                    mapped_layer_bytes += scale.nelement() * scale.element_size()
+            owned_layer_bytes = 0
+            if not _source_is_mapped(weight, source_tensors_mapped):
+                owned_layer_bytes += weight.nelement() * weight.element_size()
+            if isinstance(scale, torch.Tensor) and not _source_is_mapped(scale, source_tensors_mapped):
+                owned_layer_bytes += scale.nelement() * scale.element_size()
+            dequant_peak = max(
+                dequant_peak,
+                remaining_anonymous_source_bytes + completed_outputs + transient_peak + mapped_layer_bytes,
+            )
+        elif sources_mapped:
+            dequant_peak = max(dequant_peak, completed_outputs + transient_peak)
+        else:
+            dequant_peak = max(dequant_peak, materialized_source_bytes + dequant_delta + transient_peak)
+        dequant_delta += output_bytes - old_bytes
+        completed_outputs += output_bytes
+        if isinstance(source_tensors_mapped, Collection):
+            # Decoded layers release their owned inputs before the next layer's peak.
+            remaining_anonymous_source_bytes -= owned_layer_bytes
+    return dequant_delta, dequant_peak, completed_outputs
 
 
 def reject_foreign_quantization_scales(

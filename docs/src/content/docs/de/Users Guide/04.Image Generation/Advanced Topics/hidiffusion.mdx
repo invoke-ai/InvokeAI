@@ -1,0 +1,59 @@
+---
+title: HiDiffusion
+sidebar:
+  order: 12
+---
+
+# HiDiffusion
+
+HiDiffusion ist eine optionale Denoising-Erweiterung, die Details und Struktur bei höheren Auflösungen für SD 1.5, SD 2.1 und SDXL verbessern kann. Sie verändert das UNet während des Denoisings und ist ab 1536px am deutlichsten.
+
+Die mitgelieferte Implementierung enthält Modul-Schlüssel-Definitionen für SD 1.5 und SDXL. SD 2.1 verwendet absichtlich die Modul-Schlüssel-Zuordnung von SD 1.5 wieder.
+
+Mehr erfahren: https://github.com/megvii-research/HiDiffusion
+
+## Wo Sie die Schalter finden
+
+1. Öffnen Sie das Widget **Generate** und wählen Sie ein SD-1.5- oder SDXL-Modell aus.
+2. Klappen Sie **Advanced** auf.
+3. Aktivieren Sie **HiDiffusion** und passen Sie optional seine Schalter und Ratios an:
+   - **HiDiffusion: RAU‑Net**
+   - **HiDiffusion: Window Attention**
+   - **HiDiffusion: Automatic Ratios**
+   - **HiDiffusion: T1 Ratio**
+   - **HiDiffusion: T2 Ratio**
+
+## Was die Schalter bewirken
+
+- **HiDiffusion**: Aktiviert den HiDiffusion-Patch für das Denoising. Verwenden Sie ihn für Generierungen in hoher Auflösung; bei kleineren Größen ist der Effekt subtil.
+
+- **HiDiffusion: RAU‑Net**: Aktiviert RAU‑Net-Blöcke. Dies verbessert in der Regel Struktur und Details im mittleren Frequenzbereich, besonders bei größeren Auflösungen.
+
+- **HiDiffusion: Window Attention**: Aktiviert Blöcke mit Windowed Attention. Dies kann lokale Texturen/Details verstärken, bei manchen Prompts aber die globale Kohärenz leicht beeinträchtigen.
+
+- **HiDiffusion: Automatic Ratios**: Verwendet im Hintergrund die ursprünglichen, diskreten modell- und auflösungsspezifischen T1/T2-Presets von HiDiffusion. SDXL verwendet das 2048-Preset, solange eine der beiden Latent-Dimensionen unter dem Referenzschwellenwert von 4096 liegt, und das 4096-Preset nur, wenn beide Dimensionen ihn erreichen. Automatische Ratios sind bei neuen Generate-Einstellungen standardmäßig aktiviert. Wenn Sie sie einschalten, werden die automatischen Presets für die Generierung verwendet, während die manuellen Schieberegler-Positionen deaktiviert bleiben. Wenn Sie sie ausschalten, werden diese manuellen Werte wiederhergestellt, auch nach dem Speichern und erneuten Öffnen des Projekts. Manuelle Werte beginnen bei T1 0.4 und T2 0, bis sie geändert werden. Bestehende gespeicherte numerische Einstellungen behalten ihre Werte, einschließlich einer expliziten Null.
+
+- **HiDiffusion: T1 Ratio**: Steuert, wie lange die primäre RAU-Net-Stufe aktiv bleibt. Bei extremen Auflösungen ist dies der spätere der beiden RAU-Net-Grenzwerte. Niedrigere Werte schalten früher um.
+
+- **HiDiffusion: T2 Ratio**: Steuert manuell das Ende der zusätzlichen frühen RAU-Net-Stufe. Bei gewöhnlicher SDXL-Generierung steuert dies auch, wann die primäre Stufe beginnt. Wenn automatische Ratios aktiviert sind, verwendet die ursprüngliche Implementierung beim 2048-Preset für diese frühe Stufe eine feste Grenze von `8 / 50`. Zu hohe manuelle Werte können die Vielfalt von Posen und Hintergründen verringern oder Artefakte erzeugen. T2 darf T1 nicht überschreiten; gleiche Werte, einschließlich 0/0, sind erlaubt. T2 steuert nicht die Window Attention.
+
+Der Denoise-Node hat einen einzigen Schalter **Automatic Ratios**, der beide Ratios steuert. Seine numerischen Eingänge behalten ihre manuellen Werte, solange er deaktiviert ist. API-Anfragen verwenden `hidiffusion_auto_ratios`, um Presets auszuwählen; eine explizite numerische Null bleibt ein manueller Wert. Der Denoise-Node und die API verwenden standardmäßig manuelle Ratios; automatische Ratios werden mit diesem Schalter bewusst aktiviert. Generate aktiviert automatische Ratios für neue Projekte und sendet den Modus explizit. Ein numerischer API-Eingang mit dem Wert null (leer) wird zu Null. Ältere gespeicherte Workflows, bei denen beide Ratios explizit null sind, erhalten beim Öffnen den automatischen Modus zurück; eingehende Ratio-Verbindungen behalten den manuellen Modus.
+
+Die Eingangsnamen T1/T2 werden aus Gründen der API-Kompatibilität mit den Code-Schlüsseln der Upstream-Implementierung beibehalten. T2 ist die frühere Grenze und T1 die spätere Grenze; verstehen Sie die Namen nicht als chronologische Reihenfolge. Mit automatischen Ratios beim SDXL-2048-Preset läuft die zusätzliche Stufe in den ersten 8 von je 50 Denoising-Schritten, danach läuft die primäre Stufe bis T1, und anschließend wird das gewöhnliche UNet verwendet. Inpainting folgt dem nicht aggressiven Upstream-Zeitplan und verwendet die zusätzliche frühe Stufe nicht.
+
+Bei img2img und Inpainting behalten diese Phasen ihre Positionen im vollständigen Denoising-Zeitplan. InvokeAI beschneidet sie auf die tatsächlich ausgewählten Schritte des Samplers, statt HiDiffusion beim ersten verbleibenden Schritt neu zu starten. Dadurch bleiben die Grenzwerte auch bei nichtlinearen Zeitplänen wie Karras erhalten, bei denen die Denoising-Stärke kein linearer Anteil der Inferenzschritte ist. Wenn das Denoising nach T1 beginnt, wird RAU-Net nicht angewendet.
+
+### Einschränkung für manuelle Ratios
+
+Wenn Sie die Ratios manuell festlegen, **muss T2 kleiner oder gleich T1 sein**. T2 steuert eine zusätzliche Stufe zur Auflösungsreduzierung, die von der primären T1-Stufe abhängt. Würde T2 nach dem Ende von T1 aktiv bleiben, ergäbe sich eine ungültige Reihenfolge der RAU-Net-Stufen, was schwere strukturelle Artefakte verursachen kann.
+
+Beide manuellen Eingänge akzeptieren Werte von 0 bis 1. Die Generierung wird mit einer Erklärung blockiert, wenn beide Überschreibungen gesetzt sind und `T2 > T1` gilt; korrigieren Sie einen der beiden Werte vor dem Generieren. Workflows oder API-Anfragen mit einer ungültigen aufgelösten Ratio-Reihenfolge werden vom Backend abgelehnt. Null ist eine explizite Überschreibung und unterscheidet sich von automatischen Ratios.
+
+## Tipps
+
+- Beginnen Sie bei SDXL mit etwa **1536–2048 px**. Automatische Ratios interpolieren nicht: Das Upstream-4096-Preset wird nur gewählt, wenn beide Bilddimensionen 4096 px (512 Latent-Pixel) erreichen. Testen Sie Zwischengrößen und nicht quadratische Größen gezielt, bevor Sie eine der Ratios manuell erhöhen.
+- Gewöhnliche SDXL-Generierung verwendet den gestuften Upstream-Zeitplan: Zuerst ist der zusätzliche RAU-Net-Pfad aktiv, an der frühen Grenze übernimmt der primäre Pfad, und bei T1 übernimmt das gewöhnliche UNet. Inpainting verwendet die anfängliche aggressive Stufe nicht.
+- HiDiffusion wird nur auf die Denoise-Stufe des SDXL-Basismodells angewendet, nicht auf die optionale Refiner-Stufe.
+- Window Attention greift auf gewöhnliche globale Attention zurück, wenn sich eine Dimension der Feature-Map nicht in ihr 2x2-Fensterlayout aufteilen lässt. Dadurch wird ein Detailverlust vermieden, der entstünde, wenn die Feature-Map nur für die Fensteraufteilung skaliert würde.
+- Wenn die Ergebnisse schlechter aussehen, deaktivieren Sie zuerst **Window Attention**, dann RAU‑Net.
+- Die Effekte variieren je nach Scheduler und Modell; vergleichen Sie für einen fairen Test mit demselben Seed.

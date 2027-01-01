@@ -4,12 +4,14 @@ The flow test copies this file to `<code_dir>/scripts/invokeai-web.py`, so the r
 launch InvokeAI. It reads the scratch root's `invokeai.yaml` for its port and log file, logs in InvokeAI's plain
 format, and executes a queued graph by walking its nodes: the model loader logs a full load once per cache flush, the
 `fake_denoise` node sends preview frames, and the non-intermediate node returns a PNG of its width and height.
-When `<code_dir>/crash-at-enqueue` holds N, the server deletes the file and dies while running its N-th queue item.
+When `<code_dir>/crash-at-enqueue` holds N, the N-th item crashes the server once the test removes the file.
 The working-memory calibrate route enqueues like enqueue_batch and records one point per model node in a store file
 under the root's db_dir, as the real server does, and the request's `graph_models` with each run; a request without
 them is refused with 422, as the real server refuses it. `<code_dir>/calibration-refused` holds `{"at": N or null, "status":
 "<HTTP status line>", "detail": ...}`: the route answers the N-th request (every one for null) with that error.
 `<code_dir>/calibration-unavailable` makes the status report calibration unavailable, with the file's text as reason.
+`<code_dir>/fail-next-item` fails the next item that runs, with the file's text as its error, and is removed.
+`<code_dir>/models.json` replaces the model records.
 Self-contained on purpose: it runs in a fresh interpreter with only the code directory on the path.
 """
 
@@ -35,6 +37,8 @@ CODE_DIR = Path(__file__).resolve().parents[1]
 CRASH_MARKER = CODE_DIR / "crash-at-enqueue"
 CALIBRATION_REFUSED = CODE_DIR / "calibration-refused"
 CALIBRATION_UNAVAILABLE = CODE_DIR / "calibration-unavailable"
+FAIL_NEXT_ITEM = CODE_DIR / "fail-next-item"
+MODELS = CODE_DIR / "models.json"
 DEVICE_CLASS_ID = "0123456789abcdef"
 MODEL_CONFIG = {
     "key": "fake-model",
@@ -86,8 +90,25 @@ class FakeInvoke:
         item.update(status="in_progress", started_at=str(datetime.now()))
         self.emit("queue_item_status_changed", {"item_id": item_id, "status": "in_progress"})
         if crash:
-            time.sleep(STEP_S)
+            deadline = time.monotonic() + 30
+            while CRASH_MARKER.exists():
+                if time.monotonic() >= deadline:
+                    item.update(
+                        status="failed",
+                        completed_at=str(datetime.now()),
+                        error_type="TimeoutError",
+                        error_message="Test did not signal the fake server to crash",
+                    )
+                    self.emit("queue_item_status_changed", {"item_id": item_id, "status": "failed"})
+                    return
+                time.sleep(STEP_S)
             os._exit(3)
+        if FAIL_NEXT_ITEM.exists():
+            error = FAIL_NEXT_ITEM.read_text()
+            FAIL_NEXT_ITEM.unlink()
+            item.update(status="failed", completed_at=str(datetime.now()), error_type="Error", error_message=error)
+            self.emit("queue_item_status_changed", {"item_id": item_id, "status": "failed"})
+            return
         mapping, results = {}, {}
         for node_id, node in graph["nodes"].items():
             prepared = f"{node_id}-prepared"
@@ -139,8 +160,6 @@ class FakeInvoke:
             item_id = len(self.items) + 1
             self.items[item_id] = {"item_id": item_id, "status": "pending", "batch": batch, "session": {}}
             crash = CRASH_MARKER.exists() and CRASH_MARKER.read_text() == str(item_id)
-            if crash:
-                CRASH_MARKER.unlink()
         threading.Thread(target=self.execute, args=(item_id, crash), daemon=True).start()
         return item_id
 
@@ -191,7 +210,7 @@ class FakeInvoke:
         if path == "/api/v1/app/runtime_config":
             return reply({"set_fields": [], "config": {"multiuser": False, "fp8_compute": False}})
         if path == "/api/v2/models/":
-            return reply({"models": [MODEL_CONFIG]})
+            return reply({"models": json.loads(MODELS.read_text()) if MODELS.exists() else [MODEL_CONFIG]})
         if path == "/api/v2/models/missing":
             return reply({"models": []})
         if path == "/api/v2/models/capabilities":
@@ -201,9 +220,13 @@ class FakeInvoke:
             self.resident.clear()
             return reply({"models_cleared": 0, "bytes_freed": 0})
         if path == "/api/v1/images/upload":
+            file = body.split(b"\r\n\r\n", 1)[1]
+            with Image.open(io.BytesIO(file)) as image:
+                width, height = image.size
             with self.lock:
                 self.uploads += 1
-                return reply({"image_name": f"upload-{self.uploads}.png"}, status="201 Created")
+                dto = {"image_name": f"upload-{self.uploads}.png", "width": width, "height": height}
+                return reply(dto, status="201 Created")
         if path == "/api/v1/queue/default/enqueue_batch":
             return reply({"item_ids": [self.enqueue(json.loads(body)["batch"])]}, status="201 Created")
         if match := re.fullmatch(r"/api/v2/models/i/([^/]+)/working_memory/calibrate", path):

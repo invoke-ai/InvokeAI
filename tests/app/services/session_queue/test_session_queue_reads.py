@@ -9,11 +9,12 @@ from typing import Any, Optional
 
 import pytest
 from pydantic_core import to_jsonable_python
-from sqlalchemy import insert
+from sqlalchemy import event, insert
 
 from invokeai.app.invocations.primitives import IntegerInvocation
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.queries.session_queue import Scope
 from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.execution_state_migration import (
@@ -32,8 +33,8 @@ def accounts(database: Database) -> None:
         conn.execute(
             insert(users),
             [
-                {"user_id": "alice", "email": "alice@example.com", "display_name": "Alice", "password_hash": "-"},
-                {"user_id": "bob", "email": "bob@example.com", "display_name": "Bob", "password_hash": "-"},
+                {"user_id": "alice", "email": "alice@example.com", "username": "Alice", "password_hash": "-"},
+                {"user_id": "bob", "email": "bob@example.com", "username": "Bob", "password_hash": "-"},
             ],
         )
 
@@ -54,6 +55,8 @@ def _item(
     queue_id: str = QUEUE,
     origin: Optional[str] = None,
     destination: Optional[str] = None,
+    error_type: Optional[str] = None,
+    error_message: Optional[str] = None,
     parent_item_id: Optional[int] = None,
     workflow: Optional[str] = None,
     session_payload: Optional[dict[str, Any]] = None,
@@ -71,6 +74,8 @@ def _item(
         "created_at": created_at,
         "origin": origin,
         "destination": destination,
+        "error_type": error_type,
+        "error_message": error_message,
         "parent_item_id": parent_item_id,
         "workflow": workflow,
         "field_values": json.dumps([{"node_path": "n", "field_name": "seed", "value": 7}]),
@@ -89,8 +94,8 @@ class TestItems:
         assert item is not None
         delivery = {"delivery_claimant", "delivery_claimed_at", "delivered_at"}
         columns = {column.name for column in session_queue.columns} - delivery
-        assert item.keys() == columns | {"user_display_name", "user_email"}
-        assert (item["item_id"], item["user_display_name"], item["user_email"]) == (
+        assert item.keys() == columns | {"user_username", "user_email"}
+        assert (item["item_id"], item["user_username"], item["user_email"]) == (
             item_id,
             "Alice",
             "alice@example.com",
@@ -107,7 +112,37 @@ class TestItems:
 
         item = database.queries.session_queue.item(item_id)
 
-        assert item is not None and item["user_display_name"] is None and item["user_email"] is None
+        assert item is not None and item["user_username"] is None and item["user_email"] is None
+
+    def test_status_projection_reads_only_existing_ids_in_one_queue_scoped_query(
+        self, database: Database, service: SessionQueue
+    ) -> None:
+        failed_id = _item(
+            database, status="failed", batch_id="batch-a", error_type="ValueError", error_message="private detail"
+        )
+        completed_id = _item(database, status="completed", batch_id="batch-b")
+        other_queue_id = _item(database, status="pending", queue_id="another")
+
+        statements: list[str] = []
+
+        def record_statement(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(database.engine, "before_cursor_execute", record_statement)
+        try:
+            statuses = service.get_queue_item_statuses_by_ids(QUEUE, [completed_id, other_queue_id, 404, failed_id])
+            assert service.get_queue_item_statuses_by_ids(QUEUE, []) == []
+        finally:
+            event.remove(database.engine, "before_cursor_execute", record_statement)
+
+        assert len(statements) == 1
+        assert [(status.item_id, status.batch_id, status.user_id, status.status) for status in statuses] == [
+            (completed_id, "batch-b", "alice", "completed"),
+            (failed_id, "batch-a", "alice", "failed"),
+        ]
+        assert statuses[0].error_type is None and statuses[0].has_error_message is False
+        assert statuses[1].error_type == "ValueError" and statuses[1].has_error_message is True
 
     def test_the_next_pending_item_is_the_highest_priority_then_the_oldest(self, database: Database) -> None:
         _item(database, priority=0, created_at="2026-01-01 00:00:00.000")
@@ -196,6 +231,43 @@ class TestListings:
         assert newest_first == [*batch, old]
         assert oldest_first == [old, *batch]
 
+    @pytest.mark.parametrize("origin_prefix", [None, "workflows:"])
+    @pytest.mark.parametrize("required_count", [1, 55])
+    def test_active_ids_retain_waiting_roots_only_for_scoped_reads(
+        self, database: Database, service: SessionQueue, origin_prefix: Optional[str], required_count: int
+    ) -> None:
+        parents = [_item(database, status="waiting", origin="workflows:1") for _ in range(60)]
+        roots = parents[:required_count]
+        children = [
+            _item(database, status="in_progress", origin="workflows:1", parent_item_id=parent) for parent in roots
+        ]
+        with database.begin(write=True) as conn:
+            for child, parent in zip(children, roots, strict=True):
+                conn.execute(session_queue.update().where(session_queue.c.item_id == child).values(root_item_id=parent))
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=origin_prefix)
+
+        if origin_prefix is None:
+            expected_waiting = parents[-50:]
+        else:
+            ordinary = parents[required_count:]
+            expected_waiting = roots + list(reversed(ordinary))[: max(0, 50 - required_count)]
+        assert result.item_ids == [*reversed(children), *sorted(expected_waiting, reverse=True)]
+        assert result.total_count == len(children) + len(expected_waiting)
+        assert result.executing_root_item_ids == (roots if origin_prefix is not None else None)
+
+    @pytest.mark.parametrize("origin_prefix", [None, "workflows:"])
+    def test_active_ids_without_execution_distinguish_unscoped_reads(
+        self, database: Database, service: SessionQueue, origin_prefix: Optional[str]
+    ) -> None:
+        parent = _item(database, status="waiting", origin="workflows:1")
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=origin_prefix)
+
+        assert result.item_ids == [parent]
+        assert result.total_count == 1
+        assert result.executing_root_item_ids == ([] if origin_prefix is not None else None)
+
     def test_item_ids_by_origin(self, database: Database) -> None:
         wanted = _item(database, origin="workflows:1")
         _item(database, origin="canvas:1")
@@ -204,6 +276,22 @@ class TestListings:
             QUEUE, descending=True, owner_id=None, origin_prefix="WORKFLOWS"
         ) == [wanted]
 
+    @pytest.mark.parametrize("prefix", ["workflows:", "ПРОЕКТ-"])
+    def test_the_active_reads_are_limited_to_the_origin_prefix(
+        self, database: Database, service: SessionQueue, prefix: str
+    ) -> None:
+        # A non-ASCII prefix is matched in another form (GLOB classes) than an ASCII one, on SQLite.
+        wanted = prefix.lower() + "1"
+        other = "canvas:1"
+        running = [_item(database, status="in_progress", origin=origin) for origin in (wanted, other)]
+        waiting = [_item(database, status="waiting", origin=origin) for origin in (wanted, other)]
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=prefix)
+
+        assert result.item_ids == [running[0], waiting[0]]
+        assert result.executing_root_item_ids == [running[0]]
+        assert database.queries.session_queue.in_progress(Scope(queue_id=QUEUE, origin_prefix=prefix)) == [running[0]]
+
     def test_summaries_are_of_the_named_items_of_the_queue(self, database: Database) -> None:
         item_ids = [_item(database, destination=f"d{i}") for i in range(5)]
         foreign = _item(database, queue_id="other")
@@ -211,7 +299,7 @@ class TestListings:
         summaries = database.queries.session_queue.summaries(QUEUE, [*item_ids[1:], foreign, 404])
 
         assert sorted(summary["item_id"] for summary in summaries) == item_ids[1:]
-        assert {summary["user_display_name"] for summary in summaries} == {"Alice"}
+        assert {summary["user_username"] for summary in summaries} == {"Alice"}
 
 
 @pytest.mark.usefixtures("accounts")
@@ -359,7 +447,7 @@ class TestServiceReads:
         for_api = service.get_queue_item_for_api(item_id)
 
         assert item._snapshot_readable and for_api._snapshot_readable
-        assert (item.item_id, item.user_display_name, item.field_values[0].value) == (item_id, "Alice", 7)  # type: ignore[index]
+        assert (item.item_id, item.user_username, item.field_values[0].value) == (item_id, "Alice", 7)  # type: ignore[index]
         assert (for_api.status, for_api.origin, for_api.destination) == ("pending", "canvas", "gallery")
 
     def test_a_row_written_with_child_policy_keys_still_reads(self, database: Database, service: SessionQueue) -> None:
@@ -438,6 +526,14 @@ class TestServiceReads:
             "TOOL_RUN:upper",
         }
 
+    def test_an_origin_prefix_ignores_the_case_of_letters_beyond_ascii(
+        self, database: Database, service: SessionQueue
+    ) -> None:
+        for origin in ("Åland:one", "åland:two", "ÅLAND:three", "Aland:four", "xÅland:five"):
+            _item(database, origin=origin)
+
+        assert service.get_unfinished_origins(QUEUE, "ÅLAND:") == {"Åland:one", "åland:two", "ÅLAND:three"}
+
     def test_batch_status_and_destination_counts(self, database: Database, service: SessionQueue) -> None:
         _item(database, batch_id="b", status="pending", origin="canvas", destination="gallery")
         _item(database, batch_id="b", status="completed", origin="canvas", destination="gallery")
@@ -485,7 +581,10 @@ class TestServiceReads:
 
 
 @pytest.mark.usefixtures("accounts")
-def test_an_enqueue_receipt_is_found_by_queue_account_and_key(database: Database) -> None:
+@pytest.mark.parametrize("request_fingerprint", [None, "fingerprint"])
+def test_an_enqueue_receipt_is_found_by_queue_account_and_key(
+    database: Database, request_fingerprint: Optional[str]
+) -> None:
     with database.begin(write=True) as conn:
         conn.execute(
             insert(session_queue_enqueue_receipts).values(
@@ -499,10 +598,13 @@ def test_an_enqueue_receipt_is_found_by_queue_account_and_key(database: Database
                 priority=0,
                 item_ids="[1,2]",
                 byte_size=10,
+                request_fingerprint=request_fingerprint,
             )
         )
 
     receipt = database.queries.session_queue.enqueue_receipt(QUEUE, "alice", "key")
 
-    assert receipt == ("b", 3, 2, "[1,2]")
+    assert receipt == ("b", 3, 2, "[1,2]", request_fingerprint)
     assert database.queries.session_queue.enqueue_receipt(QUEUE, "bob", "key") is None
+    assert database.queries.session_queue.enqueue_receipt("other-queue", "alice", "key") is None
+    assert database.queries.session_queue.enqueue_receipt(QUEUE, "alice", "other-key") is None

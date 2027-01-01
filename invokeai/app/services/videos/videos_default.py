@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from threading import RLock
 from typing import Optional
@@ -12,13 +15,21 @@ from invokeai.app.services.image_records.image_records_common import (
     ResourceOrigin,
 )
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.shared.bulk_media_delete import StagedMediaDeleteAdapter, delete_media_by_names
+from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
     JournaledDeleteAdapter,
     delete_journaled_intermediates,
 )
+from invokeai.app.services.shared.media_batch import (
+    BatchDeleteAdapter,
+    MediaBatchOutcome,
+    delete_by_names,
+    update_by_names,
+)
+from invokeai.app.services.shared.media_uploads import save_media_files
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import (
     VideoFileDeleteException,
@@ -48,6 +59,12 @@ class VideoService(VideoServiceABC):
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
 
+    @contextmanager
+    def _staged_delete_lock(self) -> Iterator[None]:
+        # A second service sharing this store must not repair files moved aside by a pending delete.
+        with self._delete_lock, self.__invoker.services.video_files.staged_delete_lock:
+            yield
+
     def create(
         self,
         source_path: Path,
@@ -68,6 +85,8 @@ class VideoService(VideoServiceABC):
         first_frame: Optional[Image.Image] = None,
         move_source: bool = True,
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
     ) -> VideoDTO:
         if video_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -81,65 +100,88 @@ class VideoService(VideoServiceABC):
 
         strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
         strategy = create_subfolder_strategy(strategy_name)
-        video_subfolder = strategy.get_subfolder(video_name, video_category, is_intermediate or False)
+        stated_created_at = resolve_created_at(created_at, is_intermediate)
+        video_subfolder = strategy.get_subfolder(
+            video_name, video_category, is_intermediate or False, created_at=stated_created_at
+        )
 
         record_saved = False
         board_attached = False
+        repairing = upload is not None and upload.interrupted_name is not None
         try:
-            self.__invoker.services.video_records.save(
-                video_name=video_name,
-                video_origin=video_origin,
-                video_category=video_category,
-                width=width,
-                height=height,
-                duration=duration,
-                fps=fps,
-                has_workflow=workflow is not None or graph is not None,
-                is_intermediate=is_intermediate,
-                node_id=node_id,
-                metadata=metadata,
-                session_id=session_id,
-                user_id=user_id,
-                video_subfolder=video_subfolder,
-                project_id=project_id,
-            )
-            record_saved = True
-            if board_id is not None:
-                # Board attachment is deliberately best-effort, mirroring ImageService.create:
-                # this is reachable when the board is deleted between the caller's access
-                # check and this insert, and failing the whole create here would destroy a
-                # just-generated video over a cosmetic categorization problem. The returned
-                # DTO reports the video's *actual* board (None on fallback), so callers are
-                # not told the attachment succeeded.
-                try:
-                    self.__invoker.services.board_video_records.add_video_to_board(
-                        board_id=board_id, video_name=video_name
-                    )
-                    board_attached = True
-                except Exception as e:
-                    self.__invoker.services.logger.warning(f"Failed to add video to board {board_id}: {str(e)}")
 
-            self.__invoker.services.video_files.save(
-                source_path=source_path,
-                video_name=video_name,
-                video_subfolder=video_subfolder,
-                metadata=metadata,
-                workflow=workflow,
-                graph=graph,
-                first_frame=first_frame,
-                move_source=move_source,
-                duration=duration,
-                fps=fps,
-            )
+            def save_file(journal: object | None) -> None:
+                self.__invoker.services.video_files.save(
+                    source_path=source_path,
+                    video_name=video_name,
+                    video_subfolder=video_subfolder,
+                    metadata=metadata,
+                    workflow=workflow,
+                    graph=graph,
+                    first_frame=first_frame,
+                    move_source=move_source and not repairing,
+                    duration=duration,
+                    fps=fps,
+                    **({"upload_journal": journal} if journal is not None else {}),
+                )
+
+            with save_media_files(
+                self.__invoker.services,
+                "video",
+                video_name,
+                video_subfolder,
+                user_id,
+                upload,
+                save_file,
+                video_source=source_path,
+                repair_lock=self._staged_delete_lock(),
+            ):
+                self.__invoker.services.video_records.save(
+                    video_name=video_name,
+                    video_origin=video_origin,
+                    video_category=video_category,
+                    width=width,
+                    height=height,
+                    duration=duration,
+                    fps=fps,
+                    has_workflow=workflow is not None or graph is not None,
+                    is_intermediate=is_intermediate,
+                    node_id=node_id,
+                    metadata=metadata,
+                    session_id=session_id,
+                    user_id=user_id,
+                    video_subfolder=video_subfolder,
+                    project_id=project_id,
+                    created_at=stated_created_at,
+                    upload=upload,
+                )
+                record_saved = True
+                if board_id is not None and upload is None:
+                    # Board attachment is deliberately best-effort, mirroring ImageService.create:
+                    # this is reachable when the board is deleted between the caller's access
+                    # check and this insert, and failing the whole create here would destroy a
+                    # just-generated video over a cosmetic categorization problem. The returned
+                    # DTO reports the video's *actual* board (None on fallback), so callers are
+                    # not told the attachment succeeded.
+                    try:
+                        self.__invoker.services.board_video_records.add_video_to_board(
+                            board_id=board_id, video_name=video_name
+                        )
+                        board_attached = True
+                    except Exception as e:
+                        self.__invoker.services.logger.warning(f"Failed to add video to board {board_id}: {str(e)}")
             self._record_file_size(video_name, video_subfolder)
 
             video_dto = self.get_dto(video_name)
-            self._on_changed(video_dto)
-            return video_dto
+            if upload is None:
+                self._on_changed(video_dto)
         except VideoRecordSaveException:
             self.__invoker.services.logger.error("Failed to save video record")
             raise
         except Exception as e:
+            if upload is not None:
+                # The upload journal owns file cleanup. A committed receipt must survive later failures.
+                raise
             # Roll back any DB-side state we created so the gallery doesn't end up with a
             # ghost record whose file endpoints 404. Most commonly triggered by
             # VideoFileSaveException (disk save or sidecar write failure), but we also
@@ -173,6 +215,10 @@ class VideoService(VideoServiceABC):
             else:
                 self.__invoker.services.logger.error(f"Problem saving video record and file: {str(e)}")
             raise
+
+        if upload is not None:
+            self._on_changed(video_dto)
+        return video_dto
 
     def _record_file_size(self, video_name: str, video_subfolder: str) -> None:
         """Best-effort size accounting; an unmeasured row reads as unknown, never zero."""
@@ -221,6 +267,8 @@ class VideoService(VideoServiceABC):
             first_frame=first_frame,
             # The source path belongs to this service; a copy may never consume it.
             move_source=False,
+            # The copy sorts where the source did.
+            created_at=source_created_at(record.created_at),
         )
 
         if board_id is not None and created.board_id != board_id:
@@ -240,12 +288,23 @@ class VideoService(VideoServiceABC):
             video_dto = self.get_dto(video_name)
             self._on_changed(video_dto)
             return video_dto
+        except VideoRecordNotFoundException:
+            # The UPDATE matches no row without raising; the read-back is what finds the video gone.
+            self.__invoker.services.logger.debug(f"Video record not found: {video_name}")
+            raise
         except VideoRecordSaveException:
             self.__invoker.services.logger.error("Failed to update video record")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem updating video record")
             raise e
+
+    def set_starred(self, video_names: list[str], starred: bool) -> MediaBatchOutcome:
+        return update_by_names(
+            video_names,
+            lambda name: self.update(name, VideoRecordChanges(starred=starred)).board_id,
+            VideoRecordNotFoundException,
+        )
 
     def get_record(self, video_name: str) -> VideoRecord:
         try:
@@ -267,7 +326,7 @@ class VideoService(VideoServiceABC):
                 board_id=self.__invoker.services.board_video_records.get_board_for_video(video_name),
             )
         except VideoRecordNotFoundException:
-            self.__invoker.services.logger.error("Video record not found")
+            self.__invoker.services.logger.debug(f"Video record not found: {video_name}")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem getting video DTO")
@@ -369,7 +428,7 @@ class VideoService(VideoServiceABC):
             raise e
 
     def delete(self, video_name: str) -> None:
-        with self._delete_lock:
+        with self._staged_delete_lock():
             token: object | None = None
             record_deleted = False
             try:
@@ -396,14 +455,6 @@ class VideoService(VideoServiceABC):
                 self.__invoker.services.logger.error("Problem deleting video record and file")
                 raise e
 
-    def delete_videos_on_board(self, board_id: str, user_id: Optional[str] = None) -> tuple[list[str], list[str]]:
-        # When ``user_id`` is set the lookup filters to videos owned by that user so the
-        # cascade doesn't destroy other users' contributions to a public/shared board.
-        video_names = self.__invoker.services.board_video_records.get_all_board_video_names_for_board(
-            board_id, categories=None, is_intermediate=None, user_id=user_id
-        )
-        return self.delete_videos_by_names(video_names)
-
     def delete_intermediates_by_names(
         self, video_names: list[str], guard: Optional[IntermediateDeleteGuard] = None
     ) -> IntermediateDeleteResult:
@@ -427,34 +478,33 @@ class VideoService(VideoServiceABC):
                 ),
             )
 
-    def delete_videos_by_names(self, video_names: list[str]) -> tuple[list[str], list[str]]:
-        """Delete exactly these videos, returning ``(deleted, failed)``.
+    def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
+        records = self.__invoker.services.video_records
+        files = self.__invoker.services.video_files
+        boards = self.__invoker.services.board_video_records
 
-        Split from ``delete_videos_on_board`` so a caller that must decide whether the board may go
-        *before* destroying anything can enumerate first and delete second.
-        """
-        with self._delete_lock:
-            try:
-                records = self.__invoker.services.video_records
-                files = self.__invoker.services.video_files
-                return delete_media_by_names(
-                    video_names,
-                    StagedMediaDeleteAdapter(
-                        kind="video",
-                        stage=lambda name: files.stage_delete(name, video_subfolder=records.get(name).video_subfolder),
-                        delete_records=records.delete_many,
-                        rollback=files.rollback_delete,
-                        commit=files.commit_delete,
-                        notify_deleted=self._on_deleted,
-                        log_error=self.__invoker.services.logger.error,
-                    ),
-                )
-            except VideoFileDeleteException:
-                self.__invoker.services.logger.error("Failed to delete video files")
-                raise
-            except Exception as e:
-                self.__invoker.services.logger.error(f"Problem deleting video records and files: {str(e)}")
-                raise e
+        def read(name: str) -> tuple[str, Optional[str]]:
+            # Board first: a record deleted between the two reads is then vanished, never reported off its board.
+            board_id = boards.get_board_for_video(name)
+            subfolder = records.get(name).video_subfolder
+            files.validate_delete_paths(name, subfolder)
+            return subfolder, board_id
+
+        return delete_by_names(
+            video_names,
+            BatchDeleteAdapter(
+                kind="video",
+                not_found=VideoRecordNotFoundException,
+                lock=lambda: self._delete_lock,
+                read=read,
+                begin=files.begin_delete,
+                delete_records=records.delete_many,
+                abandon=files.abandon_delete,
+                commit=files.commit_delete,
+                notify_deleted=self._on_deleted,
+                log_error=self.__invoker.services.logger.error,
+            ),
+        )
 
     def get_video_names(
         self,

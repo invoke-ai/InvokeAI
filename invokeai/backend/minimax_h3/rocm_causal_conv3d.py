@@ -43,6 +43,8 @@ _SENTINEL = "_invokeai_rocm_conv2d_decomposition"
 
 _STOCK_FORWARD = None
 """The forward the patch replaced, kept so a test can restore the class to its unpatched state."""
+_STOCK_IMAGE_FORWARD = None
+"""The same for `MiniMaxH3ImageCausalConv3d`."""
 _MODE = os.environ.get("INVOKEAI_ROCM_CONV3D", "decomposed").strip().lower()
 
 
@@ -86,7 +88,7 @@ def _decomposed_forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
 
 def _patch_minimax_h3_causal_conv3d() -> None:
     """Rebind MiniMaxH3VideoCausalConv3d.forward to the conv2d decomposition (idempotent)."""
-    from invokeai.backend.minimax_h3.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
+    from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import MiniMaxH3VideoCausalConv3d
 
     global _STOCK_FORWARD
 
@@ -97,10 +99,27 @@ def _patch_minimax_h3_causal_conv3d() -> None:
     setattr(MiniMaxH3VideoCausalConv3d, _SENTINEL, True)
 
 
+def _patch_minimax_h3_image_causal_conv3d() -> None:
+    """Rebind MiniMaxH3ImageCausalConv3d.forward the same way (idempotent).
+
+    The image VAE encoder uses a class of its own, a "Copied from" copy of the video causal conv (same padding
+    attributes and forward), so the video decomposition applies unchanged but has to be installed separately.
+    """
+    from diffusers.models.autoencoders.autoencoder_kl_minimax_h3_image import MiniMaxH3ImageCausalConv3d
+
+    global _STOCK_IMAGE_FORWARD
+
+    if getattr(MiniMaxH3ImageCausalConv3d, _SENTINEL, False):
+        return
+    _STOCK_IMAGE_FORWARD = MiniMaxH3ImageCausalConv3d.forward
+    MiniMaxH3ImageCausalConv3d.forward = _decomposed_forward
+    setattr(MiniMaxH3ImageCausalConv3d, _SENTINEL, True)
+
+
 def patch_minimax_h3_causal_conv3d_for_rocm() -> None:
     """Apply the conv2d decomposition on every ROCm build; no-op elsewhere.
 
-    Call from any loader that constructs an ``AutoencoderKLMiniMaxH3``. cuDNN has
+    Call from any loader that constructs an ``AutoencoderKLMiniMaxH3`` or an ``AutoencoderKLMiniMaxH3Image``. cuDNN has
     real implicit-GEMM conv3d kernels, so CUDA builds keep the stock path.
 
     There is deliberately no HIP-version gate (see the module docstring): MIOpen in
@@ -112,3 +131,4 @@ def patch_minimax_h3_causal_conv3d_for_rocm() -> None:
     if _MODE == "native":
         return
     _patch_minimax_h3_causal_conv3d()
+    _patch_minimax_h3_image_causal_conv3d()

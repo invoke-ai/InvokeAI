@@ -21,7 +21,9 @@ _FOLDS = {
     "cast_state_dict",
     "dequantize_fp8_scaled",
     "_keep_fp8_weights",
-    "_dequantize_fp8_weights",
+    # `SingleFileCheckpoint.recover` / `.install`: the scale extraction and the fold or cast.
+    "recover",
+    "install",
     "_fold_comfy_scaled_weights",
 }
 

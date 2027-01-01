@@ -23,57 +23,37 @@ The table stores the curve *post-activation*, so unlike the full model the AdaLN
 projections must NOT apply SiLU to ``temb``. The AdaLN projections run float32
 (their outputs are cast to the block stack's dtype afterwards, matching the
 reference, which casts per use).
-
-This subclass deliberately lives outside the vendored ``transformer_minimax_h3``
-module so the vendored file stays byte-identical to upstream diffusers for
-future re-vendoring.
 """
 
 import torch
 from diffusers.configuration_utils import register_to_config
-from diffusers.utils import apply_lora_scale
-
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import (
+from diffusers.models.modeling_utils import get_parameter_dtype
+from diffusers.models.transformers.transformer_minimax_h3 import (
     MINIMAX_H3_MODALITY_NUM,
     MiniMaxH3AdaLayerNormModulation,
     MiniMaxH3AdaLayerNormOut,
     MiniMaxH3Transformer3DModel,
     MiniMaxH3TransformerOutput,
 )
+from diffusers.utils import apply_lora_scale
+
+from invokeai.backend.minimax_h3.adaln_curves import (
+    AdalnCurveModulationMixin,
+    AdalnCurveOutMixin,
+    AdalnCurveTimestepMixin,
+)
+from invokeai.backend.minimax_h3.adaln_curves import set_curve_modulation_dtype as set_curve_modulation_dtype
 
 
-class MiniMaxH3AdaLayerNormModulationCurve(MiniMaxH3AdaLayerNormModulation):
-    """AdaLN modulation fed by the precomputed time-embedding curve: no SiLU on ``temb``,
-    float32 projection, outputs cast to the block stack's dtype."""
-
-    def __init__(self, time_embed_dim: int, hidden_size: int, output_dtype: torch.dtype = torch.bfloat16):
-        super().__init__(time_embed_dim=time_embed_dim, hidden_size=hidden_size)
-        self.output_dtype = output_dtype
-
-    def forward(self, temb: torch.Tensor) -> tuple[torch.Tensor, ...]:
-        temb = self.linear(temb.to(self.linear.weight.dtype))
-        # The vendored block multiplies these into the (bf16) packed stream without casting,
-        # so cast here — one cast of the small modulation table instead of per-row upcasting
-        # of the whole sequence. Same numerics as the reference's per-use casts.
-        temb = temb.view(-1, 6 * self.hidden_size).to(self.output_dtype)
-        return temb.chunk(6, dim=-1)
+class MiniMaxH3AdaLayerNormModulationCurve(AdalnCurveModulationMixin, MiniMaxH3AdaLayerNormModulation):
+    """Video block AdaLN fed by the precomputed curve (see `adaln_curves`)."""
 
 
-class MiniMaxH3AdaLayerNormOutCurve(MiniMaxH3AdaLayerNormOut):
-    """Output AdaLN fed by the precomputed time-embedding curve: no SiLU on ``temb``."""
-
-    def forward(self, hidden_states: torch.Tensor, temb: torch.Tensor, timestep_indices: torch.Tensor) -> torch.Tensor:
-        shift, scale = self.linear(temb.to(self.linear.weight.dtype)).chunk(2, dim=-1)
-        hidden_states = self.norm(hidden_states)
-        # float32 modulation promotes the result to float32; the caller casts to the output
-        # heads' dtype (float32) immediately after, so nothing is lost or duplicated. ComfyUI's
-        # reference casts shift/scale down to the stream dtype (bf16) before modulating; keeping
-        # them float32 here is a deliberate, strictly-more-precise divergence - the very next op
-        # is the float32 output heads, so there is no downstream dtype cost.
-        return hidden_states * (1.0 + scale.index_select(0, timestep_indices)) + shift.index_select(0, timestep_indices)
+class MiniMaxH3AdaLayerNormOutCurve(AdalnCurveOutMixin, MiniMaxH3AdaLayerNormOut):
+    """Video output AdaLN fed by the precomputed curve (see `adaln_curves`)."""
 
 
-class MiniMaxH3PrunedTransformer3DModel(MiniMaxH3Transformer3DModel):
+class MiniMaxH3PrunedTransformer3DModel(AdalnCurveTimestepMixin, MiniMaxH3Transformer3DModel):
     r"""
     The AdaLN-pruned MiniMax H3 transformer.
 
@@ -160,17 +140,9 @@ class MiniMaxH3PrunedTransformer3DModel(MiniMaxH3Transformer3DModel):
             hidden_size=hidden_size, time_embed_dim=adaln_curve_dim, eps=final_norm_eps
         )
 
-    def _curve_temb(self, timestep: torch.Tensor) -> torch.Tensor:
-        """Interpolate the precomputed time-embedding curve at the given timesteps in [0, 1]."""
-        table = self.adaln_t_table
-        pos = timestep.to(device=table.device, dtype=torch.float32).clamp(0.0, 1.0) * (table.shape[0] - 1)
-        # max-clamp keeps t=1.0 on the last interval instead of reading past the table.
-        i0 = pos.floor().long().clamp(max=table.shape[0] - 2)
-        return torch.lerp(table[i0], table[i0 + 1], (pos - i0).unsqueeze(1))
-
     # The body below mirrors MiniMaxH3Transformer3DModel.forward verbatim except for step 2
-    # (the curve lookup replaces the timestep MLP). The vendored forward offers no hook for the
-    # timestep-embedding path and must not be modified, so the duplication is deliberate.
+    # (the curve lookup replaces the timestep MLP). That forward offers no hook for the
+    # timestep-embedding path, so the duplication is deliberate.
     @apply_lora_scale("attention_kwargs")
     def forward(
         self,
@@ -199,9 +171,9 @@ class MiniMaxH3PrunedTransformer3DModel(MiniMaxH3Transformer3DModel):
         rotary_emb = self.rope(position_ids)
 
         # 1. Project each modality and scatter the rows into the packed sequence buffer.
-        video_embeds = self.proj_in(hidden_states.to(self.proj_in.weight.dtype))
-        audio_embeds = self.audio_proj_in(audio_hidden_states.to(self.audio_proj_in.weight.dtype))
-        text_embeds = self.context_embedder(encoder_hidden_states.to(self.context_embedder.weight.dtype))
+        video_embeds = self.proj_in(hidden_states.to(get_parameter_dtype(self.proj_in)))
+        audio_embeds = self.audio_proj_in(audio_hidden_states.to(get_parameter_dtype(self.audio_proj_in)))
+        text_embeds = self.context_embedder(encoder_hidden_states.to(get_parameter_dtype(self.context_embedder)))
         text_embeds = self.token_refiner(text_embeds)
 
         hidden_states = text_embeds.new_zeros((text_embeds.shape[0], sequence_length, text_embeds.shape[-1]))
@@ -213,35 +185,19 @@ class MiniMaxH3PrunedTransformer3DModel(MiniMaxH3Transformer3DModel):
         temb = self._curve_temb(timestep)
 
         # 3. Row -> AdaLN table row.
-        adaln_indices = timestep_indices * MINIMAX_H3_MODALITY_NUM + token_tags.clamp(min=0)
-
-        # 4. Padding rows (tag `-1`) form their own attention document.
-        attention_mask = None
-        is_pad = token_tags < 0
-        if bool(is_pad.any()):
-            attention_mask = is_pad[None, :] == is_pad[:, None]
+        adaln_indices = timestep_indices * MINIMAX_H3_MODALITY_NUM + token_tags
 
         for block in self.transformer_blocks:
             if torch.is_grad_enabled() and self.gradient_checkpointing:
-                hidden_states = self._gradient_checkpointing_func(
-                    block, hidden_states, temb, adaln_indices, rotary_emb, attention_mask
-                )
+                hidden_states = self._gradient_checkpointing_func(block, hidden_states, temb, adaln_indices, rotary_emb)
             else:
-                hidden_states = block(hidden_states, temb, adaln_indices, rotary_emb, attention_mask)
+                hidden_states = block(hidden_states, temb, adaln_indices, rotary_emb)
 
-        # 5. Both heads run over every row, then the rows of each modality are selected.
-        hidden_states = self.norm_out(hidden_states, temb, timestep_indices).to(self.proj_out.weight.dtype)
+        # 4. Both heads run over every row, then the rows of each modality are selected.
+        hidden_states = self.norm_out(hidden_states, temb, timestep_indices).to(get_parameter_dtype(self.proj_out))
         video_output = self.proj_out(hidden_states).index_select(1, video_indices)
         audio_output = self.audio_proj_out(hidden_states).index_select(1, audio_indices)
 
         if not return_dict:
             return (video_output, audio_output)
         return MiniMaxH3TransformerOutput(sample=video_output, audio_sample=audio_output)
-
-
-def set_curve_modulation_dtype(model: MiniMaxH3PrunedTransformer3DModel, dtype: torch.dtype) -> None:
-    """Point every curve AdaLN modulation at the block stack's compute dtype."""
-    for block in model.transformer_blocks:
-        adaln = block.adaln_proj
-        assert isinstance(adaln, MiniMaxH3AdaLayerNormModulationCurve)
-        adaln.output_dtype = dtype

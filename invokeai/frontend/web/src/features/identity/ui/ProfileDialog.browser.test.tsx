@@ -1,0 +1,147 @@
+import type * as SessionModule from '@features/identity/session';
+
+import { ChakraProvider } from '@chakra-ui/react';
+import { ApiError } from '@platform/transport/http';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { system } from '@theme/system';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+
+const profile = vi.hoisted(() => ({ updateOwnProfile: vi.fn() }));
+const onClose = vi.fn();
+vi.mock('@features/identity/session', async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionModule>()),
+  updateOwnProfile: profile.updateOwnProfile,
+  useAuthSession: () => ({ strictPasswordChecking: false }),
+}));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, values?: { name?: string }) => (values?.name === undefined ? key : `${key}:${values.name}`),
+  }),
+}));
+
+import { ProfileDialog } from './ProfileDialog';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const user = {
+  created_at: '2026-01-01T00:00:00Z',
+  email: 'ada@example.com',
+  is_active: true,
+  is_admin: false,
+  last_login_at: null,
+  updated_at: '2026-01-01T00:00:00Z',
+  user_id: 'ada',
+  username: 'Ada',
+};
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  onClose.mockReset();
+  profile.updateOwnProfile.mockReset().mockResolvedValue(user);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(() => root.unmount());
+  host.remove();
+});
+
+const renderDialog = (account: typeof user | (Omit<typeof user, 'email'> & { email: null })) =>
+  act(() =>
+    root.render(
+      <ChakraProvider value={system}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ProfileDialog isOpen user={account} onClose={onClose} />
+        </QueryClientProvider>
+      </ChakraProvider>
+    )
+  );
+
+const username = () => page.getByRole('textbox', { name: 'users.username' });
+const email = () => page.getByRole('textbox', { name: 'users.emailOptional' });
+const currentPassword = () => page.getByLabelText('auth.currentPassword', { exact: true });
+const save = () => page.getByRole('button', { name: 'users.saveChanges' });
+
+describe('ProfileDialog', () => {
+  it('names the account by its username and fills both fields', async () => {
+    await renderDialog(user);
+
+    await expect.element(page.getByText('auth.signedInAs:Ada')).toBeVisible();
+    await expect.element(username()).toHaveValue('Ada');
+    await expect.element(email()).toHaveValue('ada@example.com');
+  });
+
+  it('closes without a request when nothing changed', async () => {
+    await renderDialog(user);
+    await save().click();
+
+    await expect.poll(() => onClose.mock.calls.length).toBe(1);
+    expect(profile.updateOwnProfile).not.toHaveBeenCalled();
+  });
+
+  it('blocks a rename without the current password, and sends it with one', async () => {
+    await renderDialog(user);
+    await userEvent.fill(username(), 'Ada L.');
+    await save().click();
+
+    await expect.element(page.getByText('Enter your current password to change your username or email.')).toBeVisible();
+    expect(profile.updateOwnProfile).not.toHaveBeenCalled();
+
+    await userEvent.fill(currentPassword(), 'old-password');
+    await save().click();
+    await expect
+      .poll(() => profile.updateOwnProfile.mock.calls)
+      .toEqual([[{ current_password: 'old-password', username: 'Ada L.' }]]);
+  });
+
+  it('sends only the field that changed, and null for a cleared email', async () => {
+    await renderDialog(user);
+    await userEvent.fill(email(), '');
+    await userEvent.fill(currentPassword(), 'old-password');
+    await save().click();
+
+    await expect
+      .poll(() => profile.updateOwnProfile.mock.calls)
+      .toEqual([[{ current_password: 'old-password', email: null }]]);
+  });
+
+  it('adds an email to an account that has none', async () => {
+    await renderDialog({ ...user, email: null });
+
+    await expect.element(email()).toHaveValue('');
+    await userEvent.fill(email(), 'new@example.com');
+    await userEvent.fill(currentPassword(), 'old-password');
+    await save().click();
+
+    await expect
+      .poll(() => profile.updateOwnProfile.mock.calls)
+      .toEqual([[{ current_password: 'old-password', email: 'new@example.com' }]]);
+  });
+
+  it('shows the server message when the password is wrong', async () => {
+    profile.updateOwnProfile.mockRejectedValue(new ApiError('{"detail":"Current password is incorrect"}', 400));
+    await renderDialog(user);
+    await userEvent.fill(username(), 'Ada L.');
+    await userEvent.fill(currentPassword(), 'wrong');
+    await save().click();
+
+    await expect.element(page.getByText('Current password is incorrect')).toBeVisible();
+  });
+
+  it('keeps one of the two', async () => {
+    await renderDialog(user);
+    await userEvent.fill(username(), '');
+    await userEvent.fill(email(), '');
+    await save().click();
+
+    await expect.element(page.getByText('Enter a username, an email, or both.')).toBeVisible();
+    expect(profile.updateOwnProfile).not.toHaveBeenCalled();
+  });
+});

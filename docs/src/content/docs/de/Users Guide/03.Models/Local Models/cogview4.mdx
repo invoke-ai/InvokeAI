@@ -1,0 +1,64 @@
+---
+title: CogView4
+description: Generieren Sie Bilder mit dem Text-zu-Bild-Modell CogView4-6B von THUDM.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 2
+---
+
+CogView4 ist das Diffusion-Transformer-Text-zu-Bild-Modell von THUDM mit 6 Milliarden Parametern. Es verwendet ein **GLM**-Sprachmodell
+als Text-Encoder und ein 16-Kanal-VAE. InvokeAI unterstützt den Basis-Checkpoint **CogView4-6B**.
+Die Unterstützung für CogView4 ist grundlegend: Einfache Generierung und Bildbearbeitung auf dem Canvas funktionieren, aber die Adapter und
+Steuerelemente, die andere Familien bieten, sind nicht verfügbar.
+
+## Lizenz
+
+CogView4-6B wird unter **Apache 2.0** veröffentlicht, die eine kommerzielle Nutzung erlaubt. Der Download ist nicht zugangsbeschränkt.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
+
+## Hardware
+
+Der Diffusers-Download ist etwa **31 GB** groß, einschließlich GLM-Text-Encoder und VAE. Allgemeine Hinweise finden Sie unter
+[Systemanforderungen](/start-here/system-requirements/), und falls Ihnen der Speicher ausgeht, im
+[Low-VRAM-Leitfaden](/configuration/optimization/low-vram-mode/).
+
+## Installation
+
+Installieren Sie **CogView4** aus den Starter-Modellen des Model Managers. Seine Quelle ist `THUDM/CogView4-6B`. Für diese
+Familie gibt es kein Starter-Bundle.
+
+CogView4 wird nur im **Diffusers**-Format installiert, als einzelner Ordner, der Transformer, GLM-Text-Encoder,
+Tokenizer und VAE enthält. Weitere Modelle werden nicht benötigt, und die Komponenten können nicht einzeln
+ersetzt werden. CogView4-Modelle als Einzeldatei oder im GGUF-Format werden nicht erkannt.
+
+## Generierungseinstellungen
+
+Wenn Sie CogView4 auswählen, übernimmt InvokeAI die Standardwerte aus dem Referenzbeispiel des Modells:
+
+| Einstellung | Standard    |
+| ----------- | ----------- |
+| Steps       | 50          |
+| CFG Scale   | 3.5         |
+| Auflösung   | 1024 × 1024 |
+
+- **CFG Scale** wendet echtes Classifier-Free Guidance an.
+- **Breite und Höhe** müssen Vielfache von **32** sein.
+- **Negative Prompts** werden unterstützt und immer verwendet.
+- **Keine Scheduler-Auswahl.** CogView4 verwendet seinen eigenen Flow-Matching-Sampler, daher ist das Scheduler-Steuerelement
+  ausgeblendet.
+- **Prompt-Gewichtung** (Compel-Syntax) gilt nicht für CogView4. Siehe
+  [Prompt-Syntax](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting). Der GLM-Encoder liest bis zu **1024
+  Tokens**, lange, beschreibende Prompts sind also kein Problem.
+
+## Canvas
+
+Auf dem Canvas unterstützt CogView4 Text-zu-Bild, Bild-zu-Bild, Inpainting und Outpainting. LoRAs,
+ControlNet, Referenzbilder, Regional Guidance und PiD-Dekodierung sind für CogView4 **nicht** verfügbar.
+
+## Workflow-Editor
+
+Die CogView4-Nodes sind **Main Model - CogView4**, **Prompt - CogView4**, **Denoise - CogView4**,
+**Image to Latents - CogView4** und **Latents to Image - CogView4**. Jeder Prompt benötigt einen eigenen **Prompt -
+CogView4**-Node. Verbinden Sie sie mit den positiven und negativen Conditioning-Eingängen des Denoise-Nodes. Beide sind
+erforderlich.

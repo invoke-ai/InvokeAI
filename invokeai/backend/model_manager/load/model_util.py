@@ -2,6 +2,12 @@
 
 import json
 import logging
+import os
+import re
+import stat
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Optional
 
@@ -11,17 +17,74 @@ from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.schedulers.scheduling_utils import SchedulerMixin
 from transformers import CLIPTokenizer, PreTrainedTokenizerBase, ProcessorMixin, T5Tokenizer
 
-from invokeai.backend.anima.ip_adapter import AnimaIPAdapter
 from invokeai.backend.image_util.depth_anything.depth_anything_pipeline import DepthAnythingPipeline
 from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
+from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline import SegmentAnything2Pipeline
 from invokeai.backend.image_util.segment_anything.segment_anything_pipeline import SegmentAnythingPipeline
 from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.model_manager.taxonomy import AnyModel
-from invokeai.backend.onnx.onnx_runtime import IAIOnnxRuntimeModel
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 from invokeai.backend.spandrel_image_to_image_model import SpandrelImageToImageModel
 from invokeai.backend.textual_inversion import TextualInversionModelRaw
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.ram import reraise_allocation_failure
+
+# Cold construction peaks above baseline: Qwen3 119 MiB, Qwen3.5 213 MiB, Gemma-3 307 MiB.
+# Allowance excludes on-disk tokenizer/processor files, which are charged separately.
+TOKENIZER_RUNTIME_OVERHEAD_BYTES = 130 * 2**20
+QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 220 * 2**20
+GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 330 * 2**20
+# DeepBeepMeep/LTX-2 1798f80b: cold Gemma4 parser peak 437.62 MiB over baseline,
+# including 30.70 MiB of files. Generic TextLLM parses the same assets at 436.79 MiB.
+GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 450 * 2**20
+# Matched without regard to case: on a file system that folds it, the parser opens these under any spelling.
+_VOCABULARY_FILENAMES = {
+    "tokenizer.json",
+    "tokenizer.json.gz",
+    "tokenizer.model",
+    "spiece.model",
+    "sentencepiece.bpe.model",
+    "tiktoken.model",
+    "tekken.json",
+    "vocab.json",
+    "vocab.txt",
+    "merges.txt",
+}
+_TOKENIZER_CONFIG_FILENAMES = {
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "added_tokens.json",
+    "chat_template.json",
+    "chat_template.jinja",
+    "config.json",
+    "processor_config.json",
+    "preprocessor_config.json",
+    "video_preprocessor_config.json",
+    "feature_extractor_config.json",
+}
+
+# The pattern Transformers' get_fast_tokenizer_file applies, with search(), to the names a config lists.
+_VERSIONED_TOKENIZER_PATTERN = re.compile(r"tokenizer\.(.*)\.json")
+
+
+def is_fast_vocabulary_name(name: str) -> bool:
+    """Whether Transformers can pick a file of this name as a tokenizer's fast vocabulary."""
+    return name == "tokenizer.json" or _VERSIONED_TOKENIZER_PATTERN.search(name) is not None
+
+
+def _is_vocabulary_name(name: str) -> bool:
+    name = name.casefold()
+    return name in _VOCABULARY_FILENAMES or is_fast_vocabulary_name(name)
+
+
+class TensorlessAdapter:
+    """Marks a tokenizer wrapper that is no `PreTrainedTokenizerBase` and, like one, holds no tensors."""
+
+
+# Types that hold no tensors: `calc_model_size_by_data` records next to nothing for them.
+TENSORLESS_MODEL_TYPES = (SchedulerMixin, PreTrainedTokenizerBase, ProcessorMixin, TensorlessAdapter)
 
 
 def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
@@ -30,13 +93,10 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
     # the models themselves.
     if isinstance(model, DiffusionPipeline):
         return _calc_pipeline_by_data(model)
-    elif isinstance(model, AnimaIPAdapter):
-        # Its bundled LoRA is held outside the module, where `calc_module_size` does not see it.
-        return calc_module_size(model) + model.lora_patch().calc_size()
     elif isinstance(model, torch.nn.Module):
         return calc_module_size(model)
-    elif isinstance(model, IAIOnnxRuntimeModel):
-        return _calc_onnx_model_by_data(model)
+    elif isinstance(model, dict):
+        return held_tensor_bytes(_checkpoint_tensors(model))
     elif isinstance(model, SchedulerMixin):
         return 0
     elif isinstance(model, CLIPTokenizer):
@@ -51,6 +111,7 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
             SpandrelImageToImageModel,
             GroundingDinoPipeline,
             SegmentAnythingPipeline,
+            SegmentAnything2Pipeline,
             DepthAnythingPipeline,
         ),
     ):
@@ -77,6 +138,8 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         # Catch-all for other tokenizer types (e.g., Qwen2Tokenizer, Qwen3Tokenizer).
         # Tokenizers are small relative to models, so returning 0 is acceptable.
         return 0
+    elif isinstance(model, TensorlessAdapter):
+        return 0
     elif isinstance(model, ProcessorMixin):
         # Multimodal processors (e.g. Qwen3VLProcessor, loaded as the MiniMax H3 Processor
         # submodel) bundle a tokenizer with image/video preprocessor configs - a few MB of
@@ -92,6 +155,49 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
         return 0
 
 
+def _checkpoint_tensors(checkpoint: dict) -> Iterator[torch.Tensor]:
+    """Walk raw checkpoint containers once, including repeated or cyclic metadata."""
+    pending: list[object] = [checkpoint]
+    seen: set[int] = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, torch.Tensor):
+            yield value
+        elif isinstance(value, (dict, list, tuple)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
+
+
+def held_tensor_bytes(tensors: Iterable[torch.Tensor | None]) -> int:
+    """Live backing storage, including quantized payloads and storage retained by tensor views."""
+    seen: set[torch.UntypedStorage] = set()
+    total = 0
+    for tensor in tensors:
+        if tensor is None:
+            continue
+        if isinstance(tensor, SDNQTensor):
+            payloads = tensor.storage_tensors()
+        elif isinstance(tensor, GGMLTensor):
+            payloads = (tensor.quantized_data,)
+        elif tensor.is_sparse:
+            # COO public accessors require coalescing, which would allocate and change the stored size.
+            payloads = (tensor._indices(), tensor._values())
+        elif tensor.layout in (torch.sparse_csr, torch.sparse_bsr):
+            payloads = (tensor.crow_indices(), tensor.col_indices(), tensor.values())
+        elif tensor.layout in (torch.sparse_csc, torch.sparse_bsc):
+            payloads = (tensor.ccol_indices(), tensor.row_indices(), tensor.values())
+        else:
+            payloads = (tensor,)
+        for payload in payloads:
+            if payload.is_meta:
+                continue
+            storage = payload.untyped_storage()
+            if storage not in seen:
+                seen.add(storage)
+                total += storage.nbytes()
+    return total
+
+
 def _calc_pipeline_by_data(pipeline: DiffusionPipeline) -> int:
     res = 0
     assert hasattr(pipeline, "components")
@@ -104,15 +210,48 @@ def _calc_pipeline_by_data(pipeline: DiffusionPipeline) -> int:
 
 def calc_module_size(model: torch.nn.Module) -> int:
     """Calculate the size (in bytes) of a torch.nn.Module."""
-    mem_params = sum([calc_tensor_size(param) for param in model.parameters()])
-    mem_bufs = sum([calc_tensor_size(buf) for buf in model.buffers()])
-    return mem_params + mem_bufs
+    parameters = list(model.parameters())
+    buffers = list(model.buffers())
+    mem_params = sum(calc_tensor_size(param) for param in parameters)
+    mem_bufs = sum(calc_tensor_size(buf) for buf in buffers)
 
+    # Bitsandbytes Params4bit keeps the NF4 quantization state outside registered parameters and
+    # buffers. Module.to() moves these tensors with the packed weight, so integrated-device
+    # admission must include their live storage. Walk nested state for double quantization; don't
+    # use as_dict(packed=True), which creates a serialized metadata tensor that is not live state.
+    counted_tensor_ids = {id(tensor) for tensor in (*parameters, *buffers)}
+    quant_state_bytes = 0
+    quant_states: list[object] = [getattr(parameter, "quant_state", None) for parameter in parameters]
+    seen_state_ids: set[int] = set()
+    while quant_states:
+        quant_state = quant_states.pop()
+        if quant_state is None or id(quant_state) in seen_state_ids:
+            continue
+        seen_state_ids.add(id(quant_state))
+        for name in ("absmax", "code", "offset"):
+            tensor = getattr(quant_state, name, None)
+            if isinstance(tensor, torch.Tensor) and id(tensor) not in counted_tensor_ids:
+                counted_tensor_ids.add(id(tensor))
+                quant_state_bytes += calc_tensor_size(tensor)
+        quant_states.append(getattr(quant_state, "state2", None))
 
-def _calc_onnx_model_by_data(model: IAIOnnxRuntimeModel) -> int:
-    tensor_size = model.tensors.size() * 2  # The session doubles this
-    mem = tensor_size  # in bytes
-    return mem
+    # LLM.int8 row scales (SCB) live on the parameter. CB usually views the packed weight, but
+    # can also own storage. Charge each extra storage once, including aliases of registered buffers.
+    int8_storages = {
+        sidecar.untyped_storage()
+        for param in parameters
+        for name in ("CB", "SCB")
+        if isinstance(sidecar := getattr(param, name, None), torch.Tensor)
+    }
+    if int8_storages:
+        for tensor in (*parameters, *buffers):
+            try:
+                int8_storages.discard(tensor.untyped_storage())
+            except (NotImplementedError, RuntimeError):
+                # Sparse and storage-less tensor subclasses cannot share an int8 storage.
+                continue
+        quant_state_bytes += sum(storage.nbytes() for storage in int8_storages)
+    return mem_params + mem_bufs + quant_state_bytes
 
 
 def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, variant: Optional[str] = None) -> int:
@@ -147,14 +286,12 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     bit8_files = {f for f in all_files if ".8bit." in f.name or ".8bit-" in f.name}
     other_files = set(all_files) - fp16_files - bit8_files
 
-    if not variant:  # ModelRepoVariant.DEFAULT evaluates to empty string for compatability with HF
-        files = other_files
-    elif variant == "fp16":
+    if variant == "fp16":
         files = fp16_files
     elif variant == "8bit":
         files = bit8_files
     else:
-        raise NotImplementedError(f"Unknown variant: {variant}")
+        files = other_files
 
     # try read from index if exists
     index_postfix = ".index.json"
@@ -194,3 +331,93 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
         return model_size
 
     return 0  # scheduler/feature_extractor/tokenizer - models without loading to gpu
+
+
+def iter_tokenizer_assets(directory: Path, pattern: str) -> Iterator[Path]:
+    """Probe an optional directory without letting Path.glob suppress ENOMEM."""
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if fnmatch(entry.name, pattern):
+                    yield Path(entry.path)
+    except OSError as e:
+        reraise_allocation_failure(e)
+
+
+def iter_vocabulary_files(directory: Path) -> Iterator[Path]:
+    """Every file below a tokenizer folder, at any depth and in any spelling, that can be its vocabulary.
+
+    For loaders whose load decision follows a path in tokenizer_config.json, which can name a vocabulary anywhere.
+    Links to folders are not followed. A vocabulary the config names outside the folder, or behind such a link, is read
+    by the parser but not found here, so sizing does not charge its bytes.
+    """
+    pending = [directory]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not entry.is_junction():
+                            pending.append(Path(entry.path))
+                    elif _is_vocabulary_name(entry.name):
+                        yield Path(entry.path)
+        except OSError as e:
+            reraise_allocation_failure(e)
+
+
+def calc_tokenizer_size_by_fs(
+    model_path: Path,
+    subfolder: Optional[str] = None,
+    *,
+    runtime_overhead_bytes: int = 0,
+    search_subfolders: bool = False,
+) -> int:
+    """Sum known tokenizer/processor files without reading or validating their contents.
+
+    The loader owns vocabulary selection; count alternate known files conservatively rather than
+    reproducing the parser's selection rules. Add the family's measured allowance on cold admission.
+    `search_subfolders` also counts every vocabulary `iter_vocabulary_files` finds.
+    """
+    path = model_path / subfolder if subfolder is not None else model_path
+    try:
+        files = [
+            file
+            for file in path.iterdir()
+            if file.name.casefold() in _TOKENIZER_CONFIG_FILENAMES or _is_vocabulary_name(file.name)
+        ]
+    except OSError as e:
+        reraise_allocation_failure(e)
+        return runtime_overhead_bytes
+    if search_subfolders:
+        files = list({*files, *iter_vocabulary_files(path)})
+    files.extend(iter_tokenizer_assets(path / "additional_chat_templates", "*.jinja"))
+    size = runtime_overhead_bytes
+    for file in files:
+        try:
+            info = file.stat()
+            if stat.S_ISREG(info.st_mode):
+                size += info.st_size
+        except OSError as e:
+            reraise_allocation_failure(e)
+            # Missing/stale files are the parser's concern, not an admission failure.
+            continue
+    return size
+
+
+@dataclass(frozen=True)
+class TokenizerSizing:
+    """Directory assets and the family's extra host bytes for cold construction.
+
+    No directory means no file bytes (a warm shared tokenizer, or an embedded vocabulary
+    with a host-only allowance). An empty or missing directory still incurs its allowance.
+    """
+
+    directory: Path | None
+    cold_overhead_bytes: int
+    search_subfolders: bool = False
+
+    def estimates(self, *, include_host: bool) -> tuple[int, int | None]:
+        size_fs = 0
+        if self.directory is not None:
+            size_fs = calc_tokenizer_size_by_fs(self.directory, search_subfolders=self.search_subfolders)
+        return size_fs, size_fs + self.cold_overhead_bytes if include_host else None

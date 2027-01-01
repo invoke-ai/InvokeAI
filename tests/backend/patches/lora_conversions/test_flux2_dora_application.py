@@ -12,7 +12,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
     apply_custom_layers_to_model,
 )
 from invokeai.backend.model_manager.load.model_loaders.lora import LoRALoader
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
 
@@ -62,9 +62,10 @@ def load_adapter(tmp_path, axis, layout, storage):
 def load_state(tmp_path, state, storage=torch.float32):
     path = tmp_path / "adapter.safetensors"
     save_file(state, path)
-    config = SimpleNamespace(path=str(path), base=BaseModelType.Flux2, format=ModelFormat.LyCORIS, name="fixture")
+    config = SimpleNamespace(
+        path=str(path), type=ModelType.LoRA, base=BaseModelType.Flux2, format=ModelFormat.LyCORIS, name="fixture"
+    )
     loader = LoRALoader(MagicMock(models_path=tmp_path), MagicMock(), MagicMock())
-    loader._get_model_path(config)
     loader._torch_dtype = storage
     return loader._load_model(config)
 
@@ -97,7 +98,7 @@ def test_loader_iterator_and_patcher_match_fused_formula_across_bases(tmp_path: 
     placements = [
         (leaf, leaf.up.clone(), leaf.down.clone(), leaf.dora_scale.clone())
         for layer in patch.layers.values()
-        for leaf, _, _ in LayerPatcher._leaf_placements(layer)
+        for leaf, _ in LayerPatcher.tensor_placements(layer)
     ]
     pinned = []
 

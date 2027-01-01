@@ -35,6 +35,7 @@ import torch.nn.functional as F
 from diffusers.models.embeddings import apply_rotary_emb
 from torch.nn.attention import SDPBackend
 
+from invokeai.backend.krea2.nvfp4_projections import kv_projections
 from invokeai.backend.krea2.reference_edit import Krea2ReferenceKVCache, Krea2ReferenceKVMode
 from invokeai.backend.krea2.style_reference import (
     Krea2StyleReferenceMode,
@@ -143,8 +144,17 @@ class Krea2MemoryEfficientAttnProcessor:
             )
 
         query = attn.to_q(hidden_states).unflatten(-1, (attn.num_heads, attn.head_dim))
-        key = attn.to_k(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
-        value = attn.to_v(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
+        projections = attn
+        if (
+            type(self) is Krea2MemoryEfficientAttnProcessor
+            and type(self).__call__ is _MEMORY_EFFICIENT_PROCESSOR_CALL
+            and "__call__" not in self.__dict__
+            and getattr(attn, "processor", None) is self
+        ):
+            projections = kv_projections(attn, hidden_states)
+        key = projections.to_k(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
+        value = projections.to_v(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
+        del projections
         gate = attn.to_gate(hidden_states)
 
         query = attn.norm_q(query)
@@ -290,6 +300,9 @@ class Krea2MemoryEfficientAttnProcessor:
         return grouped == order[0] or _grouped_ranks_first(grouped, _expanded_call_choice(query, attention_mask), order)
 
 
+_MEMORY_EFFICIENT_PROCESSOR_CALL = Krea2MemoryEfficientAttnProcessor.__call__
+
+
 def _grouped_ranks_first(grouped: SDPBackend, expanded: SDPBackend | None, order: Sequence[SDPBackend]) -> bool:
     """Whether `grouped` ranks in `order` at least as high as `expanded`. None -- no kernel, or the dispatcher cannot
     tell -- and a kernel the order does not list rank last."""
@@ -315,6 +328,11 @@ def _expanded_call_choice(query: torch.Tensor, attention_mask: torch.Tensor | No
         tokens = [_PROBE_TOKENS if size > 1 else 1 for size in attention_mask.shape[-2:]]
         mask = torch.empty(broadcast + tokens, dtype=attention_mask.dtype, device=attention_mask.device)
     return sdpa_backend_choice(probe, probe, probe, mask)
+
+
+def block_receives_regional_mask(block_index: int) -> bool:
+    """Regional masks go to alternating main blocks only, the even ones."""
+    return block_index % 2 == 0
 
 
 class _Krea2AttentionProcessorContainer(Protocol):
@@ -355,7 +373,9 @@ def build_krea2_attention_processors(
     for name in transformer.attn_processors:
         match = re.fullmatch(r"transformer_blocks\.(\d+)\.attn\.processor", name)
         block_index = int(match.group(1)) if match is not None else None
-        regional = regional_prompting_state if block_index is not None and block_index % 2 == 0 else None
+        regional = (
+            regional_prompting_state if block_index is not None and block_receives_regional_mask(block_index) else None
+        )
         style = (
             style_reference_state
             if style_reference_state is not None and block_index is not None and block_index in style_blocks

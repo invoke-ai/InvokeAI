@@ -13,9 +13,8 @@
 #     diffusion_model.adaln_single.emb.timestep_embedder.linear_1.lora_A.weight
 #     diffusion_model.patchify_proj.lora_A.weight
 #
-# The detection helpers below are shared with ``configs/lora.py`` so the probe and the
-# conversion code agree on what counts as an LTX-2 LoRA. They keep this file
-# circular-import-free.
+# The detection helpers below are shared by LTX-2's entry in ``lora_families`` and the
+# conversion code, so the two agree on what counts as an LTX-2 LoRA.
 
 import re
 

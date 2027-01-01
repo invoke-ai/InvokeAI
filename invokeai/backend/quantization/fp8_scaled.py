@@ -24,7 +24,12 @@ from typing import Any, Callable, Iterable, Literal, Mapping
 
 import torch
 
-from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
+from invokeai.backend.model_manager.memory_capacity import (
+    fp8_activation_chunk_elements,
+    generated_fp8_decode_slab_elements,
+)
+from invokeai.backend.quantization.block_scale_tiles import check_tile_layout, unblock_scale_grid
+from invokeai.backend.util.ram import HostMemoryReserver, reserve_host_room
 
 FP8_DTYPE = torch.float8_e4m3fn
 
@@ -41,6 +46,10 @@ WEIGHT_SCALE_SUFFIXES = (".weight_scale", ".scale_weight")
 INPUT_SCALE_SUFFIXES = (".input_scale", ".scale_input")
 
 QUANT_METADATA_KEY = "_quantization_metadata"
+
+# InvokeAI's saved copies mark generated scaled-fp8 layers in the existing per-layer metadata. The marker is separate
+# from producer precision hints because generated weights always use dynamic activation scaling and the FP32 decoder.
+INVOKEAI_GENERATED_FP8_HINT = "invokeai_generated"
 
 # Per-layer marker tensor written by ComfyUI exports that do not use the header entry above.
 COMFY_QUANT_SUFFIX = ".comfy_quant"
@@ -74,6 +83,9 @@ class Fp8ScaledLayer:
     full_precision_matmul: bool = False
     """The producer marked this layer as unsafe for an fp8 matmul; only dequantized use is allowed."""
 
+    def __post_init__(self) -> None:
+        self.input_scale = _usable_input_scale(self.input_scale)
+
     def is_per_tensor(self) -> bool:
         return self.weight_scale.numel() == 1
 
@@ -87,10 +99,11 @@ def read_safetensors_metadata(path: Path, logger: Logger | None = None) -> dict[
     refused as unnamed.
     """
     try:
-        from safetensors import safe_open
+        from invokeai.backend.model_manager.model_on_disk import read_safetensors_index
 
-        with safe_open(path, framework="pt") as f:
-            return f.metadata()
+        # The payload may already be mapped. A second safetensors open can charge it to Windows commit again.
+        _, metadata = read_safetensors_index(path)
+        return metadata
     except Exception as e:
         if logger is not None:
             logger.warning(
@@ -118,7 +131,8 @@ def safetensors_backend(path: Path | str) -> Literal["pread", "mmap"]:
     Only those float8 weights trigger it. A file without one keeps the lazy mmap load, and so keeps pinning its file
     through whatever dtype-matching tensors a loader leaves as views: that covers the empty ``scaled_fp8`` marker, a
     file whose only float8 tensors are nvfp4 block scales (``.weight_scale``), and the modelopt nvfp4 FLUX.3 builds,
-    whose bf16 tensors (see ``relayout_modelopt_nvfp4_payloads``) stay views of the file.
+    whose bf16 tensors stay views of the file (their packed layers are re-laid out at install, see
+    ``nvfp4.in_comfyui_layout``).
     """
     from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 
@@ -131,6 +145,9 @@ def load_safetensors_checkpoint(
     *,
     select: Callable[[dict[str, str]], Mapping[str, str]] | None = None,
     owned: bool = False,
+    component: bool = False,
+    mapped_storage_ids: set[int] | None = None,
+    metadata_out: dict[str, str] | None = None,
 ) -> dict[str, torch.Tensor]:
     """Load a single-file checkpoint with the backend :func:`safetensors_backend` picks for it.
 
@@ -141,10 +158,13 @@ def load_safetensors_checkpoint(
     keyed by the file's own names, whatever ``select`` renamed.
 
     ``owned`` reads with ``pread`` whatever the file stores, for a caller whose tensors stay views of the file even
-    though it holds no float8 weight: a bf16 tower, whose cast to bf16 returns the tensor itself.
+    though it holds no float8 weight: a bf16 tower, whose cast to bf16 returns the tensor itself. ``component`` is
+    for a separately cached selection: a partial dense selection uses ``pread`` so it cannot pin unrelated shard
+    tensors, while a selection covering the full shard keeps ``mmap``. FP8 files use the backend selected for their
+    quantized weights in either mode. ``mapped_storage_ids`` reports only mapped tensors read by this call.
+    ``metadata_out`` collects the file's header metadata without reopening the checkpoint.
 
-    The RAM cache's room for the read is not made here: the loader base class asks ``make_room`` for the file's size
-    (``get_size_fs``) before ``_load_model`` runs, and a read is never larger than the file.
+    The loader base class requests admission for the checkpoint read before ``_load_model`` runs.
     """
     from safetensors import safe_open
 
@@ -158,8 +178,15 @@ def load_safetensors_checkpoint(
     if absent:
         raise ValueError(f"{Path(path).name} has no tensor '{absent[0]}'.")
     backend = "pread" if owned else _backend_for(header)
+    if component and backend == "mmap" and len(names) != len(header):
+        backend = "pread"
     with safe_open(str(path), framework="pt", device="cpu", backend=backend) as f:
-        return {key: f.get_tensor(key) for key in names}
+        if metadata_out is not None:
+            metadata_out.update(f.metadata() or {})
+        tensors = {key: f.get_tensor(key) for key in names}
+    if mapped_storage_ids is not None and backend == "mmap":
+        mapped_storage_ids.update(tensor.untyped_storage().data_ptr() for tensor in tensors.values())
+    return tensors
 
 
 def parse_quantization_metadata(metadata: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -186,6 +213,30 @@ def parse_quantization_metadata(metadata: Mapping[str, Any] | None) -> dict[str,
         return {}
     layers = raw.get("layers")
     return layers if isinstance(layers, dict) else {}
+
+
+def merge_layer_quantization_hints(
+    path: str, existing: Mapping[str, Any], incoming: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Merge complementary aliases while preserving safety vetoes and refusing conflicting declarations."""
+    merged = dict(existing)
+    if "full_precision_matrix_mult" in merged and not isinstance(merged["full_precision_matrix_mult"], bool):
+        raise ValueError(f"Layer '{path}': full_precision_matrix_mult must be a boolean")
+    for key, value in incoming.items():
+        if key == "full_precision_matrix_mult":
+            previous = merged.get(key, False)
+            if not isinstance(value, bool):
+                raise ValueError(f"Layer '{path}': full_precision_matrix_mult must be a boolean")
+            merged[key] = previous or value
+            continue
+        if key in merged and (type(merged[key]) is not type(value) or merged[key] != value):
+            declaration = "formats" if key == "format" else f"{key} declarations"
+            raise ValueError(
+                f"ambiguous normalized quantization metadata paths: layer '{path}' has conflicting {declaration} "
+                f"{merged[key]!r} and {value!r}"
+            )
+        merged[key] = value
+    return merged
 
 
 def extract_comfy_quant_hints(sd: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -262,7 +313,12 @@ def strip_layer_path_prefix(
                 if name.startswith(prefix):
                     name = name[len(prefix) :]
                     break
-        out[name] = hints
+        if name not in out:
+            out[name] = hints
+        elif isinstance(out[name], Mapping) and isinstance(hints, Mapping):
+            out[name] = merge_layer_quantization_hints(name, out[name], hints)
+        elif out[name] != hints:
+            raise ValueError("ambiguous normalized quantization metadata paths")
     return out
 
 
@@ -461,12 +517,9 @@ def _usable_input_scale(scale: torch.Tensor | None) -> torch.Tensor | None:
     for input of size N` at load time -- the one malformed side-channel in this module that neither
     skipped nor explained itself.
     """
-    if scale is None:
+    if scale is None or scale.numel() != 1:
         return None
-    scale = scale.float()
-    if scale.numel() != 1:
-        return None
-    scale = scale.reshape(())
+    scale = scale.float().reshape(())
     if not torch.isfinite(scale) or scale <= 0 or scale.item() == 1.0:
         return None
     return scale
@@ -477,6 +530,47 @@ def _usable_input_scale(scale: torch.Tensor | None) -> torch.Tensor | None:
 # says anything on its own -- a `uint8` tensor beside an fp8 weight could be any producer's idea --
 # which is why `decode_mx_block_scales` requires the layer to be *named* mxfp8 as well.
 _MX_SCALE_DTYPES = tuple(dtype for dtype in (torch.uint8, getattr(torch, "float8_e8m0fnu", None)) if dtype is not None)
+
+
+# The same two spellings as `_MX_SCALE_DTYPES`, as safetensors header names.
+_MX_SCALE_HEADER_DTYPES = frozenset({"U8", "F8_E8M0"})
+_FP8_HEADER_DTYPES = frozenset({"F8_E4M3", "F8_E5M2"})
+
+
+def header_is_mxfp8(header: Mapping[str, Any]) -> bool:
+    """Whether every fp8 weight in a safetensors header (``read_safetensors_header``) carries an MX scale grid.
+
+    An MX layer is an fp8 ``<layer>.weight`` beside an exponent-grid weight scale (``.weight_scale`` or
+    ``.scale_weight``): a 2-D ``uint8`` (or E8M0) tensor with one row per weight row and one entry per
+    :data:`MXFP8_BLOCK_SIZE` columns, the shape :func:`decode_mx_block_scales` requires. The ``comfy_quant`` marker that
+    names the format is tensor data, which a header read cannot see. A producer that writes this layout without naming
+    it does not load at all, so the layout is enough to go on here.
+
+    A file that also holds an fp8 weight with a per-tensor or per-row scale, or none, is not MXFP8 in this sense: the
+    loaders keep such a layer packed with its scale, which makes the model hold fp8 weights and skips the layerwise
+    cast, so the MX layers are never re-encoded either. False when the header has no fp8 weight.
+    """
+    scales = dict(iter_weight_scale_pairs(header))
+    fp8_weights = [
+        key
+        for key, info in header.items()
+        if key.endswith(".weight") and isinstance(info, dict) and info.get("dtype") in _FP8_HEADER_DTYPES
+    ]
+    return bool(fp8_weights) and all(_has_mx_scale_grid(header, key, scales.get(key)) for key in fp8_weights)
+
+
+def _has_mx_scale_grid(header: Mapping[str, Any], weight_key: str, scale_key: str | None) -> bool:
+    scale = header.get(scale_key) if scale_key is not None else None
+    if not isinstance(scale, dict) or scale.get("dtype") not in _MX_SCALE_HEADER_DTYPES:
+        return False
+    weight_shape, scale_shape = header[weight_key].get("shape"), scale.get("shape")
+    return (
+        isinstance(weight_shape, list)
+        and isinstance(scale_shape, list)
+        and len(weight_shape) == len(scale_shape) == 2
+        and scale_shape[0] == weight_shape[0]
+        and scale_shape[1] * MXFP8_BLOCK_SIZE == weight_shape[1]
+    )
 
 
 def unparsed_fp8_scale_keys(sd: Mapping[str, Any]) -> list[str]:
@@ -510,6 +604,54 @@ def _reject_unparsed_scales(sd: Mapping[str, Any]) -> None:
         )
 
 
+def mx_scale_layout_problem(weight: Any, scale: Any, hints: Mapping[str, Any]) -> str | None:
+    """Why an MXFP8 exponent grid cannot describe ``weight``, or None when it can. Reads shapes only.
+
+    The layout half of :func:`decode_mx_block_scales`, which raises it, so a header's ``meta`` tensors answer what the
+    decode would refuse.
+    """
+    if scale.dim() != 2 or scale.shape[0] != weight.shape[0] or weight.dim() != 2 or 0 in scale.shape:
+        return (
+            f"an MXFP8 scale must be a 2-D [rows, blocks] grid matching the weight's rows; got "
+            f"{tuple(scale.shape)} for a {tuple(weight.shape)} weight."
+        )
+    block_size, remainder = divmod(weight.shape[1], scale.shape[1])
+    declared = hints.get("block_size", MXFP8_BLOCK_SIZE)
+    if remainder or declared != block_size:
+        return f"a {tuple(scale.shape)} grid does not describe a {tuple(weight.shape)} weight in blocks of {declared}."
+    return None
+
+
+def float_scale_layout_problem(weight: Any, scale: Any) -> str | None:
+    """Why a float ``weight_scale`` cannot be applied to ``weight`` (:func:`expand_weight_scale`, :func:`_fold_scale`),
+    or None when it can. Reads shapes only.
+
+    Per-tensor, per-output-channel and block-wise scales are the layouts that apply; a block-wise one must tile the
+    weight along every axis it spans.
+    """
+    if scale.numel() == 1:
+        return None
+    rows = weight.shape[0] if weight.dim() else 1
+    if scale.dim() <= 1:
+        if scale.numel() != rows:
+            return (
+                f"fp8 weight_scale has {scale.numel()} entries but the weight has {rows} output channels; the scale "
+                "is neither per-tensor nor per-output-channel and cannot be applied. The checkpoint's quantization "
+                "metadata appears to be malformed."
+            )
+        return None
+    if (
+        scale.dim() > weight.dim()
+        or 0 in scale.shape
+        or any(weight.shape[dim] % scale.shape[dim] for dim in range(scale.dim()))
+    ):
+        return (
+            f"a {tuple(scale.shape)} block-wise weight_scale does not tile its {tuple(weight.shape)} weight; the "
+            "checkpoint's quantization metadata appears to be malformed."
+        )
+    return None
+
+
 def decode_mx_block_scales(
     path: str, weight: torch.Tensor, scale: torch.Tensor, hints: Mapping[str, Any]
 ) -> torch.Tensor:
@@ -538,19 +680,9 @@ def decode_mx_block_scales(
             f"names it '{MXFP8_FORMAT}'. Its layout is therefore unknown, and reading it as one would load "
             "cleanly and generate noise. Use the scaled-fp8 or bf16 build of this checkpoint."
         )
-    if scale.dim() != 2 or scale.shape[0] != weight.shape[0] or weight.dim() != 2:
-        raise ValueError(
-            f"'{path}': an MXFP8 scale must be a 2-D [rows, blocks] grid matching the weight's rows; got "
-            f"{tuple(scale.shape)} for a {tuple(weight.shape)} weight."
-        )
-    blocks = scale.shape[1]
-    block_size, remainder = divmod(weight.shape[1], blocks)
-    declared = hints.get("block_size", MXFP8_BLOCK_SIZE)
-    if remainder or declared != block_size:
-        raise ValueError(
-            f"'{path}': a {tuple(scale.shape)} grid does not describe a {tuple(weight.shape)} weight in blocks of "
-            f"{declared}."
-        )
+    problem = mx_scale_layout_problem(weight, scale, hints)
+    if problem is not None:
+        raise ValueError(f"'{path}': {problem}")
 
     exponents = unblock_scale_grid(scale.view(torch.uint8)).to(torch.int32)
     if bool((exponents == _E8M0_NAN).any()):
@@ -558,6 +690,69 @@ def decode_mx_block_scales(
         # poison the layer just as quietly. Neither published build contains one.
         raise ValueError(f"'{path}': its MXFP8 scale grid contains the reserved E8M0 value 0x{_E8M0_NAN:02X} (NaN).")
     return torch.exp2((exponents - _E8M0_BIAS).to(torch.float32))
+
+
+def fp8_scale_extraction_host_bytes(sd: Mapping[str, Any], layer_hints: Mapping[str, Any]) -> int:
+    """Extra bytes for float32 weight/input scales held by extraction and the largest MX decode transient."""
+    decoded_bytes = 0
+    largest_grid_bytes = 0
+    # Extraction keeps the last spelling of a weight scale for each layer.
+    for weight_key, scale_key in dict(iter_weight_scale_pairs(sd)).items():
+        weight = sd[weight_key]
+        if getattr(weight, "dtype", None) not in FP8_WEIGHT_DTYPES:
+            continue
+        scale = sd[scale_key]
+        path = weight_key.removesuffix(".weight")
+        if any(
+            isinstance(input_scale := sd.get(path + suffix), torch.Tensor)
+            and input_scale.numel() == 1
+            and input_scale.dtype != torch.float32
+            for suffix in INPUT_SCALE_SUFFIXES
+        ):
+            decoded_bytes += torch.float32.itemsize
+        if scale.dtype not in _MX_SCALE_DTYPES:
+            if scale.dtype != torch.float32:
+                decoded_bytes += scale.numel() * torch.float32.itemsize
+            continue
+        hints = layer_hints.get(path, {})
+        if (
+            not isinstance(hints, Mapping)
+            or hints.get("format") != MXFP8_FORMAT
+            or scale.dim() != 2
+            or weight.dim() != 2
+            or scale.shape[0] != weight.shape[0]
+        ):
+            continue
+        blocks = scale.shape[1]
+        if blocks == 0:
+            continue
+        block_size, remainder = divmod(weight.shape[1], blocks)
+        if remainder or hints.get("block_size", MXFP8_BLOCK_SIZE) != block_size:
+            continue
+        try:
+            check_tile_layout(*scale.shape)
+        except ValueError:
+            # Extraction will report the decoder's established layout error before any allocation.
+            continue
+        grid_bytes = scale.nelement()
+        decoded_bytes += grid_bytes * torch.float32.itemsize
+        largest_grid_bytes = max(largest_grid_bytes, grid_bytes)
+    # decode_mx_block_scales materializes the unblocked uint8 view, int32 exponents, subtraction result, and
+    # float32 cast for the largest grid while decoded grids from prior layers remain live.
+    return decoded_bytes + largest_grid_bytes * (
+        torch.uint8.itemsize + 2 * torch.int32.itemsize + torch.float32.itemsize
+    )
+
+
+def admit_fp8_scale_extraction(
+    sd: Mapping[str, Any], layer_hints: Mapping[str, Any], reserve: HostMemoryReserver | None
+) -> None:
+    """Reserve peak host memory before extraction normalizes scales or decodes an MXFP8 grid."""
+    if reserve is None:
+        return
+    host_bytes_needed = fp8_scale_extraction_host_bytes(sd, layer_hints)
+    if host_bytes_needed:
+        reserve_host_room(reserve, 0, host_bytes_needed)
 
 
 def _normalize_weight_scale(scale: torch.Tensor) -> torch.Tensor:
@@ -700,18 +895,15 @@ def expand_weight_scale(weight: torch.Tensor, scale: torch.Tensor, path: str | N
         # otherwise broadcast back-aligned into a `(1, out, in)` product.
         return scale.reshape(())
     if scale.dim() <= 1:
-        if scale.numel() != weight.shape[0]:
+        problem = float_scale_layout_problem(weight, scale)
+        if problem is not None:
             # A 1-D scale is per-output-channel by definition, so any other length means the file
             # does not describe this weight — most likely a block-wise scale flattened by the
             # producer, whose block structure is not recoverable from the tensor alone. Say so:
             # left to broadcast, torch raises "The size of tensor a (16) must match the size of
             # tensor b (7)" from inside the multiply — the weight's *last* axis against the scale,
             # naming neither the layer nor the axis the scale was supposed to describe.
-            raise ValueError(
-                f"{f'{path}: ' if path else ''}fp8 weight_scale has {scale.numel()} entries but the weight has "
-                f"{weight.shape[0]} output channels; the scale is neither per-tensor nor per-output-channel and "
-                "cannot be applied. The checkpoint's quantization metadata appears to be malformed."
-            )
+            raise ValueError(f"{f'{path}: ' if path else ''}{problem}")
         return scale.reshape(-1, *([1] * (weight.dim() - 1)))
     for dim in range(weight.dim()):
         if dim < scale.dim() and scale.shape[dim] != weight.shape[dim]:
@@ -786,7 +978,7 @@ def extract_fp8_scaled_layers(
             scale = decode_mx_block_scales(path, weight, scale, hints)
         layers[path] = Fp8ScaledLayer(
             weight_scale=_normalize_weight_scale(scale),
-            input_scale=_usable_input_scale(input_scales.get(path)),
+            input_scale=input_scales.get(path),
             full_precision_matmul=bool(hints.get("full_precision_matrix_mult", False)),
         )
     return layers
@@ -818,7 +1010,14 @@ def dequantize_fp8_scaled(
 _FOLD_SLAB_ELEMENTS = 1 << 24
 
 
-def _fold_scale(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, path: str) -> torch.Tensor:
+def _fold_scale(
+    weight: torch.Tensor,
+    scale: torch.Tensor,
+    dtype: torch.dtype,
+    path: str,
+    *,
+    slab_elements: int | None = None,
+) -> torch.Tensor:
     """``(weight.float() * expand_weight_scale(weight, scale)).to(dtype)``, element for element, a slab of rows
     at a time.
 
@@ -836,9 +1035,10 @@ def _fold_scale(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, p
             f"{path}: a {tuple(scale.shape)} block-wise weight_scale does not tile the {rows} rows of its "
             f"{tuple(weight.shape)} weight; the checkpoint's quantization metadata appears to be malformed."
         )
-    if weight.numel() <= _FOLD_SLAB_ELEMENTS:
+    slab_elements = _FOLD_SLAB_ELEMENTS if slab_elements is None else slab_elements
+    if weight.numel() <= slab_elements:
         return (weight.float() * expand_weight_scale(weight, scale, path)).to(dtype)
-    step = max(1, _FOLD_SLAB_ELEMENTS // (weight.numel() // rows))
+    step = max(1, slab_elements // (weight.numel() // rows))
     # A scalar or one entry per row: expanding it is a view, sliced per slab below.
     expanded = None if block_wise else expand_weight_scale(weight, scale, path)
     rows_per_scale_row = rows // scale.shape[0] if block_wise else 1
@@ -855,7 +1055,7 @@ def _fold_scale(weight: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype, p
     return out
 
 
-def fold_transient_bytes(weight: Any, scale: Any) -> int:
+def fold_transient_bytes(weight: Any, scale: Any, *, slab_elements: int | None = None) -> int:
     """The most :func:`dequantize_fp8_scaled` holds beside its result while folding ``scale`` into ``weight``.
 
     That is the float32 copy of the weight and the product, each over the whole weight or one slab of rows
@@ -869,9 +1069,10 @@ def fold_transient_bytes(weight: Any, scale: Any) -> int:
     rows = weight.shape[0] if weight.dim() else 1
     block_wise = scale.numel() > 1 and scale.dim() > 1
     index_bytes = 0
-    if numel > _FOLD_SLAB_ELEMENTS:
+    max_slab_elements = _FOLD_SLAB_ELEMENTS if slab_elements is None else slab_elements
+    if numel > max_slab_elements:
         columns = numel // rows
-        slab_rows = min(rows, max(1, _FOLD_SLAB_ELEMENTS // columns))
+        slab_rows = min(rows, max(1, max_slab_elements // columns))
         numel = slab_rows * columns
         if block_wise:
             index_bytes = slab_rows * torch.int64.itemsize
@@ -911,7 +1112,10 @@ def attach_fp8_scales(
             continue
         module.register_buffer("weight_scale", layer.weight_scale.to(weight.device), persistent=False)
         if layer.input_scale is not None:
-            module.register_buffer("input_scale", layer.input_scale.to(weight.device), persistent=False)
+            module.register_buffer(
+                "input_scale", layer.input_scale.to(device=weight.device, dtype=torch.float32), persistent=False
+            )
+            module._fp8_input_scale_validated = True
         module._fp8_full_precision_matmul = layer.full_precision_matmul and respect_hints
         count += 1
     return count
@@ -954,12 +1158,14 @@ _fp8_mm_supported: dict[int, bool] = {}
 _fp8_mm_inconclusive: set[int] = set()
 
 # fp8 compute quantizes the *activations* as well, so it changes numerics: an existing install would
-# start producing different images at the same seed. It is therefore opt-in (`fp8_compute` in
-# invokeai.yaml) for one release before becoming the default.
+# start producing different images at the same seed. It is therefore a global, default-off setting
+# (`fp8_compute` in invokeai.yaml).
 #
-# The same flag also decides whether scaled fp8 checkpoints stay quantized at load. Keeping them
-# quantized without the fp8 matmul would halve VRAM but make generation *slower* (the dequantize
-# round trip costs more than it saves), so the two must be switched together.
+# It does not select Weight Storage. Loaders with the Weight Storage selector retain published scaled fp8 by the
+# model's storage choice (Default keeps it, Dense decodes it), whatever this flag says, and the flag only decides
+# whether those retained layers may run on the fp8 matmul. Loaders without the selector still tie retention to
+# the flag through `should_keep_fp8_weights`: kept quantized without the fp8 matmul, a layer would halve VRAM but
+# generate *slower* (the dequantize round trip costs more than it saves).
 _fp8_matmul_override: bool | None = None
 
 
@@ -1277,7 +1483,7 @@ def predict_cast_state_dict_size(
 ) -> int:
     """Bytes the state dict will occupy once the split and :func:`cast_state_dict` have run over it.
 
-    Loaders call this to size their ``make_room()`` reservation. Charging 1 byte/element for every
+    Loaders call this to size their cache reservation. Charging 1 byte/element for every
     fp8 tensor is wrong in the direction that hurts: only 2-D ``nn.Linear`` weights outside the skip
     patterns stay quantized, and everything else — biases, norms, learned pad tokens, the
     deliberately-dequantized precision-sensitive Linears — lands at ``dtype.itemsize``. On a
@@ -1375,12 +1581,69 @@ def dequantize_weight(weight: torch.Tensor, weight_scale: torch.Tensor | None, d
     return out * expand_weight_scale(out, scale)
 
 
+def dequantize_generated_fp8_weight(
+    weight: torch.Tensor, weight_scale: torch.Tensor | None, dtype: torch.dtype
+) -> torch.Tensor:
+    """Decode loader-generated tensorwise FP8 in bounded FP32 slabs with one final cast."""
+    if weight.dtype is not FP8_DTYPE:
+        raise ValueError("A generated scaled fp8 weight must remain in float8_e4m3fn storage.")
+    if weight_scale is None or weight_scale.dtype is not torch.float32 or weight_scale.numel() != 1:
+        raise ValueError("A generated scaled fp8 weight requires its FP32 scalar weight_scale buffer.")
+    return _fold_scale(
+        weight,
+        weight_scale.to(device=weight.device),
+        dtype,
+        "<generated fp8>",
+        slab_elements=generated_fp8_decode_slab_elements(weight.device),
+    )
+
+
+def _fp8_activation_codes(
+    input: torch.Tensor, input_scale: torch.Tensor | None, *, input_scale_validated: bool = False
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Normalize activations in float32 using bounded chunks, then convert only clamped values to fp8."""
+    with torch.autocast(device_type=input.device.type, enabled=False):
+        rows, columns = input.shape
+        chunk_elements = fp8_activation_chunk_elements(input.device)
+        chunk_columns = min(columns, chunk_elements)
+        chunk_rows = max(1, chunk_elements // chunk_columns)
+
+        def slices():
+            for row_start in range(0, rows, chunk_rows):
+                row_end = min(row_start + chunk_rows, rows)
+                for column_start in range(0, columns, chunk_columns):
+                    column_end = min(column_start + chunk_columns, columns)
+                    yield slice(row_start, row_end), slice(column_start, column_end)
+
+        codes = torch.empty(input.shape, device=input.device, dtype=FP8_DTYPE)
+        if input_scale is None:
+            peak = torch.zeros((), device=input.device, dtype=torch.float32)
+            for row_slice, column_slice in slices():
+                chunk = input[row_slice, column_slice].float()
+                peak = torch.maximum(peak, chunk.abs().amax())
+            scale = peak.clamp(min=1e-12).div(FP8_MAX).reshape(1, 1)
+        else:
+            if input_scale.numel() != 1:
+                raise ValueError("A calibrated fp8 activation scale must be a scalar.")
+            if not input_scale_validated:
+                cpu_scale = input_scale.detach().float().cpu()
+                if not torch.isfinite(cpu_scale).all() or cpu_scale.item() <= 0:
+                    raise ValueError("A calibrated fp8 activation scale must be positive and finite.")
+            scale = input_scale.to(device=input.device, dtype=torch.float32).reshape(1, 1)
+        for row_slice, column_slice in slices():
+            chunk = input[row_slice, column_slice].float()
+            codes[row_slice, column_slice] = (chunk / scale).clamp(-FP8_MAX, FP8_MAX).to(FP8_DTYPE)
+    return codes, scale
+
+
 def scaled_mm_linear(
     input: torch.Tensor,
     weight: torch.Tensor,
     weight_scale: torch.Tensor | None,
     bias: torch.Tensor | None = None,
     input_scale: torch.Tensor | None = None,
+    *,
+    input_scale_validated: bool = False,
 ) -> torch.Tensor:
     """``F.linear`` executed on the fp8 tensor cores via ``torch._scaled_mm``.
 
@@ -1407,13 +1670,7 @@ def scaled_mm_linear(
     if pad:
         x = torch.nn.functional.pad(x, (0, 0, 0, pad))
 
-    if input_scale is not None:
-        x_scale = input_scale.to(device=x.device, dtype=torch.float32).reshape(1, 1)
-        x_fp8 = (x / x_scale.to(x.dtype)).clamp(-FP8_MAX, FP8_MAX).to(FP8_DTYPE)
-    else:
-        amax = x.abs().amax().clamp(min=1e-12)
-        x_scale = (amax / FP8_MAX).float().reshape(1, 1)
-        x_fp8 = (x / x_scale.to(x.dtype)).to(FP8_DTYPE)
+    x_fp8, x_scale = _fp8_activation_codes(x, input_scale, input_scale_validated=input_scale_validated)
 
     per_tensor = weight_scale is not None and weight_scale.numel() == 1
     if per_tensor:

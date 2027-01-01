@@ -1,0 +1,80 @@
+---
+title: Preguntas frecuentes sobre el inicio de sesión
+description: Por qué una instalación local de Invoke te pide iniciar sesión, qué pasa con tu correo y tu contraseña, y qué se queda en tu ordenador.
+lastUpdated: 2026-12-16
+sidebar:
+  order: 2
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Desde Invoke 7, una instalación nueva o actualizada se abre en **Set up Invoke** y pide un nombre de usuario o una dirección de correo, y una contraseña. Esta página responde a las preguntas que plantea esa pantalla. En resumen: es una cuenta local. Invoke la guarda en su propia base de datos, en el ordenador donde se ejecuta Invoke, y no envía nada de ella a ninguna parte.
+
+## Por qué Invoke te pide iniciar sesión
+
+### ¿Por qué una instalación local pide un correo y una contraseña?
+
+El inicio de sesión está activado por defecto. Así, varias personas pueden compartir un servidor de Invoke, cada una con sus propios proyectos, tableros y workflows, y quien llegue al servidor a través de una red no puede apoderarse de él. La primera persona que abre Invoke crea la cuenta de administrador en **Set up Invoke**. Si usas Invoke tú solo, esa persona eres tú, y esa única cuenta es todo lo que necesitas.
+
+### ¿He descargado una versión modificada o maliciosa?
+
+No por esta pantalla: todas las versiones de Invoke desde la 7.0 la muestran. Descarga Invoke solo como describe la [guía de instalación](/start-here/installation/).
+
+### ¿Han vendido Invoke? ¿Necesito una cuenta en línea o una suscripción?
+
+No. Invoke es código abierto con licencia Apache 2.0, lo mantiene su comunidad y no tiene ningún producto de pago. No existe una cuenta en línea de Invoke: la cuenta que creas solo existe en tu instalación. Generar con tus modelos instalados sigue siendo local y gratuito. Los [modelos externos](/users-guide/models/external-models/introduction/) son opcionales: los usas con tu propia clave de API y el proveedor te factura directamente.
+
+### ¿Puedo desactivar el inicio de sesión?
+
+Sí, con `multiuser: false` en `invokeai.yaml`, pero este modo de un solo usuario está obsoleto y se eliminará. Cualquiera que llegue al servidor tiene entonces control total sobre él. Lo que hayas creado con la sesión iniciada se queda en su cuenta hasta que lo devuelvas al modo de un solo usuario. Sigue [Modo de un solo usuario](/configuration/multi-user-mode/admin-guide/#single-user-mode) en la guía de administración.
+
+## Correo y contraseña
+
+### ¿Por qué pide Invoke un correo electrónico?
+
+Para futuras funciones de inicio de sesión, como las passkeys, el inicio de sesión con tu cuenta de Google y la recuperación de una contraseña perdida. Por ahora es solo una segunda forma de iniciar sesión, así que puedes dejar el campo vacío. Si más adelante quieres usar una de estas funciones, puedes añadir o cambiar la dirección en **Account settings**.
+
+### ¿Tengo que escribir mi correo real?
+
+No. El correo electrónico es opcional: basta un nombre de usuario y una contraseña, y puedes iniciar sesión con cualquiera de los dos. Si das un correo, tiene que parecer una dirección de correo, pero Invoke nunca comprueba que exista ni le envía nada: `me@localhost` funciona. Puedes cambiarlo o quitarlo después en **Account settings**, mientras la cuenta conserve un nombre de usuario o un correo electrónico.
+
+### ¿Recibiré spam si uso mi dirección real?
+
+No. La dirección se queda en la base de datos de Invoke en tu ordenador. Invoke no tiene servidor de correo y no envía la dirección a ninguna parte.
+
+### ¿Y si olvido la dirección de correo que usé?
+
+Ejecuta `invoke-userlist` para ver todas las cuentas con su nombre de usuario y su correo electrónico. Ejecútalo, como los demás comandos de cuentas, en el entorno de Invoke: en el launcher, abre su línea de comandos con el botón `>`. Tus proyectos e imágenes se quedan donde están.
+
+### ¿Y si olvido mi contraseña?
+
+Pon una nueva con `invoke-usermod --user <your username or email> --password <new password>`, en el entorno de Invoke como arriba. Funciona tanto si Invoke está en marcha como si no. Una contraseña puesta así necesita al menos 8 caracteres con una mayúscula, una minúscula y un dígito. Tus proyectos, imágenes y modelos se quedan como están.
+
+### ¿Necesito una contraseña fuerte o un gestor de contraseñas?
+
+No para una instalación a la que solo llega tu ordenador, que es lo predeterminado: basta una contraseña normal que recuerdes. Invoke acepta cualquier contraseña y muestra lo fuerte que es. Usa una fuerte en cuanto otras personas o dispositivos puedan llegar a tu servidor de Invoke. Los administradores pueden exigir contraseñas fuertes con `strict_password_checking: true`.
+
+### ¿Se guarda mi contraseña en el disco?
+
+Solo como hash bcrypt en la base de datos de Invoke, nunca la contraseña en sí. Tu navegador guarda una copia solo si dejas que guarde la contraseña. Aun así, mantén privadas las copias de la base de datos: quien tenga una puede iniciar sesión como cualquier usuario (consulta [Clave de firma](/configuration/multi-user-mode/admin-guide/#signing-key)).
+
+### ¿Tengo que iniciar sesión cada vez?
+
+La sesión dura 24 horas desde tu último cambio, o más con **Keep me signed in**; la casilla muestra cuánto tiempo. Si pasa más tiempo sin un cambio, vuelves a iniciar sesión. Si dejas que tu navegador guarde la contraseña, es rápido.
+
+## Privacidad y acceso por red
+
+### ¿Mi instalación de Invoke está expuesta a internet?
+
+No. Invoke se ejecuta en tu ordenador y por defecto solo acepta conexiones de ese ordenador (`host: 127.0.0.1`). Otros dispositivos de tu red solo pueden llegar a él si pones `host` en `invokeai.yaml` a `0.0.0.0` o a la dirección de red del ordenador; con el archivo de Docker Compose incluido, solo si defines `HOST_INVOKEAI_IP`. Internet solo puede llegar a él si además rediriges un puerto en tu router o usas un túnel. La propia página de inicio de sesión la sirve tu servidor de Invoke.
+
+### ¿Se rastrean mis prompts o imágenes?
+
+No. Invoke no tiene telemetría ni seguimiento de uso. Tu cuenta, tus prompts y tus imágenes se quedan en tu ordenador. Invoke contacta con otros servicios solo para los modelos: para descargar un modelo que instalas, para obtener archivos que algunos modelos necesitan la primera vez que se cargan, y para generar con un modelo externo, que envía ese prompt y sus imágenes de entrada al proveedor que elegiste. Ninguna de estas solicitudes incluye tu cuenta.
+
+## Más
+
+<CardGrid>
+  <LinkCard title="Guía multiusuario" href="/configuration/multi-user-mode/user-guide/" description="Iniciar sesión, compartir tableros y workflows, y la cola, para todos los usuarios." />
+  <LinkCard title="Guía de administración multiusuario" href="/configuration/multi-user-mode/admin-guide/" description="Configura el primer administrador, gestiona cuentas y mantén seguro un servidor compartido." />
+</CardGrid>

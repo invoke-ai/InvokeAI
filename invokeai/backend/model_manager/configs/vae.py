@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 from typing import (
     Literal,
     Self,
@@ -18,6 +19,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_for_override_fields,
     raise_if_not_dir,
     raise_if_not_file,
+    raise_if_sdnq_settings_unreadable,
     state_dict_has_any_keys_starting_with,
 )
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -26,7 +28,18 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelFormat,
     ModelType,
 )
+from invokeai.backend.quantization.sdnq.detection import folder_has_sdnq_keys
 from invokeai.backend.sd3.vae import is_sd3_vae_config
+
+
+def _raise_if_sdnq_vae_unreadable(folder: Path) -> None:
+    """Refuse an SDNQ VAE folder whose `quantization_config.json` cannot be read: `VAELoader` unpacks it with that file.
+
+    A VAE whose tensor names are not SDNQ's is left alone, whatever lies beside it.
+    """
+    if folder_has_sdnq_keys(folder):
+        raise_if_sdnq_settings_unreadable(folder)
+
 
 REGEX_TO_BASE: dict[str, BaseModelType] = {
     r"xl": BaseModelType.StableDiffusionXL,
@@ -89,13 +102,12 @@ def _wan_vae_z_dim(state_dict: dict[str | int, Any]) -> int | None:
     """Return ``z_dim`` for a Wan-family VAE state dict, or ``None`` if it isn't one.
 
     Wan-family VAEs (AutoencoderKLWan) have 5D convolution weights and a
-    decoder.conv_in input channel count of 16 (Wan 2.1 / A14B / Qwen Image) or
-    48 (Wan 2.2 TI2V-5B's Wan2.2-VAE).
+    decoder input channel count of 16 (Wan 2.1 / A14B / Qwen Image) or
+    48 (Wan 2.2 TI2V-5B's Wan2.2-VAE). The first decoder convolution is
+    ``decoder.conv_in`` in the diffusers layout and ``decoder.conv1`` in the
+    original Wan layout that ComfyUI repacks ship.
     """
-    decoder_conv_in_key = "decoder.conv_in.weight"
-    if decoder_conv_in_key not in state_dict:
-        return None
-    weight = state_dict[decoder_conv_in_key]
+    weight = state_dict.get("decoder.conv_in.weight", state_dict.get("decoder.conv1.weight"))
     shape = getattr(weight, "shape", None)
     if shape is None or len(shape) != 5:
         return None
@@ -320,8 +332,8 @@ class VAE_Checkpoint_QwenImage_Config(Checkpoint_Config_Base, Config_Base):
 
         # Defer to VAE_Checkpoint_Wan_Config for files whose names indicate Wan
         # (both architectures are 16-channel AutoencoderKLWan and otherwise
-        # indistinguishable from the state dict alone).
-        if _filename_suggests_wan(mod):
+        # indistinguishable from the state dict alone). An explicit base override outranks the filename.
+        if override_fields.get("base") != BaseModelType.QwenImage and _filename_suggests_wan(mod):
             raise NotAMatchError("filename suggests a Wan VAE, not Qwen Image")
 
         return cls(**override_fields)
@@ -331,7 +343,8 @@ class VAE_Checkpoint_Wan_Config(Checkpoint_Config_Base, Config_Base):
     """Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).
 
     Distinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,
-    Wan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``.
+    Wan2.2-VAE) via the input channel count of the first decoder convolution, in
+    either the diffusers or the original (ComfyUI) layout.
     """
 
     type: Literal[ModelType.VAE] = Field(default=ModelType.VAE)
@@ -356,11 +369,15 @@ class VAE_Checkpoint_Wan_Config(Checkpoint_Config_Base, Config_Base):
         # 48-channel files are unambiguously Wan2.2-VAE (TI2V-5B). 16-channel
         # files are architecturally identical to Qwen Image's VAE; require the
         # filename to suggest Wan to claim them, otherwise let the QwenImage
-        # config win.
+        # config win. An explicit base override outranks the filename.
         latent_channels: int = z_dim
-        if latent_channels == 16 and not _filename_suggests_wan(mod):
+        if (
+            latent_channels == 16
+            and override_fields.get("base") != BaseModelType.Wan
+            and not _filename_suggests_wan(mod)
+        ):
             raise NotAMatchError(
-                "16-channel AutoencoderKLWan VAE without 'wan' in filename — deferring to Qwen Image VAE config."
+                "16-channel AutoencoderKLWan VAE without 'wan' in filename — deferring to Qwen Image or Anima VAE config."
             )
 
         explicit = override_fields.pop("latent_channels", None)
@@ -448,6 +465,15 @@ class VAE_Checkpoint_Anima_Config(Checkpoint_Config_Base, Config_Base):
         if not _has_anima_vae_keys(state_dict):
             raise NotAMatchError("state dict does not look like an Anima QwenImage VAE")
 
+        # Wan 2.1 and 2.2 VAEs share these block names. Anima's VAE is the 16-channel one, and like
+        # the Qwen Image config this one leaves a 16-channel file named for Wan to the Wan config.
+        # An explicit base override outranks the filename.
+        z_dim = _wan_vae_z_dim(state_dict)
+        if z_dim != 16:
+            raise NotAMatchError(f"{z_dim} latent channels is not the 16-channel Anima VAE")
+        if override_fields.get("base") != BaseModelType.Anima and _filename_suggests_wan(mod):
+            raise NotAMatchError("filename suggests a Wan VAE, not Anima")
+
         return cls(**override_fields)
 
 
@@ -486,6 +512,7 @@ class VAE_Diffusers_QwenImage21_Config(Diffusers_Config_Base, Config_Base):
         raise_for_override_fields(cls, override_fields)
 
         raise_for_class_name(common_config_paths(mod.path), {"AutoencoderKLQwenImage21"})
+        _raise_if_sdnq_vae_unreadable(mod.path)
 
         return cls(**override_fields)
 
@@ -512,6 +539,7 @@ class VAE_Diffusers_Config_Base(Diffusers_Config_Base):
         )
 
         cls._validate_base(mod, override_fields)
+        _raise_if_sdnq_vae_unreadable(mod.path)
 
         return cls(**override_fields)
 
@@ -613,5 +641,6 @@ class VAE_Diffusers_Flux2_Config(Diffusers_Config_Base, Config_Base):
                 "AutoencoderKLFlux2",
             },
         )
+        _raise_if_sdnq_vae_unreadable(mod.path)
 
         return cls(**override_fields)

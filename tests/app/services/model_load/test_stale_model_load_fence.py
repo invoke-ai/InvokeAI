@@ -8,14 +8,18 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, ContextManager, Iterator, Optional
+from unittest.mock import patch
 
 import pytest
 import torch
 
 from invokeai.app.services.config import InvokeAIAppConfig
+from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
-from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL
+from invokeai.app.services.model_records import ModelRecordChanges, ModelRecordServiceSQL, UnknownModelException
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.configs.main import Main_GGUF_QwenImage_Config
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.roles import view_as
 from invokeai.backend.model_manager.configs.siglip import SigLIP_Diffusers_Config
@@ -28,7 +32,7 @@ from invokeai.backend.model_manager.load import (
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
-from invokeai.backend.model_manager.taxonomy import AnyModel, ModelType, SubModelType
+from invokeai.backend.model_manager.taxonomy import AnyModel, ModelType, QwenImageVariantType, SubModelType
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.fixtures.model_roles import text_llm_file
 from tests.fixtures.sqlite_database import create_mock_sqlite_database
@@ -100,7 +104,15 @@ def harness(tmp_path: Path):
     )
     service = ModelLoadService(app_config=app_config, ram_cache=cache, registry=_Registry)  # type: ignore[arg-type]
     events = _LoadEvents()
-    service.start(SimpleNamespace(services=SimpleNamespace(events=events, model_manager=SimpleNamespace(store=store))))  # type: ignore[arg-type]
+    service.start(
+        SimpleNamespace(
+            services=SimpleNamespace(
+                events=events,
+                invocation_cache=MemoryInvocationCache(),
+                model_manager=SimpleNamespace(store=store),
+            )
+        )
+    )  # type: ignore[arg-type]
     return service, store, cache, events
 
 
@@ -331,6 +343,81 @@ def _warm(service: ModelLoadService, store: ModelRecordServiceSQL) -> None:
     assert _is_cached(service.ram_cache)
 
 
+def test_delete_and_readd_same_key_loads_replacement(harness, tmp_path: Path) -> None:
+    service, store, cache, _ = harness
+    old_config = store.get_model(KEY)
+    first = service.load_model(old_config)
+    with first:
+        pass
+    old_module = first.model
+
+    service.apply_record_deletion(KEY, lambda: store.del_model(KEY))
+    assert not _is_cached(cache)
+    with pytest.raises(UnknownModelException):
+        service.load_model(old_config)
+    assert not _is_cached(cache)
+
+    replacement_dir = tmp_path / "replacement"
+    replacement_dir.mkdir()
+    store.add_model(
+        SigLIP_Diffusers_Config(
+            key=KEY,
+            path="replacement",
+            name="replacement",
+            hash="different-content",
+            file_size=2,
+            source="test",
+            source_type="path",
+        )
+    )
+    second = service.load_model(store.get_model(KEY))
+    with second:
+        pass
+
+    assert second.model is not old_module
+    assert _RecordingLoader.built_from == [None, None]
+
+
+def test_deletion_rollback_preserves_cache_and_raise_after_commit_evicts(harness) -> None:
+    service, store, cache, _ = harness
+    _warm(service, store)
+    invocation_cache = service._invoker.services.invocation_cache
+    with invocation_cache.stable_revision() as revision:
+        starting_revision = revision
+
+    def rollback() -> None:
+        raise RuntimeError("delete rolled back")
+
+    with pytest.raises(RuntimeError, match="delete rolled back"):
+        service.apply_record_deletion(KEY, rollback)
+    assert _is_cached(cache)
+    with invocation_cache.stable_revision() as revision:
+        assert revision == starting_revision
+
+    def commit_then_raise() -> None:
+        store.del_model(KEY)
+        raise RuntimeError("delete response failed after commit")
+
+    with pytest.raises(RuntimeError, match="after commit"):
+        service.apply_record_deletion(KEY, commit_then_raise)
+    assert not _is_cached(cache)
+    with invocation_cache.stable_revision() as revision:
+        assert revision == starting_revision + 1
+
+
+def test_missing_record_does_not_advance_invocation_cache_revision(harness) -> None:
+    service, _, _, _ = harness
+    invocation_cache = service._invoker.services.invocation_cache
+    with invocation_cache.stable_revision() as revision:
+        starting_revision = revision
+
+    with pytest.raises(UnknownModelException):
+        service.apply_record_change("missing-model", lambda: pytest.fail("write must not run for a missing model"))
+
+    with invocation_cache.stable_revision() as revision:
+        assert revision == starting_revision
+
+
 def test_service_drop_waits_for_cross_cache_adoption(harness, monkeypatch):
     service, records, source, _ = harness
     weights = SharedCpuWeightsStore()
@@ -485,6 +572,40 @@ def test_change_that_fails_when_the_record_cannot_be_read_back_drops_the_cached_
         service.apply_record_change(KEY, write)
 
     assert not _is_cached(cache)
+
+
+def test_unreadable_external_edit_keeps_conservative_eviction_and_propagates_write_error(harness, monkeypatch):
+    service, store, _, _ = harness
+    local = store.get_model(KEY)
+    invocation_cache = service._invoker.services.invocation_cache
+    store.replace_model(
+        KEY,
+        ExternalApiModelConfig(
+            key=KEY,
+            name="External",
+            provider_id="openai",
+            provider_model_id="gpt-image-1",
+            capabilities=ExternalModelCapabilities(),
+        ),
+    )
+
+    def unreadable(key: str) -> AnyModelConfig:
+        raise OSError("database unavailable")
+
+    def write() -> AnyModelConfig:
+        store.replace_model(KEY, local)
+        monkeypatch.setattr(store, "get_model", unreadable)
+        raise RuntimeError("write failed after commit")
+
+    with invocation_cache.try_stable_revision(model_key=KEY) as previous_revision:
+        assert previous_revision is not None
+    with patch.object(MODEL_LOAD_LOCK, "write_lock", wraps=MODEL_LOAD_LOCK.write_lock) as write_lock:
+        with pytest.raises(RuntimeError, match="write failed after commit"):
+            service.apply_record_change(KEY, write)
+
+    write_lock.assert_called_once_with()
+    with invocation_cache.try_stable_revision(model_key=KEY) as revision:
+        assert revision is not None and revision != previous_revision
 
 
 def _run_with_edit_while_queued_on_construction_lock(
@@ -864,3 +985,60 @@ def test_a_role_view_of_a_record_that_lost_the_role_is_not_current_and_has_no_mo
 
     assert not service._config_is_current(view)
     assert service._moved_record(view) is None
+
+
+QWEN_KEY = "qwen-edit-key"
+
+
+@pytest.fixture
+def qwen_edit_record(harness) -> AnyModelConfig:
+    """A single-file Qwen Image Edit record whose file name does not say 2511."""
+    service, store, _, _ = harness
+    (service._app_config.models_path / "qwen-edit.gguf").write_bytes(b"gguf")
+    store.add_model(
+        Main_GGUF_QwenImage_Config(
+            key=QWEN_KEY,
+            path="qwen-edit.gguf",
+            name="Qwen Edit",
+            hash="abc",
+            file_size=4,
+            source="test",
+            source_type="path",
+            variant=QwenImageVariantType.Edit,
+        )
+    )
+    return store.get_model(QWEN_KEY)
+
+
+def _qwen_is_cached(cache: ModelCache) -> bool:
+    try:
+        cache.get(QWEN_KEY)
+    except IndexError:
+        return False
+    return True
+
+
+def test_renaming_a_single_file_qwen_edit_model_to_2511_drops_it_from_the_cache(harness, qwen_edit_record):
+    """The loader reads zero_cond_t off the record name, so the cached transformer built before the rename is stale."""
+    service, store, cache, _ = harness
+    with service.load_model(qwen_edit_record):
+        pass
+    assert _qwen_is_cached(cache)
+
+    service.apply_record_change(
+        QWEN_KEY, lambda: store.update_model(QWEN_KEY, changes=ModelRecordChanges(name="Qwen Edit 2511"))
+    )
+
+    assert not _qwen_is_cached(cache)
+
+
+def test_an_ordinary_rename_of_a_single_file_qwen_edit_model_keeps_it_cached(harness, qwen_edit_record):
+    service, store, cache, _ = harness
+    with service.load_model(qwen_edit_record):
+        pass
+
+    service.apply_record_change(
+        QWEN_KEY, lambda: store.update_model(QWEN_KEY, changes=ModelRecordChanges(name="Renamed Edit"))
+    )
+
+    assert _qwen_is_cached(cache)

@@ -3,21 +3,28 @@
 import copy
 import itertools
 import re
+import traceback
 from contextlib import nullcontext
 from dataclasses import dataclass
 from logging import Logger
 from pathlib import Path
-from typing import Callable, ContextManager, Optional
+from typing import Callable, ContextManager, Literal, Mapping, Optional
 
 import torch
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.base import Diffusers_Config_Base
+from invokeai.backend.model_manager.configs.default_settings import resolve_weight_storage
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
+from invokeai.backend.model_manager.load.fp8_capability import (
+    fp8_storage_verdict,
+    weight_storage_options,
+    weight_storage_options_for_config,
+)
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
 from invokeai.backend.model_manager.load.memory_snapshot import GB, MemorySnapshot
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.memory_manager import HostMemoryEstimate, MappedSafetensors
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MODEL_LOAD_LOCK,
     FirstUseClaim,
@@ -25,16 +32,37 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
     get_model_cache_key,
 )
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsPin
-from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TokenizerSizing, calc_model_size_by_fs
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
+    BaseModelType,
     SubModelType,
 )
+from invokeai.backend.quantization.compute_report import packed_compute_summary
+from invokeai.backend.quantization.dense_weights import DenseWeightsRecipe
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
-from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
+from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, safetensors_backend, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
+from invokeai.backend.util.ram import model_load_oom_boundary
+
+
+def _clear_exception_tracebacks(error: BaseException) -> None:
+    """Release loader locals held by a failed cold load while retaining traceback locations."""
+    pending = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        traceback.clear_frames(current.__traceback__)
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+        if current.__context__ is not None:
+            pending.append(current.__context__)
+
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -267,6 +295,11 @@ def _model_declared_skip_patterns(model: torch.nn.Module) -> tuple[str, ...]:
     return tuple(patterns)
 
 
+def dense_skip_patterns(model: torch.nn.Module, recipe: DenseWeightsRecipe) -> tuple[str, ...]:
+    """The modules dense conversion leaves alone: what the model declares plus the recipe's own."""
+    return (*_model_declared_skip_patterns(model), *recipe.extra_skip_patterns)
+
+
 @dataclass(frozen=True)
 class _LoadDecision:
     config: AnyModelConfig
@@ -274,18 +307,31 @@ class _LoadDecision:
     device: torch.device
     dtype: torch.dtype
     fp8_compute: bool
+    weight_storage: str
     storage_supported: bool
     layerwise_storage: bool
     keep_checkpoint_fp8: bool
+    nvfp4_storage: bool
+    int8_storage: bool
+
+    @property
+    def scaled_fp8_storage(self) -> bool:
+        """Whether this migrated load may encode dense weights into scaled FP8."""
+        return self.weight_storage == "fp8_invokeai" and self.storage_supported
 
 
 # Construction patches process-global torch state, serialized by MODEL_LOAD_LOCK in _load_and_cache.
 class ModelLoader(ModelLoaderBase):
     """Default implementation of ModelLoaderBase."""
 
-    # Components whose checkpoint decoding can retain float8 even without FP8 Storage.
+    # Opt in only for one mapped file with separately admitted conversions. "mmap" sizes the
+    # whole file in get_size_fs. "auto" uses safetensors_backend on the model path.
+    _safetensors_readers: Mapping[SubModelType | None, Literal["mmap", "auto"]] = {}
+    # Components whose checkpoint loaders inspect or retain published FP8 weights.
     # Other components retain their ordinary keys, including tokenizers and VAEs.
     _fp8_checkpoint_submodels: frozenset[SubModelType] = frozenset()
+    # Only these single-file transformer loaders admit dense NVFP4 conversion without the source-size preflight.
+    _nvfp4_storage_supported = False
     # Only loaders where None aliases one component declare this. Whole pipelines retain None.
     _default_submodel_type: Optional[SubModelType] = None
     _fixed_dtype: Optional[torch.dtype] = None
@@ -295,6 +341,8 @@ class ModelLoader(ModelLoaderBase):
     _encoder_fp8_storage = False
     _encoder_layerwise_storage = False
     _load_decision: Optional[_LoadDecision] = None
+    # Runtime consumer policy, set on the fresh loader by ModelLoadService; never persisted in the model record.
+    model_family: Optional[BaseModelType] = None
 
     # Optionally set on an instance before `load_model()`: on a cache miss, entered with the caller's config
     # before MODEL_LOAD_LOCK is taken (entering may block) and exited after it is released; the callable it
@@ -315,6 +363,19 @@ class ModelLoader(ModelLoaderBase):
         self._ram_cache = ram_cache
         self._torch_dtype = TorchDevice.choose_torch_dtype()
         self._torch_device = TorchDevice.choose_torch_device()
+
+    @classmethod
+    def dense_weights_recipe(
+        cls, config: AnyModelConfig, source_path: Path | None, logger: Logger
+    ) -> DenseWeightsRecipe | None:
+        """How this loader converts the record's dense transformer weights, or None when it does not.
+
+        Convert-on-load and "Save quantized copy" both read the recipe, so a loader that offers dense storage
+        conversion overrides this and nothing else repeats it. `source_path` is the transformer file when the
+        caller has one (a copy source or the file being loaded), else None. Raises `DenseWeightsUnavailable` when
+        the record or file cannot use the conversion and `ValueError` when the record is inconsistent with the path.
+        """
+        return None
 
     def load_model(self, model_config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> LoadedModel:
         """
@@ -337,6 +398,7 @@ class ModelLoader(ModelLoaderBase):
         cache_record, first_use_claim = self._load_and_cache(model_config, submodel_type)
         return LoadedModel(
             config=model_config,
+            model_path=model_path,
             cache_record=cache_record,
             cache=self._ram_cache,
             first_use_claim=first_use_claim,
@@ -389,11 +451,21 @@ class ModelLoader(ModelLoaderBase):
         """A suffix for the cache key when the weights this loader builds depend on its device.
 
         Device caches share one canonical CPU copy per key, which a second device adopts instead of rerunning the
-        loader. A loader whose stored format depends on the device (float8 where supported, the dtype it computes in)
-        returns the format here, so only devices that build the same weights share a copy. This deliberately
-        partitions by policy before reading the file, even if a particular file has no float8 weights.
+        loader. Include the selected storage token, any device capability that can change retained source weights,
+        and compute dtype before reading the file, so only devices that build the same weights share a copy.
         """
         decision = self._decision(config, submodel_type)
+        migrated_checkpoint = submodel_type == SubModelType.Transformer and (
+            "dense" in weight_storage_options(config.base, config.type, config.format)
+            or (self._nvfp4_storage_supported and submodel_type in self._fp8_checkpoint_submodels)
+        )
+        if migrated_checkpoint:
+            capability = (
+                "unused" if decision.weight_storage == "dense" else "fp8" if decision.storage_supported else "no-fp8"
+            )
+            return f"weights-{decision.weight_storage}-{capability}-{str(decision.dtype).removeprefix('torch.')}"
+        if decision.nvfp4_storage:
+            return f"nvfp4-{str(decision.dtype).removeprefix('torch.')}"
         use_storage = decision.layerwise_storage
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
         if checkpoint:
@@ -442,25 +514,56 @@ class ModelLoader(ModelLoaderBase):
             return decision
         device = self._get_execution_device(config, submodel_type) or self._torch_device
         checkpoint = submodel_type in self._fp8_checkpoint_submodels
+        weight_storage = resolve_weight_storage(getattr(config, "default_settings", None))
+        migrated_checkpoint = False
+        nvfp4_storage = False
+        transformer_conversion = submodel_type == SubModelType.Transformer and self._nvfp4_storage_supported
+        # LTX-2 converts dense 2.5 transformer weights and preserves its generated scaled-FP8 files.
+        conversion_requested = transformer_conversion and weight_storage not in ("default", "fp8")
+        if submodel_type == SubModelType.Transformer and (checkpoint or conversion_requested):
+            available_storage = weight_storage_options_for_config(config)
+            migrated_checkpoint = checkpoint and ("dense" in available_storage or self._nvfp4_storage_supported)
+            if (weight_storage == "dense" or conversion_requested) and weight_storage not in available_storage:
+                choices = ", ".join(available_storage)
+                raise ValueError(
+                    f"Model '{config.name}' does not support {weight_storage} weight storage. Available choices: {choices}."
+                )
+            nvfp4_storage = conversion_requested and weight_storage == "nvfp4"
+        int8_storage = migrated_checkpoint and weight_storage == "int8"
         layerwise_requested = (
             self._fp8_storage_asked_for(config, submodel_type)
             and fp8_storage_verdict(config.base, config.type, config.format).supported
         )
-        compute = checkpoint and should_keep_fp8_weights(device)
+        # Migrated checkpoint retention follows device storage support, independently of the
+        # optional native FP8 matmul. Dense explicitly decodes and needs neither FP8 probe.
+        compute = (
+            checkpoint
+            and not nvfp4_storage
+            and not int8_storage
+            and not migrated_checkpoint
+            and should_keep_fp8_weights(device)
+        )
         # Do not initialize accelerator runtimes for unrelated components. A failed probe gives this
         # load a conservative full-width key; a later load may retry and keep a separate copy until eviction.
-        storage = (layerwise_requested or (checkpoint and self._encoder_fp8_storage)) and _device_supports_fp8_storage(
-            device, self._logger
+        storage_requested = (
+            layerwise_requested
+            or (checkpoint and self._encoder_fp8_storage)
+            or (migrated_checkpoint and weight_storage != "dense")
         )
+        storage = storage_requested and _device_supports_fp8_storage(device, self._logger)
+        keep_checkpoint_fp8 = (storage if migrated_checkpoint else compute or storage) and weight_storage != "dense"
         decision = _LoadDecision(
             config=config,
             submodel_type=submodel_type,
             device=device,
             dtype=self._select_model_dtype(config, submodel_type, device),
             fp8_compute=compute,
+            weight_storage=weight_storage,
             storage_supported=storage,
             layerwise_storage=layerwise_requested and storage,
-            keep_checkpoint_fp8=compute or storage,
+            keep_checkpoint_fp8=keep_checkpoint_fp8,
+            nvfp4_storage=nvfp4_storage,
+            int8_storage=int8_storage,
         )
         self._load_decision = decision
         return decision
@@ -517,7 +620,8 @@ class ModelLoader(ModelLoaderBase):
         # cache under this lock; building from a record superseded by an edit that has already invalidated
         # would re-admit what that edit evicted, so the config check is finished under the lock.
         config_check = self.config_check(config) if self.config_check is not None else nullcontext(None)
-        with config_check as still_current, MODEL_LOAD_LOCK.write_lock():
+        load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
+        with model_load_oom_boundary(load_name), config_check as still_current, MODEL_LOAD_LOCK.write_lock():
             # Double-checked locking: another worker sharing this cache may have loaded the same
             # entry while we waited for the mutex. (Workers on other devices use a different cache,
             # so they will still miss here and construct their own copy — which is intended.)
@@ -532,6 +636,12 @@ class ModelLoader(ModelLoaderBase):
                 )
 
             config.path = str(self._get_model_path(config))
+            defer_conversion_admission = False
+            if submodel_type == SubModelType.Transformer:
+                decision = self._decision(config, submodel_type)
+                defer_conversion_admission = (
+                    decision.nvfp4_storage or decision.scaled_fp8_storage or decision.int8_storage
+                )
             self._report_inert_fp8_request(config, submodel_type)
 
             # Fast path (multi-GPU): if another device already loaded this exact model, its canonical
@@ -546,6 +656,7 @@ class ModelLoader(ModelLoaderBase):
             with selection as adoption:
                 adopted_model = self._try_adopt_shared_weights(cache_key, adoption) if adoption is not None else None
                 if adopted_model is not None:
+                    self._log_packed_compute(adopted_model, load_name, execution_device)
                     admission_claim = self._ram_cache.put(
                         cache_key,
                         model=adopted_model,
@@ -563,10 +674,17 @@ class ModelLoader(ModelLoaderBase):
                 # peak) so the surge can be attributed without guessing.
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
-                self._ram_cache.make_room(self.get_size_fs(config, Path(config.path), submodel_type))
+                model_path = Path(config.path)
+                if not defer_conversion_admission:
+                    self._admit_cold_load(config, model_path, submodel_type)
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
-                with skip_torch_weight_init():
-                    loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                try:
+                    with skip_torch_weight_init():
+                        loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                except BaseException as exc:
+                    _clear_exception_tracebacks(exc)
+                    raise
+                self._log_packed_compute(loaded_model, load_name, execution_device)
                 if log_mem:
                     ram_peak = MemorySnapshot.capture().process_ram
                     self._logger.info(
@@ -588,14 +706,23 @@ class ModelLoader(ModelLoaderBase):
                     execution_device=execution_device,
                     claim_admission=True,
                 )
+                del loaded_model
+            del adopted_model
             # Retrieve immediately, and hold the admission claim across the retrieval: the claim
             # shields the new record until this frame's own claim takes over, so nothing — a peer's
             # reconcile, another model's make-room, the cache's shutdown() — can evict the model
             # this loader is still holding, and a load that dies in between releases the shield by
             # dropping the claim rather than leaving a flag standing that nothing can clear.
-            cache_record, first_use_claim = self._ram_cache.get_with_first_use_claim(
-                key=cache_key, stats_name=stats_name
-            )
+            try:
+                cache_record, first_use_claim = self._ram_cache.get_with_first_use_claim(
+                    key=cache_key, stats_name=stats_name
+                )
+            except BaseException as exc:
+                # Drop the lookup frames' references to the record before abandoning the claim
+                # triggers stale-entry cleanup. Keep the traceback locations for error reporting.
+                _clear_exception_tracebacks(exc)
+                admission_claim = None
+                raise
             if admission_claim is not None:
                 admission_claim.release()
 
@@ -606,10 +733,71 @@ class ModelLoader(ModelLoaderBase):
 
             return cache_record, first_use_claim
 
+    def _log_packed_compute(self, model: AnyModel, load_name: str, execution_device: Optional[torch.device]) -> None:
+        """State what the packed layers of a freshly built or adopted model may do on this device.
+
+        Reporting never makes a load decision: not every loader asks for one, and a decision can probe devices. The
+        device is the one the load already resolved. The activation dtype is not guessed (see
+        `packed_compute_summary`), and a model without packed layers costs one module walk and logs nothing.
+        """
+        if isinstance(model, torch.nn.Module):
+            for sentence in packed_compute_summary(model, execution_device or self._torch_device):
+                self._logger.info(f"{load_name}: {sentence}")
+
+    def _get_load_size_estimates(
+        self,
+        config: AnyModelConfig,
+        model_path: Path,
+        submodel_type: Optional[SubModelType] = None,
+        *,
+        include_host: bool,
+    ) -> tuple[int, HostMemoryEstimate]:
+        """Return cache and host estimates together so loaders can share metadata reads."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        if tokenizer is not None:
+            return tokenizer.estimates(include_host=include_host)
+        size_fs = self.get_size_fs(config, model_path, submodel_type)
+        host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type) if include_host else None
+        # The mapped-read demand is reported without `include_host`: every Windows device needs it for the commit
+        # check, while the loader-specific integer peaks above bind only where host admission applies.
+        if size_fs and host_bytes_needed is None:
+            host_bytes_needed = self._mapped_safetensors_demand(config, model_path, submodel_type, size_fs)
+        return size_fs, host_bytes_needed
+
+    def _mapped_safetensors_demand(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType], size_fs: int
+    ) -> MappedSafetensors | None:
+        """The Windows demand of reading this file through safetensors' mmap, per `_safetensors_readers`."""
+        if not MappedSafetensors.applies():
+            return None
+        reader = self._safetensors_readers.get(submodel_type)
+        if reader == "mmap" or (
+            reader == "auto"
+            and model_path.suffix.lower() == ".safetensors"
+            and safetensors_backend(model_path) == "mmap"
+        ):
+            # A selected subset (e.g. Anima) can retain a view of the entire mapped file.
+            file_bytes = model_path.stat().st_size if reader == "auto" else size_fs
+            return MappedSafetensors.for_load(
+                file_bytes,
+                layerwise_storage=self._decision(config, submodel_type).layerwise_storage,
+                file_name=model_path.name,
+            )
+        return None
+
+    def _tokenizer_sizing(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType]
+    ) -> TokenizerSizing | None:
+        """Return the tokenizer's directory and cold allowance, or None for other sizing policies."""
+        return None
+
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         """Get the size of the model on disk."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        if tokenizer is not None:
+            return tokenizer.estimates(include_host=False)[0]
         # Size the folder the model will actually be loaded from. This has to track
         # `resolve_submodel_path`, or a pipeline whose index calls its CLIP encoder `clip_encoder`
         # gets sized at the non-existent `text_encoder/` — 0 bytes — and `make_room()` reserves
@@ -632,6 +820,22 @@ class ModelLoader(ModelLoaderBase):
             variant=config.repo_variant if isinstance(config, Diffusers_Config_Base) else None,
         )
 
+    def _admit_cold_load(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> None:
+        self._ram_cache.memory_manager.admit_load(
+            lambda include_host: self._get_load_size_estimates(
+                config, model_path, submodel_type, include_host=include_host
+            )
+        )
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        """Total cold-load host peak for work done before a loader can make its normal reservation."""
+        tokenizer = self._tokenizer_sizing(config, model_path, submodel_type)
+        return tokenizer.estimates(include_host=True)[1] if tokenizer is not None else None
+
     @staticmethod
     def _fp8_storage_asked_for(config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> bool:
         """Whether this record asks for FP8 Storage on a component that could take it.
@@ -646,7 +850,7 @@ class ModelLoader(ModelLoaderBase):
         """
         if submodel_type in _FP8_EXCLUDED_SUBMODEL_TYPES:
             return False
-        return getattr(getattr(config, "default_settings", None), "fp8_storage", None) is True
+        return resolve_weight_storage(getattr(config, "default_settings", None)) == "fp8"
 
     def _should_use_fp8(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> bool:
         """Check if FP8 layerwise casting should be applied to a model."""
@@ -696,15 +900,24 @@ class ModelLoader(ModelLoaderBase):
         return self._load_decision.device == device and self._load_decision.fp8_compute
 
     def _fp8_kept_reason(self) -> str:
-        """Which consumer kept a checkpoint's fp8 weights packed, for the line that reports it.
+        """Why checkpoint FP8 weights remain packed, for the load diagnostic.
 
-        Worth naming rather than assuming: the log used to say "fp8_compute enabled" for both, and
-        that is now false exactly when FP8 Storage is the reason -- the matmul is off there, which
-        is the case a reader would most want to tell apart. The storage path also dequantizes on
-        each forward instead of running on the tensor cores, so the line says so.
+        Legacy paths distinguish native compute from storage-only retention. Migrated transformers
+        retain published FP8 by storage policy and device support, while compute selection remains
+        independent. Do not imply retained weights always dequantize because native dispatch may be on.
         """
+        decision = self._load_decision
+        if (
+            decision is not None
+            and "dense" in weight_storage_options(decision.config.base, decision.config.type, decision.config.format)
+            and decision.submodel_type == SubModelType.Transformer
+        ):
+            return (
+                f"{decision.weight_storage} selection preserved published FP8 storage; "
+                "fp8_compute selects execution independently"
+            )
         if self._uses_fp8_compute(self._torch_device):
-            return "fp8_compute, on the fp8 tensor cores"
+            return "fp8_compute, so eligible layers can run on the fp8 tensor cores"
         return "FP8 Storage, dequantized per forward"
 
     def _apply_fp8_layerwise_casting(
@@ -924,8 +1137,8 @@ class ModelLoader(ModelLoaderBase):
         The exit puts back the *same tensors*, rather than re-quantizing to the storage dtype. Both
         end with a param of the storage dtype, and the difference is the whole point:
 
-        - `.to(storage_dtype)` allocates new storage. `CachedModelWithPartialLoad` keeps
-          `_cpu_state_dict = model.state_dict()` (the `keep_ram_copy_of_weights` default), so after
+        - `.to(storage_dtype)` allocates new storage. When `keep_ram_copy_of_weights` is enabled,
+          `CachedModelWithPartialLoad` keeps `_cpu_state_dict = model.state_dict()`, so after
           the first forward the param pointed at a private copy while that RAM copy pinned the
           original — both live, 2 bytes per element for every param still CPU-resident, against a
           budget snapshotted at `put()` that still said 1. It healed only when the model moved to

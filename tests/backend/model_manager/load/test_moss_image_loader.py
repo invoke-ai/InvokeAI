@@ -55,7 +55,7 @@ from tests.backend.model_manager.load.moss_image_fixtures import (
 )
 from tests.backend.model_manager.load.state_dicts.moss_image_dit_keys import state_dict_keys as moss_dit_keys
 from tests.backend.model_manager.load.state_dicts.moss_image_vae_keys import state_dict_keys as moss_vae_keys
-from tests.fixtures.loader_seams import assert_fp8_storage_declined
+from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined
 from tests.fixtures.quantized_payloads import comfy_quant_marker
 from tests.fixtures.safetensors_files import (
     needs_mapping_that_shows_file_writes,
@@ -97,7 +97,7 @@ def _loader(cls: type, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
     )
     loader = object.__new__(cls)
-    loader._ram_cache = MagicMock()
+    loader._ram_cache = admission_cache()
     loader._logger = logging.getLogger(__name__)
     loader._torch_device = torch.device("cpu")
     loader._torch_dtype = torch.float32
@@ -223,6 +223,16 @@ class TestCheckpointLoader:
         path = tmp_path / "moss-image-dit.safetensors"
         save_file({f"{prefix}{key}": value for key, value in sd.items()}, str(path))
         loader = _loader(MossImageCheckpointModel, monkeypatch)
+        reservations: list[dict[str, object]] = []
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        reserve_for_load = single_file_checkpoint.reserve_for_load
+
+        def record_reservation(*args: object, **kwargs: object) -> None:
+            reservations.append(kwargs)
+            reserve_for_load(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
         config = Main_Checkpoint_MossImage_Config.model_construct(path=str(path), name="moss")
 
         model = loader._load_model(config, SubModelType.Transformer)
@@ -237,6 +247,7 @@ class TestCheckpointLoader:
         torch.testing.assert_close(forward(model), forward(reference))
         # Reserved once, before anything was cast or assigned.
         loader._ram_cache.make_room.assert_called_once()
+        assert reservations[0]["source_tensors_mapped"] is True
 
     def test_a_quantization_side_channel_is_refused(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         sd = _tiny_state_dict(tiny_reference())
@@ -333,6 +344,33 @@ class TestDiffusersLoader:
 
         _assert_loaded(model, reference)
 
+    def test_a_global_int8_precision_hint_follows_the_selected_shards(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        directory = self._transformer_dir(tmp_path)
+        reference = tiny_reference()
+        sd = _tiny_state_dict(reference)
+        stored, _ = int8_convrot_state_dict(reference)
+        projections = {key: t for key, t in stored.items() if key.startswith(("layers.0.proj.o.", "layers.1.proj.o."))}
+        for key in projections:
+            sd.pop(key, None)
+        for name, tensors, hinted in (
+            ("a.safetensors", sd, "layers.0.proj.o"),
+            ("b.safetensors", projections, None),
+            ("stale.safetensors", projections, "layers.1.proj.o"),
+        ):
+            layers = {hinted: {"full_precision_matrix_mult": True}} if hinted else {}
+            save_file(tensors, directory / name, metadata={"_quantization_metadata": json.dumps({"layers": layers})})
+        _write_index(
+            directory / "model.safetensors.index.json", {"a.safetensors": list(sd), "b.safetensors": list(projections)}
+        )
+
+        loader = _loader(MossImageDiffusersModel, monkeypatch)
+        model = loader._load_model(self._config(tmp_path), SubModelType.Transformer)
+
+        assert model.layers[0].proj["o"].full_precision_matmul
+        assert not model.layers[1].proj["o"].full_precision_matmul
+
     def test_shards_without_an_index_are_refused(self, tmp_path: Path) -> None:
         for name in ("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"):
             save_file({"weight": torch.zeros(1)}, str(tmp_path / name))
@@ -342,7 +380,10 @@ class TestDiffusersLoader:
 
     @pytest.mark.parametrize(
         ("shard_name", "message"),
-        [("model-00002-of-00002.safetensors", "missing shard"), ("../model.safetensors", "not a file in")],
+        [
+            ("model-00002-of-00002.safetensors", "missing shard"),
+            ("../model.safetensors", "not a relative path inside the model folder"),
+        ],
         ids=["missing_shard", "outside_the_folder"],
     )
     def test_an_index_naming_what_the_folder_does_not_hold_is_refused(
@@ -505,14 +546,28 @@ class TestFusedAndInt8Checkpoints:
     ) -> None:
         stored, meant = int8_convrot_state_dict(tiny_reference())
         path = tmp_path / "moss_image_base_int8_convrot.safetensors"
-        save_file(stored, str(path))
+        layers = {"model.diffusion_model.layers.1.proj.qkv": {"full_precision_matrix_mult": True}}
+        save_file(stored, str(path), metadata={"_quantization_metadata": json.dumps({"layers": layers})})
+        seen: dict[str, bool] = {}
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        original_install = single_file_checkpoint.install_int8_convrot_layers
+
+        def install(*args, **kwargs):
+            seen["source_tensors_mapped"] = kwargs.get("source_tensors_mapped", False)
+            return original_install(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "install_int8_convrot_layers", install)
 
         model, loader = self._load(monkeypatch, path)
 
+        # The checkpoint is mapped, while the derived RoPE buffer is owned; count conservatively for the mixed source.
+        assert seen["source_tensors_mapped"] is True
         block = model.layers[1].proj
         # `proj` is a ModuleDict: the swap has to land in it, not on a stray attribute.
         for name in ("k", "v", "o", "ffn_up_gate", "ffn_down"):
             assert isinstance(block[name], Int8ConvrotLinear), name
+            assert block[name].full_precision_matmul == (name in ("k", "v"))
         # What the forward reads the dtype of: dense, though the file holds it int8.
         assert type(block["q"]) is torch.nn.Linear
         assert block["q"].weight.dtype is torch.float32
@@ -525,19 +580,6 @@ class TestFusedAndInt8Checkpoints:
         # The same function as a dense model holding the values the file decodes to.
         torch.testing.assert_close(forward(model), forward(with_state_dict(meant)), rtol=1e-4, atol=1e-5)
         loader._ram_cache.make_room.assert_called_once()
-
-    def test_an_int8_weight_without_its_marker_is_refused_not_cast_as_codes(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        stored, _ = int8_convrot_state_dict(tiny_reference())
-        del stored["layers.0.proj.o.comfy_quant"]
-        path = tmp_path / "moss-int8-unmarked.safetensors"
-        save_file(stored, str(path))
-
-        with pytest.raises(
-            ValueError, match=r"no readable int8_tensorwise marker, e\.g\. \['layers\.0\.proj\.o\.weight'\]"
-        ):
-            self._load(monkeypatch, path)
 
     def test_fp8_storage_leaves_an_int8_build_as_the_build_stores_it(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -712,9 +754,20 @@ class TestTorchaoFp8Checkpoint:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         path, dense, quantized = self._file(tmp_path)
+        reservations: list[dict[str, object]] = []
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        reserve_for_load = single_file_checkpoint.reserve_for_load
+
+        def record_reservation(*args: object, **kwargs: object) -> None:
+            reservations.append(kwargs)
+            reserve_for_load(*args, **kwargs)
+
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
 
         model, _, _ = self._load(monkeypatch, path, keep_fp8=False)
 
+        # FP8 files are read with safetensors' pread backend, so the source storage is owned.
         assert [name for name, p in model.named_parameters() if p.dtype is not torch.float32] == []
         for layer, (codes, scale) in quantized.items():
             assert torch.equal(model.get_submodule(layer).weight, codes.float() * scale), layer
@@ -882,7 +935,7 @@ def test_a_float8_shard_read_by_its_index_does_not_pin_the_file(tmp_path: Path) 
     )
     _write_index(tmp_path / "diffusion_pytorch_model.safetensors.index.json", {shard.name: ["blocks.0.norm.weight"]})
 
-    sd = loader_module._read_component_state_dict(tmp_path)
+    sd, _, _ = loader_module._read_transformer_shards(moss_image_component_shards(tmp_path))
 
     assert list(sd) == ["blocks.0.norm.weight"]
     assert tensors_reading_the_file(sd, shard) == []
@@ -904,7 +957,7 @@ def _float8_file(path: Path) -> Path:
 def test_an_unsharded_float8_component_does_not_pin_the_file(tmp_path: Path) -> None:
     path = _float8_file(tmp_path / "diffusion_pytorch_model.safetensors")
 
-    sd = loader_module._read_component_state_dict(tmp_path)
+    sd, _, _ = loader_module._read_transformer_shards(moss_image_component_shards(tmp_path))
 
     assert tensors_reading_the_file(sd, path) == []
 

@@ -1,5 +1,5 @@
 # SimpleTuner's LyCORIS flat-key LoRA naming (`lycoris_` prefix): key parsing, per-family module names and the
-# family detection shared by the probes (`configs/lora.py`) and the conversion.
+# family detection shared by identification (`lora_families`) and the conversion.
 #
 # SimpleTuner's LyCORIS output names each trained module by flattening the model's own diffusers module path with
 # underscores behind a `lycoris_` prefix -- `lycoris_single_transformer_blocks_0_attn_to_k.lokr_w1` -- or behind
@@ -10,12 +10,10 @@
 # Family detection rests on names only this family's module list holds (`single_transformer_blocks.N.attn.to_q`
 # for FLUX.1, `to_qkv_mlp_proj` for FLUX.2 Klein, the UNet's `down_blocks` for SDXL, `layers.N.attention` for
 # Z-Image, `blocks.N.attn1` for Wan), plus, for SDXL, the transformer-block depth that separates it from SD 1/2
-# (`configs/lora.py`'s `_state_dict_looks_like_sdxl_unet_lora` documents the same rule), and, for Z-Image, the
+# (`sd_lora_constants.state_dict_looks_like_sdxl_unet_lora` documents the same rule), and, for Z-Image, the
 # width that separates it from Ideogram 4. A file with no such name claims nothing: the flattening alone is no
 # evidence of any base. SD 3's own flat spelling (`sd3_lokr_simpletuner_format`) is left to `sd3_lora_constants`,
 # whose module names a family here must not resolve -- checked per name at detection time.
-#
-# This file imports nothing from the config package, which keeps it free of cycles.
 
 import re
 from collections.abc import Iterable, Mapping
@@ -253,7 +251,7 @@ _FLAT_TEMPLATE_RE: dict[LycorisFlatFamily, dict[str, re.Pattern[str]]] = {
 }
 
 # A transformer block past the single stack of SD 1.x/SD 2.x UNet attentions: the depth that identifies SDXL, the
-# same rule `_state_dict_looks_like_sdxl_unet_lora` applies to kohya's `lora_unet_` spelling. SD 1/2 names every
+# same rule `state_dict_looks_like_sdxl_unet_lora` applies to kohya's `lora_unet_` spelling. SD 1/2 names every
 # attention's single transformer block `transformer_blocks_0`, so the index is what separates the two families and
 # a match alone settles nothing.
 _SDXL_DEEP_ATTENTION_RE = re.compile(
@@ -316,15 +314,15 @@ def _candidate_family(layers: dict[str, dict[str, torch.Tensor]]) -> LycorisFlat
     if family == "sdxl" and _sdxl_attention_depth(layers) < _SDXL_DEEP_ATTENTION_MIN_INDEX:
         # SD 1/2's UNets hold a single transformer block per attention, so their flattened names sit at index 0
         # inside the very templates SDXL shares with them: depth is what separates the two families, the rule
-        # `_state_dict_looks_like_sdxl_unet_lora` documents. Without it every SD 1/2 file would install as SDXL.
+        # `state_dict_looks_like_sdxl_unet_lora` documents. Without it every SD 1/2 file would install as SDXL.
         return None
     if family == "z_image" and any(
         (shape := layer_delta_shape(values)) is not None
         and (shape[0] in IDEOGRAM4_WIDTHS or shape[1] in IDEOGRAM4_WIDTHS)
         for values in layers.values()
     ):
-        # Ideogram 4 names its blocks exactly like Z-Image; its widths (4608) are what tell the two apart, the
-        # same check `LoRA_LyCORIS_ZImage_Config` applies to the other spellings.
+        # Ideogram 4 names its blocks exactly like Z-Image; its widths (4608) are what tell the two apart. In the
+        # other spellings Ideogram 4's own fingerprint does this, ahead of Z-Image in `LORA_FAMILIES`.
         return None
     return family
 
