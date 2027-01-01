@@ -145,7 +145,7 @@ def _measure(
         if joined:
             # As on an accelerator. In RAM the patcher gives every LoRA its own stack, which needs less.
             linear.clear_patches()
-            loras = [(layer, 1.0) for patch in patches for layer in patch.layers.values()]
+            loras = [(layer, 1.0, None) for patch in patches for layer in patch.layers.values()]
             linear.add_patch(LoRAStackLayer(loras, torch.device("cpu"), torch.float32), 1.0)
         x = torch.randn(1, seq_len, _W)
         with mode:

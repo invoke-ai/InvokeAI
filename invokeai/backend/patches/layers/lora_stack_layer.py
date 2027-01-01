@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -6,27 +9,42 @@ from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.util.calc_tensor_size import calc_tensors_size
 
+if TYPE_CHECKING:
+    from invokeai.backend.patches.region_mask import RegionMask
+
+# A LoRA for the stack: the layer, its patch weight, and its mask if it is the LoRA of a region.
+StackedLoRA = tuple[LoRALayer, float, "RegionMask | None"]
+
 
 class LoRAStackLayer(BaseLayerPatch):
     """The plain low-rank LoRAs of one Linear as a single pair of factors: their downs stacked along the rank, their
     ups side by side.
 
     However many LoRAs it holds, the sidecar forward is one down matmul and one up matmul that adds straight onto the
-    module's output, where one pass per LoRA writes, scales and adds a residual of the output's size each time.
+    module's output, where one pass per LoRA writes, scales and adds a residual of the output's size each time. A region
+    LoRA is in it with its mask, which is applied between the two.
 
     `LayerPatcher` builds the stacks of the modules that run one (`CustomModuleMixin.supports_lora_stack`). The LoRAs
     stay where the model cache holds them. A stack of one LoRA that needed no move or cast shares its tensors, so the
     factors are never written to.
     """
 
-    def __init__(self, loras: Sequence[tuple[LoRALayer, float]], device: torch.device, dtype: torch.dtype):
-        """`loras` holds layers that the stack `accepts`, each with its patch weight."""
-        self.up = self._join([layer.up for layer, _ in loras], 1, device, dtype)
-        self.down = self._join([layer.down for layer, _ in loras], 0, device, dtype)
+    def __init__(self, loras: Sequence[StackedLoRA], device: torch.device, dtype: torch.dtype):
+        """Every layer in `loras` is one that the stack `accepts`."""
+        self.up = self._join([layer.up for layer, _, _ in loras], 1, device, dtype)
+        self.down = self._join([layer.down for layer, _, _ in loras], 0, device, dtype)
+        # The mask of each region LoRA, with the start and stop of its ranks. Every forward asks the mask for its tensor, on
+        # the output's device, so `to` has nothing to move and the text weights of the pass apply.
+        self.masks: list[tuple[RegionMask, int, int]] = []
+        stop = 0
+        for layer, _, mask in loras:
+            start, stop = stop, stop + layer.down.shape[0]
+            if mask is not None:
+                self.masks.append((mask, start, stop))
         # One per rank: the patch weight and alpha of the LoRA it belongs to. Always float32: the compute dtype may be too
         # narrow for a small scale, and so would factors with the scale folded in.
         self.rank_scales = torch.tensor(
-            [weight * layer.scale() for layer, weight in loras for _ in range(layer.down.shape[0])],
+            [weight * layer.scale() for layer, weight, _ in loras for _ in range(layer.down.shape[0])],
             dtype=torch.float32,
             device=device,
         )

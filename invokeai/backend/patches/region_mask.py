@@ -8,7 +8,7 @@ The masked patch layer is `RegionMaskedLayerPatch`.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -31,7 +31,11 @@ class RegionMask(ABC):
 
     @abstractmethod
     def for_output(self, output: torch.Tensor) -> torch.Tensor:
-        """The mask, broadcastable to `output` and on its device and dtype."""
+        """The mask, broadcastable to `output` and on its device and dtype.
+
+        For a Linear it has one weight per token, so its last dimension is 1: in a `LoRAStackLayer` it is applied to the
+        LoRA's ranks, before they become features of the output.
+        """
 
 
 class TokenKind(Enum):
@@ -56,7 +60,7 @@ class SequenceRegion:
         """`image_weights` holds one value in 0..1 per image token."""
         self._image_weights = image_weights.reshape(-1).to(dtype=torch.float32)
         self._text_weights: torch.Tensor | None = None
-        self._cache: dict[tuple[TokenKind, torch.device, torch.dtype], torch.Tensor] = {}
+        self._cache: dict[tuple[Hashable, torch.device, torch.dtype], torch.Tensor] = {}
 
     def set_text_weights(self, text_weights: torch.Tensor) -> None:
         """`text_weights` holds one value in 0..1 per text token of the coming pass."""
@@ -65,17 +69,28 @@ class SequenceRegion:
 
     def weights(self, kind: TokenKind, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         """One weight per token of `kind`."""
-        key = (kind, device, dtype)
-        if key not in self._cache:
+
+        def build() -> torch.Tensor:
             if kind is TokenKind.IMAGE:
-                weights = self._image_weights
-            elif self._text_weights is None:
+                return self._image_weights
+            if self._text_weights is None:
                 raise RuntimeError("The text weights of a region LoRA were not set for this pass.")
-            elif kind is TokenKind.JOINT:
-                weights = torch.cat([self._text_weights, self._image_weights])
-            else:
-                weights = self._text_weights
-            self._cache[key] = weights.to(device=device, dtype=dtype)
+            if kind is TokenKind.JOINT:
+                return torch.cat([self._text_weights, self._image_weights])
+            return self._text_weights
+
+        return self.cached(kind, device, dtype, build)
+
+    def cached(
+        self, layout: Hashable, device: torch.device, dtype: torch.dtype, build: Callable[[], torch.Tensor]
+    ) -> torch.Tensor:
+        """The weights that `build` makes for tokens in `layout`, kept until the text weights change.
+
+        Every module of a pass asks for its mask, and the modules of a layout share it.
+        """
+        key = (layout, device, dtype)
+        if key not in self._cache:
+            self._cache[key] = build().to(device=device, dtype=dtype)
         return self._cache[key]
 
 

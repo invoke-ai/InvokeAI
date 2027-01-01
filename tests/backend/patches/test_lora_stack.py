@@ -1,12 +1,13 @@
 """The plain LoRAs of a Linear run as a stack beside its weight (`LoRAStackLayer`): one for all of them, or on a module
-in RAM one for each.
+in RAM one for each. Region LoRAs are in it with their masks.
 
-Every expected residual is written out as `x @ down.T @ up.T * scale` from values the test keeps itself, and compared
-with what the patched module adds to its own output.
+Every expected residual is written out as `x @ down.T @ up.T * scale`, times the region's weight of each token, from
+values the test keeps itself, and compared with what the patched module adds to its own output.
 """
 
 import itertools
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import NamedTuple
 
 import gguf
@@ -16,6 +17,8 @@ import torch.nn.functional as F
 from torch.utils._python_dispatch import TorchDispatchMode
 from torch.utils._pytree import tree_leaves
 
+from invokeai.backend.anima.regional_lora import ImageGridMask
+from invokeai.backend.krea2.regional_lora import TextAsBatchMask
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     BNB_LINEAR_TYPE_MAPPING,
     apply_custom_layers_to_model,
@@ -27,10 +30,13 @@ from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlL
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
+from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import RegionMask, SequenceRegion, SequenceTokenMask, TokenKind
 from invokeai.backend.quantization.fp8_rowwise import FP8_ROWWISE_WEIGHT_DTYPE, Fp8Linear
 from invokeai.backend.quantization.int8_convrot import Int4ConvrotLinear, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.z_image.regional_lora import ZImageTokenMask
 from tests.fixtures.quantized_payloads import (
     fused_ggml,
     fused_sdnq,
@@ -55,8 +61,8 @@ class _LoRA(NamedTuple):
     def layer(self) -> LoRALayer:
         return LoRALayer(up=self.up, mid=None, down=self.down, alpha=self.alpha, bias=None)
 
-    def spec(self) -> Spec:
-        return self.layer(), self.weight
+    def spec(self, mask: RegionMask | None = None) -> Spec:
+        return self.layer() if mask is None else RegionMaskedLayerPatch(self.layer(), mask), self.weight
 
     def residual(self, x: torch.Tensor) -> torch.Tensor:
         scale = self.weight * (1.0 if self.alpha is None else self.alpha / self.down.shape[0])
@@ -95,20 +101,34 @@ def _linear(dtype: torch.dtype = torch.float64, device: str = "cpu") -> torch.nn
     return _model(torch.nn.Linear(IN, OUT, dtype=dtype, device=device))
 
 
-def _apply(model: torch.nn.Module, specs: list[Spec], dtype: torch.dtype = torch.float64):
+def _apply(
+    model: torch.nn.Module,
+    specs: list[Spec],
+    dtype: torch.dtype = torch.float64,
+    *,
+    force_sidecar_patching: bool = True,
+):
     return LayerPatcher.apply_smart_model_patches(
         model=model,
         patches=[(ModelPatchRaw(layers={"p-proj": layer}), weight) for layer, weight in specs],
         prefix="p-",
         dtype=dtype,
-        force_sidecar_patching=True,
+        force_sidecar_patching=force_sidecar_patching,
     )
 
 
-def _add_one_stack(model: torch.nn.Module, loras: Sequence[_LoRA], dtype: torch.dtype = torch.float64) -> None:
+def _add_one_stack(
+    model: torch.nn.Module,
+    loras: Sequence[_LoRA],
+    dtype: torch.dtype = torch.float64,
+    masks: Sequence[RegionMask | None] | None = None,
+) -> None:
     """Give the module one stack of all `loras`. The patcher builds it on an accelerator; this one is in RAM, so that its
     values can be checked on any machine."""
-    model.proj.add_patch(LoRAStackLayer([lora.spec() for lora in loras], torch.device("cpu"), dtype), 1.0)
+    stacked = [
+        (lora.layer(), lora.weight, mask) for lora, mask in zip(loras, masks or [None] * len(loras), strict=True)
+    ]
+    model.proj.add_patch(LoRAStackLayer(stacked, torch.device("cpu"), dtype), 1.0)
 
 
 def _stacks(model: torch.nn.Module) -> list[LoRAStackLayer]:
@@ -275,8 +295,10 @@ def test_loras_on_a_module_in_ram_get_a_stack_each(dtype: torch.dtype) -> None:
 def test_loras_on_a_module_elsewhere_get_one_stack() -> None:
     """ "meta" stands in for an accelerator: it has the devices and shapes, but no values."""
     model = _linear(torch.float32, device="meta")
-    specs = [_lora(*values, dtype=torch.float16).spec() for values in _DIFFERENT]
-    cached = [_Cached(layer) for layer, _ in specs]
+    loras = [_lora(*values, dtype=torch.float16) for values in _DIFFERENT]
+    mask = _LAYOUTS["image-tokens"].mask(_region(0))
+    specs = [loras[0].spec(), loras[1].spec(mask), loras[2].spec()]
+    cached = [_Cached(layer) for layer in (specs[0][0], specs[1][0].layer, specs[2][0])]
     lokr, _ = _lokr(0.5)
 
     with _apply(model, [specs[0], lokr, *specs[1:]], dtype=torch.float32):
@@ -285,6 +307,7 @@ def test_loras_on_a_module_elsewhere_get_one_stack() -> None:
         assert stack.up.shape == (OUT, 10) and stack.down.shape == (10, IN) and stack.rank_scales.shape == (10,)
         for tensor in (stack.up, stack.down, stack.rank_scales):
             assert tensor.device.type == "meta" and tensor.dtype == torch.float32
+        assert stack.masks == [(mask, 2, 7)]
         for layer in cached:
             layer.assert_untouched()
 
@@ -333,17 +356,24 @@ def _low_rank_but_not_plain(kind: str, weight: float) -> tuple[Spec, Callable[[t
     return (layer, weight), lambda x: x[:, :IN] @ (down[:2] + down[2:]).T @ up.T * weight
 
 
+def _unstacked(kind: str, model: torch.nn.Module) -> tuple[Spec, Callable[[torch.Tensor], torch.Tensor]]:
+    """A patch that does not go into the stack, and the residual it adds."""
+    if kind == "lokr":
+        return _lokr(0.6)
+    if kind == "dora":
+        return _dora(0.6, model.proj.weight)
+    if kind == "control":
+        return _control(0.6, IN + 4)
+    return _low_rank_but_not_plain(kind, 0.6)
+
+
 @pytest.mark.parametrize("kind", ["lokr", "dora", "control", "bias", "mid", "unequal-ranks"])
 def test_a_stack_and_another_patch_on_one_module_each_add_their_own_residual(kind: str) -> None:
     model = _linear()
     loras = [_lora(*values) for values in _DIFFERENT[:2]]
     # Only a Control LoRA reads past the Linear's own width.
     x = torch.randn(7, IN + 4 if kind == "control" else IN, dtype=torch.float64)
-    spec, residual = {
-        "lokr": lambda: _lokr(0.6),
-        "dora": lambda: _dora(0.6, model.proj.weight),
-        "control": lambda: _control(0.6, IN + 4),
-    }.get(kind, lambda: _low_rank_but_not_plain(kind, 0.6))()
+    spec, residual = _unstacked(kind, model)
     expected = model.proj(x[:, :IN]) + _residuals(loras, x[:, :IN]) + residual(x)
 
     with _apply(model, [loras[0].spec(), spec, loras[1].spec()]):
@@ -377,6 +407,150 @@ def test_loras_on_a_convolution_are_patched_one_by_one() -> None:
         assert _stacks(model) == [] and model.proj.get_num_patches() == 2
 
     torch.testing.assert_close(patched, expected)
+
+
+# --- Region LoRAs ---------------------------------------------------------------------------------------------------
+
+# Two regions that overlap and have soft borders: a weight for each token of a 2x3 grid, and for each of 3 text tokens.
+_IMAGE_WEIGHTS = ([1.0, 0.25, 0.0, 1.0, 0.0, 0.5], [0.0, 1.0, 1.0, 0.0, 0.75, 0.0])
+_TEXT_WEIGHTS = ([1.0, 0.0, 0.5], [0.0, 1.0, 0.25])
+
+
+class _Layout(NamedTuple):
+    """How a module lays out its tokens: the mask its model family gives it, the shape of its input without the
+    features, and the weight of each token from those of the image and the text."""
+
+    mask: Callable[[SequenceRegion], RegionMask]
+    shape: tuple[int, ...]
+    weights: Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+
+
+_LAYOUTS = {
+    "image-tokens": _Layout(
+        lambda region: SequenceTokenMask(region, TokenKind.IMAGE), (2, 6), lambda image, text: image.reshape(1, 6, 1)
+    ),
+    "joint-tokens": _Layout(
+        lambda region: SequenceTokenMask(region, TokenKind.JOINT),
+        (2, 9),
+        lambda image, text: torch.cat([text, image]).reshape(1, 9, 1),
+    ),
+    "anima-grid": _Layout(ImageGridMask, (2, 1, 2, 3), lambda image, text: image.reshape(1, 1, 2, 3, 1)),
+    # Two samples, whose text tokens are batch rows of 4 encoder layers each.
+    "krea2-text-rows": _Layout(TextAsBatchMask, (6, 4), lambda image, text: text.repeat(2).reshape(6, 1, 1)),
+    # Both streams are padded to 32 tokens, and the padding is in no region that leaves out a part of the image.
+    "z-image-streams": _Layout(
+        partial(ZImageTokenMask, streams=(TokenKind.IMAGE, TokenKind.TEXT)),
+        (2, 64),
+        lambda image, text: torch.cat([image, torch.zeros(26), text, torch.zeros(29)]).reshape(1, 64, 1),
+    ),
+}
+
+
+def _region(index: int) -> SequenceRegion:
+    region = SequenceRegion(torch.tensor(_IMAGE_WEIGHTS[index]))
+    region.set_text_weights(torch.tensor(_TEXT_WEIGHTS[index]))
+    return region
+
+
+@pytest.mark.parametrize("layout", _LAYOUTS.values(), ids=_LAYOUTS)
+def test_two_region_loras_and_a_global_one_each_add_their_residual_to_their_own_tokens(layout: _Layout) -> None:
+    model = _linear()
+    everywhere, *regional = [_lora(*values) for values in _DIFFERENT]
+    x = torch.randn(*layout.shape, IN, dtype=torch.float64)
+    expected = model.proj(x) + everywhere.residual(x)
+    for lora, image, text in zip(regional, _IMAGE_WEIGHTS, _TEXT_WEIGHTS, strict=True):
+        expected += lora.residual(x) * layout.weights(torch.tensor(image), torch.tensor(text))
+    masked = [(everywhere, None), *((lora, layout.mask(_region(i))) for i, lora in enumerate(regional))]
+
+    # In every order, so that each of them has each place in the stack and each neighbour.
+    for order in itertools.permutations(masked):
+        with _apply(model, [lora.spec(mask) for lora, mask in order]):
+            torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+            assert len(_stacks(model)) == model.proj.get_num_patches() == 3
+        _add_one_stack(model, [lora for lora, _ in order], masks=[mask for _, mask in order])
+        torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+        model.proj.clear_patches()
+
+
+@pytest.mark.parametrize("name", ["joint-tokens", "krea2-text-rows", "z-image-streams"])
+def test_the_text_weights_of_each_pass_reach_its_forward(name: str) -> None:
+    """One denoise sets them before every transformer pass, while the LoRAs stay applied."""
+    layout = _LAYOUTS[name]
+    model = _linear()
+    everywhere, regional = [_lora(*values) for values in _DIFFERENT[:2]]
+    region, image = _region(0), torch.tensor(_IMAGE_WEIGHTS[0])
+    x = torch.randn(*layout.shape, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    _add_one_stack(model, [everywhere, regional], masks=[None, layout.mask(region)])
+    for weights in (*_TEXT_WEIGHTS, _TEXT_WEIGHTS[0]):
+        text = torch.tensor(weights)
+        region.set_text_weights(text)
+        expected = base + everywhere.residual(x) + regional.residual(x) * layout.weights(image, text)
+        torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("in_region", [False, True], ids=["global-partner", "region-partner"])
+@pytest.mark.parametrize("kind", ["lokr", "dora", "bias", "mid", "unequal-ranks"])
+def test_a_region_lora_in_a_stack_and_a_patch_beside_it_keep_to_their_own_tokens(kind: str, in_region: bool) -> None:
+    model = _linear()
+    layout = _LAYOUTS["image-tokens"]
+    everywhere, regional = [_lora(*values) for values in _DIFFERENT[:2]]
+    (partner, partner_weight), partner_residual = _unstacked(kind, model)
+    mine, others = (torch.tensor(weights).reshape(1, 6, 1) for weights in _IMAGE_WEIGHTS)
+    x = torch.randn(*layout.shape, IN, dtype=torch.float64)
+    expected = model.proj(x) + everywhere.residual(x) + regional.residual(x) * mine
+    # Row by row: the residuals of these helpers are written for a matrix.
+    expected += torch.stack([partner_residual(sample) for sample in x]) * (others if in_region else 1.0)
+    if in_region:
+        partner = RegionMaskedLayerPatch(partner, layout.mask(_region(1)))
+
+    with _apply(model, [regional.spec(layout.mask(_region(0))), (partner, partner_weight), everywhere.spec()]):
+        patched = model.proj(x)
+        assert len(_stacks(model)) == 2 and model.proj.get_num_patches() == 3
+
+    torch.testing.assert_close(patched, expected, rtol=1e-6, atol=1e-6)
+
+
+def test_a_region_lora_keeps_its_tokens_where_the_stack_cannot_add_in_place() -> None:
+    """Under autocast the output has another dtype than the factors."""
+    model = _linear(torch.float32)
+    everywhere, regional = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT[:2]]
+    layout = _LAYOUTS["image-tokens"]
+    x = torch.randn(*layout.shape, IN)
+    weights = torch.tensor(_IMAGE_WEIGHTS[0]).reshape(1, 6, 1)
+    expected = model.proj(x) + everywhere.residual(x) + regional.residual(x) * weights
+
+    _add_one_stack(model, [everywhere, regional], torch.float32, [None, layout.mask(_region(0))])
+    with torch.autocast("cpu", dtype=torch.float16):
+        patched = model.proj(x)
+
+    assert patched.dtype == torch.float16
+    torch.testing.assert_close(patched.float(), expected, rtol=1e-2, atol=5e-2)
+
+
+@pytest.mark.parametrize("region_first", [False, True])
+def test_a_global_lora_is_merged_before_a_region_lora_and_stacked_after_one(
+    region_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On an accelerator a module with sidecar patches gets every further LoRA as one, even while the stack that the
+    first ones go into is still to be built."""
+    monkeypatch.setattr(LayerPatcher, "_is_any_part_of_layer_on_cpu", staticmethod(lambda _: False))
+    model = _linear()
+    everywhere, regional = [_lora(*values) for values in _DIFFERENT[:2]]
+    layout = _LAYOUTS["image-tokens"]
+    x = torch.randn(*layout.shape, IN, dtype=torch.float64)
+    expected = model.proj(x) + everywhere.residual(x)
+    expected += regional.residual(x) * torch.tensor(_IMAGE_WEIGHTS[0]).reshape(1, 6, 1)
+    weight = model.proj.weight.clone()
+    specs = [everywhere.spec(), regional.spec(layout.mask(_region(0)))]
+
+    with _apply(model, specs[::-1] if region_first else specs, force_sidecar_patching=False):
+        assert len(_stacks(model)) == (2 if region_first else 1)
+        assert torch.equal(model.proj.weight, weight) == region_first
+        torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+
+    assert torch.equal(model.proj.weight, weight)
 
 
 # --- Every Linear wrapper -------------------------------------------------------------------------------------------
@@ -452,19 +626,21 @@ _WRAPPERS: dict[str, Callable[[], torch.nn.Module]] = {
 def test_every_linear_wrapper_runs_a_stack(name: str) -> None:
     model = _WRAPPERS[name]()
     size = {"in_features": model.proj.in_features, "out_features": model.proj.out_features}
-    loras = [_lora(*values, **size, dtype=torch.float32) for values in _DIFFERENT]
+    *loras, regional = [_lora(*values, **size, dtype=torch.float32) for values in _DIFFERENT]
     # Every wrapper returns its rows as one block, whatever order the input's are laid out in.
-    x = torch.randn(7, 2, model.proj.in_features).transpose(0, 1)
+    x = torch.randn(6, 2, model.proj.in_features).transpose(0, 1)
+    mask = _LAYOUTS["image-tokens"].mask(_region(0))
     base = model.proj(x)
 
-    with _apply(model, [lora.spec() for lora in loras], dtype=torch.float32):
+    with _apply(model, [*(lora.spec() for lora in loras), regional.spec(mask)], dtype=torch.float32):
         one_by_one = model.proj(x)
         assert len(_stacks(model)) == model.proj.get_num_patches() == 3
     assert torch.equal(model.proj(x), base)
-    _add_one_stack(model, loras, dtype=torch.float32)
+    _add_one_stack(model, [*loras, regional], torch.float32, [None, None, mask])
     joined = model.proj(x)
 
     residual = _residuals(loras, x.double())
+    residual += regional.residual(x.double()) * torch.tensor(_IMAGE_WEIGHTS[0]).reshape(1, 6, 1)
     # Rounding of the sum in float32, whose size the base output sets (an SDNQ weight of the fixture reaches 100).
     for patched in (one_by_one, joined):
         error = (patched.double() - base.double() - residual).norm()
@@ -544,14 +720,16 @@ class _OneDevice(TorchDispatchMode):
 
 @pytest.mark.parametrize("device", ["meta", pytest.param("cuda", marks=_cuda)])
 def test_a_stack_in_ram_follows_the_input_and_stays_where_it_is(device: str) -> None:
-    """Partial loading leaves the module in RAM, and its stacks with it."""
+    """Partial loading leaves the module in RAM, and its stacks with it. A mask comes to the input's device too."""
     model = _linear(torch.float32)
     model.proj.set_device_autocasting_enabled(True)
-    loras = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT]
-    x = torch.randn(7, IN)
+    *loras, regional = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT]
+    x = torch.randn(1, 6, IN)
     base = model.proj(x)
+    residual = _residuals(loras, x) + regional.residual(x) * torch.tensor(_IMAGE_WEIGHTS[0]).reshape(1, 6, 1)
+    mask = _LAYOUTS["image-tokens"].mask(_region(0))
 
-    with _apply(model, [lora.spec() for lora in loras], dtype=torch.float32):
+    with _apply(model, [*(lora.spec() for lora in loras), regional.spec(mask)], dtype=torch.float32):
         before = [(stack.up, stack.down, stack.rank_scales) for stack in _stacks(model)]
         with _OneDevice():
             patched = model.proj(x.to(device))
@@ -561,7 +739,7 @@ def test_a_stack_in_ram_follows_the_input_and_stays_where_it_is(device: str) -> 
 
     assert patched.device.type == device and patched.shape == base.shape
     if device != "meta":
-        torch.testing.assert_close(patched.cpu(), base + _residuals(loras, x), rtol=1e-4, atol=1e-4)
+        torch.testing.assert_close(patched.cpu(), base + residual, rtol=1e-4, atol=1e-4)
 
 
 # --- Scopes ---------------------------------------------------------------------------------------------------------
@@ -584,13 +762,17 @@ class _Cached:
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32], ids=["no-cast", "cast"])
 @pytest.mark.parametrize("count", [1, 2])
 @pytest.mark.parametrize("fail", [False, True], ids=["ok", "error"])
-def test_a_scope_neither_replaces_nor_writes_to_the_cached_tensors(count: int, dtype: torch.dtype, fail: bool) -> None:
+@pytest.mark.parametrize("in_region", [False, True], ids=["global", "region"])
+def test_a_scope_neither_replaces_nor_writes_to_the_cached_tensors(
+    count: int, dtype: torch.dtype, fail: bool, in_region: bool
+) -> None:
     """Without a cast, the stacks hold the LoRAs' own memory."""
     model = _linear()
-    specs = [_lora(*values, dtype=dtype).spec() for values in _DIFFERENT[:count]]
+    mask = _LAYOUTS["image-tokens"].mask(_region(0)) if in_region else None
+    specs = [_lora(*values, dtype=dtype).spec(mask) for values in _DIFFERENT[:count]]
     lokr, _ = _lokr(0.5)
-    cached = [_Cached(layer) for layer, _ in [*specs, lokr]]
-    x = torch.randn(7, IN, dtype=torch.float64)
+    cached = [_Cached(layer.layer if in_region else layer) for layer, _ in specs] + [_Cached(lokr[0])]
+    x = torch.randn(1, 6, IN, dtype=torch.float64)
     base = model.proj(x)
 
     try:

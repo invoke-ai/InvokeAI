@@ -75,6 +75,9 @@ def add_lora_stack_(output: torch.Tensor, input: torch.Tensor, stack: LoRAStackL
     # `alpha` of `addmm_`: MPS, and CUDA with fp16 accumulation, round that to the compute dtype, by up to 0.4% in bf16.
     hidden = torch.nn.functional.linear(input, stack.down)
     hidden *= stack.rank_scales
+    for mask, start, stop in stack.masks:
+        # The up matmul works token by token, so this masks the residual of the one LoRA that owns these columns.
+        hidden[..., start:stop].mul_(mask.for_output(output))
 
     if output.dtype == hidden.dtype == stack.up.dtype:
         # The up matmul accumulates into the output, so no residual of its size is allocated, scaled or added.

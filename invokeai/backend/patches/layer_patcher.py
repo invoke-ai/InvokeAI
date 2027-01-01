@@ -11,8 +11,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import patch_tr
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
-from invokeai.backend.patches.layers.lora_layer import LoRALayer
-from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer, StackedLoRA
 from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
@@ -56,7 +55,7 @@ class LayerPatcher:
         # first, pre-move tensors are the ones to restore. A LoRA that went into a stack was not moved.
         patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]] = {}
         # The plain LoRAs of each module that runs them as a stack, in the order they were applied.
-        stacked_loras: dict[torch.nn.Module, list[tuple[LoRALayer, float]]] = {}
+        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]] = {}
         cache_pins = ExitStack()
         # Storage shared with another parameter or buffer, as of before the first patch of this scope.
         shared_storage: set[int] = set()
@@ -143,7 +142,7 @@ class LayerPatcher:
         original_weights: OriginalWeightsStorage,
         original_modules: dict[str, torch.nn.Module],
         patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]],
-        stacked_loras: dict[torch.nn.Module, list[tuple[LoRALayer, float]]],
+        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]],
         dtype: torch.dtype,
         force_direct_patching: bool,
         force_sidecar_patching: bool,
@@ -205,7 +204,7 @@ class LayerPatcher:
                     dtype
                     if mask is not None
                     or LayerPatcher._uses_sidecar(
-                        model.get_submodule(key), force_direct_patching, force_sidecar_patching
+                        model.get_submodule(key), force_direct_patching, force_sidecar_patching, stacked_loras
                     )
                     else None
                     for key in layer.keys
@@ -261,7 +260,9 @@ class LayerPatcher:
                     continue
                 use_sidecar_patching = True
             else:
-                use_sidecar_patching = LayerPatcher._uses_sidecar(module, force_direct_patching, force_sidecar_patching)
+                use_sidecar_patching = LayerPatcher._uses_sidecar(
+                    module, force_direct_patching, force_sidecar_patching, stacked_loras
+                )
 
             if use_sidecar_patching:
                 LayerPatcher._apply_model_layer_wrapper_patch(
@@ -291,14 +292,21 @@ class LayerPatcher:
             )
 
     @staticmethod
-    def _uses_sidecar(module: torch.nn.Module, force_direct: bool, force_sidecar: bool) -> bool:
+    def _uses_sidecar(
+        module: torch.nn.Module,
+        force_direct: bool,
+        force_sidecar: bool,
+        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]],
+    ) -> bool:
         if force_direct and force_sidecar:
             raise ValueError("Cannot force both direct and sidecar patching.")
         if force_sidecar or LayerPatcher._is_any_part_of_layer_fp8(module):
             return True
         if force_direct:
             return False
-        return module.get_num_patches() > 0 or LayerPatcher._is_any_part_of_layer_on_cpu(module)
+        # A module whose only LoRAs so far are to run in a stack has none of them yet.
+        has_sidecar_patches = module in stacked_loras or module.get_num_patches() > 0
+        return has_sidecar_patches or LayerPatcher._is_any_part_of_layer_on_cpu(module)
 
     @staticmethod
     def _storage_ptr(tensor: torch.Tensor) -> int:
@@ -470,12 +478,13 @@ class LayerPatcher:
         patch_weight: float,
         original_modules: dict[str, torch.nn.Module],
         patch_placements: dict[int, tuple[BaseLayerPatch, torch.device, torch.dtype]],
-        stacked_loras: dict[torch.nn.Module, list[tuple[LoRALayer, float]]],
+        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]],
         dtype: torch.dtype,
     ):
         """Apply a single LoRA wrapper patch to a module, or note it for the module's stack."""
-        if module_to_patch.supports_lora_stack and LoRAStackLayer.accepts(patch):
-            lora_shape = (patch.up.shape[0], patch.down.numel() // patch.down.shape[0])
+        mask, layer = (patch.mask, patch.layer) if isinstance(patch, RegionMaskedLayerPatch) else (None, patch)
+        if module_to_patch.supports_lora_stack and LoRAStackLayer.accepts(layer):
+            lora_shape = (layer.up.shape[0], layer.down.numel() // layer.down.shape[0])
             module_shape = (module_to_patch.out_features, module_to_patch.in_features)
             if lora_shape != module_shape:
                 raise ValueError(
@@ -483,7 +492,7 @@ class LayerPatcher:
                     f"but the module has {module_shape[1]} and {module_shape[0]}. The LoRA may have been made for another "
                     "model."
                 )
-            stacked_loras.setdefault(module_to_patch, []).append((patch, patch_weight))
+            stacked_loras.setdefault(module_to_patch, []).append((layer, patch_weight, mask))
         else:
             # Same in-place mutation of the cache's own object as the direct path, but this one had no
             # counterpart: `clear_patches()` drops the module's reference and leaves the tensors on the
@@ -500,7 +509,7 @@ class LayerPatcher:
 
     @staticmethod
     @torch.no_grad()
-    def _add_lora_stacks(module: torch.nn.Module, loras: list[tuple[LoRALayer, float]], dtype: torch.dtype) -> None:
+    def _add_lora_stacks(module: torch.nn.Module, loras: list[StackedLoRA], dtype: torch.dtype) -> None:
         """Give a module the stack of its plain LoRAs, in one go: growing it LoRA by LoRA would free a smaller pair of
         factors each time and leave VRAM full of holes.
 

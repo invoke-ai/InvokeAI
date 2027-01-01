@@ -13,7 +13,8 @@ if TYPE_CHECKING:
 class RegionMaskedLayerPatch(BaseLayerPatch):
     """A patch layer whose residual is multiplied by a region mask.
 
-    It only works as a sidecar: the custom module computes the inner layer's residual on its own and masks it.
+    It only works as a sidecar. `LayerPatcher` puts a plain low-rank layer into the module's `LoRAStackLayer`, with the
+    mask. Of every other layer, the custom module computes the residual on its own and masks it.
     """
 
     def __init__(self, layer: BaseLayerPatch, mask: RegionMask):

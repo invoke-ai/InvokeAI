@@ -385,6 +385,52 @@ def test_residual_is_limited_to_the_region_tokens(
     torch.testing.assert_close(masked_output - plain, plain_residual * weights.unsqueeze(-1))
 
 
+def test_the_streams_of_one_pass_keep_their_own_masks_and_the_next_pass_its_text_weights() -> None:
+    """Image and caption are padded to the same length here, so the mask of one would fit the tokens of the other."""
+    transformer = tiny_z_image_transformer()
+    layouts = {
+        "noise_refiner.0.attention.to_q": lambda text: _LEFT_PADDED,
+        "context_refiner.0.attention.to_q": lambda text: text + [0.0] * 27,
+        "layers.0.attention.to_q": lambda text: _LEFT_PADDED + text + [0.0] * 27,
+    }
+    lora = random_z_image_lora(transformer, seed=4, names=list(layouts))
+    regional_loras = SequenceRegionalLoRAs(
+        ["left"], lambda _name: _left()[None], grid_size=_GRID, token_kind=z_image_token_kind
+    )
+    masked = regional_loras.mask_patch(0, lora, prefix=Z_IMAGE_LORA_TRANSFORMER_PREFIX, name="test")
+    x = torch.randn((1, 64, 64), generator=torch.Generator().manual_seed(2))
+
+    def outputs() -> dict[str, torch.Tensor]:
+        with torch.no_grad():
+            return {
+                name: transformer.get_submodule(name)(x[:, : len(tokens(_TEXT_WEIGHTS))])
+                for name, tokens in layouts.items()
+            }
+
+    plain = outputs()
+    with _patched(transformer, lora):
+        everywhere = outputs()
+    with _patched(transformer, masked):
+        for text in (_TEXT_WEIGHTS, [0.0, 0.25, 1.0, 1.0, 0.0]):
+            regional_loras.set_pass([torch.tensor(text)])
+            for name, output in outputs().items():
+                residual = everywhere[name] - plain[name]
+                assert residual.abs().amax() > 1e-2
+                weights = torch.tensor(layouts[name](text)).unsqueeze(-1)
+                torch.testing.assert_close(output - plain[name], residual * weights)
+
+
+def test_the_modules_of_one_layout_share_a_mask() -> None:
+    """Padding and joining the streams costs several operations, for every region LoRA on hundreds of modules."""
+    transformer = tiny_z_image_transformer()
+    names = ["layers.0.attention.to_q", "layers.1.feed_forward.w2"]
+    masked = _regional(random_z_image_lora(transformer, seed=4, names=names), _left())
+
+    masks = [layer.mask.for_output(torch.zeros(1, 64, 64)) for layer in masked.layers.values()]
+
+    assert len(masks) == 2 and masks[0].data_ptr() == masks[1].data_ptr()
+
+
 def test_padding_belongs_to_a_region_only_if_the_region_covers_the_whole_image() -> None:
     transformer = tiny_z_image_transformer()
     name = "layers.0.attention.to_q"

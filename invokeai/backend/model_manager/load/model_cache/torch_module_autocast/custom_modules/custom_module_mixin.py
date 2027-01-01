@@ -20,7 +20,8 @@ class CustomModuleMixin:
     supports_region_masked_patches: bool = False
 
     # Whether the module's sidecar forward runs a `LoRAStackLayer`. `LayerPatcher` stacks the plain LoRAs of a module
-    # that does, and adds every other patch, and every patch of a module that does not, one by one.
+    # that does, region LoRAs included. It adds every other patch, and every patch of a module that does not, one by
+    # one.
     supports_lora_stack: bool = False
 
     def __init__(self):
