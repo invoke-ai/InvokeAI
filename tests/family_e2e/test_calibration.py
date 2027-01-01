@@ -43,6 +43,7 @@ from tests.family_e2e.test_flow import (
     MODEL,
     FakeGpu,
     crash_during_first_measure,
+    fake_export_response,
     isolated_runner,  # noqa: F401 - fixture
     setup,  # noqa: F401 - fixture
 )
@@ -60,8 +61,7 @@ def _export(request: dict, work_dir: Path) -> dict:
         },
         "edges": [],
     }
-    batch = {"graph": graph, "data": [], "origin": "test", "destination": "test"}
-    return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
+    return fake_export_response(request, graph)
 
 
 def _store(run_dir: Path, path: str) -> dict:
