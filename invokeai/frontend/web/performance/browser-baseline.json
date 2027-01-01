@@ -235,12 +235,12 @@
         "cssRawBytes": 15413,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 245257,
+        "largestAssetRawBytes": 245270,
         "otherRawBytes": 0,
         "requestCount": 6,
-        "scriptRawBytes": 573578,
+        "scriptRawBytes": 573591,
         "scriptRequestCount": 5,
-        "totalRawBytes": 588991
+        "totalRawBytes": 589004
       },
       "domContentLoadedMedianMs": 82.69999992847443,
       "id": "editor-workflow",
@@ -273,12 +273,12 @@
         "cssRawBytes": 15413,
         "fontRawBytes": 0,
         "imageRawBytes": 0,
-        "largestAssetRawBytes": 245257,
+        "largestAssetRawBytes": 245270,
         "otherRawBytes": 0,
         "requestCount": 6,
-        "scriptRawBytes": 573578,
+        "scriptRawBytes": 573591,
         "scriptRequestCount": 5,
-        "totalRawBytes": 588991
+        "totalRawBytes": 589004
       },
       "domContentLoadedMedianMs": 83.59999990463257,
       "id": "editor-workflow",
