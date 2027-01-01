@@ -99,6 +99,22 @@ class LoRAField(BaseModel):
 
 class RegionalLoRAField(LoRAField):
     mask: TensorField = Field(description="The region of the image the LoRA applies to")
+    # Used by families whose image self-attention is open, so far Z-Image. The others do not offer them.
+    transition: float = Field(
+        default=0.1,
+        ge=0,
+        le=1,
+        description="How far the soft border reaches to each side, as a share of the region's depth: the distance from "
+        "its border to its farthest point. 0 is a hard edge. "
+        "Used by families whose image self-attention is open, so far Z-Image.",
+    )
+    separation: float = Field(
+        default=1.0,
+        ge=0,
+        le=1,
+        description="Share of the denoising steps, from the first, in which the region is kept apart. "
+        "Used by families whose image self-attention is open, so far Z-Image.",
+    )
 
 
 def active_regional_loras(regional_loras: List[RegionalLoRAField]) -> List[RegionalLoRAField]:

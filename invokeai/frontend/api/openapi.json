@@ -51062,6 +51062,9 @@
                   "$ref": "#/components/schemas/ZImagePiDDecodeInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/ZImageRegionalLoRALoaderInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/ZImageSeedVarianceEnhancerInvocation"
                 },
                 {
@@ -62081,6 +62084,9 @@
                 "$ref": "#/components/schemas/ZImagePiDDecodeInvocation"
               },
               {
+                "$ref": "#/components/schemas/ZImageRegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ZImageSeedVarianceEnhancerInvocation"
               },
               {
@@ -63894,6 +63900,9 @@
                 "$ref": "#/components/schemas/ZImagePiDDecodeInvocation"
               },
               {
+                "$ref": "#/components/schemas/ZImageRegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ZImageSeedVarianceEnhancerInvocation"
               },
               {
@@ -65162,6 +65171,9 @@
           "z_image_pid_decode": {
             "$ref": "#/components/schemas/ImageOutput"
           },
+          "z_image_regional_lora_loader": {
+            "$ref": "#/components/schemas/ZImageLoRALoaderOutput"
+          },
           "z_image_seed_variance_enhancer": {
             "$ref": "#/components/schemas/ZImageConditioningOutput"
           },
@@ -65562,6 +65574,7 @@
           "z_image_lora_loader",
           "z_image_model_loader",
           "z_image_pid_decode",
+          "z_image_regional_lora_loader",
           "z_image_seed_variance_enhancer",
           "z_image_text_encoder"
         ]
@@ -66804,6 +66817,9 @@
               },
               {
                 "$ref": "#/components/schemas/ZImagePiDDecodeInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/ZImageRegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/ZImageSeedVarianceEnhancerInvocation"
@@ -68178,6 +68194,9 @@
               },
               {
                 "$ref": "#/components/schemas/ZImagePiDDecodeInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/ZImageRegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/ZImageSeedVarianceEnhancerInvocation"
@@ -119960,6 +119979,22 @@
           "mask": {
             "$ref": "#/components/schemas/TensorField",
             "description": "The region of the image the LoRA applies to"
+          },
+          "transition": {
+            "default": 0.1,
+            "description": "How far the soft border reaches to each side, as a share of the region's depth: the distance from its border to its farthest point. 0 is a hard edge. Used by families whose image self-attention is open, so far Z-Image.",
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Transition",
+            "type": "number"
+          },
+          "separation": {
+            "default": 1.0,
+            "description": "Share of the denoising steps, from the first, in which the region is kept apart. Used by families whose image self-attention is open, so far Z-Image.",
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Separation",
+            "type": "number"
           }
         },
         "required": ["lora", "weight", "mask"],
@@ -144034,7 +144069,7 @@
         "tags": ["image", "z-image"],
         "title": "Denoise - Z-Image",
         "type": "object",
-        "version": "1.7.1",
+        "version": "1.7.2",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -145223,6 +145258,155 @@
         "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
+        }
+      },
+      "ZImageRegionalLoRALoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Applies a LoRA to the region of the image that the mask selects.\n\nThe transformer applies the LoRA inside the mask and to the text of prompts that lie in it. The text encoder has no\nimage position, so the LoRA applies to all of what it encodes: wire the encoder output into the prompt node of this\nregion, not into other prompts. Give the region a prompt with the same mask: without one the LoRA is weaker in the\nregion and its style spreads to the rest of the image.\n\nThe region is kept apart from the rest of the image, or the LoRA would hardly act. Transition softens the border;\nSeparation is the share of the steps in which the region is kept apart. Where two regions overlap, the picture flows\nfrom one into the other; a region lying mostly inside a larger one stays apart. In a small region the LoRA may not\ntake on with every seed; a higher weight helps.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRA model to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "LoRA",
+            "ui_model_base": ["z-image"],
+            "ui_model_type": ["lora"]
+          },
+          "weight": {
+            "default": 0.75,
+            "description": "The weight at which the LoRA is applied to each model",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 0.75,
+            "orig_required": false,
+            "title": "Weight",
+            "type": "number"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TensorField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region the LoRA applies to.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "transition": {
+            "default": 0.1,
+            "description": "How far the soft border reaches to each side, as a share of the region's depth: the distance from its border to its farthest point. 0 is a hard edge.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1,
+            "minimum": 0,
+            "orig_default": 0.1,
+            "orig_required": false,
+            "title": "Transition",
+            "type": "number"
+          },
+          "separation": {
+            "default": 1.0,
+            "description": "Share of the steps, from the first, in which the region is kept apart from the rest of the image. Lower values let it share light and background; 0 leaves the LoRA weak on a part of the image.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1,
+            "minimum": 0,
+            "orig_default": 1.0,
+            "orig_required": false,
+            "title": "Separation",
+            "type": "number"
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Transformer",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Z-Image Transformer"
+          },
+          "qwen3_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Qwen3EncoderField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen3 tokenizer and text encoder",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Qwen3 Encoder"
+          },
+          "type": {
+            "const": "z_image_regional_lora_loader",
+            "default": "z_image_regional_lora_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["lora", "model", "regional", "z-image"],
+        "title": "Apply Regional LoRA - Z-Image",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/ZImageLoRALoaderOutput"
         }
       },
       "ZImageSeedVarianceEnhancerInvocation": {

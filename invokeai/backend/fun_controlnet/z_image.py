@@ -276,8 +276,9 @@ class ZImageFunControl(FunControl):
 
     def _block_runner(self, inputs: Mapping[str, Any]) -> BlockRunner:
         # Mask, RoPE, modulation input: the control blocks take exactly what the base block took, regional prompting's
-        # attention bias included. The chain runs in the control's dtype, so the floating inputs are cast on the way in
-        # and the hint on the way out (`add_hint`). RoPE is complex and passes untouched.
+        # attention bias included. Every control block takes the mask of `layers[0]`, so a split of the image by region
+        # LoRAs applies in each of them, not in every second one. The chain runs in the control's dtype, so the floating
+        # inputs are cast on the way in and the hint on the way out (`add_hint`). RoPE is complex and passes untouched.
         passthrough = {
             name: value.to(self.dtype) if isinstance(value, torch.Tensor) and value.is_floating_point() else value
             for name, value in inputs.items()

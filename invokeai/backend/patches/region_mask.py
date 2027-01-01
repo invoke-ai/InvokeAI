@@ -175,6 +175,11 @@ class SequenceRegionalLoRAs:
         self._region_masks = [token_grid_mask(load_mask(name), *grid_size) for name in names]
         self.regions = [SequenceRegion(mask) for mask in self._region_masks]
 
+    @property
+    def lora_image_weights(self) -> list[torch.Tensor]:
+        """Per LoRA of `lora_mask_names`, its region on the image token grid, `(height, width)`."""
+        return [self._region_masks[index] for index in self._lora_regions]
+
     def text_weights(
         self, prompt_mask_names: Sequence[str | None], embedding_ranges: Sequence["Range"]
     ) -> list[torch.Tensor]:
