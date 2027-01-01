@@ -97,4 +97,4 @@ Consulta la tabla de [Requisitos del sistema](/start-here/system-requirements/).
 
 - Una generación de texto a imagen de 2048×2048 tarda unos 4 s por paso con los modelos ya cargados, unos 25 s los 6 pasos. El transformer se ejecuta parcialmente descargado, con cerca del 75 % en VRAM.
 - Editar con dos imágenes de referencia tarda unos 8 s por paso.
-- El transformer (~21 GB) y el codificador de texto (~27 GB) son grandes en RAM. Con una caché de RAM menor de unos 48 GB, InvokeAI vuelve a cargar uno de ellos en cada generación. Es más lento, no un error.
+- El transformer (~21 GB) y el codificador de texto (~27 GB) son grandes en RAM. Con una caché de RAM menor de unos 48 GB, InvokeAI vuelve a cargar uno de ellos en cada generación. Es más lento, no un error, siempre que Windows tenga suficiente RAM más archivo de paginación para cada lectura: consulta [Archivo de paginación de Windows](/configuration/optimization/low-vram-mode/#windows-page-file).

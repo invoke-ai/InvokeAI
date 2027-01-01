@@ -160,6 +160,14 @@ pestaña Generate o en el Canvas y describe en el prompt el resultado que quiere
 En el editor de workflows, envuelve cada imagen en un nodo **Kontext Conditioning - FLUX** y conéctalo (o una
 colección de ellos) a la entrada **Reference Images** de **FLUX2 Denoise**.
 
+Las imágenes de referencia se codifican sin teselas donde la atención del VAE se ejecuta fusionada (CUDA) y la codificación
+cabe en la memoria disponible. Por eso la misma seed puede dar un resultado ligeramente distinto al de versiones anteriores,
+que siempre las codificaban en teselas de 512 px. Se siguen codificando con teselas en tres casos: siempre en ROCm, donde Invoke envía el
+cabezal de atención de 512 de ancho del VAE al kernel matemático no fusionado, y en Apple Silicon, donde torch no indica si
+la atención se ejecuta fusionada; en cualquier dispositivo, cuando la codificación sin teselas no cabría
+(la mitad de la memoria de la GPU, o la mitad de la memoria libre del sistema en la CPU); y cuando `force_tiled_decode`
+está activado. Una codificación sin teselas que se queda sin memoria se repite con teselas.
+
 ## ControlNet
 
 El modelo inicial **FLUX.2 [dev] ControlNet Union** es el *Fun-ControlNet-Union* de alibaba-pai para FLUX.2 [dev]

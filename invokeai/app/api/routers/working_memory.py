@@ -38,6 +38,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
     WorkingMemoryCalibrationRequest,
     WorkingMemoryCalibrationResetResult,
     WorkingMemoryCalibrationRunCreated,
+    WorkingMemoryCalibrationSdDecode,
     WorkingMemoryCalibrationStatus,
 )
 
@@ -206,6 +207,39 @@ def get_model_working_memory_calibration_plan(
     try:
         return _service().get_plan(key)
     except UnknownModelException as error:
+        raise _http_error(error) from error
+
+
+@working_memory_router.get(
+    "/i/{key}/working_memory/sd_decode",
+    operation_id="get_working_memory_calibration_sd_decode",
+    response_model=WorkingMemoryCalibrationSdDecode,
+    responses={
+        404: {"description": "The model could not be found"},
+        409: {"description": "This machine cannot calibrate"},
+        422: {"description": "An invalid size, a model no SD1/SDXL decode loads, or a VAE that runs on the CPU"},
+    },
+)
+def get_working_memory_calibration_sd_decode(
+    current_admin: AdminUserOrDefault,
+    key: str = Path(description="Key of the model whose VAE decodes: a standalone VAE, or a main model with its own"),
+    width: int = Query(ge=8, le=16384, description="Width of the decoded image in pixels"),
+    height: int = Query(ge=8, le=16384, description="Height of the decoded image in pixels"),
+    fp32: bool = Query(default=False, description="Whether the decode node asks for fp32"),
+    tiled: bool = Query(default=False, description="Whether the decode node asks for tiling"),
+    tile_size: int = Query(
+        default=0,
+        le=16384,
+        description="The decode node's tile_size; 0 for the VAE's own tile, known once it overflowed in float16 and "
+        "priced at 1024 before",
+    ),
+) -> WorkingMemoryCalibrationSdDecode:
+    """The dtype an SD1/SDXL decode with this VAE runs in on this machine's GPU now, whether that is its fallback after a
+    float16 overflow, and whether the decode at this size is within a plan's decode budget. For a client that submits its
+    own graph: the plan sizes and names only its own cases."""
+    try:
+        return _service().get_sd_decode(key, width=width, height=height, fp32=fp32, tiled=tiled, tile_size=tile_size)
+    except (UnknownModelException, CalibrationGraphError, CalibrationUnavailableError) as error:
         raise _http_error(error) from error
 
 

@@ -26,6 +26,7 @@ export type ModelBase =
   | 'anima'
   | 'moss-image'
   | 'minimax-h3-image'
+  | 'sensenova'
   /** Wan 2.2. A video architecture, used here for image generation at `num_frames=1`. */
   | 'wan'
   /** MiniMax H3. A video architecture that generates video with synchronized audio. */
@@ -63,6 +64,8 @@ export type ModelTaxonomyType =
   | 'tiny_autoencoder'
   | 'siglip'
   | 'spandrel_image_to_image'
+  | 'kandinsky_image_sr'
+  | 'sam3'
   | 'flux_redux'
   | 'llava_onevision'
   | 'text_llm'
@@ -98,6 +101,9 @@ export type ModelFileFormat =
 
 export type PredictionType = 'epsilon' | 'v_prediction' | 'sample';
 
+export type KnownWeightStorage = NonNullable<components['schemas']['MainModelDefaultSettings']['weight_storage']>;
+export type WeightStorage = KnownWeightStorage | (string & {});
+
 /** Per-model defaults that Generate can apply explicitly. */
 export interface MainModelDefaultSettings {
   vae?: string | null;
@@ -110,6 +116,7 @@ export interface MainModelDefaultSettings {
   height?: number | null;
   guidance?: number | null;
   fp8_storage?: boolean | null;
+  weight_storage?: WeightStorage | null;
   /** Default component models by slot name (`generation/core/componentSlots`), each a model key; null when none. */
   components?: Record<string, string> | null;
 }
@@ -202,6 +209,12 @@ export interface ModelConfig {
   trigger_phrases?: string[] | null;
   default_settings?: AnyModelDefaultSettings | null;
   submodels?: Record<string, unknown> | null;
+  generation?: string;
+  components_only?: boolean;
+  /** Storage choices this record offers, computed per record by the server (API 2); never stored. */
+  weight_storage_options?: WeightStorage[] | null;
+  /** LTX-2 folders map each component role to its weight file. */
+  components?: Record<string, string>;
   /** Diffusers-format repos: precision sub-folder variant; '' = default. */
   repo_variant?: string | null;
   /** InvokeAI-format IP adapters: the paired image encoder's model id. */
@@ -253,6 +266,10 @@ export type ModelInstallStatus =
   | 'error'
   | 'cancelled';
 
+export type ModelInstallOperation = NonNullable<components['schemas']['ModelInstallJob']['operation']>;
+
+export type ModelInstallStage = NonNullable<components['schemas']['ModelInstallJob']['stage']>;
+
 export interface ModelInstallDownloadPart {
   source?: string;
   local_path?: string;
@@ -275,6 +292,11 @@ export interface ModelInstallDownloadPart {
 export interface ModelInstallJob {
   id: number;
   status: ModelInstallStatus;
+  operation?: ModelInstallOperation;
+  stage?: components['schemas']['ModelInstallJob']['stage'];
+  progress?: components['schemas']['ModelInstallJob']['progress'];
+  source_model_key?: components['schemas']['ModelInstallJob']['source_model_key'];
+  quantized_copy_weight_storage?: components['schemas']['ModelInstallJob']['quantized_copy_weight_storage'];
   /** Local path, URL, or HF repo id — may be a string or a structured source. */
   source:
     | string
@@ -298,6 +320,8 @@ export interface ModelInstallJob {
   inplace?: boolean;
   config_in?: ModelRecordChanges | null;
   config_out?: ModelConfig | null;
+  weight_storage_if_supported?: boolean;
+  skipped_weight_storage?: string | null;
   download_parts?: ModelInstallDownloadPart[];
   [key: string]: unknown;
 }
@@ -367,3 +391,18 @@ export interface DeleteOrphanedModelsResponse {
   deleted: string[];
   errors: Record<string, string>;
 }
+
+/** What re-identifying a model would do, previewed without writing anything. */
+export interface ModelIdentification {
+  /** Whether the proposal differs from the stored record in type, format, base or variant. */
+  changed: boolean;
+  /** The record re-identification would write; null when the files were not identified as any model. */
+  proposed: ModelConfig | null;
+  /** Why a model class that recognised the files rejected them as unusable; null when none did. */
+  refusal: string | null;
+}
+
+/** One key of a bulk identification: the preview, or why none could be produced. */
+export type ModelIdentificationOutcome =
+  | { identification: ModelIdentification; key: string; status: 'identified' }
+  | { error: string; key: string; status: 'failed' };

@@ -21,6 +21,7 @@ import {
   CameraIcon,
   EraserIcon,
   HandIcon,
+  GroupIcon,
   LassoIcon,
   LayoutGridIcon,
   CircleArrowUpIcon,
@@ -87,6 +88,7 @@ export const EditorToolbar = ({
   tool,
   updatableNodeCount = 0,
   onArrangeNodes,
+  onGroupSelection,
   onFitView,
   onNodeOpacityChange,
   onToolChange,
@@ -99,6 +101,7 @@ export const EditorToolbar = ({
   /** Nodes with a newer same-major template; the update button shows only while there are some. */
   updatableNodeCount?: number;
   onArrangeNodes?: () => void;
+  onGroupSelection?: () => void;
   onFitView: () => void;
   onNodeOpacityChange: (opacity: number) => void;
   onToolChange: (tool: EditorTool) => void;
@@ -166,6 +169,13 @@ export const EditorToolbar = ({
           }
           onClick={onArrangeNodes}
         />
+        {onGroupSelection ? (
+          <ToolbarButton
+            icon={GroupIcon}
+            label={t('widgets.workflow.toolbar.groupSelectedNodes')}
+            onClick={onGroupSelection}
+          />
+        ) : null}
         <ToolbarButton
           ref={exportButtonRef}
           aria-busy={isExportingWorkflow}

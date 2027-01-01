@@ -71,7 +71,7 @@ const createImageItem = (name: string, createdAt: string): GalleryImageItem => (
 
 // Preview loads the player with its first video; loading it up front keeps a slow first transform out of these tests'
 // timing. PreviewFrameLazyPlayer covers the lazy path itself.
-await import('@platform/ui/video-player/VideoPlayer');
+await Promise.all([import('./PreviewVideoFrame'), import('@platform/ui/video-player/VideoPlayer')]);
 
 const FIXTURE_VIDEO_URL = '/scripts/mock-assets/fixture-video.mp4';
 
@@ -194,10 +194,9 @@ const mocks = vi.hoisted(() => {
     framedProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
     previewHeld: false,
     runningProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
-    slotProgressImage: undefined as unknown,
+    slotProgressImages: new Map<string, { dataUrl: string; height: number; width: number }>(),
     slotProgress: new Map<string, { message: string; percentage: number | null }>(),
     useActiveProgressTarget: vi.fn(() => null as unknown),
-    useProgressImage: vi.fn(() => null as unknown),
   };
 });
 
@@ -272,18 +271,10 @@ vi.mock('@features/queue/react', async (importOriginal) => ({
   useActiveProgressTargets: () => mocks.runningProgressTargets ?? mockProgressTargets(),
   useFollowedProgressTargets: () => mockFollowedProgressTargets(),
   useFramedProgressTargets: () => mocks.framedProgressTargets ?? mockFollowedProgressTargets(),
-  useProgressImage: () => mocks.useProgressImage(),
   useQueueItemSlotProgress: (queueItemId: string, itemIndex: number) =>
     mocks.slotProgress.get(`${queueItemId}:${itemIndex}`) ?? null,
-  useQueueItemProgressImage: (queueItemId: string, itemIndex: number) => {
-    if (mocks.slotProgressImage !== undefined) {
-      return mocks.slotProgressImage;
-    }
-
-    const latest = mocks.useProgressImage() as { target?: { itemIndex: number; queueItemId: string } } | null;
-
-    return latest?.target?.queueItemId === queueItemId && latest.target.itemIndex === itemIndex ? latest : null;
-  },
+  useQueueItemProgressImage: (queueItemId: string, itemIndex: number) =>
+    mocks.slotProgressImages.get(`${queueItemId}:${itemIndex}`) ?? null,
 }));
 
 vi.mock('@workbench/projects/api', async (importOriginal) => ({
@@ -917,11 +908,10 @@ beforeEach(() => {
     },
   ];
   mocks.useActiveProgressTarget.mockReturnValue(null);
-  mocks.useProgressImage.mockReturnValue(null);
   mocks.framedProgressTargets = undefined;
   mocks.previewHeld = false;
   mocks.runningProgressTargets = undefined;
-  mocks.slotProgressImage = undefined;
+  mocks.slotProgressImages.clear();
   mocks.slotProgress.clear();
 });
 
@@ -1704,10 +1694,9 @@ describe('preview keyboard navigation boundary', () => {
   it('steps left off the first saved item onto the running session, following it', async () => {
     mocks.project.queue.items = [queueItem];
     mocks.useActiveProgressTarget.mockReturnValue({ itemIndex: 1, queueItemId: 'queue-item-live' });
-    mocks.useProgressImage.mockReturnValue({
+    mocks.slotProgressImages.set('queue-item-live:1', {
       dataUrl: 'data:image/png;base64,',
       height: 64,
-      target: { itemIndex: 1, queueItemId: 'queue-item-live' },
       width: 64,
     });
     mocks.commands.account.updateProjectPreferences.mockImplementationOnce((settings: object) => {
@@ -1738,12 +1727,7 @@ describe('preview keyboard navigation boundary', () => {
     mocks.project.settings.viewerAutoSwitch = 'progress';
     mocks.useActiveProgressTarget.mockReturnValue(slot);
     mocks.framedProgressTargets = [slot];
-    mocks.useProgressImage.mockReturnValue({
-      dataUrl: 'data:image/png;base64,live',
-      height: 64,
-      target: slot,
-      width: 64,
-    });
+    mocks.slotProgressImages.set('queue-item-live:1', { dataUrl: 'data:image/png;base64,live', height: 64, width: 64 });
     setGalleryValues({ selectedImage: legacyImage('oldest', '2026-07-20T00:00:00.000Z'), selectedImageName: 'oldest' });
     mocks.previewHeld = true;
 
@@ -1771,10 +1755,9 @@ describe('preview keyboard navigation boundary', () => {
     mocks.useActiveProgressTarget.mockReturnValue(slotOne);
     mocks.runningProgressTargets = [slotTwo];
     mocks.framedProgressTargets = [slotOne];
-    mocks.useProgressImage.mockReturnValue({
+    mocks.slotProgressImages.set('queue-item-live:1', {
       dataUrl: 'data:image/png;base64,slot-one-last',
       height: 64,
-      target: slotOne,
       width: 64,
     });
     setGalleryValues({ selectedImage: legacyImage('oldest', '2026-07-20T00:00:00.000Z'), selectedImageName: 'oldest' });
@@ -1786,7 +1769,7 @@ describe('preview keyboard navigation boundary', () => {
 
     mocks.useActiveProgressTarget.mockReturnValue(null);
     mocks.framedProgressTargets = [];
-    mocks.useProgressImage.mockReturnValue(null);
+    mocks.slotProgressImages.clear();
     publishGalleryValues({
       recentImages: [resultOfSlotOne, ...mocks.recentImages.slice(1)],
       selectedImage: legacyImage('newest', resultOfSlotOne.queuedAt),
@@ -1874,9 +1857,10 @@ describe('preview keyboard navigation boundary', () => {
         progressImage: {
           bindSwapImages: () => {},
           clear: (target) => {
-            if (!target || isActiveTarget(target)) {
-              mocks.useProgressImage.mockReturnValue(null);
-              mocks.slotProgressImage = null;
+            if (!target) {
+              mocks.slotProgressImages.clear();
+            } else {
+              mocks.slotProgressImages.delete(`${target.queueItemId}:${target.itemIndex}`);
             }
           },
           clearHeld: () => {},
@@ -1884,9 +1868,7 @@ describe('preview keyboard navigation boundary', () => {
           hold: () => {},
           setProgress: () => {},
           set: (image, target) => {
-            const frame = target ? { ...image, target } : image;
-            mocks.useProgressImage.mockReturnValue(frame);
-            mocks.slotProgressImage = frame;
+            mocks.slotProgressImages.set(`${target.queueItemId}:${target.itemIndex}`, image);
           },
         },
         sweepIntervalMs: 60_000,
@@ -2045,10 +2027,9 @@ describe('preview keyboard navigation boundary', () => {
     mocks.project.settings.viewerAutoSwitch = 'progress';
     mocks.useActiveProgressTarget.mockReturnValue({ itemIndex: 1, queueItemId: 'queue-item-live' });
     mocks.runningProgressTargets = [{ itemIndex: 2, queueItemId: 'queue-item-live' }];
-    mocks.useProgressImage.mockReturnValue({
+    mocks.slotProgressImages.set('queue-item-live:2', {
       dataUrl: 'data:image/png;base64,slot-two',
       height: 64,
-      target: { itemIndex: 2, queueItemId: 'queue-item-live' },
       width: 64,
     });
 
@@ -2068,7 +2049,9 @@ describe('preview keyboard navigation boundary', () => {
       { queueItemId: queueItem.id, itemIndex: 1 },
       { queueItemId: queueItem.id, itemIndex: 2 },
     ];
-    mocks.slotProgressImage = { dataUrl: 'data:image/png;base64,live', width: 64, height: 64 };
+    const liveFrame = { dataUrl: 'data:image/png;base64,live', width: 64, height: 64 };
+    mocks.slotProgressImages.set(`${queueItem.id}:1`, liveFrame);
+    mocks.slotProgressImages.set(`${queueItem.id}:2`, liveFrame);
     await render();
     const liveThumbs = () => [...host!.querySelectorAll<HTMLElement>('[data-preview-live-thumb]')];
     const followedThumb = () =>
@@ -2077,10 +2060,9 @@ describe('preview keyboard navigation boundary', () => {
     expect(host?.querySelectorAll('[data-preview-filmstrip] img[src^="data:image/png"]')).toHaveLength(2);
     expect(followedThumb()).toBe('queue-item-live:2');
 
-    mocks.useProgressImage.mockReturnValue({
-      dataUrl: 'data:image/png;base64,live',
+    mocks.slotProgressImages.set(`${queueItem.id}:1`, {
+      dataUrl: 'data:image/png;base64,live-slot-one',
       height: 64,
-      target: { itemIndex: 1, queueItemId: queueItem.id },
       width: 64,
     });
     await rerender();
@@ -2251,10 +2233,9 @@ describe('preview deletion confirmation', () => {
     mocks.project.queue.items = [queueItem];
     mocks.project.settings.viewerAutoSwitch = 'progress';
     mocks.useActiveProgressTarget.mockReturnValue({ itemIndex: 1, queueItemId: 'queue-item-live' });
-    mocks.useProgressImage.mockReturnValue({
+    mocks.slotProgressImages.set('queue-item-live:1', {
       dataUrl: 'data:image/png;base64,',
       height: 64,
-      target: { itemIndex: 1, queueItemId: 'queue-item-live' },
       width: 64,
     });
     await rerender();

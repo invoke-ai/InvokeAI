@@ -97,4 +97,4 @@ Siehe die Tabelle [Systemanforderungen](/start-here/system-requirements/). Gemes
 
 - Eine Text-zu-Bild-Generierung mit 2048×2048 braucht bei geladenen Modellen etwa 4 s pro Schritt, rund 25 s für die 6 Schritte. Der Transformer läuft teilweise ausgelagert, etwa 75 % liegen im VRAM.
 - Bearbeiten mit zwei Referenzbildern braucht etwa 8 s pro Schritt.
-- Transformer (~21 GB) und Text-Encoder (~27 GB) sind im RAM beide groß. Bei einem RAM-Cache unter etwa 48 GB lädt InvokeAI bei jeder Generierung eines der beiden neu. Das ist langsamer, aber kein Fehler.
+- Transformer (~21 GB) und Text-Encoder (~27 GB) sind im RAM beide groß. Bei einem RAM-Cache unter etwa 48 GB lädt InvokeAI bei jeder Generierung eines der beiden neu. Das ist langsamer, aber kein Fehler, solange Windows für jedes Lesen genug RAM plus Auslagerungsdatei hat: siehe [Windows-Auslagerungsdatei](/configuration/optimization/low-vram-mode/#windows-page-file).

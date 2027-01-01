@@ -41,6 +41,23 @@ For a plain checkpoint dictionary, `handle.compute_device` now reports CPU even 
 If your node also supports v7.0.0, which lacks `context.models.execution_device`, import `choose_torch_device` from `invokeai.invocation_api` and call `choose_torch_device()` as a fallback on that version.
 :::
 
+### Caching paid provider results
+
+If your node's only model dependency is one Invoke model record, override `BaseInvocation.cache_revision_model_key()` to return that record's key. Then an edit to an unrelated model leaves the node's cached output usable. In multiuser mode, the built-in cache path scopes entries to the user who queued the node. If you override `invoke_internal()` and manage caching yourself, use `services.invocation_cache.create_key(self)` for per-user isolation.
+
+For a paid node using the built-in cache path, set `wait_for_cache_revision = True` to let a pending edit to its model settle before checking for a cached output.
+
+```python
+# Inside your invocation class, where model is a ModelIdentifierField input.
+wait_for_cache_revision = True
+
+def cache_revision_model_key(self) -> str | None:
+    model = getattr(self, "model", None)
+    return model.key if model is not None else None
+```
+
+Invoke can call this hook before it validates the inputs. Read the key from the inputs without side effects. Use the default global model revision by returning `None` when the key is missing or the node may depend on other model records.
+
 ### Supporting multi-GPU text-encoder offload
 
 On a machine with more than one GPU, InvokeAI can run several generation sessions at once — one per GPU. When fewer sessions are running than there are GPUs, the spare GPUs sit idle. To put that capacity to use, InvokeAI can run a session's **prompt/text encoder** on a currently-idle GPU instead of on the GPU running the denoise pipeline. This avoids evicting the denoise model from VRAM just to make room for the encoder, and lets the cached encoder be reused across generations.

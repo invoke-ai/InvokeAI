@@ -29,6 +29,7 @@ import { useModelsUi } from '@features/models/ui/ModelsUiContext';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Combobox, FieldLabel, Panel, Select } from '@platform/ui';
 import { Field } from '@platform/ui/Field';
 import { ScrubberField } from '@platform/ui/ScrubberField';
@@ -65,8 +66,14 @@ interface FieldControlProps {
 }
 
 // Built per option list; memoized by the rendering component per field key.
-const buildCollection = (options: readonly string[]) =>
-  createListCollection({ items: options.map((option) => ({ label: option, value: option })) });
+const buildCollection = (
+  options: readonly string[],
+  labels?: Readonly<Record<string, string>>,
+  t?: ReturnType<typeof useTranslation>['t']
+) =>
+  createListCollection({
+    items: options.map((option) => ({ label: labels?.[option] && t ? t(labels[option]) : option, value: option })),
+  });
 
 /** Names a stored default whose file is gone (or which is no longer registered), so the user can replace or clear it. */
 const useMissingModelLabel = () => {
@@ -105,8 +112,8 @@ const FieldControl = ({
     [acceptsVae, control, storedKey]
   );
   const selectCollection = useMemo(
-    () => (control.kind === 'select' ? buildCollection(control.options) : null),
-    [control]
+    () => (control.kind === 'select' ? buildCollection(control.options, control.optionLabelKeys, t) : null),
+    [control, t]
   );
 
   if (control.kind === 'number') {
@@ -198,12 +205,23 @@ export const DefaultSettingsSection = ({
   onSaved: () => void;
 }) => {
   const { t } = useTranslation();
-  // The backend answers whether FP8 Storage reaches this model; fetched here because this section is the only thing
-  // that asks. While unknown the row stays hidden: a control that arrives late beats one that does nothing.
+  // The support table distinguishes a legacy FP8 selection that may still work from one that needs recovery.
   useMountEffect(() => {
     void ensureFp8StorageSupportLoaded();
   });
-  const fp8StorageSupported = useFp8StorageSupportSelector((snapshot) => isFp8StorageSupported(snapshot, model));
+  const fp8StorageSupported = useFp8StorageSupportSelector((snapshot) =>
+    snapshot.status === 'loaded' ? isFp8StorageSupported(snapshot, model) : null
+  );
+  // Component rules need the full record, including LTX-2 generation and folder contents.
+  const isMain = model.type === 'main';
+  const catalog = useModelsSelector((snapshot) => (isMain ? snapshot.models : EMPTY_CATALOG));
+  const isCatalogLoaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
+  const catalogModel = useMemo(
+    () => catalog.find((candidate) => candidate.key === model.key) ?? model,
+    [catalog, model]
+  );
+  // The record carries its own choices, narrowed by the server.
+  const weightStorageOptions = model.weight_storage_options ?? null;
   // Generate's scheduler rules load with the section, as the FP8 answer does; the row shows disabled until they do.
   const { defaultsRules: defaultsRulesSource } = useModelsUi();
   useMountEffect(() => {
@@ -271,10 +289,10 @@ export const DefaultSettingsSection = ({
     model.type === 'main' && defaultsRulesState.status === 'ready' && !defaultsRulesState.usesDefaultVae(model);
   const fields = useMemo(
     () =>
-      getFieldsForModel(model, fp8StorageSupported, schedulerRules).filter(
+      getFieldsForModel(model, fp8StorageSupported, schedulerRules, weightStorageOptions).filter(
         (field) => !(hidesVae && field.key === 'vae')
       ),
-    [fp8StorageSupported, hidesVae, model, schedulerRules]
+    [weightStorageOptions, fp8StorageSupported, hidesVae, model, schedulerRules]
   );
   const saved = model.default_settings ?? EMPTY_SETTINGS;
   const draft = useModelDraft(model.key, selectDefaultsDraft);
@@ -284,28 +302,39 @@ export const DefaultSettingsSection = ({
   // From the draft, not this instance: a save started before the user navigated away may still be in flight.
   const isSaving = draft?.submitted !== undefined;
   const isDirty = hasDraftFields(draft);
+  const isStorageSaving =
+    isSaving &&
+    (draft.submitted?.weight_storage !== saved.weight_storage ||
+      (draft.submitted?.fp8_storage ?? null) !== (saved.fp8_storage ?? null));
 
   const setFieldValue = (key: keyof AnyModelDefaultSettings, value: unknown) => {
     // Read now, not from this render: a scrubber drag keeps the handler it started with, and a save may land meanwhile.
     const current = getModelsSnapshot().modelsByKey.get(model.key) ?? model;
     const server = current.default_settings ?? EMPTY_SETTINGS;
     const edited = applyModelDraftFields(server, getModelDraft(model.key)?.defaults);
-    recordModelDraftFields(model.key, 'defaults', { ...edited, [key]: value }, server);
+    const values = { ...edited, [key]: value };
+    if (
+      key === 'weight_storage' &&
+      value === 'fp8' &&
+      server.fp8_storage === true &&
+      typeof server.weight_storage !== 'string'
+    ) {
+      values.weight_storage = server.weight_storage;
+      values.fp8_storage = server.fp8_storage;
+    }
+    if (key === 'weight_storage' && value === null) {
+      if (server.weight_storage === undefined && server.fp8_storage !== true) {
+        delete values.weight_storage;
+      }
+      if (edited.fp8_storage === true) {
+        values.fp8_storage = null;
+      }
+    }
+    recordModelDraftFields(model.key, 'defaults', values, server);
     setError(null);
   };
 
-  // The component slots of the model's family, which depend on the components chosen so far. Only a main model has
-  // any, so the others do not follow the catalog.
-  const isMain = model.type === 'main';
-  const catalog = useModelsSelector((snapshot) => (isMain ? snapshot.models : EMPTY_CATALOG));
-  const isCatalogLoaded = useModelsSelector((snapshot) => snapshot.status === 'loaded');
   const storedComponents = settings.components ?? EMPTY_COMPONENTS;
-  // Generate's component rules read more of the model than the fields projected for this section (a Wan expert tag,
-  // say), so they judge the catalog's own record.
-  const catalogModel = useMemo(
-    () => catalog.find((candidate) => candidate.key === model.key) ?? model,
-    [catalog, model]
-  );
   const componentSlots = useMemo(
     () =>
       isMain && defaultsRulesState.status === 'ready'
@@ -368,6 +397,17 @@ export const DefaultSettingsSection = ({
     }
 
     const submitted = settings;
+    const settingsToSave = isMain ? { ...draft?.fields } : { ...submitted };
+    // Re-send a reselected selector with its cleared FP8 shadow to keep the backend from resetting it to Default.
+    if (
+      isMain &&
+      saved.fp8_storage === true &&
+      draft?.fields.fp8_storage === null &&
+      typeof settings.weight_storage === 'string' &&
+      fields.some((field) => field.key === 'weight_storage')
+    ) {
+      settingsToSave.weight_storage = settings.weight_storage;
+    }
 
     await run(
       async (owner) => {
@@ -375,7 +415,7 @@ export const DefaultSettingsSection = ({
           return;
         }
 
-        const updated = await updateModel(model.key, { default_settings: submitted }, owner.signal);
+        const updated = await updateModel(model.key, { default_settings: settingsToSave }, owner.signal);
 
         assertAccountScopeCurrent(owner);
         replaceModelInStore(updated);
@@ -384,7 +424,7 @@ export const DefaultSettingsSection = ({
       },
       (_message, saveError) => {
         failModelDraftSave(model.key, 'defaults', saved, null);
-        onError(saveError instanceof Error ? saveError.message : t('models.failedToSaveDefaults'));
+        onError(getApiErrorMessage(saveError, t('models.failedToSaveDefaults')));
       }
     );
   };
@@ -394,7 +434,7 @@ export const DefaultSettingsSection = ({
       <HStack justify="space-between">
         <Stack ref={headingRef} gap="0.5" tabIndex={-1}>
           <FieldLabel>{t('models.defaultSettings')}</FieldLabel>
-          <Text color="fg.subtle" fontSize="xs">
+          <Text color="fg" fontSize="xs">
             {t('models.defaultSettingsHelp')}
           </Text>
         </Stack>
@@ -420,8 +460,21 @@ export const DefaultSettingsSection = ({
       {hasModelDraftConflict(saved, draft) ? <DraftConflictNotice /> : null}
       <Grid gap="2.5" templateColumns="repeat(auto-fill, minmax(13rem, 1fr))">
         {fields.map((field) => {
-          const value = settings[field.key] ?? null;
+          const value =
+            field.key === 'weight_storage'
+              ? typeof settings.weight_storage === 'string'
+                ? settings.weight_storage
+                : settings.fp8_storage
+                  ? 'fp8'
+                  : null
+              : (settings[field.key] ?? null);
           const isEnabled = value !== null && value !== undefined;
+          const isStorageField = field.key === 'weight_storage' || field.key === 'fp8_storage';
+          const unsupportedStorageSelection =
+            field.key === 'weight_storage' &&
+            field.unsupportedSelection &&
+            field.unsupportedValue === value &&
+            isEnabled;
 
           return (
             <Panel key={field.key} gap="2" p="2.5" tone="surface">
@@ -433,7 +486,7 @@ export const DefaultSettingsSection = ({
                   checked={isEnabled}
                   colorPalette="accent"
                   // Without the rules there is no default to turn on, but a stored value can still be cleared.
-                  disabled={field.pending !== undefined && !isEnabled}
+                  disabled={(isStorageField && isStorageSaving) || (field.pending !== undefined && !isEnabled)}
                   size="sm"
                   onCheckedChange={(event) => setFieldValue(field.key, event.checked ? field.defaultValue : null)}
                 >
@@ -448,7 +501,7 @@ export const DefaultSettingsSection = ({
                 <FieldControl
                   control={field.control}
                   defaultValue={field.defaultValue}
-                  disabled={!isEnabled || field.pending !== undefined}
+                  disabled={!isEnabled || field.pending !== undefined || (isStorageField && isStorageSaving)}
                   label={t(field.labelKey)}
                   acceptsVae={acceptsVae}
                   modelKey={model.key}
@@ -456,10 +509,30 @@ export const DefaultSettingsSection = ({
                   value={isEnabled ? value : field.defaultValue}
                 />
               ) : null}
+              {unsupportedStorageSelection ? (
+                <HStack gap="2" justify="space-between" role="alert">
+                  <Text color="fg.warning" fontSize="xs">
+                    {t('models.weightStorageUnavailable')}
+                  </Text>
+                  <Button
+                    disabled={isStorageSaving}
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setFieldValue('weight_storage', null)}
+                  >
+                    {t('models.resetWeightStorage')}
+                  </Button>
+                </HStack>
+              ) : null}
+              {field.key === 'weight_storage' ? (
+                <Text color="fg" fontSize="xs">
+                  {t(field.helpTextKey ?? field.inheritLabelKey)}
+                </Text>
+              ) : null}
               {field.pending === 'unavailable' || (field.pending === 'loading' && isRetryingDefaultsRules) ? (
                 // One Retry button across the failure and the retry's load, so the focus it holds stays put.
                 <HStack gap="2" justify="space-between" role={field.pending === 'unavailable' ? 'alert' : 'status'}>
-                  <Text color={field.pending === 'unavailable' ? 'fg.warning' : 'fg.subtle'} fontSize="xs">
+                  <Text color={field.pending === 'unavailable' ? 'fg.warning' : 'fg'} fontSize="xs">
                     {field.pending === 'unavailable'
                       ? t('models.schedulerListUnavailable')
                       : t('models.schedulerListLoading')}
@@ -476,8 +549,8 @@ export const DefaultSettingsSection = ({
                     {field.pending === 'loading' ? t('models.schedulerListRetrying') : t('common.retry')}
                   </Button>
                 </HStack>
-              ) : (
-                <Text color="fg.subtle" fontSize="xs" role={field.pending === 'loading' ? 'status' : undefined}>
+              ) : field.key === 'weight_storage' ? null : (
+                <Text color="fg" fontSize="xs" role={field.pending === 'loading' ? 'status' : undefined}>
                   {field.pending === 'loading'
                     ? t('models.schedulerListLoading')
                     : isEnabled
@@ -493,7 +566,7 @@ export const DefaultSettingsSection = ({
         <Stack gap="2">
           <Stack gap="0.5">
             <FieldLabel>{t('models.defaultComponents')}</FieldLabel>
-            <Text color="fg.subtle" fontSize="xs">
+            <Text color="fg" fontSize="xs">
               {t('models.defaultComponentsHelp')}
             </Text>
           </Stack>

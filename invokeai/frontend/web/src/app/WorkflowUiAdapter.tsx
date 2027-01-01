@@ -167,6 +167,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
             isEditorShown: isWorkflowEditorShown(snapshot.activeProject),
             isWorkflowRunning: hasPendingWorkflowQueueItem(snapshot.activeProject.queue.items),
             projectGraph: activeWorkflow.document,
+            queueItems: snapshot.activeProject.queue.items,
             workflowValues: getProjectWidgetValues(snapshot.activeProject, 'workflow'),
             workflows: snapshot.activeProject.workflows.entries,
           };

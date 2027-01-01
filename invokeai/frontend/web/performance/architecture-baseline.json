@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 750118,
+        "brotliBytes": 750851,
         "cssRawBytes": 3142,
         "fontRawBytes": 172812,
-        "gzipBytes": 749692,
+        "gzipBytes": 750437,
         "imageRawBytes": 19188,
-        "initialRawBytes": 2022065,
+        "initialRawBytes": 2024951,
         "largestAssetRawBytes": 681856,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119267,
+        "ownedRawBytes": 119250,
         "requestCount": 27,
         "scriptRequestCount": 14,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1238645,
+        "brotliBytes": 1239929,
         "cssRawBytes": 3142,
         "fontRawBytes": 172812,
-        "gzipBytes": 1231429,
+        "gzipBytes": 1232860,
         "imageRawBytes": 19188,
-        "initialRawBytes": 3524641,
+        "initialRawBytes": 3530202,
         "largestAssetRawBytes": 681856,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 185134,
+        "ownedRawBytes": 185760,
         "requestCount": 63,
         "scriptRequestCount": 50,
         "sourceOwners": [
@@ -560,7 +560,7 @@
           "source:src/features/gallery/ui/GalleryMediaUsagePanel.tsx",
           "source:src/features/gallery/ui/GallerySearchField.tsx",
           "source:src/features/gallery/ui/GallerySearchHelp.tsx",
-          "source:src/features/gallery/ui/GallerySemanticSearchToggle.tsx",
+          "source:src/features/gallery/ui/GallerySemanticSearchButton.tsx",
           "source:src/features/gallery/ui/GalleryTileFrame.tsx",
           "source:src/features/gallery/ui/GalleryUiContext.tsx",
           "source:src/features/gallery/ui/GalleryUploadButton.tsx",
@@ -886,6 +886,7 @@
           "source:src/platform/ui/theme/themes.ts",
           "source:src/platform/ui/toaster.tsx",
           "source:src/platform/ui/useScrollAreaPhantomHeal.ts",
+          "source:src/platform/ui/video-player/videoFrameCopyKeys.ts",
           "source:src/platform/ui/wheelScrollsHorizontally.ts",
           "source:src/platform/ui/widgetOverlayRegistry.ts",
           "source:src/platform/ui/widgetOverlays.ts",
@@ -1207,7 +1208,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-12-15",
+  "capturedAt": "2026-12-19",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

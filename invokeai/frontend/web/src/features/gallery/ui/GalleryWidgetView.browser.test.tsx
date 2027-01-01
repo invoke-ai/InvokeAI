@@ -134,7 +134,6 @@ const adapter: GalleryUiAdapter = {
     setPage: noop,
     setPageInfo: noop,
     setSearchTerm: noop,
-    setSemanticSearchMode: noop,
     setSemanticSearchText: noop,
     setStarredOnly: noop,
     setView: noop,
@@ -269,29 +268,32 @@ it('ends a Select all run when the user selects an item', async () => {
   expect(mocks.widget?.selectAll.pending).toBe(false);
 });
 
-const exits = { clearSearch: vi.fn(), setSemanticSearchMode: vi.fn() };
+const clearSearch = vi.fn();
 const rankedAdapter = (values: Record<string, unknown>): GalleryUiAdapter => ({
   ...adapter,
-  gallery: { ...adapter.gallery, ...exits },
+  gallery: { ...adapter.gallery, clearSearch },
   galleryValues: resolvedValues({ galleryPage: 0, selectedBoardId: 'none', ...values }),
 });
 
 it.each([
-  { exit: 'setSemanticSearchMode', label: 'leaves semantic mode', values: { semanticSearchText: 'sun' } },
   {
-    exit: 'clearSearch',
+    clears: false,
+    label: 'keeps a typed semantic filter',
+    values: { semanticImageQuery: { kind: 'text', query: 'sun' }, semanticSearchText: 'semantic:sun' },
+  },
+  {
+    clears: true,
     label: 'ends a similarity search',
     values: { semanticImageQuery: { imageName: 'ref.png', kind: 'image' } },
   },
   {
-    exit: null,
+    clears: false,
     label: 'keeps a cluster',
     values: { semanticImageQuery: { clusterId: 'c1', kind: 'cluster', label: 'Boats' } },
   },
-] as const)('$label when the index model goes missing under it', async ({ exit, values }) => {
+] as const)('$label when the index model goes missing under it', async ({ clears, values }) => {
   mocks.galleryData = createGalleryData(createImageItem('deep-result'));
-  exits.clearSearch.mockClear();
-  exits.setSemanticSearchMode.mockClear();
+  clearSearch.mockClear();
   const queryClient = new QueryClient();
 
   await act(() =>
@@ -311,9 +313,7 @@ it.each([
   mocks.fetchImageIndexAvailability.mockResolvedValue({ modelName: 'DFN2B-CLIP', state: 'model_missing' });
   await act(() => queryClient.refetchQueries({ queryKey }));
 
-  expect(exits.setSemanticSearchMode.mock.calls.length > 0).toBe(exit === 'setSemanticSearchMode');
-  expect(exits.setSemanticSearchMode.mock.calls.every(([enabled]) => enabled === false)).toBe(true);
-  expect(exits.clearSearch.mock.calls.length > 0).toBe(exit === 'clearSearch');
+  expect(clearSearch.mock.calls.length > 0).toBe(clears);
 });
 
 describe('external reveal announcements', () => {

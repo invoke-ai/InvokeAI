@@ -15,17 +15,15 @@ type TriggerProps = Omit<ReturnType<ReturnType<typeof usePopover>['getTriggerPro
 const BUTTON_CSS = { ...INSET_BUTTON_PROPS.css, '&[aria-expanded=true]': { bg: 'colorPalette.hoverTint/10' } };
 
 /**
- * Switches the field to semantic search. While the index's model is missing it is unavailable but focusable, and
+ * Adds a `semantic:` filter to the field. While the index's model is missing it is unavailable but focusable, and
  * activating it opens a note on getting the model. One button serves both states, so a poll that flips them keeps focus.
  */
-export const GallerySemanticSearchToggle = ({
-  checked,
+export const GallerySemanticSearchButton = ({
   missingModelName,
-  onCheckedChange,
+  onClick,
 }: {
-  checked: boolean;
   missingModelName: string | null;
-  onCheckedChange: (checked: boolean) => void;
+  onClick: () => void;
 }) => {
   const { t } = useTranslation();
   const triggerIds = useTooltipTriggerIds();
@@ -45,7 +43,6 @@ export const GallerySemanticSearchToggle = ({
     open: isUnavailable && isNoteOpen,
     positioning: POSITIONING,
   });
-  const handleToggle = useCallback(() => onCheckedChange(!checked), [checked, onCheckedChange]);
   const reason = t('widgets.gallery.semanticSearchModelMissingTitle');
   const tooltip = useMemo(
     () =>
@@ -54,12 +51,10 @@ export const GallerySemanticSearchToggle = ({
           <Text>{t('widgets.gallery.searchSemantically')}</Text>
           <Text color="fg.muted">{reason}</Text>
         </Stack>
-      ) : checked ? (
-        t('widgets.gallery.exitSemanticSearch')
       ) : (
         t('widgets.gallery.searchSemantically')
       ),
-    [checked, isUnavailable, reason, t]
+    [isUnavailable, reason, t]
   );
 
   return (
@@ -68,12 +63,12 @@ export const GallerySemanticSearchToggle = ({
         <IconButton
           {...INSET_BUTTON_PROPS}
           aria-label={t('widgets.gallery.semanticSearchAriaLabel')}
-          color={checked && !isUnavailable ? 'fg.warning' : 'fg.muted'}
+          color="fg.muted"
           css={BUTTON_CSS}
           variant="ghost"
           {...(isUnavailable
             ? { ...(popover.getTriggerProps() as TriggerProps), 'aria-describedby': reasonId, 'aria-disabled': true }
-            : { 'aria-pressed': checked, onClick: handleToggle })}
+            : { onClick })}
         >
           <Box display="inline-flex" position="relative">
             <Icon as={SearchSparklesIcon} boxSize="3.5" />

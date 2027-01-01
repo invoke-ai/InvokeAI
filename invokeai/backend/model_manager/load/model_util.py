@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import stat
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -38,15 +39,20 @@ GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 330 * 2**20
 # DeepBeepMeep/LTX-2 1798f80b: cold Gemma4 parser peak 437.62 MiB over baseline,
 # including 30.70 MiB of files. Generic TextLLM parses the same assets at 436.79 MiB.
 GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 450 * 2**20
-_TOKENIZER_FILENAMES = {
+# Matched without regard to case: on a file system that folds it, the parser opens these under any spelling.
+_VOCABULARY_FILENAMES = {
+    "tokenizer.json",
     "tokenizer.json.gz",
     "tokenizer.model",
     "spiece.model",
     "sentencepiece.bpe.model",
+    "tiktoken.model",
     "tekken.json",
     "vocab.json",
     "vocab.txt",
     "merges.txt",
+}
+_TOKENIZER_CONFIG_FILENAMES = {
     "tokenizer_config.json",
     "special_tokens_map.json",
     "added_tokens.json",
@@ -58,6 +64,27 @@ _TOKENIZER_FILENAMES = {
     "video_preprocessor_config.json",
     "feature_extractor_config.json",
 }
+
+# The pattern Transformers' get_fast_tokenizer_file applies, with search(), to the names a config lists.
+_VERSIONED_TOKENIZER_PATTERN = re.compile(r"tokenizer\.(.*)\.json")
+
+
+def is_fast_vocabulary_name(name: str) -> bool:
+    """Whether Transformers can pick a file of this name as a tokenizer's fast vocabulary."""
+    return name == "tokenizer.json" or _VERSIONED_TOKENIZER_PATTERN.search(name) is not None
+
+
+def _is_vocabulary_name(name: str) -> bool:
+    name = name.casefold()
+    return name in _VOCABULARY_FILENAMES or is_fast_vocabulary_name(name)
+
+
+class TensorlessAdapter:
+    """Marks a tokenizer wrapper that is no `PreTrainedTokenizerBase` and, like one, holds no tensors."""
+
+
+# Types that hold no tensors: `calc_model_size_by_data` records next to nothing for them.
+TENSORLESS_MODEL_TYPES = (SchedulerMixin, PreTrainedTokenizerBase, ProcessorMixin, TensorlessAdapter)
 
 
 def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
@@ -110,6 +137,8 @@ def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
     elif isinstance(model, PreTrainedTokenizerBase):
         # Catch-all for other tokenizer types (e.g., Qwen2Tokenizer, Qwen3Tokenizer).
         # Tokenizers are small relative to models, so returning 0 is acceptable.
+        return 0
+    elif isinstance(model, TensorlessAdapter):
         return 0
     elif isinstance(model, ProcessorMixin):
         # Multimodal processors (e.g. Qwen3VLProcessor, loaded as the MiniMax H3 Processor
@@ -257,14 +286,12 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     bit8_files = {f for f in all_files if ".8bit." in f.name or ".8bit-" in f.name}
     other_files = set(all_files) - fp16_files - bit8_files
 
-    if not variant:  # ModelRepoVariant.DEFAULT evaluates to empty string for compatability with HF
-        files = other_files
-    elif variant == "fp16":
+    if variant == "fp16":
         files = fp16_files
     elif variant == "8bit":
         files = bit8_files
     else:
-        raise NotImplementedError(f"Unknown variant: {variant}")
+        files = other_files
 
     # try read from index if exists
     index_postfix = ".index.json"
@@ -317,27 +344,52 @@ def iter_tokenizer_assets(directory: Path, pattern: str) -> Iterator[Path]:
         reraise_allocation_failure(e)
 
 
+def iter_vocabulary_files(directory: Path) -> Iterator[Path]:
+    """Every file below a tokenizer folder, at any depth and in any spelling, that can be its vocabulary.
+
+    For loaders whose load decision follows a path in tokenizer_config.json, which can name a vocabulary anywhere.
+    Links to folders are not followed. A vocabulary the config names outside the folder, or behind such a link, is read
+    by the parser but not found here, so sizing does not charge its bytes.
+    """
+    pending = [directory]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not entry.is_junction():
+                            pending.append(Path(entry.path))
+                    elif _is_vocabulary_name(entry.name):
+                        yield Path(entry.path)
+        except OSError as e:
+            reraise_allocation_failure(e)
+
+
 def calc_tokenizer_size_by_fs(
     model_path: Path,
     subfolder: Optional[str] = None,
     *,
     runtime_overhead_bytes: int = 0,
+    search_subfolders: bool = False,
 ) -> int:
     """Sum known tokenizer/processor files without reading or validating their contents.
 
     The loader owns vocabulary selection; count alternate known files conservatively rather than
     reproducing the parser's selection rules. Add the family's measured allowance on cold admission.
+    `search_subfolders` also counts every vocabulary `iter_vocabulary_files` finds.
     """
     path = model_path / subfolder if subfolder is not None else model_path
     try:
         files = [
             file
             for file in path.iterdir()
-            if file.name in _TOKENIZER_FILENAMES or (file.name.startswith("tokenizer.") and file.name.endswith(".json"))
+            if file.name.casefold() in _TOKENIZER_CONFIG_FILENAMES or _is_vocabulary_name(file.name)
         ]
     except OSError as e:
         reraise_allocation_failure(e)
         return runtime_overhead_bytes
+    if search_subfolders:
+        files = list({*files, *iter_vocabulary_files(path)})
     files.extend(iter_tokenizer_assets(path / "additional_chat_templates", "*.jinja"))
     size = runtime_overhead_bytes
     for file in files:
@@ -362,7 +414,10 @@ class TokenizerSizing:
 
     directory: Path | None
     cold_overhead_bytes: int
+    search_subfolders: bool = False
 
     def estimates(self, *, include_host: bool) -> tuple[int, int | None]:
-        size_fs = calc_tokenizer_size_by_fs(self.directory) if self.directory is not None else 0
+        size_fs = 0
+        if self.directory is not None:
+            size_fs = calc_tokenizer_size_by_fs(self.directory, search_subfolders=self.search_subfolders)
         return size_fs, size_fs + self.cold_overhead_bytes if include_host else None

@@ -36,25 +36,59 @@ from invokeai.backend.model_manager.util.llamacpp_t5 import (
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 
 
-def _read_text_encoder_model_type(mod: ModelOnDisk) -> str | None:
-    """Return ``model_type`` from the encoder's ``config.json``.
+def resolve_wan_t5_encoder_dir(model_path: Path) -> Path:
+    """The folder a Diffusers-layout UMT5 encoder is loaded from: `text_encoder/` where there is one, else the root.
 
-    Diffusers encoder folders may live at the root (``config.json``) or under a
-    ``text_encoder/`` subdirectory. UMT5-XXL sets ``model_type`` to ``"umt5"``;
-    a regular T5-XXL would be ``"t5"``.
+    Identification and `WanT5EncoderLoader` both call this, so that identification judges the folder the loader opens.
     """
-    candidates: list[Path] = [mod.path / "text_encoder" / "config.json", mod.path / "config.json"]
-    for path in candidates:
-        if path.exists():
+    nested = model_path / "text_encoder"
+    return nested if nested.exists() else model_path
+
+
+def _model_type_in(config_path: Path) -> str | None:
+    """The ``model_type`` a ``config.json`` names, or None."""
+    with config_path.open("r", encoding="utf-8") as f:
+        model_type = json.load(f).get("model_type")
+    return model_type.lower() if isinstance(model_type, str) else None
+
+
+def _read_text_encoder_model_type(mod: ModelOnDisk) -> str | None:
+    """Return the encoder's ``model_type``: ``"umt5"`` for UMT5-XXL, ``"t5"`` for a regular T5-XXL.
+
+    The ``config.json`` of the folder the loader opens decides. The root one stands in where that file names no type,
+    and for a ``text_encoder/`` holding only an adapter, which transformers loads through its base model.
+
+    Raises:
+        InvalidMatchError: The root config says this is a UMT5 encoder, but the loader cannot read its folder's config.
+        NotAMatchError: That config cannot be read and nothing else says what the folder is.
+    """
+    folder = resolve_wan_t5_encoder_dir(mod.path)
+    root_config = mod.path / "config.json"
+    problem: str | None = None
+    if folder != mod.path:
+        config_path = folder / "config.json"
+        if config_path.exists():
             try:
-                with path.open("r", encoding="utf-8") as f:
-                    config = json.load(f)
-            except (json.JSONDecodeError, OSError):
-                continue
-            mt = config.get("model_type")
-            if isinstance(mt, str):
-                return mt.lower()
-    return None
+                if model_type := _model_type_in(config_path):
+                    return model_type
+            except (ValueError, OSError, RecursionError) as e:
+                problem = f"{config_path} cannot be read ({e})"
+        elif not (folder / "adapter_config.json").is_file():
+            problem = f"{config_path} is missing"
+
+    root_model_type: str | None = None
+    if root_config.exists():
+        try:
+            root_model_type = _model_type_in(root_config)
+        except (json.JSONDecodeError, OSError, RecursionError):
+            pass
+
+    if problem is None:
+        return root_model_type
+    if root_model_type == "umt5":
+        # `InvalidMatchError`, so an install says why and re-identifying keeps the record.
+        raise InvalidMatchError(f"this UMT5 encoder is loaded from text_encoder/, but {problem}")
+    raise NotAMatchError(problem)
 
 
 class WanT5Encoder_WanT5Encoder_Config(Config_Base):

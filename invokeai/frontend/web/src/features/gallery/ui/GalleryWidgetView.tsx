@@ -33,7 +33,6 @@ import {
   getGallerySearchScope,
   getGallerySearchTerm,
   getGallerySemanticImageQuery,
-  getGallerySemanticSearchText,
   getGalleryStarredOnly,
   getGalleryStateView,
   getGalleryTotalImages,
@@ -117,16 +116,14 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   const settings = getGallerySettings(galleryValues);
   const queryClient = useQueryClient();
   const semanticQuery = useGallerySemanticImageQuery(galleryValues.semanticImageQuery);
-  // Ranking needs the index's model. Without it a semantic field returns to metadata search and a similarity search
-  // ends; a cluster is a client-held list and stays. Null otherwise, so polls that find it still missing do nothing.
+  // Ranking needs the index's model, so without it a similarity search ends. A cluster is a client-held list and stays;
+  // a typed `semantic:` filter stays for the field to explain. Null then, so polls that find it still missing do nothing.
   const leaveRankedSearchRef = useRef<(() => void) | null>(null);
   // eslint-disable-next-line react/refs
   leaveRankedSearchRef.current =
-    getGallerySemanticSearchText(galleryValues) !== null
-      ? () => galleryCommands.setSemanticSearchMode(false)
-      : semanticQuery !== null && semanticQuery.kind !== 'cluster'
-        ? () => galleryCommands.clearSearch()
-        : null;
+    semanticQuery !== null && semanticQuery.kind !== 'cluster' && semanticQuery.kind !== 'text'
+      ? () => galleryCommands.clearSearch()
+      : null;
 
   useMountEffect(() => subscribeImageIndexModelMissing(queryClient, () => leaveRankedSearchRef.current?.()));
 
@@ -148,7 +145,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   });
 
   const { loadMore, selectedBoardId, total } = data;
-  // No strip under a ranked result (no starred filter applies), under the starred-only listing (it would repeat the
+  // No strip under a ranked result (stars stay in relevance order), under the starred-only listing (it would repeat the
   // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board). Select all reads
   // the same answer, so it never selects starred items the view leaves out.
   const showsStarredStrip = semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0;

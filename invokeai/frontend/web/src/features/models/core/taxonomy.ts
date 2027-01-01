@@ -38,6 +38,8 @@ export const MODEL_CATEGORIES: CategoryDefinition[] = [
   { label: 'SigLIP', pluralLabel: 'SigLIPs', type: 'siglip' },
   { label: 'FLUX Redux', pluralLabel: 'FLUX Reduxes', type: 'flux_redux' },
   { label: 'Image-to-Image', pluralLabel: 'Image-to-Image Models', type: 'spandrel_image_to_image' },
+  { label: 'Kandinsky ImageSR', pluralLabel: 'Kandinsky ImageSR Models', type: 'kandinsky_image_sr' },
+  { label: 'SAM 3', pluralLabel: 'SAM 3 Models', type: 'sam3' },
   { label: 'LLaVA OneVision', pluralLabel: 'LLaVA OneVision Models', type: 'llava_onevision' },
   { label: 'Text LLM', pluralLabel: 'Text LLMs', type: 'text_llm' },
   { label: 'External Generator', pluralLabel: 'External Generators', type: 'external_image_generator' },

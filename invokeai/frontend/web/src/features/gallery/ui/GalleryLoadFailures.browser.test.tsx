@@ -164,7 +164,6 @@ const Harness = ({
         setPage: (galleryPage: number) => patch({ galleryPage }),
         setPageInfo: noop,
         setSearchTerm: (searchTerm: string) => patch({ galleryPage: 0, searchTerm }),
-        setSemanticSearchMode: noop,
         setSemanticSearchText: noop,
         setStarredOnly: (starredOnly: boolean) => patch({ starredOnly }),
         setView: (galleryView: string) => patch({ galleryView }),
