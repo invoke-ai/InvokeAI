@@ -470,6 +470,61 @@ describe('GeneratePresetsPopover', () => {
     expect(triggerLabel()).toBe('widgets.generate.presets');
   });
 
+  it('keeps Update from writing to a preset whose delete is pending, and saves for good once that is undone', async () => {
+    const stored = {
+      current: [
+        { id: 'p', label: 'Mine', values: { ...getDefaultGenerateSettings(model), steps: 12 } },
+      ] as GeneratePresetRecord[],
+    };
+    const values = { current: { ...getDefaultGenerateSettings(model), model, steps: 30 } as Record<string, unknown> };
+    const buildAdapter = () =>
+      ({
+        ...ADAPTER,
+        generateValues: { getSnapshot: () => values.current, subscribe: () => () => {} },
+        models: { ...ADAPTER.models, catalog: [model] },
+        presets: {
+          ...ADAPTER.presets,
+          presets: stored.current,
+          remove: (id: string) => {
+            stored.current = stored.current.filter((preset) => preset.id !== id);
+          },
+          update: (id: string, next: Record<string, unknown>) => {
+            stored.current = stored.current.map((preset) => (preset.id === id ? { ...preset, values: next } : preset));
+          },
+        },
+        settings: {
+          ...ADAPTER.settings,
+          patchGenerateSettings: (patch: Record<string, unknown>) => {
+            values.current = { ...values.current, ...patch };
+          },
+        },
+      }) as unknown as GenerationUiAdapter;
+    const byLabel = (label: string) => document.querySelector<HTMLButtonElement>(`[aria-label^="${label}"]`)!;
+    const updateButton = () => byLabel('widgets.generate.updatePresetNamed');
+    await renderAdapter(buildAdapter());
+    await openPresets();
+    await clickPreset('Mine');
+    values.current = { ...values.current, steps: 20 };
+    await renderAdapter(buildAdapter());
+    await act(() => userEvent.click(byLabel('widgets.generate.presets')));
+    expect(updateButton().disabled).toBe(false);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      await act(() => byLabel('common.delete: Mine').click());
+      expect(updateButton().disabled).toBe(true);
+
+      await act(() => byLabel('common.list.undoDelete').click());
+      expect(updateButton().disabled).toBe(false);
+      await act(() => updateButton().click());
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(stored.current).toEqual([expect.objectContaining({ values: expect.objectContaining({ steps: 20 }) })]);
+  });
+
   it('renames a preset in place of its row, and focus returns to the row', async () => {
     const rename = vi.mocked(ADAPTER.presets.rename);
     rename.mockClear();

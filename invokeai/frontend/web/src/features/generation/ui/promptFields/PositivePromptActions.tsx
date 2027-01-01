@@ -7,6 +7,7 @@ import type {
   GenerateSettings,
   ImageWithDims,
 } from '@features/generation/core/types';
+import type { SystemPromptRecord } from '@features/generation/data/systemPrompts';
 import type { DynamicPromptsFieldConfig } from '@features/generation/ui/promptFields/DynamicPromptsPanel';
 import type { PromptEditor } from '@features/generation/ui/promptFields/promptEditor';
 import type { PromptTemplateChange } from '@features/generation/ui/promptFields/PromptTemplatesButton';
@@ -58,6 +59,7 @@ import { createUuid } from '@platform/browser/randomUuid';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton } from '@platform/ui/Button';
+import { usePendingDeleteController } from '@platform/ui/list/ListItem';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import {
   PopoverContent,
@@ -632,6 +634,8 @@ const usePromptRewritePopover = ({
   };
 };
 
+const getSystemPromptKey = (prompt: SystemPromptRecord) => prompt.id;
+
 const ExpandPromptButton = memo(function ExpandPromptButton({
   hasPrompt,
   isDisabled,
@@ -689,6 +693,8 @@ const ExpandPromptButton = memo(function ExpandPromptButton({
   const conditioningImage = suggestedImage && canReadImages && isImageIncluded ? suggestedImage : null;
   // The list is behind the popover, so a closed button has nothing to fetch.
   const systemPrompts = useSystemPrompts({ isEnabled: isOpen });
+  // Outlives the popover, so a delete keeps its Undo window through a close.
+  const systemPromptDeletes = usePendingDeleteController({ getKey: getSystemPromptKey });
   const suggestedSystemPromptId = conditioningImage ? suggestion?.imageSystemPromptId : suggestion?.systemPromptId;
   // Resolve selection at read time after deletion or without an explicit choice.
   const effectiveSystemPromptId = resolveSelectedSystemPromptId(
@@ -807,6 +813,7 @@ const ExpandPromptButton = memo(function ExpandPromptButton({
                     ) : null}
                     <SystemPromptsField
                       catalog={systemPrompts}
+                      deleteController={systemPromptDeletes}
                       selectedId={effectiveSystemPromptId}
                       onSelect={setSelectedSystemPromptId}
                     />

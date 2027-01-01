@@ -10,18 +10,13 @@ import {
   SYSTEM_PROMPT_MAX_TOKENS_MAX,
   SYSTEM_PROMPT_MAX_TOKENS_MIN,
 } from '@features/generation/core/systemPrompts';
+import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from '@features/generation/ui/promptFields/PromptPanelHeader';
 // Use subpaths to respect the importer budget.
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
-import {
-  ListItem,
-  ListItemUndo,
-  type PendingDeleteController,
-  usePendingDeleteController,
-  usePendingDeletes,
-} from '@platform/ui/list/ListItem';
+import { ListItem, ListItemUndo, type PendingDeleteController, usePendingDeletes } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Select } from '@platform/ui/Select';
@@ -32,6 +27,8 @@ import { useTranslation } from 'react-i18next';
 
 interface SystemPromptsFieldProps {
   catalog: SystemPromptCatalog;
+  /** Owned by the popover's trigger, so a delete keeps its Undo window through Done or a close. */
+  deleteController: PendingDeleteController<SystemPromptRecord>;
   selectedId: string | null;
   /** A state setter: a delete decides from the selection as it is when it commits. */
   onSelect: Dispatch<SetStateAction<string | null>>;
@@ -49,8 +46,6 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { content: '', maxTokens: '', name: '' };
 
-const getPromptKey = (prompt: SystemPromptRecord) => prompt.id;
-
 /** The manage list; a delete waits out its Undo row whether the list stays open or not. */
 const SystemPromptList = ({
   canEdit,
@@ -59,7 +54,6 @@ const SystemPromptList = ({
   selectedId,
   onCommitDelete,
   onDeleteError,
-  onDeleteStart,
   onDuplicate,
   onEdit,
   onSelect,
@@ -70,7 +64,6 @@ const SystemPromptList = ({
   selectedId: string | null;
   onCommitDelete: (prompt: SystemPromptRecord) => Promise<void>;
   onDeleteError: (error: unknown) => void;
-  onDeleteStart: () => void;
   onDuplicate: (prompt: SystemPromptRecord) => void;
   onEdit: (prompt: SystemPromptRecord) => void;
   onSelect: (id: string) => void;
@@ -107,14 +100,7 @@ const SystemPromptList = ({
               // Shared by someone else: says why it has no edit controls, without adding colour.
               trailing={isEditable ? undefined : t('widgets.generate.systemPrompts.shared')}
               title={prompt.name}
-              onDelete={
-                isEditable
-                  ? (row) => {
-                      onDeleteStart();
-                      deletes.remove(prompt, row);
-                    }
-                  : undefined
-              }
+              onDelete={isEditable ? (row) => deletes.remove(prompt, row) : undefined}
               onEdit={isEditable ? () => onEdit(prompt) : undefined}
               onPress={() => onSelect(prompt.id)}
             />
@@ -125,9 +111,10 @@ const SystemPromptList = ({
   );
 };
 
-export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemPromptsFieldProps) => {
+export const SystemPromptsField = ({ catalog, deleteController, onSelect, selectedId }: SystemPromptsFieldProps) => {
   const { canEdit, prompts } = catalog;
   const { t } = useTranslation();
+  const { notifications } = useGenerationUi();
   const selectId = useId();
   const nameFieldId = useId();
   const maxTokensFieldId = useId();
@@ -136,8 +123,6 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // This field stays mounted while its popover is closed, so a delete keeps its Undo window through Done or a close.
-  const promptDeletes = usePendingDeleteController({ getKey: getPromptKey });
 
   const collection = useMemo(
     () => createListCollection({ items: prompts.map(({ id, name }) => ({ label: name, value: id })) }),
@@ -151,11 +136,13 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
   }, []);
 
   const startCreate = useCallback(() => {
+    setError(null);
     setDraft(EMPTY_DRAFT);
     setEditorTarget({ record: null });
   }, []);
 
   const startEdit = useCallback((record: SystemPromptRecord) => {
+    setError(null);
     setDraft({
       content: record.content,
       maxTokens: record.maxTokens === null ? '' : String(record.maxTokens),
@@ -194,7 +181,7 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
     try {
       saved = editorTarget.record ? await catalog.update(editorTarget.record, payload) : await catalog.create(payload);
     } catch (caught) {
-      // Unwrap errors inline; this popover has no toast surface.
+      // Inline, beside the draft it leaves open.
       setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')));
       return;
     } finally {
@@ -211,14 +198,17 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
 
   const duplicatePrompt = useCallback(
     async (prompt: SystemPromptRecord) => {
-      setError(null);
-
       let copy: SystemPromptRecord;
 
       try {
         copy = await catalog.duplicate(prompt);
       } catch (caught) {
-        setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')));
+        // A toast, since the list may have closed by the time the copy fails.
+        notifications.reportError({
+          area: 'duplicate-system-prompt',
+          message: getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')),
+          namespace: 'generation',
+        });
         return;
       }
 
@@ -226,10 +216,9 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
       onSelect(copy.id);
       startEdit(copy);
     },
-    [catalog, onSelect, startEdit, t]
+    [catalog, notifications, onSelect, startEdit, t]
   );
 
-  const clearError = useCallback(() => setError(null), []);
   const commitDelete = useCallback(
     async (prompt: SystemPromptRecord) => {
       await catalog.remove(prompt);
@@ -238,10 +227,15 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
     },
     [catalog, onSelect]
   );
-  // Inline, since this popover has no toast surface.
+  // A toast, since the popover may have closed by the time the delete fails.
   const reportDeleteError = useCallback(
-    (caught: unknown) => setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotDelete'))),
-    [t]
+    (caught: unknown) =>
+      notifications.reportError({
+        area: 'delete-system-prompt',
+        message: getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotDelete')),
+        namespace: 'generation',
+      }),
+    [notifications, t]
   );
 
   const handleSave = useCallback(() => void saveDraft(), [saveDraft]);
@@ -356,17 +350,17 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
         ) : (
           <SystemPromptList
             canEdit={canEdit}
-            deleteController={promptDeletes}
+            deleteController={deleteController}
             prompts={prompts}
             selectedId={selectedId}
             onCommitDelete={commitDelete}
             onDeleteError={reportDeleteError}
-            onDeleteStart={clearError}
             onDuplicate={handleDuplicate}
             onEdit={startEdit}
             onSelect={onSelect}
           />
         )}
+        {/* A save that failed after Cancel closed its editor reports here. */}
         {error ? (
           <Text color="fg.error" fontSize="md" role="alert">
             {error}
@@ -403,12 +397,6 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
           </IconButton>
         </Tooltip>
       </HStack>
-      {/* A delete that failed after Done closed the list reports here. */}
-      {error ? (
-        <Text color="fg.error" fontSize="md" role="alert">
-          {error}
-        </Text>
-      ) : null}
     </Field>
   );
 };

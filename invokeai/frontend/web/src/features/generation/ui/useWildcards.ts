@@ -12,16 +12,33 @@ import {
   wildcardsQueryOptions,
 } from '@features/generation/data/wildcards';
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
-import { getApiErrorMessage } from '@platform/transport/http';
+import { ApiError, getApiErrorMessage } from '@platform/transport/http';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 export interface WildcardWrite {
   name: string;
   values: string[];
-  /** Present to update that wildcard; absent to create a new one. */
+  /** Present to update that wildcard, or recreate it if it is gone; absent to create a new one. */
   id?: string;
 }
+
+const writeWildcard = async ({ id, name, values }: WildcardWrite, owner: AccountScope): Promise<void> => {
+  if (id !== undefined) {
+    try {
+      await updateWildcard(id, { name, values });
+      return;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        throw error;
+      }
+
+      assertAccountScopeCurrent(owner);
+    }
+  }
+
+  await createWildcard({ name, values });
+};
 
 /** Report completed writes on partial success so retries do not duplicate them. */
 export class WildcardWriteError extends Error {
@@ -177,13 +194,7 @@ export const useWildcards = (): WildcardCatalog => {
         for (const write of writes) {
           assertAccountScopeCurrent(owner);
           attempted = true;
-
-          if (write.id === undefined) {
-            await createWildcard({ name: write.name, values: write.values });
-          } else {
-            await updateWildcard(write.id, { name: write.name, values: write.values });
-          }
-
+          await writeWildcard(write, owner);
           assertAccountScopeCurrent(owner);
           done++;
         }

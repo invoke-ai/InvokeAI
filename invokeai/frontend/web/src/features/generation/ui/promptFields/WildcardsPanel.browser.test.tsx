@@ -4,10 +4,12 @@ import type { ComponentProps } from 'react';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { WildcardsPanel } from '@features/generation/ui/promptFields/WildcardsPanel';
+import { useWildcards } from '@features/generation/ui/useWildcards';
 import { WILDCARD_COLLECTION_FORMATS } from '@features/generation/ui/wildcardFiles';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
 import { usePendingDeleteController } from '@platform/ui/list/ListItem';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -48,6 +50,23 @@ const getWildcardKey = (wildcard: WildcardRecord) => wildcard.id;
 const Panel = (props: Omit<ComponentProps<typeof WildcardsPanel>, 'deleteController'>) => (
   <WildcardsPanel {...props} deleteController={usePendingDeleteController({ getKey: getWildcardKey })} />
 );
+
+/** The panel over the real catalog hook. */
+const LivePanel = () => {
+  const deleteController = usePendingDeleteController({ getKey: getWildcardKey });
+
+  return (
+    <>
+      <button aria-label="End Undo windows" type="button" onClick={deleteController.flush} />
+      <WildcardsPanel
+        catalog={useWildcards()}
+        deleteController={deleteController}
+        showSyntaxHighlighting={false}
+        onInsert={vi.fn()}
+      />
+    </>
+  );
+};
 
 const renderPanel = async (
   showSyntaxHighlighting = true,
@@ -156,6 +175,26 @@ describe('a failed wildcard read', () => {
 });
 
 describe('deleting a wildcard', () => {
+  const importReplacingColors = async () => {
+    await act(() =>
+      userEvent.upload(
+        host!.querySelector<HTMLInputElement>('input[accept]')!,
+        new File(['blue'], 'colors.txt', { type: 'text/plain' })
+      )
+    );
+    const dialog = await vi.waitFor(() => {
+      const element = document.querySelector('[role="alertdialog"][data-state="open"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    await act(() => dialog.querySelector<HTMLInputElement>('input[value="replace"]')!.click());
+    await act(() =>
+      [...dialog.querySelectorAll('button')]
+        .find((button) => button.textContent === 'widgets.generate.dynamicPrompts.import')!
+        .click()
+    );
+  };
+
   it('deletes without asking once the panel closes, keeping an Undo until then', async () => {
     const remove = vi.fn(() => Promise.resolve());
     await renderPanel(true, { ...catalog, remove });
@@ -172,6 +211,80 @@ describe('deleting a wildcard', () => {
     root = null;
 
     expect(remove).toHaveBeenCalledExactlyOnceWith('w1');
+  });
+
+  it('is withdrawn by an import that replaces the wildcard', async () => {
+    const remove = vi.fn(() => Promise.resolve());
+    const applyWrites = vi.fn(() => Promise.resolve(1));
+    accountLifecycle.activate('wildcard-import-replace');
+    await renderPanel(true, { ...catalog, applyWrites, remove });
+    await act(() =>
+      userEvent.click(host!.querySelector<HTMLButtonElement>('button[aria-label="common.delete: __colors__"]')!)
+    );
+
+    await importReplacingColors();
+    await vi.waitFor(() =>
+      expect(applyWrites).toHaveBeenCalledExactlyOnceWith(
+        [{ id: 'w1', name: 'colors', values: ['blue'] }],
+        expect.anything()
+      )
+    );
+
+    // Unmounting commits whatever is still pending, as the timer would.
+    await act(() => root?.unmount());
+    root = null;
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('already in flight is waited out by an import, which creates the wildcard again', async () => {
+    const stored = new Map([['w1', { name: 'colors', values: ['red'] }]]);
+    const writes: string[] = [];
+    let finishDelete!: () => void;
+    const deleting = new Promise<void>((resolve) => {
+      finishDelete = resolve;
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const method = init?.method ?? 'GET';
+      const id = new URL(input instanceof Request ? input.url : input, location.href).pathname.split('/').pop()!;
+      if (method === 'GET') {
+        return Response.json([...stored].map(([key, wildcard]) => ({ id: key, ...wildcard })));
+      }
+      writes.push(method);
+      if (method === 'DELETE') {
+        await deleting;
+        stored.delete(id);
+        return new Response(null, { status: 204 });
+      }
+      if (method === 'PATCH' && !stored.has(id)) {
+        return Response.json({ detail: 'Wildcard not found' }, { status: 404 });
+      }
+      stored.set(id || 'w2', JSON.parse(init!.body as string) as { name: string; values: string[] });
+      return Response.json({});
+    });
+    accountLifecycle.activate('wildcard-import-recreate');
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(() =>
+      root!.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChakraProvider value={system}>
+            <LivePanel />
+          </ChakraProvider>
+        </QueryClientProvider>
+      )
+    );
+    const byLabel = (label: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    await vi.waitFor(() => expect(byLabel('common.delete: __colors__')).not.toBeNull());
+    await act(() => byLabel('common.delete: __colors__')!.click());
+    await act(() => byLabel('End Undo windows')!.click());
+
+    await importReplacingColors();
+    expect(writes).toEqual(['DELETE']);
+    await act(() => finishDelete());
+
+    await vi.waitFor(() => expect(writes).toEqual(['DELETE', 'PATCH', 'POST']));
+    expect([...stored.values()]).toEqual([{ name: 'colors', values: ['blue'] }]);
   });
 });
 

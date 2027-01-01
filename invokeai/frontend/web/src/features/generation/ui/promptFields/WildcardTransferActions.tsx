@@ -1,7 +1,9 @@
 import type { WildcardImportEntry, WildcardImportResolution } from '@features/generation/core/wildcardTransfer';
+import type { WildcardRecord } from '@features/generation/data/wildcards';
 import type { WildcardCatalog } from '@features/generation/ui/useWildcards';
 import type { WildcardExportFormat, WildcardFileSource } from '@features/generation/ui/wildcardFiles';
 import type { AccountScope } from '@platform/state/accountLifecycle';
+import type { PendingDeleteController } from '@platform/ui/list/ListItem';
 import type { ChangeEvent } from 'react';
 
 import { HStack, Menu, Portal } from '@chakra-ui/react';
@@ -35,8 +37,36 @@ const IMPORT_SOURCES = ['files', 'folder'] as const;
 /** Not in React's DOM typings, and `multiple` comes along with it implicitly. */
 const DIRECTORY_INPUT_PROPS = { directory: '', webkitdirectory: '' } as unknown as { webkitdirectory: string };
 
+/** Keeps wildcards about to be overwritten: undoes their pending deletes, and waits out those already committing. */
+const withdrawDeletes = (
+  controller: PendingDeleteController<WildcardRecord>,
+  ids: readonly string[]
+): Promise<void> => {
+  for (const id of ids) {
+    controller.undo(id);
+  }
+
+  return new Promise((resolve) => {
+    const settle = () => {
+      if (!ids.some((id) => controller.getSnapshot().has(id))) {
+        unsubscribe();
+        resolve();
+      }
+    };
+    const unsubscribe = controller.subscribe(settle);
+
+    settle();
+  });
+};
+
 /** Import CRUD operations sequentially; stop at the first failure and report completed writes. */
-export const WildcardTransferActions = ({ catalog }: { catalog: WildcardCatalog }) => {
+export const WildcardTransferActions = ({
+  catalog,
+  deleteController,
+}: {
+  catalog: WildcardCatalog;
+  deleteController: PendingDeleteController<WildcardRecord>;
+}) => {
   const { t } = useTranslation();
   const { notifications } = useGenerationUi();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -72,6 +102,10 @@ export const WildcardTransferActions = ({ catalog }: { catalog: WildcardCatalog 
         const actions = getWildcardImportActions(entries, resolutions, new Set(catalog.wildcards.map((w) => w.name)));
 
         actionCount = actions.length;
+        await withdrawDeletes(
+          deleteController,
+          actions.flatMap((action) => action.id ?? [])
+        );
         notifications.info(
           t('widgets.generate.dynamicPrompts.importedCount', { count: await catalog.applyWrites(actions, owner) })
         );
@@ -94,7 +128,7 @@ export const WildcardTransferActions = ({ catalog }: { catalog: WildcardCatalog 
         setPendingImport(null);
       }
     },
-    [catalog, notifications, reportError, t]
+    [catalog, deleteController, notifications, reportError, t]
   );
 
   const startImport = useCallback(

@@ -448,7 +448,7 @@ export const WildcardsPanel = ({
 
       {isUnreadable ? null : (
         <PopoverFooter>
-          <WildcardTransferActions catalog={catalog} />
+          <WildcardTransferActions catalog={catalog} deleteController={deleteController} />
         </PopoverFooter>
       )}
 

@@ -15,7 +15,7 @@ import {
   ListItem,
   ListItemEditForm,
   ListItemUndo,
-  type PendingDeleteController,
+  type PendingDeletes,
   usePendingDeleteController,
   usePendingDeletes,
 } from '@platform/ui/list/ListItem';
@@ -209,7 +209,7 @@ const getPresetKey = (preset: GeneratePresetRecord) => preset.id;
 const PresetList = ({
   activePresetId,
   canUpdate,
-  deleteController,
+  deletes,
   editor,
   includePrompts,
   listRef,
@@ -217,13 +217,12 @@ const PresetList = ({
   onApply,
   onCancelEdit,
   onEdit,
-  onRemove,
   onSubmitEdit,
   onUpdate,
 }: {
   activePresetId: string | null;
   canUpdate: boolean;
-  deleteController: PendingDeleteController<GeneratePresetRecord>;
+  deletes: PendingDeletes<GeneratePresetRecord>;
   editor: PresetEditorSubject | null;
   includePrompts: boolean;
   listRef: RefObject<HTMLDivElement | null>;
@@ -231,13 +230,10 @@ const PresetList = ({
   onApply: (preset: GeneratePresetRecord) => void;
   onCancelEdit: () => void;
   onEdit: (preset: GeneratePresetRecord) => void;
-  onRemove: (preset: GeneratePresetRecord) => void;
   onSubmitEdit: (label: string, includePrompts: boolean) => void;
   onUpdate: (preset: GeneratePresetRecord) => void;
 }) => {
   const { t } = useTranslation();
-  // The active preset is derived from the settings, which a delete leaves alone: Undo brings it back as active.
-  const deletes = usePendingDeletes(deleteController, { commit: onRemove });
   const formFor = (preset: GeneratePresetRecord | null) => (
     <PresetForm
       key={preset?.id ?? 'new'}
@@ -309,7 +305,10 @@ export const GeneratePresetsPopover = () => {
   const saveButtonRef = useRef<HTMLButtonElement>(null);
   const [editor, setEditor] = useState<PresetEditorSubject | null>(null);
   // Outlives the popover, so a delete keeps its Undo window through a close or a search with no matches.
-  const presetDeletes = usePendingDeleteController({ getKey: getPresetKey });
+  const deleteController = usePendingDeleteController({ getKey: getPresetKey });
+  const removePreset = useCallback((preset: GeneratePresetRecord) => ui.presets.remove(preset.id), [ui.presets]);
+  // The active preset is derived from the settings, which a delete leaves alone: Undo brings it back as active.
+  const deletes = usePendingDeletes(deleteController, { commit: removePreset });
   // Tooltip and Popover must share the trigger ID to preserve anchoring.
   const triggerId = useId();
   const triggerIds = useMemo(() => ({ trigger: triggerId }), [triggerId]);
@@ -362,7 +361,10 @@ export const GeneratePresetsPopover = () => {
   const loadedPreset = presets[loadedIndex] ?? null;
   const loadedKey = presetKeys[loadedIndex];
   const currentLoadedKey = settings && loadedKey ? getPresetComparisonKey(settings, loadedKey.keptKeys) : null;
-  const canUpdate = canSave && currentLoadedKey !== null && currentLoadedKey !== loadedKey?.key;
+  // A pending delete would take the updated preset with it.
+  const isLoadedPresetDeleting = loadedPreset !== null && deletes.status(loadedPreset.id) !== null;
+  const canUpdate =
+    canSave && !isLoadedPresetDeleting && currentLoadedKey !== null && currentLoadedKey !== loadedKey?.key;
 
   const handleOpenChange = useCallback((event: { open: boolean }) => {
     setIsOpen(event.open);
@@ -500,7 +502,6 @@ export const GeneratePresetsPopover = () => {
   const updateLabel = loadedPreset
     ? t('widgets.generate.updatePresetNamed', { name: loadedPreset.label })
     : t('widgets.generate.updatePreset');
-  const removePreset = useCallback((preset: GeneratePresetRecord) => ui.presets.remove(preset.id), [ui.presets]);
 
   const presetsLabel = t('widgets.generate.presets');
   // Tooltip and accessible name carry the visible preset label (label-in-name).
@@ -583,7 +584,7 @@ export const GeneratePresetsPopover = () => {
                 <PresetList
                   activePresetId={activePreset?.id ?? null}
                   canUpdate={canSave}
-                  deleteController={presetDeletes}
+                  deletes={deletes}
                   editor={editor}
                   includePrompts={ui.presets.includePrompts}
                   listRef={listRef}
@@ -591,7 +592,6 @@ export const GeneratePresetsPopover = () => {
                   onApply={applyPreset}
                   onCancelEdit={cancelEditor}
                   onEdit={openEditor}
-                  onRemove={removePreset}
                   onSubmitEdit={submitEditor}
                   onUpdate={updatePreset}
                 />
