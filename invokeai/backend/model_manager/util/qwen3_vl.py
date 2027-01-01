@@ -12,7 +12,6 @@ separate model-cache entry, and lends it to the text encoder for the forwards th
 guarantees the tower that is lent back is exactly the one that was dropped.
 """
 
-import json
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -140,7 +139,9 @@ def qwen3vl_visual_tower_files(folder: Path) -> list[Path]:
     """
     index = folder / "model.safetensors.index.json"
     if index.is_file():
-        weight_map: dict[str, str] = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        from invokeai.backend.model_manager.model_on_disk import read_shard_index_weight_map
+
+        weight_map = read_shard_index_weight_map(index)
         return sorted({folder / name for key, name in weight_map.items() if is_qwen3vl_visual_key(key)})
     # Assumes one weight set per folder: no Krea-2/Qwen3-VL folder ships variant duplicates (``*.fp16.safetensors``).
     return sorted(folder.glob("*.safetensors"))
@@ -265,17 +266,16 @@ def read_qwen3vl_lm_head_tensors(path: Path) -> dict[str, torch.Tensor]:
     For the Text LLM view of an encoder file, whose language-model load drops the head (`drop_qwen3vl_unloaded_keys`).
     Filtered by key before anything is read, like `read_qwen3vl_visual_tower_tensors`.
     """
-    from safetensors import safe_open
+    from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 
-    from invokeai.backend.quantization.fp8_scaled import safetensors_backend
-
-    tensors: dict[str, torch.Tensor] = {}
-    with safe_open(str(path), framework="pt", device="cpu", backend=safetensors_backend(path)) as handle:
-        for key in handle.keys():
-            suffix = qwen3vl_lm_head_suffix(key)
-            if suffix is not None:
-                tensors[f"lm_head.{suffix}"] = handle.get_tensor(key)
-    return tensors
+    # `component`: the head is a partial selection of a file the language model already maps, and a second mapping
+    # of the same file would charge its commit again while the first is alive.
+    file_keys = load_safetensors_checkpoint(
+        path,
+        select=lambda names: {key: key for key in names if qwen3vl_lm_head_suffix(key) is not None},
+        component=True,
+    )
+    return {f"lm_head.{qwen3vl_lm_head_suffix(key)}": tensor for key, tensor in file_keys.items()}
 
 
 def qwen3vl_lm_head_entries(state_dict: Mapping[Any, Any]) -> dict[str, Any]:

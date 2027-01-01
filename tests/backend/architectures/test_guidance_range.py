@@ -44,6 +44,7 @@ GUIDANCE_FIELD: dict[BaseModelType, tuple[str, str]] = {
     BaseModelType.Wan: ("wan_denoise", "guidance_scale"),
     BaseModelType.LTX2: ("ltx2_denoise", "cfg_scale"),
     BaseModelType.MossImage: ("moss_image_denoise", "cfg_scale"),
+    BaseModelType.SenseNova: ("sensenova_denoise", "cfg_scale"),
     BaseModelType.ZImage: ("z_image_denoise", "guidance_scale"),
 }
 """Where the one guidance slider's value ends up, per architecture.
@@ -60,7 +61,7 @@ NO_GUIDANCE_SLIDER = frozenset(
         # `ideogram4_denoise.guidance_scale` exists and is bounded, but it is preset-derived and has
         # its own optional control (`ideogram4GuidanceScale`); the shared slider never reaches it.
         BaseModelType.Ideogram4,
-        # No generation path in webv2, and no guidance field on its denoise node: video-first, with
+        # No generation path in the frontend, and no guidance field on its denoise node: video-first, with
         # two hardcoded flow schedules.
         BaseModelType.MiniMaxH3,
         # Guidance is distilled into its six per-step output heads: the denoise node has no guidance, CFG or

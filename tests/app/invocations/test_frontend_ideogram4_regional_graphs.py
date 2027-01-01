@@ -1,6 +1,6 @@
-"""The Ideogram 4 regional canvas graph webv2 compiles is a graph this backend accepts, and captions what was drawn.
+"""The Ideogram 4 regional canvas graph the frontend compiles is a graph this backend accepts, and captions what was drawn.
 
-`ideogram4RegionalCanvasGraphs.json` is written by webv2's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`)
+`ideogram4RegionalCanvasGraphs.json` is written by the frontend's `compileCanvasGraph.test.ts` (regenerate with `vitest -u`)
 from the real canvas compiler: a txt2img submission on a 768x1024 canvas with two Regional Guidance layers, one inside
 the frame and one ending on its right and bottom edges. pydantic validates every node against its invocation, the
 regions against `Ideogram4Region` included; `Graph.validate_self` checks every edge type, the one into
@@ -20,7 +20,7 @@ FIXTURE_PATH = (
     Path(__file__).parents[3]
     / "invokeai"
     / "frontend"
-    / "webv2"
+    / "web"
     / "src"
     / "features"
     / "generation"

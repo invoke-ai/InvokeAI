@@ -11,6 +11,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType
 # The node that owns width/height for each architecture. Bases absent from this map drive their
 # dimensions from the latent tensor rather than from fields on a node.
 DENOISE_NODE = {
+    BaseModelType.SenseNova: "sensenova_denoise",
     BaseModelType.StableDiffusion3: "sd3_denoise",
     BaseModelType.CogView4: "cogview4_denoise",
     BaseModelType.Flux: "flux_denoise",
@@ -29,6 +30,9 @@ DENOISE_NODE = {
     BaseModelType.MossImage: "moss_image_denoise",
 }
 
+# They all denoise in `denoise_latents`, which has no width field, so DENOISE_NODE leaves them out.
+SD_BASES = (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion2, BaseModelType.StableDiffusionXL)
+
 
 def test_every_architecture_declares_its_features() -> None:
     undeclared = sorted(b.value for b in generative_bases() if get(b, FeaturesFacet) is None)
@@ -39,8 +43,8 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
     """The declared grid and the node's `multiple_of` are the same number, or the UI offers
     dimensions the graph will reject.
 
-    Two independent sources today: the node's field constraint, and webv2's own `dimensions.grid`.
-    They agree for all thirteen bases webv2 knows; this pins the declaration to the node, which is
+    Two independent sources today: the node's field constraint, and the frontend's own `dimensions.grid`.
+    They agree for all thirteen bases the frontend knows; this pins the declaration to the node, which is
     the one that actually enforces it.
     """
     widths = {
@@ -60,7 +64,7 @@ def test_the_dimension_grid_matches_the_node_that_enforces_it() -> None:
 
 def test_the_sd_family_grid_is_the_vae_compression() -> None:
     """SD has no width field to constrain — its grid follows from the VAE's 8x downscale."""
-    for base in (BaseModelType.StableDiffusion1, BaseModelType.StableDiffusion2, BaseModelType.StableDiffusionXL):
+    for base in SD_BASES:
         facet = get(base, FeaturesFacet)
         assert facet is not None and facet.dimension_grid == 8, base.value
 
@@ -78,7 +82,7 @@ def test_the_sd_family_grid_is_the_vae_compression() -> None:
     ],
 )
 def test_control_kinds_match_the_frontend_policy(kind: ControlKind, expected: set[str]) -> None:
-    """Lifted from webv2's `isControlKindSupportedForBase`, which is four nested conditionals."""
+    """Lifted from the frontend's `isControlKindSupportedForBase`, which is four nested conditionals."""
     declared = {
         b.value for b in generative_bases() if (f := get(b, FeaturesFacet)) is not None and kind in f.control_kinds
     }
@@ -131,7 +135,7 @@ def test_reference_images_and_the_conditions_on_them() -> None:
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:
-    """Both are served, and webv2 builds its regional graph from them: `supports_regional_guidance`
+    """Both are served, and the frontend builds its regional graph from them: `supports_regional_guidance`
     decides whether a region reaches the graph at all, `regional_negative` whether its negative
     prompt and auto-negative do. A wrong declaration here is a region silently applied globally.
 
@@ -162,15 +166,14 @@ def test_regional_guidance_and_its_negative_subset() -> None:
 
 
 def test_the_negative_prompt_policy_follows_the_guidance_model() -> None:
-    """`cfg-gated` is for models that take a negative prompt only above CFG 1; `never` for the
-    guidance-distilled ones, which have no CFG at all."""
+    """`cfg-gated` uses a negative prompt above CFG 1; `never` does not accept one."""
     by_usage: dict[str, set[str]] = {}
     for base in generative_bases():
         facet = get(base, FeaturesFacet)
         assert facet is not None
         by_usage.setdefault(facet.negative_prompt.usage, set()).add(base.value)
 
-    assert by_usage["never"] == {"flux", "flux2", "ideogram-4", "minimax-h3", "minimax-h3-image"}
+    assert by_usage["never"] == {"flux", "flux2", "ideogram-4", "minimax-h3", "minimax-h3-image", "sensenova"}
     assert by_usage["cfg-gated"] == {
         "anima",
         "flux3",
@@ -200,7 +203,7 @@ def test_the_flux_family_labels_its_slider_guidance() -> None:
 
 
 def test_clip_skip_is_an_sd_1_and_2_feature_only() -> None:
-    """SDXL has no `clipSkipMax` in webv2 at all, and legacy's 24 for it was never reachable."""
+    """The frontend offers no clip skip setting for SDXL."""
     with_clip_skip = {
         b.value: (f := get(b, FeaturesFacet)) and f.clip_skip_max
         for b in generative_bases()
@@ -210,14 +213,7 @@ def test_clip_skip_is_an_sd_1_and_2_feature_only() -> None:
 
 
 def test_an_architecture_that_cannot_do_cfg_declares_no_cfg() -> None:
-    """`negative_prompt: never` means CFG-distilled, and a CFG-distilled model has one honest
-    cfg_scale: 1.0, meaning "off".
-
-    The two facts live in different facets, so nothing stopped them from disagreeing -- and they
-    did. Ideogram 4 shipped `cfg_scale=7.0` while its own FeaturesFacet said `never` and its denoise
-    node had no `cfg_scale` input at all, only `guidance_scale`. The UI would have offered a slider
-    for a control the sampler does not read.
-    """
+    """Architectures without true CFG must not declare a non-unit CFG default."""
     from invokeai.backend.architectures import resolve_default_settings
 
     contradictory = []
@@ -226,9 +222,31 @@ def test_an_architecture_that_cannot_do_cfg_declares_no_cfg() -> None:
         settings = resolve_default_settings(base)
         if features is None or settings is None or settings.cfg_scale is None:
             continue
+
+        # SenseNova uses true CFG against a fixed empty unconditional prompt.
+        # It does not expose a user-configurable negative prompt.
+        if base == BaseModelType.SenseNova:
+            continue
+
         if features.negative_prompt.usage == "never" and settings.cfg_scale != 1.0:
             contradictory.append(f"{base.value}: cfg_scale={settings.cfg_scale} but negative prompt is 'never'")
     assert contradictory == []
+
+
+def test_sensenova_uses_cfg_without_a_user_negative_prompt() -> None:
+    """SenseNova's reference sampler uses an empty unconditional prompt."""
+    from invokeai.backend.architectures import resolve_default_settings
+
+    features = get(BaseModelType.SenseNova, FeaturesFacet)
+    settings = resolve_default_settings(BaseModelType.SenseNova)
+
+    assert features is not None
+    assert features.negative_prompt.visible is False
+    assert features.negative_prompt.usage == "never"
+    assert features.guidance_label == "CFG"
+
+    assert settings is not None
+    assert settings.cfg_scale == 4.0
 
 
 def test_scheduler_applies_to_graph_matches_the_node() -> None:
@@ -258,6 +276,35 @@ def test_scheduler_applies_to_graph_matches_the_node() -> None:
             disagreements.append(
                 f"{base.value}: {node_type} has scheduler field = {schedulers[node_type]}, "
                 f"facet declares scheduler_applies_to_graph = {features.scheduler_applies_to_graph}"
+            )
+    assert disagreements == []
+
+
+def test_cfg_rescale_is_declared_where_the_denoise_node_reads_it() -> None:
+    """Declaring it False for a node that reads `cfg_rescale_multiplier` hides a control the graph honours and
+    makes webv2 reset it to 0; declaring it True for a node without the field offers a slider that reaches nothing.
+    """
+    reads_rescale = {
+        cls.get_type(): "cfg_rescale_multiplier" in cls.model_json_schema()["properties"]
+        for cls in InvocationRegistry.get_invocation_classes()
+    }
+    denoise_nodes = {
+        **DENOISE_NODE,
+        **dict.fromkeys(SD_BASES, "denoise_latents"),
+        BaseModelType.LTX2: "ltx2_denoise",
+    }
+    # The refiner pass also runs `denoise_latents`, but from the refiner's own settings, which have no CFG rescale.
+    exempt = {BaseModelType.StableDiffusionXLRefiner}
+    assert set(denoise_nodes) | exempt == set(generative_bases()), "map a new base to its denoise node or exempt it"
+
+    disagreements = []
+    for base, node_type in sorted(denoise_nodes.items(), key=lambda item: item[0].value):
+        features = get(base, FeaturesFacet)
+        assert features is not None, base.value
+        if reads_rescale[node_type] != features.supports_cfg_rescale:
+            disagreements.append(
+                f"{base.value}: {node_type} reads cfg_rescale_multiplier = {reads_rescale[node_type]}, "
+                f"facet declares supports_cfg_rescale = {features.supports_cfg_rescale}"
             )
     assert disagreements == []
 
