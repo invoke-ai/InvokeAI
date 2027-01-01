@@ -15,6 +15,12 @@ import { userEvent } from 'vitest/browser';
 
 import { GeneratePresetsPopover } from './GeneratePresetsPopover';
 
+const { loadModelSwitchDefaults } = vi.hoisted(() => ({ loadModelSwitchDefaults: vi.fn() }));
+vi.mock('./modelSelectionNotice', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  loadModelSwitchDefaults,
+}));
+
 const i18n = i18next.createInstance();
 await i18n.use(initReactI18next).init({
   fallbackLng: 'en',
@@ -191,6 +197,30 @@ describe('GeneratePresetsPopover', () => {
     undoable.mock.calls[0]![1].onUndo();
 
     expect(values.current).toMatchObject({ dynamicPromptsEnabled: false, promptTemplate: later, steps: 30 });
+  });
+
+  it("keeps a preset's values over its model's defaults, even with Apply model defaults when switching on", async () => {
+    const tunedModel: MainModelConfig = { ...model, default_settings: { steps: 8 }, key: 'tuned', name: 'Tuned' };
+    const preset = { ...getDefaultGenerateSettings(tunedModel), modelKey: tunedModel.key, steps: 12 };
+    const values = { current: { ...getDefaultGenerateSettings(model), model, steps: 30 } as Record<string, unknown> };
+    const patchGenerateSettings = vi.fn((patch: Record<string, unknown>) => {
+      values.current = { ...values.current, ...patch };
+    });
+    const adapter = {
+      ...ADAPTER,
+      generateValues: { getSnapshot: () => values.current, subscribe: () => () => {} },
+      models: { ...ADAPTER.models, catalog: [model, tunedModel] },
+      presets: { ...ADAPTER.presets, presets: [{ id: 'tuned', label: 'Tuned preset', values: preset }] },
+      project: { ...ADAPTER.project, applyModelDefaultsOnSwitch: true },
+      settings: { ...ADAPTER.settings, patchGenerateSettings, readGenerateValues: () => values.current },
+    } as unknown as GenerationUiAdapter;
+    await renderAdapter(adapter);
+    await openPresets();
+    await clickPreset('Tuned preset');
+
+    expect(loadModelSwitchDefaults).not.toHaveBeenCalled();
+    expect(patchGenerateSettings).toHaveBeenCalledOnce();
+    expect(values.current).toMatchObject({ modelKey: 'tuned', steps: 12 });
   });
 
   it('names the size a preset moved to when its stored size does not fit the model', async () => {

@@ -11,6 +11,7 @@ import type {
   WorkflowInvocationNode,
   WorkflowNode,
   WorkflowNotesNode,
+  WorkflowRect,
 } from '@features/workflow/contracts';
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
 import type { TFunction } from 'i18next';
@@ -32,6 +33,8 @@ import {
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   judgeWorkflowFields,
+  unionWorkflowBounds,
+  type getGroupSelection,
   type WorkflowGraphIndex,
   type WorkflowNodeFieldStates,
 } from '@features/workflow/utility';
@@ -716,4 +719,28 @@ export const toFlowEdges = (
     }
   }
   return reuseUnchanged(edges, previousEdges);
+};
+
+export const BODY_BOUNDARY_PADDING = 24;
+
+export const getGroupBounds = (
+  { nodeIds, boundaryIds }: NonNullable<ReturnType<typeof getGroupSelection>>,
+  measure: (ids: string[]) => WorkflowRect | null
+) => {
+  const bounds = measure(nodeIds);
+  if (!bounds || !boundaryIds.length) {
+    return bounds;
+  }
+  const body = boundaryIds.length === nodeIds.length ? bounds : measure(boundaryIds);
+  if (!body) {
+    return null;
+  }
+  const padding = BODY_BOUNDARY_PADDING;
+  // The caption sits above the dashed outline, below the group's drag handle.
+  return unionWorkflowBounds(bounds, {
+    x: body.x - padding,
+    y: body.y - 2 * padding,
+    width: body.width + 2 * padding,
+    height: body.height + 3 * padding,
+  });
 };

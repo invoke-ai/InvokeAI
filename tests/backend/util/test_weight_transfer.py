@@ -15,6 +15,7 @@ from torch.overrides import TorchFunctionMode
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.counted_dtypes import cast_back_to_counted_dtype
 from invokeai.backend.model_manager.load.model_cache.tensor_aliases import move_shared
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.util import _windows_weight_transfer as win
@@ -80,6 +81,27 @@ def test_a_private_mapping_never_reaches_the_driver(tmp_path: Path, lock: bool) 
     assert copies.sources
     assert all(s.data_ptr() != weight.data_ptr() for s in copies.sources)
     assert sum(s.nbytes() for s in set(copies.sources)) <= 4 * 2**20
+
+
+@linux_only
+def test_casting_a_weight_back_from_a_mapped_ram_copy_is_staged_in_bounded_chunks(tmp_path: Path) -> None:
+    """A holder ran an fp16-cached weight in bf16; `return_to_counted_dtypes`, at the last unlock, restores it through
+    `cast_back_to_counted_dtype` from the RAM copy, which is a private mapping of the weight file here. A direct copy
+    would turn its pages into private memory on integrated CUDA, so it is staged: 6 MiB goes through the 4 MiB buffer
+    in two blocks. The weight is a stand-in that reports the integrated device, which a CPU tensor cannot, so this
+    drives that function directly."""
+    path = tmp_path / "weights.safetensors"
+    values = torch.randn(3 * 1024, 1024).to(torch.float16)
+    save_file({"weight": values}, path)
+    ram_copy = load_file(path)["weight"]
+    cast_weight = SimpleNamespace(dtype=torch.bfloat16, device=_DEVICE)
+
+    with _CudaCopies() as copies:
+        restored = cast_back_to_counted_dtype(cast_weight, torch.float16, ram_copy)  # type: ignore[arg-type]
+
+    assert torch.equal(restored, values)
+    assert sorted(size for _, size in copies.blocks) == [2 * 2**20, 4 * 2**20]
+    assert all(source.data_ptr() != ram_copy.data_ptr() for source in copies.sources)
 
 
 @linux_only

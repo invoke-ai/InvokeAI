@@ -18,6 +18,8 @@ export type WorkingMemoryLineState = WorkingMemoryLine['state'];
 export type WorkingMemoryLineContributor = Schemas['WorkingMemoryCalibrationLineContributor'];
 /** As the compiled-over record has it; the server compares it with the model's record (`graph_models`). */
 export type CalibrationCompiledModel = Schemas['CalibrationCompiledModel'];
+/** The dtype an SD1/SDXL decode case was sized for and the VAE it decodes with; the server checks it per step. */
+export type WorkingMemoryPlannedDecode = Schemas['WorkingMemoryCalibrationPlannedDecode'];
 
 /** The server reserves this origin prefix for calibration queue items; the run id follows it. */
 export const CALIBRATION_ORIGIN_PREFIX = 'invokeai:wm-calibration:';
@@ -363,9 +365,18 @@ export interface CalibrationCoverage {
   usesOthersOnly: boolean;
 }
 
+/**
+ * Whether a decode line is in a dtype the model's decode no longer runs in here (a VAE recalibrated from bf16 to fp32):
+ * it stays in the details, but says nothing about the current decode. `decodeLines` empty: nothing is known.
+ */
+export const isHistoricalLine = (line: Pick<WorkingMemoryLine, 'line'>, decodeLines: readonly string[]): boolean =>
+  decodeLines.length > 0 && !decodeLines.includes(line.line);
+
 export const describeCoverage = (
   summary: {
     current_env_id: string | null;
+    /** The lines the model's decode prices with here; empty: no line is historical. */
+    decode_lines: readonly string[];
     lines: readonly Pick<
       WorkingMemoryLine,
       'env_id' | 'estimator' | 'line' | 'own_windows' | 'sizes' | 'state' | 'version'
@@ -377,24 +388,25 @@ export const describeCoverage = (
   const current = lines.filter((line) => line.env_id === summary?.current_env_id);
   const hasOwnWindows = lines.some((line) => line.own_windows > 0);
   const applies = (line: (typeof lines)[number]) => line.state === 'in_use' || line.state === 'stale';
-  // An estimator update leaves the old line unusable; once the new version's line applies, the old one is superseded.
+  // An estimator or version update leaves the old line unusable; once another line of the same operation and dtype
+  // applies, the old one is superseded. A line of a dtype the decode no longer runs in is history.
   const headline = current.filter(
     (line) =>
       line.state !== 'unusable' ||
-      !current.some(
-        (other) =>
-          other.estimator === line.estimator &&
-          other.line === line.line &&
-          other.version !== line.version &&
-          applies(other)
+      !(
+        isHistoricalLine(line, summary?.decode_lines ?? []) ||
+        current.some((other) => other.line === line.line && applies(other))
       )
   );
+  // Nothing current left (a calibration of an old dtype only): its lines are what the model has, and need renewing.
+  const shown = headline.length > 0 ? headline : current;
 
   return {
     hasCurrentLines: current.length > 0,
     hasOwnMeasurements: hasOwnWindows || (summary?.runs.length ?? 0) > 0,
-    state: summarizeLineStates((current.length > 0 ? headline : lines).map(lineDisplayState)),
-    usesOthersOnly: !hasOwnWindows && current.some(applies),
+    state: summarizeLineStates((current.length > 0 ? shown : lines).map(lineDisplayState)),
+    // Other models' measurements are what sets the status where the model's own windows sit on lines outside it.
+    usesOthersOnly: !shown.some((line) => line.own_windows > 0) && current.some(applies),
   };
 };
 
@@ -464,6 +476,13 @@ export const splitLine = (line: string): { dtype: string | null; operation: stri
     ? { dtype: null, operation: line }
     : { dtype: line.slice(separator + 1), operation: line.slice(0, separator) };
 };
+
+/**
+ * The decode lines (`decode_<dtype>`) a plan says it does not measure. Each `not_covered` entry starts with the key of
+ * what is not measured, then a colon and an English reason that clients do not show.
+ */
+export const uncoveredDecodeLines = (plan: Pick<WorkingMemoryPlan, 'not_covered'>): string[] =>
+  plan.not_covered.map((entry) => entry.split(':', 1)[0]!).filter((key) => key.startsWith('decode_'));
 
 export type TranslatedFact = 'allocator' | 'driver' | 'invokeai' | 'osBuild' | 'sdpaGuard' | 'torchBuild';
 

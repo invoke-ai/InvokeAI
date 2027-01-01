@@ -1,7 +1,7 @@
 ---
 title: Generate Panel Reference
 description: Every section of the Generate panel in detail — size, render settings, negative prompts, advanced options, resetting to defaults, concepts, reference images and the prompt tools.
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-20
 sidebar:
   order: 1
 ---
@@ -73,7 +73,7 @@ The **Seed** sets the starting noise for the image. The same model, prompt, seed
 Some families add their own controls to the Render section:
 
 * **DyPE** (FLUX.1) — position extrapolation for sizes above the 1024px training resolution. **Auto** turns it on above 1536px, **Area** by image area and **4K optimized** is a fixed tuning; **Manual** exposes the **scale (λs)** and **exponent (λt)**.
-* **Shift** (Z-Image, Qwen Image) — an override for the sampling schedule's timestep shift, from 0.1 to 10. Left on auto, the model derives it from the image size; Qwen Image's Lightning LoRAs are trained for `3`.
+* **Shift** (Z-Image, Qwen Image) — an override for the sampling schedule's timestep shift, from 0.1 to 10. Left on auto, the model derives it from the image size; Qwen Image's Lightning LoRAs are trained for `3`. SenseNova uses a numeric Shift from 0.1 to 10, defaulting to 3.0, without an automatic option.
 * **Seed variance** (Krea-2, Z-Image) — perturbs the prompt conditioning so nearby seeds give more varied images; **Variance strength** and **Randomized channels** set how much.
 * **Conditioning rebalance** (Krea-2) — see [Krea-2](/users-guide/models/local-models/krea-2/).
 * **Prompt upsampler** (FLUX.3) — rewrites the prompt into a detailed caption before each generation, reading reference images and Regional Guidance boxes; see [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation).
@@ -95,7 +95,8 @@ The **Refiner** section appears for SDXL models. Pick an **SDXL Refiner** model 
 The **Advanced** section appears for models with extra options. Each setting you have changed from the model's default shows the reset dot, and while the section is folded its title shows how many of them there are. Depending on the model it can include:
 
 * **VAE** and **VAE precision** — for SD 1.5 and SDXL, choose a different VAE or decode at FP32 precision. The VAE's dot, **Use the bundled VAE**, returns to the VAE bundled with the model. The VAE the model's default settings name counts as unchanged, so it shows no dot and adds no override; to use the bundled VAE instead, clear the VAE field with its × button. Other families set their VAE in the Components section.
-* **CLIP skip** and **CFG rescale** — SD 1.5 and SD 2.x only.
+* **CLIP skip** — SD 1.5 and SD 2.x only.
+* **CFG rescale** — SD 1.5, SD 2.x and SDXL.
 * **HiDiffusion** — improves structure at large sizes for SD 1.5 and SDXL; see [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
 * **Color compensation** — SDXL only.
 * **PiD Decode** — decodes the image at up to four times its size; see [PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/).
@@ -116,6 +117,8 @@ A default VAE set to the model's own ("Default VAE" in the Model Manager) means 
 
 Either way your prompts and concepts are left alone, and a notification lists what changed and offers **Undo** to bring your earlier values back.
 
+To apply a model's defaults every time you change models, turn on **Apply model defaults when switching models** in the Generate widget's settings (the cog in its header, or **Settings** › **Generate**). It is off by default. As with the output filters, a change in an open project applies to that project only, and **Use as my default** makes it your default. While it is on, picking another model in the Generate panel or the command palette also applies that model's defaults, as **Apply model defaults** does, except the size, which stays as it is; the **Switched to …** notification lists what they changed, and its **Undo** puts back the previous model and your earlier values. Recalling an image, applying a preset, opening a project and undo never apply them.
+
 To return to the settings of an earlier image instead, open **Use** in the Preview's header, or right-click the image in the Gallery or Preview and open **Reuse from image**. **All settings** restores its model, concepts, prompts, seed, size, render and refiner settings; **Remix image** does the same but keeps your seed and sets the seed mode to Random, so the next Invoke makes a new take; and **Use prompt**, **Use seed** and **Use size** recall one thing at a time. Recalled concepts replace the ones in the panel at the weights the image used; any that are not installed or do not fit the model are listed in a notice. If the image's model is not installed, or the image was saved from the canvas, your current concepts are kept.
 
 To keep a combination of settings for later, use **Presets** in the panel's title bar to save the current settings under a name and apply them again. When you save, **Include prompts** decides whether the preset keeps your prompts too; the panel remembers your choice. Applying a preset saved without prompts keeps the prompts you have. Applying a preset shows a notification with **Undo**, which restores the settings you had before. After you apply or save a preset and then change the settings, the floppy-disk button beside **Save preset** overwrites that preset with the current settings, keeping its choice about prompts; a notification with **Undo** puts the old settings back. Deleting a preset, or a saved Krea-2 conditioning rebalance curve, takes effect immediately; a notification with **Undo** brings it back.
@@ -134,7 +137,7 @@ Concepts, also called LoRAs, are small add-on models that teach the main model a
 
 </Steps>
 
-You can add as many concepts as you like and combine them. Use the switch on each row to turn a concept off without removing it, and the trash button to remove it. If you change to a model from a different family, the concepts it cannot use stay in the list, marked **Incompatible** and switched off; they run again when you switch back to a model they fit. A concept that is no longer installed is marked **Not installed**, with a warning icon beside its switch: hover it to read the problem, or click it for **Remove**. CogView4 and external API models don't support concepts, so with one of them selected the section says so instead of offering LoRAs.
+You can add as many concepts as you like and combine them. Use the switch on each row to turn a concept off without removing it, and the trash button to remove it. If you change to a model from a different family, the concepts it cannot use stay in the list, marked **Incompatible** and switched off; they run again when you switch back to a model they fit. A concept that is no longer installed is marked **Not installed**, with a warning icon beside its switch: hover it to read the problem, or click it for **Remove**. **Disable all** and **Enable all**, in the Guidance section's right-click menu, switch every reference image and every concept off or on at once; concepts marked **Incompatible** or **Not installed** are skipped. CogView4 and external API models don't support concepts, so with one of them selected the section says so instead of offering LoRAs.
 
 ## Adding reference images
 
@@ -187,7 +190,7 @@ You need a Text LLM model installed; if there is none, the tool offers to open t
 
 ### Prompt history
 
-Every prompt you submit with Invoke is kept in the project's **Prompt history**, along with its negative prompt, up to the last 100. Open it from the clock button to search your earlier prompts, click **Use prompt** to bring one back, or delete entries you no longer need. **Clear** empties the history at once, without asking.
+Every prompt you submit with Invoke is kept in the project's **Prompt history**, along with its negative prompt, up to the last 250. Open it from the clock button to search your earlier prompts, click **Use prompt** to bring one back, or delete entries you no longer need. **Clear** empties the history at once, without asking.
 
 To step through the history without opening it, press **Alt+Up** and **Alt+Down** while the prompt box has focus. Stepping past the newest entry brings back what you were typing. The history belongs to the project and is shared by the Generate, Video and Upscale panels.
 

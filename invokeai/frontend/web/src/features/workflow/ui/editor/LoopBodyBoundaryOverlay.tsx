@@ -12,9 +12,7 @@ import { type ReactFlowState, useStore, ViewportPortal } from '@xyflow/react';
 import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getBranchArmLabel } from './flowAdapters';
-
-const BOUNDARY_PADDING = 24;
+import { BODY_BOUNDARY_PADDING, getBranchArmLabel } from './flowAdapters';
 
 interface BoundaryRect {
   height: number;
@@ -141,9 +139,9 @@ const BodyBoundaries = memo(({ boundaries }: { boundaries: BodyBoundary[] }) => 
             // Inline, so moving a body node changes no generated class.
             // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- geometry; changes whenever this renders
             style={{
-              height: bounds.height + BOUNDARY_PADDING * 2,
-              transform: `translate(${bounds.x - BOUNDARY_PADDING}px, ${bounds.y - BOUNDARY_PADDING}px)`,
-              width: bounds.width + BOUNDARY_PADDING * 2,
+              height: bounds.height + BODY_BOUNDARY_PADDING * 2,
+              transform: `translate(${bounds.x - BODY_BOUNDARY_PADDING}px, ${bounds.y - BODY_BOUNDARY_PADDING}px)`,
+              width: bounds.width + BODY_BOUNDARY_PADDING * 2,
             }}
             zIndex={0}
           >

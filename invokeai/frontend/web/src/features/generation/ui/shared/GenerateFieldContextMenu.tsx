@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { Box, chakra, Menu, Portal } from '@chakra-ui/react';
 import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { getContextMenuPoint } from '@platform/react/contextMenuPoint';
-import { MenuContent, MenuItem, useContextMenu } from '@platform/ui/Menu';
+import { MenuContent, MenuItem, pointMenuPositioning, useContextMenu } from '@platform/ui/Menu';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { useTranslation } from 'react-i18next';
 
@@ -140,10 +140,7 @@ export const GenerateFieldContextMenu = ({
       {children}
       <Menu.Root
         open={point !== null}
-        positioning={{
-          getAnchorRect: () => (point ? { height: 1, width: 1, x: point.x, y: point.y } : null),
-          placement: 'bottom-start',
-        }}
+        positioning={pointMenuPositioning(() => point)}
         onOpenChange={(event) => {
           if (!event.open) {
             close();

@@ -47,6 +47,7 @@ import {
   countFinishedInstallJobs,
   getInstallJobDisplayName,
   isActiveRowStatus,
+  isQuantizedCopyJob,
   resolveInstallProgress,
   summarizeInstallQueue,
 } from './queueModel';
@@ -76,8 +77,11 @@ export const InstallQueueBar = () => {
   const finishedCount = useMemo(() => countFinishedInstallJobs(jobs), [jobs]);
   const featured = rows[0] && isActiveRowStatus(rows[0].status) ? rows[0] : null;
 
-  const pausableJobs = useMemo(() => jobs.filter((job) => job.status === 'downloading'), [jobs]);
-  const pausedJobs = useMemo(() => jobs.filter((job) => job.status === 'paused'), [jobs]);
+  const pausableJobs = useMemo(
+    () => jobs.filter((job) => job.status === 'downloading' && !isQuantizedCopyJob(job)),
+    [jobs]
+  );
+  const pausedJobs = useMemo(() => jobs.filter((job) => job.status === 'paused' && !isQuantizedCopyJob(job)), [jobs]);
   const cancellableJobs = useMemo(
     () => rows.filter((row) => isActiveRowStatus(row.status) || row.status === 'queued' || row.status === 'paused'),
     [rows]
@@ -209,7 +213,7 @@ export const InstallQueueBar = () => {
                     <Icon as={PlayIcon} boxSize="3" />
                     {t('models.resumeAll')}
                   </Button>
-                ) : (
+                ) : pausableJobs.length > 0 || cancellableJobs.some((job) => !isQuantizedCopyJob(job)) ? (
                   <Button
                     disabled={pausableJobs.length === 0}
                     loading={isPausingAll}
@@ -220,7 +224,7 @@ export const InstallQueueBar = () => {
                     <Icon as={PauseIcon} boxSize="3" />
                     {t('models.pauseAll')}
                   </Button>
-                )}
+                ) : null}
                 <Menu.Root ids={bulkMenuIds} positioning={BULK_MENU_POSITIONING}>
                   <Tooltip content={t('models.moreQueueActions')} ids={bulkMenuIds}>
                     <Menu.Trigger asChild>
@@ -331,6 +335,7 @@ const FeaturedJob = ({ row }: { row: InstallQueueRow }) => {
   const progress = resolveInstallProgress(row.job, liveProgress);
   const caption = useInstallProgressCaption({
     compact: true,
+    job: row.job,
     progress,
     queuePosition: null,
     status: row.status,
@@ -341,8 +346,8 @@ const FeaturedJob = ({ row }: { row: InstallQueueRow }) => {
     <ManagerQueueFeatured
       caption={caption}
       name={getInstallJobDisplayName(row.job)}
-      progressLabel={t('models.downloadProgress')}
-      progressValue={getInstallProgressValue(progress, row.status)}
+      progressLabel={t(isQuantizedCopyJob(row.job) ? 'models.quantizedCopyProgressLabel' : 'models.downloadProgress')}
+      progressValue={getInstallProgressValue(progress, row.status, row.job)}
     />
   );
 };
@@ -352,10 +357,11 @@ const FeaturedActions = ({ row }: { row: InstallQueueRow }) => {
   const actions = useInstallJobActions(row.job);
   const progress = resolveInstallProgress(row.job, useInstallProgress(row.job.id));
   const cancel = useConfirmedInstallCancel(row.job, progress, actions.cancel);
+  const cancelLabel = t(isQuantizedCopyJob(row.job) ? 'models.cancelQuantizedCopy' : 'models.cancelInstall');
 
   return (
     <>
-      {row.status === 'downloading' ? (
+      {row.status === 'downloading' && !isQuantizedCopyJob(row.job) ? (
         <Tooltip content={t('models.pauseDownload')}>
           <IconButton
             aria-label={t('models.pauseDownload')}
@@ -368,9 +374,9 @@ const FeaturedActions = ({ row }: { row: InstallQueueRow }) => {
           </IconButton>
         </Tooltip>
       ) : null}
-      <Tooltip content={t('models.cancelInstall')}>
+      <Tooltip content={cancelLabel}>
         <IconButton
-          aria-label={t('models.cancelInstall')}
+          aria-label={cancelLabel}
           colorPalette="danger"
           disabled={actions.isBusy}
           size="sm"

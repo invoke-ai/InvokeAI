@@ -65,6 +65,7 @@ import {
   createId,
   getActiveCompatibleLoras,
   hasDistinctWanLowNoiseWeight,
+  toMetadataReferenceImage,
   toModelIdentifier,
   toGraphContract,
 } from './graphBuilder';
@@ -110,9 +111,9 @@ const addReferenceImageMetadata = (graph: BackendGraphContract, settings: Genera
   const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
 
   if (metadata) {
-    metadata.ref_images = settings.referenceImages.filter(
-      (referenceImage) => referenceImage.isEnabled && referenceImage.config.image
-    );
+    metadata.ref_images = settings.referenceImages
+      .filter((referenceImage) => referenceImage.isEnabled && referenceImage.config.image)
+      .map(toMetadataReferenceImage);
   }
 };
 
@@ -232,11 +233,23 @@ const addFluxKontextReferenceImages = (
       continue;
     }
 
+    // FLUX.2 sizes its references in the denoise; Kontext takes them as they come.
+    const prep =
+      type === 'flux_kontext_reference_image'
+        ? addNode(graph, {
+            id: createId('flux_kontext_image_prep'),
+            images: [toImageField(image)],
+            type: 'flux_kontext_image_prep',
+          })
+        : null;
     const kontext = addNode(graph, {
       id: createId('flux_kontext'),
-      image: toImageField(image),
+      ...(prep ? {} : { image: toImageField(image) }),
       type: 'flux_kontext',
     });
+    if (prep) {
+      addEdge(graph, prep, 'image', kontext, 'image');
+    }
     const collect = addNode(graph, {
       id: createId(type === 'flux2_reference_image' ? 'flux2_kontext_collect' : 'flux_kontext_collect'),
       type: 'collect',
@@ -1330,6 +1343,15 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
   };
 };
 
+/** diffusers' `calculate_dimensions(1024 * 1024, ratio)`: about one megapixel, sides on a 32-pixel grid. */
+const getQwenImageEditReferenceSize = (image: GenerateReferenceImageAsset): { width: number; height: number } => {
+  const { width, height } = getEffectiveReferenceImage(image);
+  const idealWidth = Math.sqrt((1024 * 1024 * width) / height);
+  const toGrid = (side: number) => Math.max(32, Math.round(side / 32) * 32);
+
+  return { height: toGrid((idealWidth * height) / width), width: toGrid(idealWidth) };
+};
+
 const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
   const pipeline = buildQwenImagePipeline(
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
@@ -1376,7 +1398,12 @@ const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
 
     const firstImage = qwenReferenceImages[0]?.config.image;
     if (firstImage) {
-      const refI2l = addNode(graph, { id: createId('qwen_ref_i2l'), type: QWEN_IMAGE_ENCODE_TYPE });
+      // Without a size the denoise shrinks the latents of a larger image instead, which garbles the reference.
+      const refI2l = addNode(graph, {
+        id: createId('qwen_ref_i2l'),
+        ...getQwenImageEditReferenceSize(firstImage),
+        type: QWEN_IMAGE_ENCODE_TYPE,
+      });
       const refImageNode = addNode(graph, {
         id: createId('qwen_ref_img_for_vae'),
         image: toImageField(firstImage),
@@ -2551,6 +2578,66 @@ export const buildExternalGraph = (
   return graph;
 };
 
+const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
+  const graph: BackendGraphContract = {
+    edges: [],
+    id: createId('sensenova_graph'),
+    nodes: {},
+  };
+  const positivePrompt = addNode(graph, { id: 'positive_prompt', type: 'string' });
+  const seed = addNode(graph, { id: 'seed', type: 'integer' });
+  const size = getDenoiseSize(settings, model);
+
+  const modelLoader = addNode(graph, {
+    id: 'model_loader',
+    model,
+    type: 'sensenova_model_loader',
+  });
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    type: 'sensenova_prompt',
+  });
+  const denoise = addNode(graph, {
+    cfg_scale: settings.cfgScale,
+    height: size.height,
+    id: 'denoise_latents',
+    steps: settings.steps,
+    timestep_shift: settings.sensenovaTimestepShift,
+    type: 'sensenova_denoise',
+    width: size.width,
+  });
+  const output = addImageOutputNode(graph, 'sensenova_rgb_to_image', outputIsIntermediate);
+
+  addEdge(graph, modelLoader, 'model', posCond, 'model');
+  addEdge(graph, modelLoader, 'model', denoise, 'model');
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'conditioning');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', output, 'latents');
+
+  addMetadata(graph, output, settings, model, 'sensenova_txt2img', projectSettings, {
+    clip_skip: undefined,
+    cfg_rescale_multiplier: undefined,
+    rand_device: undefined,
+    scheduler: undefined,
+    seamless_x: undefined,
+    seamless_y: undefined,
+    sensenova_timestep_shift: denoise.timestep_shift,
+  });
+
+  // Queue prompt batching requires a negative-prompt input even when the model does not use it.
+  addNode(graph, { id: 'negative_prompt', type: 'string' });
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: size,
+    graph,
+    latents: null,
+    layoutPrompt: null,
+  };
+};
+
 export const GRAPH_BUILDERS = {
   'sd-1': buildSDGraph,
   'sd-2': buildSDGraph,
@@ -2569,6 +2656,7 @@ export const GRAPH_BUILDERS = {
   anima: buildAnimaGraph,
   'moss-image': buildMossImageGraph,
   'minimax-h3-image': buildMiniMaxH3ImageGraph,
+  sensenova: buildSenseNovaGraph,
   wan: buildWanGraph,
 } satisfies Record<SupportedGenerateBase, GenerateGraphBuilder>;
 

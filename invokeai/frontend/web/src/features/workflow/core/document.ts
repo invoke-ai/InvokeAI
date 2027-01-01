@@ -20,6 +20,8 @@ import type {
   WorkflowMetadata,
   WorkflowNode,
   WorkflowNotesNode,
+  WorkflowRect,
+  WorkflowVisualGroup,
   XYPosition,
 } from './types';
 
@@ -34,15 +36,14 @@ import {
 } from './callSavedWorkflow';
 import {
   getConnectorDeletionSpliceConnections,
-  getConnectorInputEdgeIndexed,
-  getConnectorOutputEdgesIndexed,
+  getBridgingConnectorIds,
   type ResolvedConnectorSource,
   resolveWorkflowEdgeSourceIndexed,
 } from './connectors';
 import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs } from './fields';
-import { LOOP_LINKAGE_FIELD } from './forLoops';
+import { getForLoopBodyBoundaries, LOOP_LINKAGE_FIELD } from './forLoops';
 import { createWorkflowGraphIndex, type WorkflowGraphIndex } from './graphIndex';
-import { isConnectorNode, isInvocationNode, isNotesNode, isWorkflowBranches } from './types';
+import { isInvocationNode, isNotesNode, isWorkflowBranches, normalizeCurrentImageSize } from './types';
 import { canBeBranchMember } from './validation';
 
 const now = (): string => new Date().toISOString();
@@ -97,6 +98,12 @@ export const countBranchAssignableNodes = (
   }, 0);
 };
 
+const isBranchPair = (entry: WorkflowNode | undefined, join: WorkflowNode | undefined): boolean =>
+  entry?.type === 'invocation' &&
+  entry.data.type === 'branch' &&
+  join?.type === 'invocation' &&
+  join.data.type === 'branch_return';
+
 export const getWorkflowBranchPairs = (
   { branches, nodes, edges }: WorkflowGraphElements,
   index?: WorkflowGraphIndex
@@ -114,11 +121,7 @@ export const getWorkflowBranchPairs = (
       pair,
       position,
       branchName: entry?.data.label.trim() || position,
-      complete:
-        entry?.type === 'invocation' &&
-        entry.data.type === 'branch' &&
-        join?.type === 'invocation' &&
-        join.data.type === 'branch_return',
+      complete: isBranchPair(entry, join),
     };
   });
 };
@@ -158,88 +161,101 @@ export const getWorkflowBranchBodies = (document: WorkflowGraphElements): Workfl
   return bodies;
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+// Persisted graphs may carry unvalidated branch metadata.
+type GroupGraph = Pick<ProjectGraphState, 'nodes' | 'edges'> & { branches?: unknown };
+
+const isNodeIds = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((id) => typeof id === 'string');
+
+export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, selection: string[]) => {
+  if (!selection.length) {
+    return null;
+  }
+  const loops = getForLoopBodyBoundaries(nodes, edges);
+  if (selection.length === 1 && !loops.length && !branches) {
+    return null;
+  }
+  const index = createWorkflowGraphIndex(nodes, edges);
+  const { nodesById } = index;
+  const ids = new Set(selection);
+  const boundaryIds = new Set<string>();
+  const bodies = loops.map(({ bodyNodeIds }) => ({ members: bodyNodeIds, outlined: bodyNodeIds }));
+  // A branch owns both arms, including members with no data edges.
+  for (const [owner, pair] of Object.entries(isRecord(branches) && !Array.isArray(branches) ? branches : {})) {
+    if (
+      !isRecord(pair) ||
+      Array.isArray(pair) ||
+      typeof pair.return_id !== 'string' ||
+      !isNodeIds(pair.true_members) ||
+      !isNodeIds(pair.false_members)
+    ) {
+      continue;
+    }
+    const entry = nodesById.get(owner);
+    const join = nodesById.get(pair.return_id);
+    if (!isBranchPair(entry, join)) {
+      continue;
+    }
+    const outlined = [...pair.true_members, ...pair.false_members].filter((id) => nodesById.has(id));
+    bodies.push({ members: [owner, pair.return_id, ...outlined], outlined });
+  }
+
+  // Selected connectors can trigger a body even when they lead to an endpoint outside its outline.
+  const connectors = selection.map((id) => nodesById.get(id)).filter((node) => node?.type === 'connector');
+  const byNode = new Map<string, typeof bodies>();
+  for (const body of bodies) {
+    const triggers = connectors.length
+      ? [...body.members, ...getBridgingConnectorIds(connectors, index, new Set(body.members))]
+      : body.members;
+    for (const id of triggers) {
+      const containing = byNode.get(id);
+      if (containing) {
+        containing.push(body);
+      } else {
+        byNode.set(id, [body]);
+      }
+    }
+  }
+  // Follow shared members transitively, including loops inside branch arms.
+  const bodyIds = new Set<string>();
+  const pending = new Set(bodies);
+  for (const id of ids) {
+    const node = nodesById.get(id);
+    if (!node || node.visualGroup) {
+      return null;
+    }
+    for (const body of byNode.get(id) ?? []) {
+      if (pending.delete(body)) {
+        for (const member of body.members) {
+          ids.add(member);
+          bodyIds.add(member);
+        }
+        body.outlined.forEach((member) => boundaryIds.add(member));
+      }
+    }
+  }
+
+  if (ids.size < 2) {
+    return null;
+  }
+  // Include the remaining bridges after all overlapping bodies have expanded.
+  if (bodyIds.size) {
+    for (const id of getBridgingConnectorIds(nodes, index, bodyIds)) {
+      if (nodesById.get(id)?.visualGroup) {
+        return null;
+      }
+      ids.add(id);
+    }
+  }
+  return { nodeIds: [...ids], boundaryIds: [...boundaryIds] };
+};
+
 export interface WorkflowGraphSelection extends WorkflowGraphElements {
   /** Wires from outside the selection, kept only when pasting with connections. */
   incomingEdges: WorkflowEdge[];
 }
-
-/**
- * Unselected connectors that carry a copied node's output on to another copied node. Copying them keeps A → C → B
- * intact when only A and B are selected.
- */
-const getBridgingConnectorIds = (
-  nodes: WorkflowNode[],
-  index: WorkflowGraphIndex,
-  copiedIds: ReadonlySet<string>
-): Set<string> => {
-  const upstreamCache = new Map<string, boolean>();
-  const downstreamCache = new Map<string, boolean>();
-
-  const isConnectorId = (id: string): boolean => {
-    const node = index.nodesById.get(id);
-    return node !== undefined && isConnectorNode(node);
-  };
-
-  const startsAtCopiedNode = (connectorId: string, visiting: Set<string>): boolean => {
-    const cached = upstreamCache.get(connectorId);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    const source = getConnectorInputEdgeIndexed(connectorId, index)?.source;
-    let result = false;
-
-    if (source !== undefined && !visiting.has(source)) {
-      visiting.add(source);
-      result = copiedIds.has(source) || (isConnectorId(source) && startsAtCopiedNode(source, visiting));
-    }
-
-    upstreamCache.set(connectorId, result);
-    return result;
-  };
-
-  const reachesCopiedNode = (connectorId: string, visiting: Set<string>): boolean => {
-    const cached = downstreamCache.get(connectorId);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    let result = false;
-
-    for (const edge of getConnectorOutputEdgesIndexed(connectorId, index)) {
-      if (visiting.has(edge.target)) {
-        continue;
-      }
-
-      visiting.add(edge.target);
-
-      if (copiedIds.has(edge.target) || (isConnectorId(edge.target) && reachesCopiedNode(edge.target, visiting))) {
-        result = true;
-        break;
-      }
-    }
-
-    downstreamCache.set(connectorId, result);
-    return result;
-  };
-
-  const bridgingIds = new Set<string>();
-
-  for (const node of nodes) {
-    if (
-      isConnectorNode(node) &&
-      !copiedIds.has(node.id) &&
-      startsAtCopiedNode(node.id, new Set([node.id])) &&
-      reachesCopiedNode(node.id, new Set([node.id]))
-    ) {
-      bridgingIds.add(node.id);
-    }
-  }
-
-  return bridgingIds;
-};
 
 const isLoopLinkageEdge = (edge: WorkflowEdge): boolean =>
   edge.type === 'loop_linkage' || edge.targetHandle === LOOP_LINKAGE_FIELD;
@@ -314,6 +330,8 @@ export const cloneWorkflowGraphElements = (
     ids.set(node.id, id);
     node.id = id;
     node.position = { x: node.position.x + offset.x, y: node.position.y + offset.y };
+    // A pasted fragment starts unattached, including when its source lives in this same workflow.
+    delete node.visualGroup;
   }
   // Every internal endpoint was selected. Incoming edges retain their outside source.
   const remap = (id: string) => ids.get(id) ?? id;
@@ -341,12 +359,99 @@ export const cloneWorkflowGraphElements = (
   };
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+export const UNMEASURED_WORKFLOW_NODE_SIZE = { height: 160, width: 288 };
+
+export const isWorkflowGroupFrame = (value: unknown): value is WorkflowVisualGroup =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  !!value.id.trim() &&
+  typeof value.label === 'string' &&
+  !!value.label.trim() &&
+  Number.isFinite(value.x) &&
+  Number.isFinite(value.y) &&
+  typeof value.width === 'number' &&
+  Number.isFinite(value.width) &&
+  value.width > 0 &&
+  typeof value.height === 'number' &&
+  Number.isFinite(value.height) &&
+  value.height > 0;
+
+const frameAround = (bounds: WorkflowRect): WorkflowRect => ({
+  x: bounds.x - 16,
+  y: bounds.y - 48,
+  width: bounds.width + 32,
+  height: bounds.height + 64,
+});
+
+// Early group documents kept membership on nodes without storing a frame or measured node sizes.
+export const restoreWorkflowGroupFrames = (doc: ProjectGraphState): ProjectGraphState => {
+  const stored = new Set(doc.visualGroups?.map((group) => group.id));
+  const missing = new Map<string, WorkflowVisualGroup>();
+  for (const node of doc.nodes) {
+    const group = node.visualGroup;
+    if (!group || stored.has(group.id)) {
+      continue;
+    }
+    const bounds = frameAround({ ...node.position, ...UNMEASURED_WORKFLOW_NODE_SIZE });
+    const previous = missing.get(group.id);
+    if (!previous) {
+      missing.set(group.id, { ...group, ...bounds });
+    } else {
+      Object.assign(previous, unionWorkflowBounds(previous, bounds));
+    }
+  }
+  return missing.size ? { ...doc, visualGroups: [...(doc.visualGroups ?? []), ...missing.values()] } : doc;
+};
+
+export const unionWorkflowBounds = (a: WorkflowRect, b: WorkflowRect): WorkflowRect => {
+  const x = Math.min(a.x, b.x),
+    y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+};
+
+export const withWorkflowGroupBounds = (
+  nodes: WorkflowRect | null,
+  groups?: readonly WorkflowRect[]
+): WorkflowRect | null =>
+  groups?.reduce<WorkflowRect | null>(
+    (bounds, group) => (bounds ? unionWorkflowBounds(bounds, group) : group),
+    nodes
+  ) ?? nodes;
+
+const groupAtDrop = (rect: WorkflowRect, currentId: string | undefined, frames: WorkflowVisualGroup[]) => {
+  const right = rect.x + rect.width,
+    bottom = rect.y + rect.height;
+  const current = frames.find((frame) => frame.id === currentId);
+  if (
+    current &&
+    right > current.x &&
+    rect.x < current.x + current.width &&
+    bottom > current.y &&
+    rect.y < current.y + current.height
+  ) {
+    return current;
+  }
+  return frames.find(
+    (frame) =>
+      rect.x >= frame.x && rect.y >= frame.y && right <= frame.x + frame.width && bottom <= frame.y + frame.height
+  );
+};
 
 const isNodeLike = (value: unknown): boolean =>
   isRecord(value) &&
   typeof value.id === 'string' &&
   typeof value.type === 'string' &&
+  (value.visualGroup === undefined ||
+    (isRecord(value.visualGroup) &&
+      typeof value.visualGroup.id === 'string' &&
+      value.visualGroup.id.trim().length > 0 &&
+      typeof value.visualGroup.label === 'string' &&
+      value.visualGroup.label.trim().length > 0)) &&
   isRecord(value.position) &&
   typeof value.position.x === 'number' &&
   typeof value.position.y === 'number' &&
@@ -413,6 +518,10 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
     candidate.id.length === 0 ||
     !Array.isArray(candidate.nodes) ||
     !candidate.nodes.every(isNodeLike) ||
+    (candidate.visualGroups !== undefined &&
+      (!Array.isArray(candidate.visualGroups) ||
+        !candidate.visualGroups.every(isWorkflowGroupFrame) ||
+        new Set(candidate.visualGroups.map((group) => group.id)).size !== candidate.visualGroups.length)) ||
     !Array.isArray(candidate.edges) ||
     !candidate.edges.every(isEdgeLike) ||
     (candidate.branches !== undefined && !isWorkflowBranches(candidate.branches)) ||
@@ -422,7 +531,7 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
   }
 
   if (METADATA_KEYS.every((key) => typeof candidate[key] === 'string') && typeof candidate.updatedAt === 'string') {
-    return candidate as unknown as ProjectGraphState;
+    return restoreWorkflowGroupFrames(candidate as unknown as ProjectGraphState);
   }
 
   const filled: Record<string, unknown> = { ...candidate };
@@ -437,7 +546,7 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
     filled.updatedAt = now();
   }
 
-  return filled as unknown as ProjectGraphState;
+  return restoreWorkflowGroupFrames(filled as unknown as ProjectGraphState);
 };
 
 /** Before version 2 only the empty Phase-1 placeholder was persisted; any other unrecognised graph is refused. */
@@ -950,11 +1059,18 @@ export type ProjectGraphAction =
     }
   | ({ type: 'addGraphElements' } & WorkflowGraphElements)
   | { type: 'setBranchMembership'; nodeIds: string[]; ownerId: string | null; arm: 'true' | 'false' }
+  | { type: 'groupNodes'; nodeIds: string[]; groupId: string; label: string; bounds: WorkflowRect }
+  | { type: 'ungroupNodes'; groupId: string }
+  | { type: 'moveGroup'; groupId: string; x: number; y: number }
   | { type: 'removeNodes'; nodeIds: string[] }
   | { type: 'setNodePosition'; nodeId: string; position: XYPosition }
-  /** `fromDrag`: a dragged selection lands as one edit and, like a single node's move, earns no undo step. */
-  | { type: 'setNodePositions'; positions: Record<string, XYPosition>; fromDrag?: boolean }
+  | {
+      type: 'setNodePositions';
+      positions: Record<string, XYPosition & Partial<Pick<WorkflowRect, 'width' | 'height'>>>;
+      fromDrag?: boolean;
+    }
   | { type: 'setNodeLabel'; nodeId: string; label: string }
+  | { type: 'setCurrentImageNodeSize'; nodeId: string; width: number | undefined; height: number | undefined }
   | { type: 'setNodeNotes'; nodeId: string; notes: string }
   | { type: 'setNodeIsOpen'; nodeId: string; isOpen: boolean }
   | { type: 'setNodeIsIntermediate'; nodeId: string; isIntermediate: boolean }
@@ -1010,10 +1126,14 @@ const undoLabels: Partial<Record<ProjectGraphAction['type'], string>> = {
   moveFormElementTo: 'Edit workflow form',
   removeEdges: 'Disconnect workflow fields',
   removeFormElement: 'Edit workflow form',
+  groupNodes: 'Group workflow nodes',
+  ungroupNodes: 'Ungroup workflow nodes',
+  moveGroup: 'Move workflow group',
   removeNodes: 'Delete workflow nodes',
   setBranchMembership: 'Change branch membership',
   renameWorkflow: 'Rename workflow',
   setContainerLayout: 'Edit workflow form',
+  setCurrentImageNodeSize: 'Resize workflow current image node',
   setFieldDescription: 'Edit workflow field description',
   setFieldLabel: 'Rename workflow field',
   setFieldSeedMode: 'Change workflow seed mode',
@@ -1065,6 +1185,9 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
       const variant = getGeneratorVariant(action.value);
 
       return variant ? `${action.type}:${action.nodeId}:${action.fieldName}:${variant}` : undefined;
+    case 'setCurrentImageNodeSize':
+      // Resetting to default size is an explicit action, not part of a continuous resize stream.
+      return action.width === undefined && action.height === undefined ? undefined : `${action.type}:${action.nodeId}`;
     case 'setNodeLabel':
     case 'setNodeNotes':
       return `${action.type}:${action.nodeId}`;
@@ -1079,8 +1202,15 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
 };
 
 /** The undo entry an action earns, or null when the edit should not create one (positions, disclosure state). */
-export const getProjectGraphUndoEntry = (action: ProjectGraphAction): ProjectGraphUndoEntry | null => {
-  const label = action.type === 'setNodePositions' && action.fromDrag ? undefined : undoLabels[action.type];
+export const getProjectGraphUndoEntry = (
+  action: ProjectGraphAction,
+  previous?: ProjectGraphState
+): ProjectGraphUndoEntry | null => {
+  // A drop in a graph with frames can also change membership. Undo the whole selection together.
+  if (action.type === 'setNodePositions' && action.fromDrag) {
+    return previous?.visualGroups?.length ? { label: 'Move workflow nodes' } : null;
+  }
+  const label = undoLabels[action.type];
 
   if (!label) {
     return null;
@@ -1324,6 +1454,68 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       );
       return branches === document.branches ? document : { ...document, branches };
     }
+    case 'groupNodes': {
+      const ids = new Set(action.nodeIds);
+      const members = document.nodes.filter((node) => ids.has(node.id));
+      const label = action.label.trim();
+      if (
+        !action.groupId.trim() ||
+        !label ||
+        members.length < 2 ||
+        members.length !== ids.size ||
+        members.some((node) => node.visualGroup) ||
+        document.visualGroups?.some((group) => group.id === action.groupId)
+      ) {
+        return document;
+      }
+      const visualGroup = { id: action.groupId, label };
+      const frame = { ...visualGroup, ...frameAround(action.bounds) };
+      if (!isWorkflowGroupFrame(frame)) {
+        return document;
+      }
+      return {
+        ...document,
+        visualGroups: [...(document.visualGroups ?? []), frame],
+        nodes: document.nodes.map((node) => (ids.has(node.id) ? { ...node, visualGroup } : node)),
+      };
+    }
+    case 'moveGroup': {
+      if (
+        (!action.x && !action.y) ||
+        !Number.isFinite(action.x) ||
+        !Number.isFinite(action.y) ||
+        !document.visualGroups?.some((group) => group.id === action.groupId)
+      ) {
+        return document;
+      }
+      return {
+        ...document,
+        visualGroups: document.visualGroups.map((group) =>
+          group.id === action.groupId ? { ...group, x: group.x + action.x, y: group.y + action.y } : group
+        ),
+        nodes: document.nodes.map((node) =>
+          node.visualGroup?.id === action.groupId
+            ? { ...node, position: { x: node.position.x + action.x, y: node.position.y + action.y } }
+            : node
+        ),
+      };
+    }
+    case 'ungroupNodes': {
+      if (!document.visualGroups?.some((group) => group.id === action.groupId)) {
+        return document;
+      }
+      return {
+        ...document,
+        visualGroups: document.visualGroups.filter((group) => group.id !== action.groupId),
+        nodes: document.nodes.map((node) => {
+          if (node.visualGroup?.id !== action.groupId) {
+            return node;
+          }
+          const { visualGroup: _group, ...member } = node;
+          return member;
+        }),
+      };
+    }
     case 'removeNodes': {
       const removedNodeIds = new Set(action.nodeIds);
 
@@ -1369,21 +1561,63 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
     case 'setNodePositions': {
       let moved = false;
       const nodes = document.nodes.map((node) => {
-        const position = Object.hasOwn(action.positions, node.id) ? action.positions[node.id] : undefined;
-
-        if (!position || (position.x === node.position.x && position.y === node.position.y)) {
+        const destination = Object.hasOwn(action.positions, node.id) ? action.positions[node.id] : null;
+        if (!destination) {
           return node;
         }
-
+        const position = { x: destination.x, y: destination.y };
+        const samePosition = position.x === node.position.x && position.y === node.position.y;
+        const frames = document.visualGroups;
+        const target = frames?.length
+          ? groupAtDrop(
+              {
+                ...position,
+                width: destination.width ?? UNMEASURED_WORKFLOW_NODE_SIZE.width,
+                height: destination.height ?? UNMEASURED_WORKFLOW_NODE_SIZE.height,
+              },
+              node.visualGroup?.id,
+              frames
+            )
+          : undefined;
+        if (target?.id === node.visualGroup?.id) {
+          if (samePosition) {
+            return node;
+          }
+          moved = true;
+          return { ...node, position };
+        }
         moved = true;
-
-        return { ...node, position: { x: position.x, y: position.y } };
+        const { visualGroup: _previous, ...rest } = node;
+        return { ...rest, position, ...(target && { visualGroup: { id: target.id, label: target.label } }) };
       });
 
       return moved ? { ...document, nodes } : document;
     }
     case 'updateNodes': {
       return updateWorkflowNodes(document, action.templates, action.nodeIds).document;
+    }
+    case 'setCurrentImageNodeSize': {
+      const current = document.nodes.find((node) => node.id === action.nodeId);
+      if (!current || current.type !== 'current_image') {
+        return document;
+      }
+      const { height, width } = normalizeCurrentImageSize(action.width, action.height);
+      if (current.data.width === width && current.data.height === height) {
+        return document;
+      }
+      return updateNode(document, action.nodeId, (node) => {
+        if (node.type !== 'current_image') {
+          return node;
+        }
+        return {
+          ...node,
+          data: {
+            label: node.data.label,
+            ...(height === undefined ? {} : { height }),
+            ...(width === undefined ? {} : { width }),
+          },
+        };
+      });
     }
     case 'setNodeLabel': {
       // Narrowed per branch so TS keeps the node type / data correlation through the spread.

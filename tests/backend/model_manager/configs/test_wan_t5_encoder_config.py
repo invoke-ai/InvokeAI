@@ -7,9 +7,17 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from invokeai.app.services.model_manager.model_manager_default import ModelManagerService
+from invokeai.app.services.model_records.model_records_base import InvalidModelException
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
-from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_WanT5Encoder_Config
+from invokeai.backend.model_manager.configs.wan_t5_encoder import (
+    WanT5Encoder_WanT5Encoder_Config,
+    resolve_wan_t5_encoder_dir,
+)
+from invokeai.backend.model_manager.load.model_loaders.wan import WanT5EncoderLoader
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 
 def _build_overrides(model_path: Path, name: str) -> dict:
@@ -33,6 +41,20 @@ def _write_encoder_config(target: Path, model_type: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w") as f:
         json.dump({"model_type": model_type, "architectures": ["UMT5EncoderModel"]}, f)
+
+
+UNREADABLE = [b"{not json", JSON_NESTED_TOO_DEEP.encode(), '{"name": "M\u00fcller"}'.encode("cp1252")]
+UNREADABLE_IDS = ["text", "nested-too-deep", "not-utf8"]
+
+
+def _make_encoder_folder(root: Path, nested_config: bytes | None) -> Path:
+    """A UMT5 root config and weights, with a `text_encoder/` folder whose `config.json` is `nested_config`."""
+    _write_encoder_config(root / "config.json", "umt5")
+    (root / "text_encoder").mkdir()
+    (root / "text_encoder" / "model.safetensors").write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
+    if nested_config is not None:
+        (root / "text_encoder" / "config.json").write_bytes(nested_config)
+    return root
 
 
 class TestWanT5EncoderProbe:
@@ -62,6 +84,85 @@ class TestWanT5EncoderProbe:
                 _make_mod(root), _build_overrides(root, "umt5-xxl")
             )
             assert cfg.format == ModelFormat.WanT5Encoder
+
+    @pytest.mark.parametrize("content", UNREADABLE, ids=UNREADABLE_IDS)
+    def test_a_umt5_folder_the_loader_cannot_read_is_refused_with_the_file(self, tmp_path: Path, content: bytes):
+        """The root config says what the folder is, so the install says why it fails instead of "unidentified"."""
+        root = _make_encoder_folder(tmp_path / "umt5", content)
+
+        with pytest.raises((ValueError, RecursionError)):
+            WanT5EncoderLoader._encoder_config(resolve_wan_t5_encoder_dir(root))
+        result = ModelConfigFactory.from_model_on_disk(root)
+
+        assert result.config is None
+        assert str(root / "text_encoder" / "config.json") in str(result.invalid_matches[0])
+
+    def test_a_text_encoder_folder_without_config_or_adapter_is_refused(self, tmp_path: Path):
+        root = _make_encoder_folder(tmp_path / "umt5", None)
+
+        assert WanT5EncoderLoader._encoder_config(resolve_wan_t5_encoder_dir(root)) is None
+        result = ModelConfigFactory.from_model_on_disk(root)
+
+        assert result.config is None
+        assert "config.json is missing" in str(result.invalid_matches[0])
+
+    def test_a_nested_config_without_a_model_type_goes_by_the_root_config(self, tmp_path: Path):
+        root = _make_encoder_folder(tmp_path / "umt5", b"{}")
+
+        config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+        assert isinstance(config, WanT5Encoder_WanT5Encoder_Config)
+
+    def test_a_truncated_root_config_beside_a_readable_nested_one_is_tolerated(self, tmp_path: Path):
+        root = _make_encoder_folder(tmp_path / "umt5", b'{"model_type": "umt5"}')
+        (root / "config.json").write_text("{not json")
+
+        config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+        assert isinstance(config, WanT5Encoder_WanT5Encoder_Config)
+
+    def test_two_unreadable_configs_are_only_a_non_match(self, tmp_path: Path):
+        root = _make_encoder_folder(tmp_path / "umt5", b"{not json")
+        (root / "config.json").write_text("{not json")
+
+        with pytest.raises(NotAMatchError, match="cannot be read"):
+            WanT5Encoder_WanT5Encoder_Config.from_model_on_disk(_make_mod(root), _build_overrides(root, "umt5"))
+
+    def test_an_adapter_only_text_encoder_folder_goes_by_the_root_config(self, tmp_path: Path):
+        """transformers loads such a folder through the base model its adapter names, and the loader keeps that path."""
+        root = _make_encoder_folder(tmp_path / "umt5", None)
+        (root / "text_encoder" / "adapter_config.json").write_text("{}")
+
+        config = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+
+        assert isinstance(config, WanT5Encoder_WanT5Encoder_Config)
+
+    @pytest.mark.parametrize("content", UNREADABLE, ids=UNREADABLE_IDS)
+    def test_an_unreadable_config_of_a_folder_nothing_else_names_is_only_a_non_match(
+        self, tmp_path: Path, content: bytes
+    ):
+        root = _make_encoder_folder(tmp_path / "encoder", content)
+        (root / "config.json").unlink()
+
+        with pytest.raises(NotAMatchError, match="cannot be read"):
+            WanT5Encoder_WanT5Encoder_Config.from_model_on_disk(_make_mod(root), _build_overrides(root, "encoder"))
+
+    @pytest.mark.parametrize("content", UNREADABLE, ids=UNREADABLE_IDS)
+    def test_reidentifying_an_installed_encoder_keeps_its_record(self, tmp_path: Path, content: bytes):
+        root = _make_encoder_folder(tmp_path / "umt5", b'{"model_type": "umt5"}')
+        stored = ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config
+        assert isinstance(stored, WanT5Encoder_WanT5Encoder_Config)
+        (root / "text_encoder" / "config.json").write_bytes(content)
+        store = MagicMock()
+        store.get_model.return_value = stored
+        install = MagicMock()
+        install.app_config.models_path = tmp_path
+        service = ModelManagerService(store=store, install=install, load=MagicMock())
+
+        with pytest.raises(InvalidModelException, match="config.json"):
+            service.reidentify_model(stored.key)
+
+        store.replace_model.assert_not_called()
 
     def test_rejects_t5(self):
         """A regular T5-XXL encoder must not match (different vocabulary)."""

@@ -4,6 +4,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { Menu, Portal } from '@chakra-ui/react';
 import { INTERMEDIATES_SETTING_ID, requestIntermediatesFocus } from '@features/intermediates';
 import { Dialog } from '@platform/ui/Dialog';
+import { pointMenuPositioning } from '@platform/ui/Menu';
 import { RenameDialog } from '@platform/ui/RenameDialog';
 import { useNavigate } from '@tanstack/react-router';
 import { isProjectSummaryCompatible } from '@workbench/projects/library';
@@ -202,10 +203,7 @@ const HostedProjectActionsMenu = ({
     const anchor = request.anchor;
 
     return anchor.kind === 'pointer'
-      ? {
-          getAnchorRect: () => ({ height: 1, width: 1, x: anchor.x, y: anchor.y }),
-          placement: 'bottom-start' as const,
-        }
+      ? pointMenuPositioning(() => anchor)
       : {
           getAnchorRect: () => anchor.rect,
           placement: 'bottom-end' as const,

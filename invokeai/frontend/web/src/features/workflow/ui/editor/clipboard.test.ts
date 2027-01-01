@@ -74,9 +74,15 @@ const createBranchDoc = (): ProjectGraphState => {
 };
 
 describe('workflow clipboard', () => {
-  it('remaps both boundaries, arm members and wires together', () => {
-    const doc = createBranchDoc();
+  it('remaps branch relationships while detaching copied nodes from their visual group', () => {
     const ids = ['entry', 'join', 'node-a', 'node-b', 'raw'];
+    const doc = projectGraphReducer(createBranchDoc(), {
+      type: 'groupNodes',
+      bounds: { x: 0, y: 0, width: 888, height: 660 },
+      groupId: 'frame',
+      label: 'Branch',
+      nodeIds: ids,
+    });
     expect(copyNodesToClipboard(doc, ids)).toBe(5);
     for (const copy of [buildPasteElements(), buildDuplicateElements(doc, ids)!]) {
       const [a, b, entry, join, raw] = copy.nodes.map(({ id }) => id);
@@ -89,6 +95,12 @@ describe('workflow clipboard', () => {
         [b, join],
         [raw, join],
       ]);
+      const next = projectGraphReducer(doc, { ...copy, type: 'addGraphElements' });
+      expect(next.nodes.filter(({ visualGroup }) => visualGroup?.id === 'frame').map(({ id }) => id)).toEqual(
+        doc.nodes.filter(({ id }) => ids.includes(id)).map(({ id }) => id)
+      );
+      expect(next.visualGroups).toEqual(doc.visualGroups);
+      expect(next.branches).toEqual({ ...doc.branches, ...copy.branches });
     }
   });
 
@@ -186,6 +198,18 @@ describe('workflow clipboard', () => {
     expect(nodes).toHaveLength(2);
     // The edge from node-outside is not part of the copied set.
     expect(edges).toHaveLength(1);
+  });
+
+  it('pastes and duplicates group members independently of their original frame', () => {
+    const doc = createDoc();
+    doc.nodes[0]!.visualGroup = { id: 'frame', label: 'References' };
+
+    copyNodesToClipboard(doc, ['node-a']);
+    for (const { nodes } of [buildPasteElements(), buildDuplicateElements(doc, ['node-a'])!]) {
+      expect(nodes).toHaveLength(1);
+      expect(nodes[0]).not.toHaveProperty('visualGroup');
+    }
+    expect(doc.nodes[0]?.visualGroup?.id).toBe('frame');
   });
 
   it('pastes with fresh ids, remapped edges, and offset positions', () => {

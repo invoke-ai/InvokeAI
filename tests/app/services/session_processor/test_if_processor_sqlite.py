@@ -4,18 +4,19 @@ import uuid
 from collections import Counter
 from contextlib import contextmanager
 from threading import Condition, Event
+from types import SimpleNamespace
 from typing import Iterator
 from unittest.mock import Mock
 
 import pytest
+import torch
 from fastapi_events.handlers.local import local_handler
 
 from invokeai.app.invocations import text_llm
-from invokeai.app.invocations.baseinvocation import services_for_queue_user
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.logic import BranchInvocation, BranchReturnInvocation, IfInvocation
 from invokeai.app.invocations.math import AddInvocation
-from invokeai.app.invocations.primitives import BooleanInvocation, StringInvocation, StringOutput
+from invokeai.app.invocations.primitives import BooleanInvocation, StringInvocation
 from invokeai.app.invocations.text_llm import TextLLMInvocation
 from invokeai.app.services.events.events_base import EventServiceBase
 from invokeai.app.services.events.events_common import (
@@ -25,6 +26,7 @@ from invokeai.app.services.events.events_common import (
     QueueItemStatusChangedEvent,
 )
 from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
+from invokeai.app.services.invocation_stats.invocation_stats_common import GESStatsNotFoundError
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.session_processor.session_processor_default import (
     DefaultSessionProcessor,
@@ -39,6 +41,7 @@ from invokeai.app.services.shared.graph_models import BranchSpec
 from invokeai.app.services.shared.invocation_context import ModelsInterface
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowMeta, WorkflowWithoutID
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.sqlite_database import sqlite_cursor_of
 from tests.test_nodes import ErrorInvocation, create_edge
 
@@ -542,15 +545,25 @@ def test_structured_branch_never_dispatches_other_arms_cached_model_call_or_erro
 
     services = mock_invoker.services
     services.configuration.node_cache_size = 4
-    services.invocation_cache = MemoryInvocationCache(max_cache_size=4)
-    cache = services_for_queue_user(services, "system").invocation_cache
+    cache = services.invocation_cache = MemoryInvocationCache(max_cache_size=4)
     for node in graph.nodes.values():
         node.use_cache = node.id in {"enhance", "alternate"}
-    # The inactive producer is always a cache hit if dispatched. Alternate warm and cold selected producers.
-    for source, prompt in (("enhance", "raw"), ("alternate", "other")):
-        if cached or source in inactive:
-            hydrated = graph.nodes[source].model_copy(update={"prompt": prompt})
-            cache.save(cache.create_key(hydrated), StringOutput(value=f"cached {prompt}"))
+    # Run the producers with hydrated inputs so the runner caches them under the user and model revision.
+    warm_graph = Graph(
+        nodes={
+            source: graph.nodes[source].model_copy(update={"prompt": prompt})
+            for source, prompt in (("enhance", "raw"), ("alternate", "other"))
+            if cached or source in inactive
+        }
+    )
+    inference.side_effect = lambda **kwargs: f"cached {kwargs['prompt']}"
+    warm_id = _insert_session(queue, warm_graph)
+    warmed = _run_next(queue, branch_runner)
+    assert warmed.item_id == warm_id and warmed.status == "completed", warmed.error_message
+    queue.delete_queue_item(warm_id)
+    inference.reset_mock(side_effect=True)
+    status_before = cache.get_status()
+    assert status_before.size == len(warm_graph.nodes)
 
     parent_id = _insert_session(queue, graph)
     waiting = _run_next(queue, branch_runner)
@@ -570,7 +583,7 @@ def test_structured_branch_never_dispatches_other_arms_cached_model_call_or_erro
     prompt = "raw" if choice else "other"
     assert [call.kwargs["prompt"] for call in inference.call_args_list] == ([] if cached else [prompt])
     status = cache.get_status()
-    assert (status.hits, status.misses) == (int(cached), int(not cached))
+    assert (status.hits - status_before.hits, status.misses - status_before.misses) == (int(cached), int(not cached))
     [entry_id] = parent.session.source_prepared_mapping["entry"]
     assert parent.session.results[entry_id].value == (f"cached {prompt}" if cached else "enhanced")
 
@@ -676,3 +689,82 @@ def test_structured_branch_interrupted_child_never_releases_parent(
         assert _run_next(queue, branch_runner).status == "completed"
         assert _started(mock_invoker, retry.item_id)["join"] == 1
         assert queue.get_queue_item(parent_id).status == "canceled"
+
+
+def test_clear_stops_running_graph_through_registered_event_bus(
+    mock_invoker: Invoker,
+    mock_sqlite_database: Database,
+    registered_event_bus: _RecordingRegisteredEventService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    services = mock_invoker.services
+    queue = SessionQueue(mock_sqlite_database)
+    services.events = registered_event_bus
+    services.session_queue = queue
+    queue.start(mock_invoker)
+
+    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(
+        services,
+        "model_manager",
+        SimpleNamespace(load=SimpleNamespace(ram_cache=SimpleNamespace(begin_session=lambda _: None))),
+    )
+
+    stats = services.performance_statistics
+    stats.start(mock_invoker)
+
+    graph = Graph()
+    graph.add_node(AddInvocation(id="first", a=1, b=2))
+    graph.add_node(AddInvocation(id="second", b=3))
+    graph.add_edge(create_edge("first", "value", "second", "a"))
+
+    running = _insert_session(queue, graph)
+    pending = _insert_session(queue, graph)
+    running_session_id = queue.get_queue_item(running).session.id
+
+    executed: list[tuple[int, str]] = []
+    subsequent: list[int] = []
+    deleted_counts: list[int] = []
+    cancellation_signals: list[bool] = []
+    subsequent_finished = Event()
+
+    def clear_after_first_node(invocation, queue_item, output) -> None:
+        source_id = queue_item.session.prepared_source_mapping[invocation.id]
+        executed.append((queue_item.item_id, source_id))
+
+        if queue_item.item_id == running and source_id == "first":
+            deleted_counts.append(queue.clear("default").deleted)
+            cancellation_signals.append(processor._workers[0].cancel_event.is_set())
+            subsequent.append(_insert_session(queue, graph))
+
+    def after_session(queue_item) -> None:
+        if queue_item.item_id in subsequent:
+            subsequent_finished.set()
+
+    processor = DefaultSessionProcessor(
+        session_runner=DefaultSessionRunner(
+            on_after_run_node_callbacks=[clear_after_first_node],
+            on_after_run_session_callbacks=[after_session],
+        ),
+        polling_interval=0,
+    )
+
+    try:
+        processor.start(mock_invoker)
+        assert subsequent_finished.wait(timeout=_PROCESSOR_TIMEOUT), executed
+
+        assert deleted_counts == [2]
+        assert cancellation_signals == [True]
+        assert len(subsequent) == 1
+        assert executed == [
+            (running, "first"),
+            (subsequent[0], "first"),
+            (subsequent[0], "second"),
+        ]
+        assert not registered_event_bus.wait_for_status(pending, "in_progress", timeout=0)
+        assert queue.get_queue_item(subsequent[0]).status == "completed"
+
+        with pytest.raises(GESStatsNotFoundError):
+            stats.get_stats(running_session_id)
+    finally:
+        _stop_processor(processor)

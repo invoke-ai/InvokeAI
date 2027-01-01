@@ -31,7 +31,10 @@ from invokeai.backend.model_manager.configs.main import (
     _is_benign_extra_key,
     _is_native_wan_layout,
 )
-from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_GGUF_Config
+from invokeai.backend.model_manager.configs.wan_t5_encoder import (
+    WanT5Encoder_GGUF_Config,
+    resolve_wan_t5_encoder_dir,
+)
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
@@ -55,6 +58,7 @@ from invokeai.backend.model_manager.util.llamacpp_t5 import (
     load_t5_tokenizer_from_gguf,
     make_feed_forward_gguf_safe,
 )
+from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     FP8_WEIGHT_DTYPES,
@@ -591,8 +595,8 @@ class WanCheckpointModel(ModelLoader):
     upstream key layout as well as the diffusers one, ComfyUI ``fp8_scaled`` weights (kept packed with their own scale
     when FP8 Storage or the fp8 matmul uses them, folded into the compute dtype otherwise), and plain
     ``float8_e4m3fn`` weights with no scales (cast the same way as any other non-bf16 dtype). ComfyUI
-    ``int8_tensorwise`` (convrot) builds keep their marked layers in int8 as ``Int8ConvrotLinear`` and dequantize
-    them per forward; layers the model reads outside a matmul (``condition_embedder``) are widened at load instead.
+    ``int8_tensorwise`` (convrot) builds keep their marked layers in int8 as ``Int8ConvrotLinear``, which decode per
+    forward unless ``int8_compute`` covers them; layers the model reads outside a matmul (``condition_embedder``) are widened at load instead.
     FP8 Storage leaves an int8 build as loaded.
 
     Like the GGUF loader, one file is one expert; A14B pairing happens at the
@@ -725,8 +729,15 @@ class WanCheckpointModel(ModelLoader):
                 for key in [k for k in sd if is_scale_metadata_key(k) and k.rsplit(".", 1)[0] not in quantized]:
                     del sd[key]
                 logger.info(
-                    f"Wan 2.2: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
-                    "(int8_tensorwise checkpoint, dequantized per forward)"
+                    packed_storage_line(
+                        "Wan 2.2",
+                        "int8",
+                        kept=len(quantized),
+                        marked=len(int8_markers),
+                        dtype=model_dtype,
+                        details=("int8_tensorwise checkpoint",),
+                        decoded_reason="protected module paths",
+                    )
                 )
                 fp8_layers: dict[str, Fp8ScaledLayer] = {}
                 scaled_paths: set[str] = set()
@@ -863,11 +874,6 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
         return f"{WAN_FOLDER_STORAGE_PREFIX}{target}"
 
     @staticmethod
-    def _encoder_folder(root: Path) -> Path:
-        nested = root / "text_encoder"
-        return nested if nested.exists() else root
-
-    @staticmethod
     def _encoder_config(folder: Path) -> dict | None:
         path = folder / "config.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
@@ -903,7 +909,7 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
     def _dense_encoder_size(
         self, config: AnyModelConfig, model_path: Path, *, include_binary_staging: bool = False
     ) -> int | None:
-        folder = self._encoder_folder(model_path)
+        folder = resolve_wan_t5_encoder_dir(model_path)
         model_config = self._encoder_config(folder)
         if model_config is None or self._has_quantization_or_fusion(model_config) or self._uses_adapter(folder):
             return None
@@ -969,7 +975,7 @@ class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
         if submodel_type == SubModelType.TextEncoder:
             from transformers import UMT5EncoderModel
 
-            target = self._encoder_folder(root)
+            target = resolve_wan_t5_encoder_dir(root)
             model_config = self._encoder_config(target)
             # Preserve the existing path for quantized/fused and adapter-only folders.
             dtype = (
