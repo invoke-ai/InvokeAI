@@ -18,7 +18,7 @@ Key differences from Z-Image denoise:
 
 import math
 from contextlib import ExitStack
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -47,7 +47,12 @@ from invokeai.app.invocations.metadata import (
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import TransformerField
+from invokeai.app.invocations.model import (
+    LoRAField,
+    RegionalLoRAField,
+    TransformerField,
+    active_regional_loras,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.anima.anima_transformer import IPAdapterBlockFn
 from invokeai.backend.anima.anima_transformer_patch import (
@@ -68,6 +73,7 @@ from invokeai.backend.anima.ip_adapter import (
     estimate_anima_ip_adapter_lora_host_bytes,
     load_anima_ip_adapter_lora,
 )
+from invokeai.backend.anima.regional_lora import anima_token_kind
 from invokeai.backend.anima.regional_prompting import AnimaRegionalPromptingExtension
 from invokeai.backend.anima.scheduler_driver import AnimaSchedulerDriver
 from invokeai.backend.architectures import FeaturesFacet, require
@@ -77,11 +83,13 @@ from invokeai.backend.flux.schedulers import (
     ANIMA_SHIFT,
 )
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
+from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.anima_lora_constants import ANIMA_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.lora_conversions.anima_lora_conversion_utils import anima_lora_for_depth
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import SequenceRegionalLoRAs
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import (
     RectifiedFlowInpaintExtension,
@@ -199,7 +207,7 @@ class AnimaInpaintExtension(RectifiedFlowInpaintExtension):
     title="Denoise - Anima",
     tags=["image", "anima"],
     category="image",
-    version="1.10.0",
+    version="1.10.1",
     classification=Classification.Prototype,
 )
 class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -607,6 +615,13 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
         return text_conditionings
 
     @staticmethod
+    def _prompt_mask_names(
+        cond_field: AnimaConditioningField | list[AnimaConditioningField],
+    ) -> list[str | None]:
+        fields = cond_field if isinstance(cond_field, list) else [cond_field]
+        return [None if field.mask is None else field.mask.tensor_name for field in fields]
+
+    @staticmethod
     def _run_llm_adapter(
         transformer,
         tc: AnimaTextConditioning,
@@ -749,6 +764,16 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
                 device=device,
             )
 
+        regional_lora_fields = active_regional_loras(self.transformer.regional_loras)
+        regional_loras: SequenceRegionalLoRAs | None = None
+        if regional_lora_fields:
+            regional_loras = SequenceRegionalLoRAs(
+                [lora.mask.tensor_name for lora in regional_lora_fields],
+                context.tensors.load,
+                grid_size=(img_token_height, img_token_width),
+                token_kind=anima_token_kind,
+            )
+
         # Generate sigma schedule
         sigmas = self._get_sigmas(self.steps)
 
@@ -889,7 +914,9 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
             exit_stack.enter_context(
                 LayerPatcher.apply_smart_model_patches(
                     model=transformer,
-                    patches=self._lora_iterator(context, len(transformer.blocks), ip_adapter_configs),
+                    patches=self._lora_iterator(
+                        context, len(transformer.blocks), ip_adapter_configs, regional_loras, regional_lora_fields
+                    ),
                     prefix=ANIMA_LORA_TRANSFORMER_PREFIX,
                     dtype=inference_dtype,
                     cached_weights=cached_weights,
@@ -954,6 +981,19 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
                 if neg_regional is not None
                 else None
             )
+            # Token ranges are fixed across timesteps too, and with them a region LoRA's text weights.
+            pos_text_weights: list[torch.Tensor] = []
+            neg_text_weights: list[torch.Tensor] = []
+            if regional_loras is not None:
+                pos_text_weights = regional_loras.text_weights(
+                    self._prompt_mask_names(self.positive_conditioning), pos_regional.context_ranges
+                )
+                if neg_regional is not None:
+                    assert self.negative_conditioning is not None
+                    neg_text_weights = regional_loras.text_weights(
+                        self._prompt_mask_names(self.negative_conditioning), neg_regional.context_ranges
+                    )
+
             regional_state = AnimaRegionalPromptingState()
             if pos_mask is not None or neg_mask is not None:
                 exit_stack.enter_context(patch_anima_for_regional_prompting(transformer, regional_state))
@@ -1002,8 +1042,11 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
                 t: torch.Tensor,
                 ip_adapter_blocks: Optional[list[Optional[IPAdapterBlockFn]]],
                 regional_mask: torch.Tensor | None,
+                text_weights: list[torch.Tensor],
             ) -> torch.Tensor:
                 regional_state.cross_attn_mask = regional_mask
+                if regional_loras is not None:
+                    regional_loras.set_pass(text_weights)
                 return transformer(
                     x=x.to(transformer.dtype if hasattr(transformer, "dtype") else inference_dtype),
                     timesteps=t,
@@ -1036,12 +1079,17 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
                         step_pos_context, step_neg_context = contexts_at(it.sigma_curr)
 
                         noise_pred_cond = _run_transformer(
-                            step_pos_context, latents, timestep, ip_adapter_blocks_at(user_step), pos_mask
+                            step_pos_context,
+                            latents,
+                            timestep,
+                            ip_adapter_blocks_at(user_step),
+                            pos_mask,
+                            pos_text_weights,
                         ).float()
 
                         if do_cfg and step_neg_context is not None:
                             noise_pred_uncond = _run_transformer(
-                                step_neg_context, latents, timestep, None, neg_mask
+                                step_neg_context, latents, timestep, None, neg_mask, neg_text_weights
                             ).float()
                             noise_pred = noise_pred_uncond + self.guidance_scale * (noise_pred_cond - noise_pred_uncond)
                         else:
@@ -1098,12 +1146,17 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
                         step_pos_context, step_neg_context = contexts_at(sigma_curr)
 
                         noise_pred_cond = _run_transformer(
-                            step_pos_context, latents, timestep, ip_adapter_blocks_at(step_idx), pos_mask
+                            step_pos_context,
+                            latents,
+                            timestep,
+                            ip_adapter_blocks_at(step_idx),
+                            pos_mask,
+                            pos_text_weights,
                         ).float()
 
                         if do_cfg and step_neg_context is not None:
                             noise_pred_uncond = _run_transformer(
-                                step_neg_context, latents, timestep, None, neg_mask
+                                step_neg_context, latents, timestep, None, neg_mask, neg_text_weights
                             ).float()
                             noise_pred = noise_pred_uncond + self.guidance_scale * (noise_pred_cond - noise_pred_uncond)
                         else:
@@ -1176,27 +1229,22 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
         return step_callback
 
     def _lora_iterator(
-        self, context: InvocationContext, transformer_depth: int, ip_adapter_configs: list[AnyModelConfig]
+        self,
+        context: InvocationContext,
+        transformer_depth: int,
+        ip_adapter_configs: list[AnyModelConfig],
+        regional_loras: SequenceRegionalLoRAs | None = None,
+        regional_lora_fields: Sequence[RegionalLoRAField] = (),
     ) -> Iterator[PatchSpec]:
-        """LoRA models to apply to the transformer: the user's, then each IP-Adapter model's own at 1.0, once per model.
+        """LoRA models to apply to the transformer: the user's, then each IP-Adapter model's own at 1.0, once per model,
+        then the user's region LoRAs, limited to their regions. `regional_lora_fields` are those `regional_loras` was
+        built of.
 
         A LoRA trained on a shallower Anima has its blocks moved to where this depth-expanded model keeps
         them (see `invokeai.backend.anima.block_layout`).
         """
         for lora in self.transformer.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
-                    "The LoRA model may be corrupted or incompatible."
-                )
-            patch, moved_from = anima_lora_for_depth(lora_info.model, transformer_depth)
-            if moved_from is not None:
-                name = lora_info.config.name if lora_info.config is not None else lora.lora.key
-                context.logger.info(
-                    f"LoRA '{name}' was trained on a {moved_from}-block Anima; applying it to the "
-                    f"matching blocks of this {transformer_depth}-block model."
-                )
+            patch, lora_info = self._load_lora(context, lora, transformer_depth)
             yield (patch, lora.weight, lora_info.model_in_ram())
         # Each bundled LoRA is its own cache entry, so the cache sizes it as a LoRA rather than as part of the adapter;
         # as a part of the adapter (see `get_model_part_cache_key`) it is dropped with the adapter's entries.
@@ -1211,3 +1259,30 @@ class AnimaDenoiseInvocation(BaseInvocation, WithMetadata):
             if not isinstance(bundled.model, ModelPatchRaw):
                 raise TypeError(f"Expected the bundled LoRA of '{path.name}', got {type(bundled.model).__name__}.")
             yield (anima_lora_for_depth(bundled.model, transformer_depth)[0], 1.0, bundled.model_in_ram())
+        # Last: a module that already has a sidecar would not merge the LoRAs above into its weights.
+        if regional_loras is not None:
+            for index, lora in enumerate(regional_lora_fields):
+                patch, lora_info = self._load_lora(context, lora, transformer_depth)
+                masked = regional_loras.mask_patch(
+                    index, patch, prefix=ANIMA_LORA_TRANSFORMER_PREFIX, name=lora.lora.name
+                )
+                yield (masked, lora.weight, lora_info.model_in_ram())
+
+    def _load_lora(
+        self, context: InvocationContext, lora: LoRAField, transformer_depth: int
+    ) -> tuple[ModelPatchRaw, LoadedModel]:
+        """One of the user's LoRAs with its blocks where this transformer keeps them, and its cache record."""
+        lora_info = context.models.load(lora.lora)
+        if not isinstance(lora_info.model, ModelPatchRaw):
+            raise TypeError(
+                f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
+                "The LoRA model may be corrupted or incompatible."
+            )
+        patch, moved_from = anima_lora_for_depth(lora_info.model, transformer_depth)
+        if moved_from is not None:
+            name = lora_info.config.name if lora_info.config is not None else lora.lora.key
+            context.logger.info(
+                f"LoRA '{name}' was trained on a {moved_from}-block Anima; applying it to the "
+                f"matching blocks of this {transformer_depth}-block model."
+            )
+        return patch, lora_info
