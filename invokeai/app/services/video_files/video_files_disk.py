@@ -370,7 +370,13 @@ class DiskVideoFileStorage(VideoFileStorageBase):
         return self.__read_embedded_or_sidecar(video_name, GRAPH_KEY, video_subfolder)
 
     def __embed_tags(
-        self, video_path: Path, tags: dict[str, str], existing: dict[str, str], scratch: Path | None, *, strict_provenance: bool
+        self,
+        video_path: Path,
+        tags: dict[str, str],
+        existing: dict[str, str],
+        scratch: Path | None,
+        *,
+        strict_provenance: bool,
     ) -> bool:
         """Replace keyed metadata, preserving native fallback unless foreign provenance must be removed."""
         logger = InvokeAILogger.get_logger()
