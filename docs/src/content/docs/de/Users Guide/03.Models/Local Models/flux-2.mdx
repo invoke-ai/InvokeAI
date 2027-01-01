@@ -235,6 +235,10 @@ FP8-Speicherung). Bei gepackten Modulen und GGUF- oder SDNQ-Tensor-Unterklassen 
 Warnung übersprungen, und die übrigen unterstützten Schichten des Adapters werden weiterhin angewendet. Verwenden Sie gewöhnliche Gleitkomma-Q/K/V-Gewichte,
 um die fusionierte Gruppe entlang der Eingabeachse anzuwenden.
 
+Im Workflow-Editor wendet **Apply Regional LoRA - Flux2 Klein** eine LoRA nur innerhalb einer Maske an. Geben Sie der
+Region einen Prompt mit derselben Maske, sonst wirkt die LoRA kaum. Regionale LoRAs lassen sich nicht mit
+Referenzbildern kombinieren, und für FLUX.2 [dev] gibt es keinen regionalen Node.
+
 ## PiD-Super-Resolution-Decode
 
 FLUX.2-Klein-Latents können mit einem PiD-Decoder für ein 4× hochaufgelöstes Bild dekodiert werden. Installieren Sie *PiD Decoder

@@ -236,6 +236,10 @@ FP8 nativo). En los módulos empaquetados y las subclases de tensor GGUF o SDNQ,
 aviso y las demás capas compatibles del adaptador se siguen aplicando. Usa pesos Q/K/V de coma flotante normales
 para aplicar el grupo fusionado en el eje de entrada.
 
+En el editor de workflows, **Apply Regional LoRA - Flux2 Klein** aplica un LoRA solo dentro de una máscara. Da a la
+región un prompt con la misma máscara; si no, el LoRA apenas actúa. Los LoRA regionales no se pueden combinar con
+imágenes de referencia, y no hay un nodo regional para FLUX.2 [dev].
+
 ## Decodificación de superresolución PiD
 
 Los latentes de FLUX.2 Klein se pueden decodificar con un decodificador PiD para obtener una imagen con superresolución 4×. Instala *PiD Decoder

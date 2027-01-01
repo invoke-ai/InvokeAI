@@ -199,7 +199,7 @@ def _denoise(**overrides) -> Flux2DenoiseInvocation:
         "denoising_start": 0.0,
         "denoising_end": 1.0,
         "add_noise": True,
-        "transformer": SimpleNamespace(transformer=_model(ModelType.Main), loras=[]),
+        "transformer": SimpleNamespace(transformer=_model(ModelType.Main), loras=[], regional_loras=[]),
         "positive_text_conditioning": SimpleNamespace(conditioning_name="pos", mask=None),
         "negative_text_conditioning": SimpleNamespace(conditioning_name="neg"),
         "guidance": 4.0,
@@ -302,7 +302,9 @@ def test_packed_output_axis_dora_adds_to_transformer_reservation(tmp_path, monke
     node = _denoise(
         control=None,
         transformer=SimpleNamespace(
-            transformer=_model(ModelType.Main), loras=[SimpleNamespace(lora=adapter_identifier, weight=strength)]
+            transformer=_model(ModelType.Main),
+            loras=[SimpleNamespace(lora=adapter_identifier, weight=strength)],
+            regional_loras=[],
         ),
     )
     with pytest.raises(_Stop):
@@ -366,7 +368,9 @@ def test_fused_dora_is_reserved_before_transformer_lock_and_unpinned_on_failure(
     node = _denoise(
         control=None,
         transformer=SimpleNamespace(
-            transformer=_model(ModelType.Main), loras=[SimpleNamespace(lora=adapter_identifier, weight=0.5)]
+            transformer=_model(ModelType.Main),
+            loras=[SimpleNamespace(lora=adapter_identifier, weight=0.5)],
+            regional_loras=[],
         ),
     )
 
