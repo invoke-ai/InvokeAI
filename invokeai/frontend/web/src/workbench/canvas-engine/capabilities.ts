@@ -184,7 +184,9 @@ export interface CanvasInteractionState {
   canRedo: boolean;
   canUndo: boolean;
   checkerboard: boolean;
+  dynamicGrid: boolean;
   checkerColors: CheckerColors;
+  dynamicGridColors: { coarse: string; fine: string };
   clipToBbox: boolean;
   colorPickerOptions: ColorPickerOptions;
   /** The engine reads it at gesture start, never writes it. */
@@ -232,7 +234,9 @@ export type CanvasWritableInteractionKey = Extract<
   | 'bboxOverlay'
   | 'brushOptions'
   | 'checkerboard'
+  | 'dynamicGrid'
   | 'checkerColors'
+  | 'dynamicGridColors'
   | 'clipToBbox'
   | 'colorPair'
   | 'colorPickerOptions'

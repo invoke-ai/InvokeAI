@@ -19,18 +19,19 @@ import { getCanvasStagingSlotRect, getCanvasStagingSlots } from '@workbench/canv
 import { useRegisterShortcutHintSource } from '@workbench/hotkeys/hintSources';
 import { recordCanvasImportError } from '@workbench/image-actions/canvasImportError';
 import { readLayerPanelState } from '@workbench/layerPanelState';
-import { useWorkbenchPreferenceSelector, useWorkbenchSettingsSelector } from '@workbench/settings/store';
+import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useCanvasProjectMutationDispatch } from '@workbench/useCanvasProjectMutationDispatch';
 import { useNotify } from '@workbench/useNotify';
 import { CanvasLayerContextMenu } from '@workbench/widgets/layers/LayerContextMenu';
 import { useDroppedFileUpload } from '@workbench/widgets/shared/useDroppedFileUpload';
-import { getProjectWidgetValues } from '@workbench/widgetState';
+import { getProjectWidgetValues, getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import {
   useActiveProjectId,
   useActiveProjectSelector,
   useWidgetValuesSelector,
   useWorkbenchCommands,
   useWorkbenchQueries,
+  useWorkbenchSubscription,
   useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
@@ -58,6 +59,7 @@ import { CanvasSaveToGallerySubmenu } from './CanvasSaveToGallerySubmenu';
 import { CanvasScrollInputFeed } from './CanvasScrollInputFeed';
 import {
   CANVAS_SETTINGS,
+  readCanvasBackgroundStyle,
   CANVAS_SHOW_PROGRESS_KEY,
   canvasSettingsEqual,
   resolveCanvasSettings,
@@ -72,7 +74,7 @@ import {
   reportTransformRefusal,
   showCanvasRefusalNotice,
 } from './canvasToolCommands';
-import { resolveCheckerColors } from './checkerColors';
+import { resolveCanvasBackgroundColors } from './checkerColors';
 import { CanvasColorFeed } from './color-system/CanvasColorFeed';
 import { useActiveColorCommands } from './color-system/useActiveColors';
 import { ControlLayerCanvasOverlay } from './ControlLayerCanvasOverlay';
@@ -154,6 +156,47 @@ const CanvasHotkeyRegistration = ({
   return null;
 };
 
+const CanvasDisplaySettingsFeed = ({ engine, projectId }: { engine: CanvasEngineHandle; projectId: string }) => {
+  const queries = useWorkbenchQueries();
+  const subscribe = useWorkbenchSubscription();
+  useMountEffect(() => {
+    let previous: unknown = null;
+    const feed = () => {
+      const project = queries.getProject(projectId);
+      if (!project) {
+        return;
+      }
+      const values = getResolvedProjectWidgetValues(project, 'canvas', queries.getSnapshot().scopedDefaults);
+      if (values === previous) {
+        return;
+      }
+      previous = values;
+      const settings = resolveCanvasSettings(values);
+      for (const setting of CANVAS_SETTINGS) {
+        if (setting.store) {
+          engine.interaction.set(setting.store, settings[setting.key]);
+        }
+      }
+      engine.interaction.set('dynamicGrid', readCanvasBackgroundStyle(values) === 'dynamicGrid');
+    };
+    feed();
+    const unsubscribe = subscribe(feed);
+    const feedBackgroundColors = () => {
+      const { checker, grid } = resolveCanvasBackgroundColors();
+      engine.interaction.set('checkerColors', checker);
+      engine.interaction.set('dynamicGridColors', grid);
+    };
+    feedBackgroundColors();
+    const observer = new MutationObserver(feedBackgroundColors);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => {
+      unsubscribe();
+      observer.disconnect();
+    };
+  });
+  return null;
+};
+
 /** Wire reducer chrome, commands, settings, and staging around the pixel/input engine. */
 export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const { t } = useTranslation();
@@ -203,27 +246,10 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
 
   // Feed persisted per-project view settings into engine stores; header controls write the widget values.
   const settings = useWidgetValuesSelector('canvas', resolveCanvasSettings, canvasSettingsEqual);
-  useEffect(() => {
-    if (!engine) {
-      return;
-    }
-    for (const setting of CANVAS_SETTINGS) {
-      // Only engine-backed settings feed a store; settings without one are consumed elsewhere in the frontend.
-      if (setting.store) {
-        engine.interaction.set(setting.store, settings[setting.key]);
-      }
-    }
-  }, [engine, settings]);
 
   // The pair↔engine bridge lives in a null child so per-pointermove pair edits never re-render this shell; the commands
   // feed the X/D hotkeys below.
   const colorCommands = useActiveColorCommands();
-
-  // Resolve checker colors from live theme tokens after ThemeController updates data-theme, then feed the engine store.
-  const themeId = useWorkbenchSettingsSelector((snapshot) => snapshot.preferences.themeId);
-  useEffect(() => {
-    engine?.interaction.set('checkerColors', resolveCheckerColors());
-  }, [engine, themeId]);
 
   // Generation and staged results never lock the canvas; only a running operation (Filter, Select Object) holds the
   // document, and the engine's own guards refuse what cannot run meanwhile.
@@ -531,7 +557,10 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       <CanvasColorFeed engine={engine} />
       {engine ? <CanvasFrameLockFeed key={`${projectId}:frame-lock`} engine={engine} projectId={projectId} /> : null}
       {engine ? (
-        <CanvasScrollInputFeed key={`${projectId}:scroll-input`} engine={engine} projectId={projectId} />
+        <>
+          <CanvasDisplaySettingsFeed key={`${projectId}:display-settings`} engine={engine} projectId={projectId} />
+          <CanvasScrollInputFeed key={`${projectId}:scroll-input`} engine={engine} projectId={projectId} />
+        </>
       ) : null}
       {engine ? <CanvasEditRefusalNotices key={`${projectId}:edit-refusals`} engine={engine} /> : null}
       {engine ? (

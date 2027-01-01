@@ -56,6 +56,7 @@ export interface CompositeOptions {
   stagedPreview?: { surface: RasterSurface; rect: Rect; opacity?: number } | null;
   /** Null disables it, revealing the widget background. */
   checkerboardTile?: RasterSurface | null;
+  dynamicGrid?: { zoom: number; dpr: number; colors: { coarse: string; fine: string } };
   /** Defaults true for non-viewport callers. */
   imageSmoothing?: boolean;
   /** Screen frames only; absent keeps the browser's default filter. */
@@ -241,6 +242,49 @@ export const createCheckerboardTile = (
 };
 
 /** Identity-transform placement fixes checker cell size and origin during pan and zoom. */
+const drawDynamicGrid = (
+  ctx: RasterSurface['ctx'],
+  view: Mat2d,
+  bounds: Rect,
+  { zoom, dpr, colors }: NonNullable<CompositeOptions['dynamicGrid']>
+): void => {
+  const spacing = 8 * 2 ** Math.min(5, Math.max(0, 1 - Math.floor(Math.log2(zoom))));
+  const scale = zoom * dpr;
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return;
+  }
+  const step = spacing * scale;
+  const coarseEvery = Math.max(1, 64 / spacing);
+  const xStart = Math.floor((bounds.x - view.e) / step);
+  const xEnd = Math.ceil((bounds.x + bounds.width - view.e) / step);
+  const yStart = Math.floor((bounds.y - view.f) / step);
+  const yEnd = Math.ceil((bounds.y + bounds.height - view.f) / step);
+
+  ctx.save();
+  ctx.lineWidth = dpr;
+  ctx.globalAlpha = 1;
+  for (const coarse of [false, true]) {
+    ctx.beginPath();
+    for (let x = xStart; x <= xEnd; x++) {
+      if ((x % coarseEvery === 0) === coarse) {
+        const screenX = x * step + view.e;
+        ctx.moveTo(screenX, bounds.y);
+        ctx.lineTo(screenX, bounds.y + bounds.height);
+      }
+    }
+    for (let y = yStart; y <= yEnd; y++) {
+      if ((y % coarseEvery === 0) === coarse) {
+        const screenY = y * step + view.f;
+        ctx.moveTo(bounds.x, screenY);
+        ctx.lineTo(bounds.x + bounds.width, screenY);
+      }
+    }
+    ctx.strokeStyle = coarse ? colors.coarse : colors.fine;
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
 const drawBackground = (ctx: Ctx, tile: RasterSurface | null, bounds: Rect): void => {
   if (!tile) {
     return;
@@ -578,7 +622,11 @@ export const compositeDocument = (
     ctx.clip();
   }
   ctx.clearRect(repaint.x, repaint.y, repaint.width, repaint.height);
-  drawBackground(ctx, opts.checkerboardTile ?? null, repaint);
+  if (opts.dynamicGrid) {
+    drawDynamicGrid(ctx, view, repaint, opts.dynamicGrid);
+  } else {
+    drawBackground(ctx, opts.checkerboardTile ?? null, repaint);
+  }
 
   const applyClipRect = (): void => {
     if (opts.clipRect) {

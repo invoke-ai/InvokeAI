@@ -1,5 +1,3 @@
-/** Checker tokens resolved through probe colors; `DEFAULT_CHECKER_COLORS` without a DOM or usable tokens. */
-
 import { system } from '@theme/system';
 import { type CheckerColors, DEFAULT_CHECKER_COLORS } from '@workbench/canvas-engine/api';
 
@@ -19,10 +17,10 @@ export const isUsableColor = (value: string | null | undefined): value is string
 export const pickCheckerColor = (resolved: string | null | undefined, fallback: string): string =>
   isUsableColor(resolved) ? resolved : fallback;
 
-/** Return concrete theme checker colors, falling back when DOM/theme values are unavailable. */
-export const resolveCheckerColors = (): CheckerColors => {
+export const resolveCanvasBackgroundColors = (): { checker: CheckerColors; grid: { coarse: string; fine: string } } => {
+  const fallbackGrid = { coarse: '#3f4047', fine: '#323237' };
   if (typeof document === 'undefined' || typeof getComputedStyle !== 'function' || !document.body) {
-    return { ...DEFAULT_CHECKER_COLORS };
+    return { checker: DEFAULT_CHECKER_COLORS, grid: fallbackGrid };
   }
   const probe = document.createElement('div');
   probe.style.display = 'none';
@@ -36,9 +34,13 @@ export const resolveCheckerColors = (): CheckerColors => {
       probe.style.backgroundColor = ref;
       return pickCheckerColor(getComputedStyle(probe).backgroundColor, fallback);
     };
+    const background = read(CHECKER_TOKEN_A, DEFAULT_CHECKER_COLORS.a);
+    const coarse = read('fg.grid', fallbackGrid.coarse);
+    const isLight = getComputedStyle(document.documentElement).colorScheme === 'light';
+    const backgroundWeight = isLight ? 50 : 60;
     return {
-      a: read(CHECKER_TOKEN_A, DEFAULT_CHECKER_COLORS.a),
-      b: read(CHECKER_TOKEN_B, DEFAULT_CHECKER_COLORS.b),
+      checker: { a: background, b: read(CHECKER_TOKEN_B, DEFAULT_CHECKER_COLORS.b) },
+      grid: { coarse, fine: `color-mix(in srgb, ${coarse}, ${background} ${backgroundWeight}%)` },
     };
   } finally {
     probe.remove();

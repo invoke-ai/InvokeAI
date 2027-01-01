@@ -470,8 +470,10 @@ export interface EngineStores {
   transformSession: ScalarStore<TransformSession | null>;
   pendingTransformLayerId: ScalarStore<string | null>;
   checkerboard: ScalarStore<boolean>;
+  dynamicGrid: ScalarStore<boolean>;
   /** {@link DEFAULT_CHECKER_COLORS} is the React-free fallback. */
   checkerColors: ScalarStore<CheckerColors>;
+  dynamicGridColors: ScalarStore<{ coarse: string; fine: string }>;
   showGrid: ScalarStore<boolean>;
   /** Default wheel-up grows. */
   invertBrushSizeScroll: ScalarStore<boolean>;
@@ -661,8 +663,13 @@ export const createEngineStores = (initialTool: ToolId = 'view'): EngineStores =
   canUndo: createScalarStore<boolean>(false),
   historyEpoch: createScalarStore<number>(0),
   checkerboard: createScalarStore<boolean>(true),
+  dynamicGrid: createScalarStore<boolean>(false),
   clipToBbox: createScalarStore<boolean>(false),
   checkerColors: createScalarStore<CheckerColors>({ ...DEFAULT_CHECKER_COLORS }, checkerColorsEqual),
+  dynamicGridColors: createScalarStore(
+    { coarse: '#3f4047', fine: '#323237' },
+    (a, b) => a.coarse === b.coarse && a.fine === b.fine
+  ),
   controlLayerView: createScalarStore<ControlLayerView | null>(null),
   cursor: createScalarStore<string>('default'),
   eraserOptions: createScalarStore<EraserOptions>({ ...DEFAULT_ERASER_OPTIONS }, eraserOptionsEqual),
