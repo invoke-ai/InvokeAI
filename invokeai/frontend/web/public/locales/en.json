@@ -5470,7 +5470,6 @@
         "selectObject": "Select object",
         "selectPixels": "Select pixels",
         "selectPixelsEmpty": "Nothing to select in “{{name}}”",
-        "selectPixelsDescription": "On the thumbnail. Shift adds, Alt subtracts.",
         "selectPixelsEmptyMessage": "This layer has no pixels to select.",
         "selectPixelsNoSelection": "Nothing to subtract “{{name}}” from",
         "selectPixelsNoSelectionMessage": "Make a selection first, then subtract this layer from it.",

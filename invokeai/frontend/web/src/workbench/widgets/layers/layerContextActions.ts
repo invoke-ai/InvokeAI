@@ -736,7 +736,6 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   },
   {
     defaultLabel: 'Select pixels',
-    descriptionKey: 'widgets.layers.actions.selectPixelsDescription',
     handler: ({ effects }) => effects.selectPixels(),
     hint: 'mod+click',
     icon: SquareDashedIcon,
