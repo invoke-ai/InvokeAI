@@ -1,8 +1,10 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
 import type { GalleryItemKey } from '@features/gallery';
+import type { VideoFrameCopyResult } from '@platform/ui/video-player/videoFrameCopyKeys';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, PointerSensor, useDndMonitor, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
+import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act, Activity, createRef, type Ref, StrictMode } from 'react';
@@ -11,12 +13,7 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import {
-  PreviewFrame,
-  type PreviewMediaSource,
-  type PreviewVideoFrameController,
-  type PreviewVideoFrameCopyResult,
-} from './PreviewFrame';
+import { PreviewFrame, type PreviewMediaSource, type PreviewVideoFrameController } from './PreviewFrame';
 import {
   clearVideoSpanPlaybackState,
   consumeVideoSpanPlaybackRequest,
@@ -26,13 +23,11 @@ import {
 } from './spanPlaybackRequest';
 
 const identityMocks = vi.hoisted(() => ({
-  accountEpoch: 7,
   refreshProtectedMediaCookie: vi.fn<() => Promise<boolean>>(),
 }));
 
 vi.mock('@features/identity', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  getAuthSession: () => ({ accountEpoch: identityMocks.accountEpoch }),
   refreshProtectedMediaCookie: identityMocks.refreshProtectedMediaCookie,
 }));
 
@@ -46,7 +41,7 @@ await i18n.use(initReactI18next).init({
 
 // Preview loads the player with its first video. Loaded up front, it mounts in the render that asks for it, before the
 // element can load media the stubbed tests below stand in for.
-await import('@platform/ui/video-player/VideoPlayer');
+await Promise.all([import('./PreviewVideoFrame'), import('@platform/ui/video-player/VideoPlayer')]);
 
 const FIXTURE_VIDEO_URL = '/scripts/mock-assets/fixture-video.mp4';
 
@@ -166,7 +161,6 @@ const VideoHarness = ({
 };
 
 beforeEach(() => {
-  identityMocks.accountEpoch = 7;
   identityMocks.refreshProtectedMediaCookie.mockReset().mockResolvedValue(true);
   onDragStart = vi.fn();
   host = document.createElement('div');
@@ -177,6 +171,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await interact(() => root?.unmount());
+  accountLifecycle.invalidate();
   vi.restoreAllMocks();
   vi.useRealTimers();
   clearSpanRequest();
@@ -301,6 +296,7 @@ describe('PreviewFrame video', () => {
   });
 
   it('does not reload or publish failure after the account changes while refresh is pending', async () => {
+    accountLifecycle.activate('preview-video-account-a');
     const refresh = deferred<boolean>();
     identityMocks.refreshProtectedMediaCookie.mockReturnValueOnce(refresh.promise);
     await renderVideo();
@@ -309,7 +305,7 @@ describe('PreviewFrame video', () => {
 
     await interact(() => video.dispatchEvent(new Event('error')));
     expect(identityMocks.refreshProtectedMediaCookie).toHaveBeenCalledTimes(1);
-    identityMocks.accountEpoch = 8;
+    accountLifecycle.activate('preview-video-account-b');
     await interact(() => refresh.resolve(true));
 
     expect(load).not.toHaveBeenCalled();
@@ -375,6 +371,7 @@ describe('PreviewFrame video', () => {
   });
 
   it('does not report success after the account epoch changes during clipboard write', async () => {
+    accountLifecycle.activate('preview-video-account-a');
     const controllerRef = createRef<PreviewVideoFrameController>();
     const writeResult = deferred<void>();
     const { write } = installClipboardSupport();
@@ -385,7 +382,7 @@ describe('PreviewFrame video', () => {
 
     const result = copyFrame(controllerRef);
     await interact(() => undefined);
-    identityMocks.accountEpoch = 8;
+    accountLifecycle.activate('preview-video-account-b');
     await interact(() => writeResult.resolve());
 
     await expect(result).resolves.toEqual({ ok: false, reason: 'stale' });
@@ -691,9 +688,7 @@ const installSuccessfulCanvas = (): void => {
   });
 };
 
-const copyFrame = (controllerRef: {
-  current: PreviewVideoFrameController | null;
-}): Promise<PreviewVideoFrameCopyResult> => {
+const copyFrame = (controllerRef: { current: PreviewVideoFrameController | null }): Promise<VideoFrameCopyResult> => {
   const controller = controllerRef.current;
 
   expect(controller).not.toBeNull();

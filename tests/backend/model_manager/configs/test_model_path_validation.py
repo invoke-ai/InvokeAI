@@ -2,8 +2,12 @@ import json
 from pathlib import Path
 
 import pytest
+import torch
+from safetensors.torch import save_file
 
+from invokeai.backend.model_manager.configs import factory
 from invokeai.backend.model_manager.configs.factory import _MAX_FILES_IN_MODEL_DIR, ModelConfigFactory
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 
 def _fill_directory(path: Path) -> None:
@@ -19,12 +23,102 @@ def test_large_directory_with_generic_config_is_rejected(tmp_path: Path) -> None
         ModelConfigFactory._validate_path_looks_like_model(tmp_path)
 
 
-def test_large_directory_with_non_object_config_is_rejected(tmp_path: Path) -> None:
-    (tmp_path / "config.json").write_text("[]")
+@pytest.mark.parametrize("config", ["[]", "{not json"], ids=["array", "text"])
+def test_large_directory_with_an_unusable_config_is_rejected(tmp_path: Path, config: str) -> None:
+    (tmp_path / "config.json").write_text(config)
     _fill_directory(tmp_path)
 
     with pytest.raises(ValueError, match="general-purpose directory"):
         ModelConfigFactory._validate_path_looks_like_model(tmp_path)
+
+
+def test_large_directory_with_a_config_nested_too_deep_is_refused_naming_it(tmp_path: Path) -> None:
+    (tmp_path / "config.json").write_text(JSON_NESTED_TOO_DEEP)
+    _fill_directory(tmp_path)
+
+    with pytest.raises(ValueError, match=r"config\.json is not valid JSON: it is nested too deeply"):
+        ModelConfigFactory._validate_path_looks_like_model(tmp_path)
+
+
+def _component(folder: Path, config: dict, tensors: dict[str, torch.Tensor] | None = None) -> None:
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(json.dumps(config))
+    save_file(tensors or {"a.weight": torch.zeros(4, 4)}, str(folder / "model.safetensors"))
+
+
+def _tokenizer(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    (folder / "tokenizer_config.json").write_text("{}")
+
+
+_CLIP = {"architectures": ["CLIPTextModel"], "hidden_size": 768}
+_T5 = {"architectures": ["T5EncoderModel"]}
+
+
+def _sd3_pipeline(root: Path) -> None:
+    clip_g = {"architectures": ["CLIPTextModelWithProjection"], "hidden_size": 1280}
+    _component(root / "transformer", {"_class_name": "SD3Transformer2DModel"})
+    _component(root / "text_encoder", _CLIP)
+    _component(root / "text_encoder_2", clip_g)
+    _component(root / "text_encoder_3", _T5)
+    _component(root / "vae", {"_class_name": "AutoencoderKL"})
+    _tokenizer(root / "tokenizer")
+
+
+def _flux1_sdnq_pipeline(root: Path) -> None:
+    packed = {"a.weight": torch.zeros(4, 4, dtype=torch.uint8), "a.scale": torch.zeros(4, 1)}
+    _component(root / "transformer", {"_class_name": "FluxTransformer2DModel"}, packed)
+    _component(root / "text_encoder", _CLIP)
+    _component(root / "text_encoder_2", _T5, packed)
+    _component(root / "vae", {"_class_name": "AutoencoderKL"})
+    _tokenizer(root / "tokenizer")
+    _tokenizer(root / "tokenizer_2")
+
+
+def _vae_folder(root: Path) -> None:
+    _component(root, {"_class_name": "AutoencoderKL"})
+
+
+@pytest.mark.parametrize("allow_unknown", [False, True])
+@pytest.mark.parametrize(
+    ("build", "root_config"),
+    [(_sd3_pipeline, "model_index.json"), (_flux1_sdnq_pipeline, "model_index.json"), (_vae_folder, "config.json")],
+    ids=["sd3-pipeline", "flux1-sdnq-pipeline", "vae-folder"],
+)
+def test_a_folder_with_a_root_config_nested_too_deep_is_not_identified(
+    tmp_path: Path, build, root_config: str, allow_unknown: bool
+) -> None:
+    """Skipping the file would leave a pipeline to its components, and install it as one of them."""
+    root = tmp_path / "model"
+    build(root)
+    (root / root_config).write_text(JSON_NESTED_TOO_DEEP)
+
+    with pytest.raises(ValueError, match=f"{root_config} is not valid JSON: it is nested too deeply"):
+        ModelConfigFactory.from_model_on_disk(root, allow_unknown=allow_unknown)
+
+
+@pytest.mark.parametrize("order", [("model_index.json", "config.json"), ("config.json", "model_index.json")])
+def test_a_recognized_root_config_does_not_hide_one_nested_too_deep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: tuple[str, str]
+) -> None:
+    monkeypatch.setattr(factory, "_CONFIG_FILES", order)
+    (tmp_path / "model_index.json").write_text(json.dumps({"_class_name": "StableDiffusion3Pipeline"}))
+    (tmp_path / "config.json").write_text(JSON_NESTED_TOO_DEEP)
+
+    with pytest.raises(ValueError, match="config.json is not valid JSON"):
+        ModelConfigFactory._validate_path_looks_like_model(tmp_path)
+
+
+@pytest.mark.parametrize("order", [("model_index.json", "config.json"), ("config.json", "model_index.json")])
+def test_an_unrecognized_root_config_does_not_undo_a_recognized_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: tuple[str, str]
+) -> None:
+    monkeypatch.setattr(factory, "_CONFIG_FILES", order)
+    (tmp_path / "model_index.json").write_text(json.dumps({"_class_name": "StableDiffusion3Pipeline"}))
+    (tmp_path / "config.json").write_text(json.dumps({"application": "not-a-model"}))
+    _fill_directory(tmp_path)
+
+    ModelConfigFactory._validate_path_looks_like_model(tmp_path)
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,7 @@ It is a developer tool. It runs on Windows with NVIDIA and AMD (ROCm) GPUs, wher
    - The runner disables the invocation cache on every node and saves the batch as `graphs/<case_key>.json`.
    - It hashes the graph and its batch data. Uploaded image names are replaced by the input file's hash, so the graph hash changes only when the graph or an input changes.
    - Init and control images enter the canvas compiler as finished layers. One whose size differs from the case size is resized (LANCZOS) into `runs/<run_id>/inputs/` before upload. Reference images are uploaded as they are.
+   - The manifest lists reference image paths. In a version 2 graph export request, each `reference_images` entry is an object with `image_name`, `width` and `height` from the upload response. This keeps the reference aspect ratio independent of the output size.
 4. **Steps.** Per family the model cache is emptied first. Each case size then gets its warm-ups, then its measured runs.
    - Per run, the tool waits up to 10 minutes for the queue to drain, samples the server's GPU memory, enqueues the batch and follows its socket events.
    - When the run finishes, it saves the output image and the memory trace, reads the run's slice of the server log and appends a record to `records.jsonl`.
