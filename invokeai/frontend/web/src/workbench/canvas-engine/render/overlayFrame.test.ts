@@ -139,6 +139,30 @@ describe('the transform frame', () => {
   });
 });
 
+it('applies vector layer opacity to spline nodes and handles only', () => {
+  const vector = { ...createVectorLayer({ id: 'spline', name: 'Spline' }), opacity: 0.4 };
+  const doc = documentOf([], { selectedLayerId: vector.id, stacks: stacksFrom([vector]) });
+  harness.state.tool = 'spline';
+  harness.stores.vectorEditSession.set({
+    layerId: vector.id,
+    paths: vector.paths,
+    activePathId: null,
+    selectedPoints: [],
+    canSplit: false,
+    canJoin: false,
+    selectionRect: null,
+    pathTransform: {
+      rect: { x: 0, y: 0, width: 10, height: 10 },
+      transform: vector.transform,
+    },
+  });
+
+  const overlay = describeOverlay(doc);
+  expect(overlay.vectorEdit?.opacity).toBe(0.4);
+  expect(overlay.transformFrame).toMatchObject({ corners: expect.any(Array) });
+  expect(overlay.transformFrame).not.toHaveProperty('opacity');
+});
+
 it('lets the vector eye hide only guides and restores the preview when the layer is re-enabled', () => {
   const vector = createVectorLayer({ id: 'spline', name: 'Spline' });
   harness.stores.vectorStrokePreviewLayerIds.set(new Set([vector.id]));

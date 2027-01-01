@@ -185,7 +185,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
           continue;
         }
         if (edit?.layerId === leaf.id) {
-          vectorEdit = { session: edit, matrix };
+          vectorEdit = { session: edit, matrix, opacity: leaf.layer.opacity };
         }
         vectorGuides.push({
           paths,

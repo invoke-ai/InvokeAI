@@ -10,6 +10,7 @@ import type { RasterSurface } from './raster';
 export interface VectorEditOverlay {
   session: VectorEditSession;
   matrix: Mat2d;
+  opacity: number;
 }
 
 /** Editable anchors/handles use screen-sized hit targets; guide curves are drawn by vectorGuides. */
@@ -29,6 +30,8 @@ export const drawVectorEditOverlay = (
   const selected = new Set(session.selectedPoints.map((ref) => `${ref.pathId}:${ref.pointIndex}`));
   const active = session.selectedPoints.at(-1);
   ctx.save();
+  const alpha = ctx.globalAlpha;
+  ctx.globalAlpha *= overlay.opacity;
   ctx.setLineDash([]);
   ctx.lineWidth = 1;
   ctx.strokeStyle = 'rgba(90, 175, 255, 0.75)';
@@ -90,7 +93,7 @@ export const drawVectorEditOverlay = (
       }
     });
   }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = alpha;
   if (session.selectionRect) {
     const rect = transformBounds(view, session.selectionRect);
     ctx.fillStyle = 'rgba(90, 175, 255, 0.12)';
