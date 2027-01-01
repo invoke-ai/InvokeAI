@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { i18nSchema } from '@astrojs/starlight/schema';
@@ -20,10 +21,13 @@ const { default: builtInEnglish } = await import(
 );
 const srcDirectory = new URL('../', import.meta.url);
 
+/** @param {string} filePath */
+const toPosix = (filePath) => filePath.split(path.sep).join('/');
+
 /** Every source file's text, tests and content aside. */
 const sources = readdirSync(srcDirectory, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile() && /\.(astro|ts|mjs)$/.test(entry.name) && !entry.name.endsWith('.test.mjs'))
-  .filter((entry) => !entry.parentPath.includes('/src/content'))
+  .filter((entry) => !toPosix(entry.parentPath).includes('/src/content'))
   .map((entry) => readFileSync(`${entry.parentPath}/${entry.name}`, 'utf8'));
 
 /** The keys code names literally: `t('key')`, `pluralForms(t, 'key')` and setup options' `labelKey: 'key'`. */
@@ -40,7 +44,7 @@ const sidebarGroupLabels = () => {
   const topicDirectories = docsTopics.map((topic) => topic.directory);
   return readdirSync(new URL('../content/docs/', import.meta.url), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => ({ name: entry.name, directory: fileDirectory(`${entry.parentPath}/${entry.name}/page.md`) }))
+    .map(({ name, parentPath }) => ({ name, directory: fileDirectory(`${toPosix(parentPath)}/${name}/page.md`) }))
     .filter(({ directory }) => !translatedLocales.includes(directory.split('/')[0]))
     .filter(({ directory }) => !directory.split('/').includes('assets'))
     .filter(
