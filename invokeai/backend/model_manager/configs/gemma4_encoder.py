@@ -178,7 +178,7 @@ def gguf_gemma4_text_config(metadata: Mapping[str, Any]) -> dict[str, Any]:
     for key in GGUF_CONFIG_KEYS:
         try:
             config = json.loads(metadata[key])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, RecursionError):
             continue
         text_config = config.get("text_config", config) if isinstance(config, dict) else None
         if isinstance(text_config, dict) and {"hidden_size", "num_hidden_layers"} <= text_config.keys():

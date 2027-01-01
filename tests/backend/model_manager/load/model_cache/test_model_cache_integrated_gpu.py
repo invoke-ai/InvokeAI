@@ -2057,8 +2057,8 @@ def _scripted_integrated_pressure_cache(
 
 
 def test_integrated_cuda_offload_walks_smallest_entry_first_regardless_of_insertion_order(mock_logger: MagicMock):
-    """The offload walk sorts candidates by size before every stage, whatever order they were put
-    in: the largest entry put first is the last dropped, and the first stage asks the smallest
+    """Between two recently used models, neither a text encoder, every stage takes the smaller first, whatever order
+    they were put in: the largest entry put first is the last dropped, and the first stage asks the smallest
     shadowed entry the whole shortfall, then the next entry the remainder the first one left."""
     pool_bytes = 20 * MB
     cache, _device_bytes, asked = _scripted_integrated_pressure_cache(mock_logger)
@@ -2087,6 +2087,37 @@ def test_integrated_cuda_offload_walks_smallest_entry_first_regardless_of_insert
         assert not survivor.detached
         assert survivor.cached_model.cur_vram_bytes() == 0
         assert survivor.cached_model.get_cpu_state_dict() is not None
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_offload_takes_an_unused_entry_before_a_smaller_recent_one(mock_logger: MagicMock):
+    """The integrated walk follows the same order as the discrete one: what no recent session used goes first."""
+    pool_bytes = 20 * MB
+    cache, _device_bytes, asked = _scripted_integrated_pressure_cache(mock_logger)
+    try:
+        for session in range(4):
+            cache.begin_session(f"session-{session}")
+        record = _entry(cache, "small")
+        with _patch_integrated_cuda():
+            cache.lock_in_ram(record)
+            cache.unlock(record, ram_only=True)
+        with (
+            _patch_integrated_cuda(),
+            patch.object(memory_manager, "expandable_segments_enabled", return_value=False),
+            patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+            patch.object(
+                cache.memory_manager,
+                "_integrated_cuda_budget_limits",
+                side_effect=lambda _wm, _capped, trim_credit=0, *, host_scratch=0: (
+                    headroom(cache, pool_bytes) + trim_credit - host_scratch,
+                    sys.maxsize,
+                ),
+            ),
+        ):
+            cache.memory_manager._offload_unlocked_models(4 * MB, honor_cap=False)
+
+        assert asked == [("big", 4 * MB)]
     finally:
         cache.shutdown()
 

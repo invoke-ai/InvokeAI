@@ -176,6 +176,57 @@ swinir = StarterModel(
     type=ModelType.SpandrelImageToImage,
 )
 
+# endregion
+# region Shared VAEs
+# The FLUX.1 VAE, which FLUX.1, Z-Image and Kandinsky ImageSR's single files decode with. Defined here rather than in
+# `flux.py`, which imports this module, so that the Kandinsky ImageSR starters below can depend on it.
+flux_vae = StarterModel(
+    source_urls=["https://huggingface.co/black-forest-labs/FLUX.1-schnell"],
+    name="FLUX.1-schnell_ae",
+    base=BaseModelType.Flux,
+    source="black-forest-labs/FLUX.1-schnell::ae.safetensors",
+    description="FLUX VAE compatible with both schnell and dev variants.",
+    type=ModelType.VAE,
+)
+# endregion
+# region Kandinsky ImageSR (one-step diffusion super-resolution, MIT)
+kandinsky_image_sr = StarterModel(
+    source_urls=["https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0"],
+    name="Kandinsky ImageSR 2.0",
+    base=BaseModelType.Any,
+    source="kandinskylab/Kandinsky-ImageSR-2.0",
+    description="One-step diffusion super-resolution: 2x and 4x upscaling, or 1x enhancement. bf16 transformer "
+    "with its FLUX.1 VAE. ~8.1GB",
+    type=ModelType.KandinskyImageSR,
+    format=ModelFormat.Diffusers,
+)
+
+kandinsky_image_sr_gguf_q8_0 = StarterModel(
+    source_urls=["https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-GGUF"],
+    name="Kandinsky ImageSR 2.0 (GGUF Q8_0)",
+    base=BaseModelType.Any,
+    # A resolve URL: the `repo::file` form selects a single file only for safetensors-like suffixes.
+    source="https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-GGUF/resolve/main/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf",
+    description="Kandinsky ImageSR 2.0 transformer quantized to GGUF Q8_0, for 2x/4x upscaling and 1x enhancement. "
+    "Uses the FLUX.1 VAE. ~4.2GB",
+    type=ModelType.KandinskyImageSR,
+    format=ModelFormat.GGUFQuantized,
+    dependencies=[flux_vae],
+)
+
+kandinsky_image_sr_int8 = StarterModel(
+    source_urls=["https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-INT8-ConvRot"],
+    name="Kandinsky ImageSR 2.0 (INT8 ConvRot)",
+    base=BaseModelType.Any,
+    source="kandinskylab/Kandinsky-ImageSR-2.0-INT8-ConvRot::Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors",
+    description="Kandinsky ImageSR 2.0 transformer in int8 (ConvRot), for 2x/4x upscaling and 1x enhancement. "
+    "Uses the FLUX.1 VAE. ~4.0GB",
+    type=ModelType.KandinskyImageSR,
+    format=ModelFormat.Checkpoint,
+    dependencies=[flux_vae],
+)
+# endregion
+
 qwen_vl_encoder_fp8 = StarterModel(
     source_urls=["https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI"],
     name="Qwen2.5-VL Encoder (fp8 scaled)",
@@ -243,6 +294,21 @@ siglip2_base_512 = StarterModel(
     description="A SigLIP2 image encoder (used by the Anima IP-Adapter). ~1.5GB",
     type=ModelType.SigLIP,
 )
+
+# endregion
+# region SAM 3 (text-prompted segmentation)
+sam3 = StarterModel(
+    source_urls=["https://huggingface.co/facebook/sam3"],
+    name="SAM 3",
+    base=BaseModelType.Any,
+    source="facebook/sam3",
+    description="Segment Anything 3: finds every instance of a text prompt or example box in an image. Used by the "
+    "Segment Anything 3 node in the workflow editor. ~3.4GB. SAM License. Gated: request access on the Hugging Face "
+    "page, wait for Meta's approval, then add your HuggingFace token under API Keys in the Model Manager.",
+    type=ModelType.SAM3,
+    format=ModelFormat.Diffusers,
+)
+# endregion
 
 # region LlavaOnevisionModel (vision-language models for Image-to-Prompt)
 llava_onevision = StarterModel(

@@ -52,6 +52,7 @@ from scripts.family_e2e.client import (
     ApiError,
     EventRecorder,
     InvokeClient,
+    UploadedImage,
     build_timing,
     wait_for_idle_queue,
     wait_for_item,
@@ -300,13 +301,26 @@ def process_identity(pid: int) -> list[float] | None:
         return None
 
 
+# On macOS, psutil's create time of one process can move by a whole second between reads, so two reads of the same
+# process may differ by exactly 1.0 s. A later process that reuses the pid starts well after this window.
+CREATE_TIME_TOLERANCE_S = 2.0
+
+
+def same_process(a: list[float] | None, b: list[float] | None) -> bool:
+    """Whether two [pid, create time] identities name the same process: the same pid, and create times within
+    CREATE_TIME_TOLERANCE_S."""
+    if not a or not b:
+        return False
+    return int(a[0]) == int(b[0]) and abs(a[1] - b[1]) < CREATE_TIME_TOLERANCE_S
+
+
 def _identified(identity: list[float] | None) -> psutil.Process | None:
     """The process named by [pid, create time], also one that exited and is not reaped yet (a zombie)."""
     if not identity:
         return None
     try:
         process = psutil.Process(int(identity[0]))
-        return process if abs(process.create_time() - identity[1]) < 1.0 else None
+        return process if same_process([process.pid, process.create_time()], identity) else None
     except psutil.Error:
         return None
 
@@ -975,8 +989,8 @@ class _Session:
             capabilities = client.get("/api/v2/models/capabilities")
             configs = {model["key"]: model for model in models}
             todo_cases = [self.cases[key] for key in dict.fromkeys(step.case_key for step in todo)]
-            image_names, input_ids = self.upload_inputs(client, todo_cases)
-            graphs, errors = self.export_graphs(todo_cases, configs, capabilities, image_names, input_ids)
+            uploads, input_ids = self.upload_inputs(client, todo_cases)
+            graphs, errors = self.export_graphs(todo_cases, configs, capabilities, uploads, input_ids)
             fp8_compute = bool(runtime_config.get("config", {}).get("fp8_compute"))
 
             adapter_checked = False
@@ -1060,31 +1074,31 @@ class _Session:
 
     def upload_inputs(
         self, client: InvokeClient, cases: list[ResolvedCase]
-    ) -> tuple[dict[str, dict[tuple[str, bool], str]], dict[str, str]]:
+    ) -> tuple[dict[str, dict[tuple[str, bool], UploadedImage]], dict[str, str]]:
         """Uploads every input once per size it is needed at.
 
-        Returns case key -> (manifest path, used at the case size) -> image name, and image name -> a stable identity
+        Returns case key -> (manifest path, used at the case size) -> uploaded image, and image name -> a stable identity
         of the input. Init and control images enter the canvas compiler as finished layers, which the UI always
         composites at the generation size; reference images are used as they are.
         """
-        uploaded: dict[tuple[str, tuple[int, int] | None], str] = {}
+        uploaded: dict[tuple[str, tuple[int, int] | None], UploadedImage] = {}
         input_ids: dict[str, str] = {}
-        names_by_case: dict[str, dict[tuple[str, bool], str]] = {}
+        images_by_case: dict[str, dict[tuple[str, bool], UploadedImage]] = {}
         for case in cases:
             spec = case.spec
             usages = [(path, False) for path in spec.reference_images] + [(c.image, True) for c in spec.control]
             if spec.init_image is not None:
                 usages.append((spec.init_image.path, True))
-            names: dict[tuple[str, bool], str] = {}
+            images: dict[tuple[str, bool], UploadedImage] = {}
             for relative, at_case_size in usages:
                 key = (relative, (case.width, case.height) if at_case_size else None)
                 if key not in uploaded:
                     path, identity = self.input_at_size(relative, key[1])
                     uploaded[key] = client.upload_image(path)
-                    input_ids[uploaded[key]] = identity
-                names[(relative, at_case_size)] = uploaded[key]
-            names_by_case[case.case_key] = names
-        return names_by_case, input_ids
+                    input_ids[uploaded[key].name] = identity
+                images[(relative, at_case_size)] = uploaded[key]
+            images_by_case[case.case_key] = images
+        return images_by_case, input_ids
 
     def input_at_size(self, relative: str, size: tuple[int, int] | None) -> tuple[Path, str]:
         """The input file to upload and its identity; a LANCZOS copy in the run directory when the size differs."""
@@ -1110,11 +1124,11 @@ class _Session:
         cases: list[ResolvedCase],
         configs: dict[str, dict[str, Any]],
         capabilities: Any,
-        image_names: dict[str, dict[tuple[str, bool], str]],
+        uploads: dict[str, dict[tuple[str, bool], UploadedImage]],
         input_ids: dict[str, str],
     ) -> tuple[dict[str, PreparedGraph], dict[str, str]]:
         self.heartbeat("exporting graphs")
-        request = build_export_request(cases, list(configs.values()), capabilities, image_names)
+        request = build_export_request(cases, list(configs.values()), capabilities, uploads)
         response = self.export(request, self.run_dir / EXPORT_DIR)
         entries = {entry["id"]: entry for entry in response["cases"]}
         graphs: dict[str, PreparedGraph] = {}
@@ -1274,8 +1288,13 @@ class _Session:
             t_enqueue = time.perf_counter()
             if self.info.calibrate:
                 try:
+                    case = self.cases[step.case_key]
                     item_id, fields["calibration"] = calibration.submit(
-                        client, self.cases[step.case_key].spec.model, graph.batch, self.info.case_models[step.case_key]
+                        client,
+                        case.spec.model,
+                        graph.batch,
+                        self.info.case_models[step.case_key],
+                        (case.width, case.height),
                     )
                 except calibration.CaseRefused as e:
                     fields.update(error=str(e), invalid_reasons=[str(e)])

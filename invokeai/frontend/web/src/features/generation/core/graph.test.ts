@@ -6,6 +6,7 @@ import type {
   ExternalImageGeneratorModelConfig,
   GenerateModelConfig,
   GenerateReferenceImage,
+  GenerateReferenceImageAsset,
   GenerateSettings,
   LoraModelConfig,
   MainModelConfig,
@@ -663,6 +664,43 @@ describe('compileGenerateGraph', () => {
     expect(getEdge(graph, 'denoise_latents', 'ip_adapter')?.source.node_id).toContain('ip_adapter_collector');
   });
 
+  it('records a reference model by identifier without its local path, and still sends the adapter node the full config', () => {
+    const installed = {
+      ...sd1IpAdapter,
+      format: 'invokeai',
+      hash: 'blake3:ip',
+      path: '/models/ip',
+      source: '/models/ip',
+    };
+    const graph = compile(sd1Model, {
+      referenceImages: [
+        {
+          id: 'ref-1',
+          isEnabled: true,
+          config: {
+            beginEndStepPct: [0, 1],
+            clipVisionModel: 'ViT-H',
+            image: refImage,
+            method: 'full',
+            model: installed,
+            type: 'ip_adapter',
+            weight: 1,
+          },
+        },
+      ],
+    });
+    const [recorded] = getNodeByType(graph, 'core_metadata')!.ref_images as { config: { model: unknown } }[];
+
+    expect(getNodeByType(graph, 'ip_adapter')?.ip_adapter_model).toEqual(installed);
+    expect(recorded?.config.model).toEqual({
+      base: 'sd-1',
+      hash: 'blake3:ip',
+      key: 'sd1-ip-adapter',
+      name: 'SD 1 IP Adapter',
+      type: 'ip_adapter',
+    });
+  });
+
   it('generates from the crop while serializing complete original and crop metadata, with the name', () => {
     const croppedReferenceImage = {
       crop: {
@@ -723,6 +761,7 @@ describe('compileGenerateGraph', () => {
   });
 
   it('wires FLUX Kontext reference images into denoise', () => {
+    const secondImage = { original: { image: { height: 512, image_name: 'reference-2.png', width: 768 } } };
     const graph = compile(fluxKontextModel, {
       clipEmbedModel: clipEmbed,
       referenceImages: [
@@ -731,13 +770,23 @@ describe('compileGenerateGraph', () => {
           isEnabled: true,
           config: { image: refImage, model: fluxKontextModel, type: 'flux_kontext_reference_image' },
         },
+        {
+          id: 'ref-kontext-2',
+          isEnabled: true,
+          config: { image: secondImage, model: fluxKontextModel, type: 'flux_kontext_reference_image' },
+        },
       ],
       t5EncoderModel: t5Encoder,
       vae: fluxVae,
     });
 
-    expect(getNodeByType(graph, 'flux_kontext')).toBeDefined();
     expect(getEdge(graph, 'denoise_latents', 'kontext_conditioning')?.source.node_id).toContain('flux_kontext_collect');
+    const kontexts = Object.values(graph.nodes).filter((node) => node.type === 'flux_kontext');
+    const preps = kontexts.map(({ id }) => graph.nodes[getEdge(graph, id, 'image')?.source.node_id ?? '']);
+    expect(preps).toMatchObject([
+      { images: [{ image_name: 'reference.png' }], type: 'flux_kontext_image_prep' },
+      { images: [{ image_name: 'reference-2.png' }], type: 'flux_kontext_image_prep' },
+    ]);
   });
 
   it('wires FLUX.2 built-in reference images into denoise', () => {
@@ -765,6 +814,28 @@ describe('compileGenerateGraph', () => {
 
     expect(getEdge(graph, 'pos_cond', 'reference_images')).toBeDefined();
     expect(getEdge(graph, 'denoise_latents', 'reference_latents')).toBeDefined();
+  });
+
+  it('encodes a Qwen Image Edit reference at about one megapixel, whatever the size of the photo', () => {
+    const getEncodeNode = (image: GenerateReferenceImageAsset) => {
+      const graph = compile(
+        { ...qwenImageModel, variant: 'edit' },
+        {
+          referenceImages: [{ config: { image, type: 'qwen_image_reference_image' }, id: 'ref-qwen', isEnabled: true }],
+        }
+      );
+
+      return graph.nodes[getEdge(graph, 'denoise_latents', 'reference_latents')?.source.node_id ?? ''];
+    };
+    const photo = { original: { image: { height: 3024, image_name: 'photo.jpg', width: 4032 } } };
+    const portraitCrop = {
+      box: { height: 2688, width: 2016, x: 1008, y: 168 },
+      image: { height: 2688, image_name: 'photo-crop.png', width: 2016 },
+      ratio: null,
+    };
+
+    expect(getEncodeNode(photo)).toMatchObject({ height: 896, type: 'qwen_image_i2l', width: 1184 });
+    expect(getEncodeNode({ ...photo, crop: portraitCrop })).toMatchObject({ height: 1184, width: 896 });
   });
 
   describe('Qwen-Image-2.1 reference images', () => {
@@ -940,7 +1011,7 @@ describe('family graph facts', () => {
     const { height, width } = graph.nodes.noise ?? denoise;
     expect(denoiseSize).toEqual({ height, width });
 
-    expect(latents === null).toBe(['ernie-image', 'ideogram-4'].includes(base));
+    expect(latents === null).toBe(['ernie-image', 'ideogram-4', 'sensenova'].includes(base));
     if (latents) {
       expect(named(latents.vae)).toEqual(sourceOf(decode.id, 'vae') ?? { field: 'vae', nodeId: 'model_loader' });
       expect(named(latents.unet)).toEqual(sourceOf(denoise.id, 'unet'));
@@ -1639,7 +1710,50 @@ describe('ERNIE-Image loader components', () => {
       text_encoder_model: picks.mistralEncoderModel,
       vae_model: picks.vae,
     });
-    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: picks.mistralEncoderModel, vae: picks.vae });
+    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: { key: 'ministral' }, vae: { key: 'flux2-vae' } });
+  });
+});
+
+describe('SenseNova graphs', () => {
+  it('records the timestep shift without unsupported sampling parameters', () => {
+    const model: MainModelConfig = {
+      base: 'sensenova',
+      format: 'diffusers',
+      key: 'sensenova',
+      name: 'SenseNova',
+      type: 'main',
+    };
+    const graph = compile(model, { clipSkip: 2, negativePrompt: 'unused negative prompt' });
+    const metadata = getNodeByType(graph, 'core_metadata');
+
+    expect(graph.nodes.negative_prompt).toMatchObject({ type: 'string' });
+    expect(
+      graph.edges.some(
+        (edge) => edge.source.node_id === 'negative_prompt' || edge.destination.node_id === 'negative_prompt'
+      )
+    ).toBe(false);
+    const record = JSON.parse(JSON.stringify(metadata));
+
+    expect(record).toMatchObject({
+      generation_mode: 'sensenova_txt2img',
+      sensenova_timestep_shift: 3,
+    });
+
+    const tunedGraph = compile(model, { sensenovaTimestepShift: 4.5 });
+
+    expect(getNodeByType(tunedGraph, 'sensenova_denoise')).toMatchObject({
+      timestep_shift: 4.5,
+    });
+    expect(getNodeByType(tunedGraph, 'core_metadata')).toMatchObject({
+      sensenova_timestep_shift: 4.5,
+    });
+    expect(record).not.toHaveProperty('clip_skip');
+    expect(record).not.toHaveProperty('negative_prompt');
+    expect(record).not.toHaveProperty('rand_device');
+    expect(record).not.toHaveProperty('scheduler');
+    expect(record).not.toHaveProperty('cfg_rescale_multiplier');
+    expect(record).not.toHaveProperty('seamless_x');
+    expect(record).not.toHaveProperty('seamless_y');
   });
 });
 

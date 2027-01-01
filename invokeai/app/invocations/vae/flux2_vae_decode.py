@@ -22,12 +22,14 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.oom import is_oom_error
-from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE, scoped_vae_tiling
+from invokeai.backend.util.vae_strips import decode_latents
+from invokeai.backend.util.vae_tiling_scope import MIN_TILE_SAMPLE_SIZE
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
-    should_pretile_vae_decode,
+    plan_vae_decode_tiling,
     vae_compute_dtype,
 )
+from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
@@ -67,62 +69,59 @@ class Flux2VaeDecodeInvocation(BaseInvocation, WithMetadata, WithBoard):
         was applied in the denoiser. The VAE expects (B, 32, H, W) format.
         """
         config = context.config.get()
-        use_tiling = self.tiled or config.force_tiled_decode
 
-        # Decoding at FLUX.2 resolutions costs multiple GB of activations (~4.3GB at 1024x1024),
-        # far above the default working memory the cache would otherwise reserve. Tell it up front so
-        # it offloads enough of the (possibly still resident) transformer to leave room.
-        def estimate(tiled: bool) -> WorkingMemoryEstimate:
+        # Decoding at FLUX.2 resolutions can take more than the working memory the cache reserves by default: ~4.3GB at
+        # 1024x1024 and ~17GB at 2048x2048 as a whole pass, about a quarter of that in strips on a GPU (`vae_strips`).
+        # Tell it up front so it offloads enough of the (possibly still resident) transformer to leave room.
+        def estimate(tile_size: int | None) -> WorkingMemoryEstimate:
             return estimate_vae_working_memory_flux2(
                 operation="decode",
                 image_tensor=latents,
                 vae=vae_info.model,
-                tile_size=self.tile_size if tiled else None,
+                tile_size=tile_size,
                 device=vae_info.compute_device,
             )
 
-        estimated_working_memory = estimate(use_tiling)
-        # Where the untiled decode would claim most of what the device keeps resident, tile before it runs: on Windows
+        # Where the untiled decode would claim most of what the device can give it, tile before it runs: on Windows
         # an allocation that does not fit is paged rather than refused, so the retry below never fires.
-        if (
-            not use_tiling
-            and config.auto_tiled_decode
-            and should_pretile_vae_decode(vae_info.compute_device, estimated_working_memory.reservation_bytes)
-        ):
-            use_tiling = True
-            estimated_working_memory = estimate(use_tiling)
+        tiling = plan_vae_decode_tiling(
+            vae_info,
+            estimate,
+            tile_size=self.tile_size,
+            tiling_requested=self.tiled or config.force_tiled_decode,
+            auto_tiled_decode=config.auto_tiled_decode,
+        )
 
-        with vae_info.model_on_device(working_memory=estimated_working_memory) as (_, vae):
+        with vae_info.model_on_device(working_memory=tiling.estimate) as (_, vae):
+            # The lock may have left less room than the plan counted on.
+            tiling = tiling.for_the_room_left(vae_info, estimate, self.tile_size)
             vae_dtype = vae_compute_dtype(vae)
             # Use the VAE's intended compute device (CUDA/MPS, or CPU if configured cpu_only). Do NOT infer it from
             # current param residency: partial loading may have temporarily offloaded all weights to RAM, which would
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             latents = latents.to(device=vae_info.compute_device, dtype=vae_dtype)
 
-            def decode() -> torch.Tensor:
-                return vae.decode(latents, return_dict=False)[0]
-
-            # The VAE is the cache's shared instance, so its tiling state is set for this decode only and restored.
             try:
-                with scoped_vae_tiling(vae, self.tile_size if use_tiling else None):
-                    decoded = decode()
+                decoded = decode_latents(vae, latents, tiling.tile_size)
             except RuntimeError as e:
-                if use_tiling or not is_oom_error(e):
+                if not tiling.retry_in_default_tiles or not is_oom_error(e):
                     raise
                 # The working-memory estimate was insufficient on this system. Retry once with
                 # tiling, which caps the peak allocation regardless of resolution.
                 context.util.signal_progress("VAE decode ran out of memory, retrying tiled")
                 context.logger.warning(
-                    "VAE decode ran out of memory; retrying with tiling. The tiled result is not identical to an "
-                    "untiled decode -- the decoder's normalisation and attention are global, so the difference is "
-                    "spread over the image rather than confined to the seams."
+                    "VAE decode ran out of memory; retrying in tiles of the default size. A tiled result is not "
+                    "identical to an untiled decode -- the decoder's normalisation and attention are global, so the "
+                    "difference is spread over the image rather than confined to the seams."
                 )
                 # The traceback pins the failed attempt's activations; see the FLUX.1 decode node.
                 e.__traceback__ = None
+                # The window the lock opened measures the pass that failed; the retry's tiles are a different one.
+                probe.plan_changed()
                 MemoryManager.reclaim_unused_memory(collect_cycles=False)
-                # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off.
-                with scoped_vae_tiling(vae, 0):
-                    decoded = decode()
+                # 0, not `self.tile_size`: the field may hold a size left over from a run where `tiled` was off. It may
+                # cover the frame, or be the size that just failed.
+                decoded = decode_latents(vae, latents, 0)
 
         # [-1, 1] -> [0, 255], widened to float32 first and rounded to the nearest level: `.byte()` truncates, which
         # left roughly 40% of a random bf16 decode's values one level dark and none brighter. In place after the

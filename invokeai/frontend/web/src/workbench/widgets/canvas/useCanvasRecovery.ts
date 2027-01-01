@@ -1,9 +1,11 @@
 /** Undoable canvas losses; every Undo captures its project id, never "the active project". */
 
 import type { CanvasSnapshotContract, CanvasStagingCandidateContract } from '@workbench/canvas-engine/api';
+import type { Project } from '@workbench/projectContracts';
 import type { Notify } from '@workbench/useNotify';
 import type { TFunction } from 'i18next';
 
+import { getModelsSnapshot } from '@features/models';
 import { createItemId } from '@platform/browser/randomUuid';
 import { getCanvasEngine, isBlankCanvasDocument } from '@workbench/canvas-operations/api';
 import {
@@ -12,12 +14,15 @@ import {
   hasPendingCanvasResults,
 } from '@workbench/canvasStagingView';
 import { useNotify } from '@workbench/useNotify';
+import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectId, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
   clearCanvasWithRestorePoint,
+  clearKeepsRestorePoint,
+  getClearedCanvasSize,
   getInFlightCanvasItems,
   isCanvasEditedSince,
   restoreFromPoint,
@@ -282,6 +287,25 @@ export const useStagingRecovery = () => {
   );
 };
 
+/** The size a Clear canvas gives the project: its model's default size, else the size it has. */
+const readClearedSize = (project: Project) =>
+  getClearedCanvasSize(getProjectWidgetValues(project, 'generate'), getModelsSnapshot().modelsByKey) ??
+  project.canvas.document;
+
+/** Whether a Clear canvas would keep a restore point, read when called, as the clear decides it. */
+export const useReadClearKeepsRestorePoint = () => {
+  const queries = useWorkbenchQueries();
+  const projectId = useActiveProjectId();
+  const portsFor = useRecoveryPorts();
+  return useCallback(() => {
+    const project = queries.getProject(projectId);
+    return (
+      !!project &&
+      clearKeepsRestorePoint(portsFor(projectId).isBlank(), project.canvas.document, readClearedSize(project))
+    );
+  }, [portsFor, projectId, queries]);
+};
+
 /** Clears the canvas behind a restore point and offers Undo; nothing is cleared when the latest strokes cannot be saved. */
 export const useClearCanvas = () => {
   const { t } = useTranslation();
@@ -304,6 +328,7 @@ export const useClearCanvas = () => {
           return project
             ? {
                 document: project.canvas.document,
+                size: readClearedSize(project),
                 stop: stopGenerations
                   ? getInFlightCanvasItems(project.canvas, project.queue.items).map((item) => item.id)
                   : [],

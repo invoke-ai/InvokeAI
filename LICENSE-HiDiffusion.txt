@@ -77,5 +77,7 @@ The following changes were applied when integrating HiDiffusion into InvokeAI:
   generation lifecycle.
 * Automatic model- and resolution-specific ratios can be overridden per
   invocation without mutating the vendored global preset tables.
+* The SDXL ControlNet pipeline subclass and the branches for diffusers older than
+  0.27 were removed; InvokeAI only patches the UNet.
 * Inpainting, guidance, adapter, and cached-model lifecycle behavior was
   adapted to InvokeAI's denoising pipelines.
