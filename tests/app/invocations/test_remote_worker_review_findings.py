@@ -96,6 +96,88 @@ def test_two_free_host_slots_follow_the_queue_policy(round_robin):
             lane.shutdown()
 
 
+@pytest.mark.parametrize("one_at_a_time", [False, True], ids=["enqueued-together", "enqueued-one-at-a-time"])
+@pytest.mark.parametrize("batch", [8, 16, 32, 64])
+def test_queue_reads_grow_linearly_while_a_batch_waits_for_capacity(
+    environment,  # noqa: F811
+    monkeypatch,
+    batch,
+    one_at_a_time,
+):
+    services, items, workers = environment
+    # Hold the scheduler still, so every read counted here precedes the first retry poll.
+    monkeypatch.setattr(pool, "_start_pool_scheduler_locked", lambda *_: True)
+    del items[2]
+    ids = list(range(2, batch + 2))
+    backlog = {
+        item_id: SimpleNamespace(item_id=item_id, status="waiting", queue_id="default", user_id="bob")
+        for item_id in ids
+    }
+    if not one_at_a_time:
+        items.update(backlog)
+    entered, release = threading.Event(), threading.Event()
+    reads: list[int] = []
+    original_get = services.session_queue.get_queue_item
+
+    def get(item_id):
+        if items[item_id].user_id == "bob":
+            reads.append(item_id)
+        return original_get(item_id)
+
+    services.session_queue.get_queue_item = get
+
+    def run(_services, item, *_args):
+        entered.set()
+        assert release.wait(5)
+        item.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(pool, "_run_remote_job", run)
+    try:
+        assert pool.ensure_remote_worker_pool(services, 1)
+        assert entered.wait(5)
+        for item_id in ids:
+            items[item_id] = backlog[item_id]
+            pool.ensure_remote_worker_pool(services, item_id)
+        assert len(reads) <= 2 * batch, f"{len(reads)} full reads for a batch of {batch}"
+        # Every waiting root keeps its own wakeup, so canceling one cannot strand the rest.
+        key = pool._worker_key(workers["bob"].url)
+        pending = pool._SCHEDULERS[id(services.session_queue)].pending
+        assert {(item_id, key) for item_id in ids} <= set(pending)
+    finally:
+        release.set()
+
+
+def test_every_job_of_a_deferred_batch_still_runs(environment, monkeypatch):  # noqa: F811
+    services, items, _ = environment
+    for item_id in range(3, 15):
+        items[item_id] = SimpleNamespace(item_id=item_id, status="waiting", queue_id="default", user_id="bob")
+    entered, release, finished = (threading.Event() for _ in range(3))
+    order: list[int] = []
+
+    def run(_services, item, *_args):
+        order.append(item.item_id)
+        if item.item_id == 1:
+            entered.set()
+            assert release.wait(5)
+        item.status = "completed"
+        if len(order) == len(items):
+            finished.set()
+        return "completed"
+
+    monkeypatch.setattr(pool, "_run_remote_job", run)
+    try:
+        assert pool.ensure_remote_worker_pool(services, 1)
+        assert entered.wait(5)
+        for item_id in range(2, 15):
+            pool.ensure_remote_worker_pool(services, item_id)
+        release.set()
+        assert finished.wait(10), f"stranded after {order}"
+        assert sorted(order) == list(items)
+    finally:
+        release.set()
+
+
 def test_round_robin_turns_are_remembered_after_a_host_goes_idle(monkeypatch):
     monkeypatch.setattr(pool, "_LAST_SERVED", {})
     pool._record_service("alice")

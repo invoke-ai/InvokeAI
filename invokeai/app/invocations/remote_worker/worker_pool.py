@@ -2173,9 +2173,14 @@ class _RemoteWorkerPool:
                     self._starting -= 1
                 _reclaim_idle_pool(self)
 
-    def _pending_worker_ids(self, worker: WorkerSpec, excluded: set[int] | None = None) -> list[int]:
+    def _pending_worker_ids(
+        self, worker: WorkerSpec, excluded: set[int] | None = None, capacity_wait: bool = False
+    ) -> list[int]:
         # Use persisted roots, not just the submission which happened to wake
         # this pool. That submission may be claimed or canceled before retry.
+        priorities = _queue_root_priorities(
+            self.services, queue_id=self.queue_id, user_id=self.user_id, statuses=("pending", "waiting")
+        )
         return [
             item_id
             for item_id, _, _, _ in _iter_worker_candidates(
@@ -2184,13 +2189,14 @@ class _RemoteWorkerPool:
                 user_id=self.user_id,
                 worker=worker,
                 excluded=excluded or set(),
+                item_ids=_roots_needing_wakeup(self.services, priorities, _worker_key(worker.url), capacity_wait),
             )
         ]
 
     def _defer_pending_worker(
         self, worker: WorkerSpec, excluded: set[int] | None = None, *, capacity_wait: bool = False
     ) -> None:
-        item_ids = self._pending_worker_ids(worker, excluded)
+        item_ids = self._pending_worker_ids(worker, excluded, capacity_wait)
         if capacity_wait:
             _defer_worker_lanes(item_ids, self.services, _worker_key(worker.url), capacity_wait=True)
         else:
@@ -2934,6 +2940,30 @@ def _add_pool_request_locked(
             state.pending.pop(next(reversed(state.pending)))
         state.rescan = True
         state.rescan_not_before = (due.deadline if isinstance(due, _CapacityWait) else due) or 0.0
+
+
+def _has_equivalent_wakeup_locked(state: _PoolScheduler, request: tuple[int, str], capacity_wait: bool) -> bool:
+    """Whether deferring ``request`` again would leave the scheduler unchanged."""
+    if request in state.admission_retries:
+        return True
+    due = state.pending.get(request)
+    if isinstance(due, _CapacityWait):
+        # A turn being serviced is discarded afterwards unless it is re-armed.
+        return due.deadline is not None
+    if not capacity_wait:
+        return due is not None or state.rescan
+    return due is None and state.rescan and len(state.pending) >= _MAX_PENDING_SCHEDULE_IDS
+
+
+def _roots_needing_wakeup(services: Any, item_ids: Iterable[int], worker_key: str, capacity_wait: bool) -> list[int]:
+    """Drop roots already queued, so a burst of submissions does not reread the whole backlog each time."""
+    with _POOL_LOCK:
+        state = _SCHEDULERS.get(id(services.session_queue))
+        return [
+            item_id
+            for item_id in item_ids
+            if state is None or not _has_equivalent_wakeup_locked(state, (item_id, worker_key), capacity_wait)
+        ]
 
 
 def _promote_expired_admission_retries_locked(state: _PoolScheduler, now: float) -> None:
