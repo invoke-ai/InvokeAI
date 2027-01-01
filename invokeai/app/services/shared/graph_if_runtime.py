@@ -8,6 +8,7 @@ from invokeai.app.invocations.primitives import BooleanInvocation
 from invokeai.app.services.shared.execution_engine.primitives import ActivationGate
 from invokeai.app.services.shared.execution_engine.scheduler import ActivationDependency
 from invokeai.app.services.shared.graph_iterator_ancestry import _IteratorAncestry
+from invokeai.app.services.shared.graph_loop_topology import NestedForBody
 from invokeai.app.services.shared.graph_models import Edge, ExecutionToken
 from invokeai.app.services.shared.graph_validation import (
     COLLECTION_FIELD,
@@ -1155,8 +1156,20 @@ def _get_source_activation_dependencies_for_preparation(
     input_axes = state._materializer()._get_ordered_input_iterator_axes(state.graph._get_input_edges(source_node_id))
     if input_axes:
         source_axes = list(input_axes[: len(iteration_path)])
+    body_shapes = (
+        state._loop_topology().for_body_shapes.values() if iteration_path and not state._legacy_snapshot_loaded else ()
+    )
     resolved_dependencies = []
     for dependency in dependencies:
+        # Continuation nodes already share the enclosing For frame, even when closed child axes hide it from ancestry.
+        if any(
+            isinstance(body, NestedForBody)
+            and source_node_id in body.continuation_nodes
+            and dependency.owner_id in body.continuation_nodes
+            for body in body_shapes
+        ):
+            resolved_dependencies.append(dependency)
+            continue
         owner_axes = runtime._get_ordered_iterator_sources(dependency.owner_id)
         shared_axis_indices = [
             (owner_axes.index(axis_id), source_axes.index(axis_id)) for axis_id in owner_axes if axis_id in source_axes

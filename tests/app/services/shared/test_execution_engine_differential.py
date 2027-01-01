@@ -4227,18 +4227,27 @@ def _source_values(state: GraphExecutionState, source_id: str) -> dict[tuple[int
     return values
 
 
+@pytest.mark.parametrize(
+    ("source_data", "side_input"),
+    [
+        pytest.param([["a", "b"], ["c"]], False, id="nonempty"),
+        pytest.param([["a", "b"], [], ["c"]], True, id="mixed-with-side-input"),
+    ],
+)
 @pytest.mark.parametrize("computed_condition", [False, True], ids=["literal", "computed"])
-def test_if_in_for_body_rejecting_nested_for_branch_completes(computed_condition: bool) -> None:
-    """A For nested in an outer For's body runs with its loop even when it feeds only a rejected If branch."""
+@pytest.mark.parametrize("condition", [False, True], ids=["fallback", "nested-final"])
+def test_if_in_for_body_runs_once_per_frame_after_nested_for_finalizes(
+    source_data: list[list[str]], side_input: bool, computed_condition: bool, condition: bool
+) -> None:
     nodes = [
-        CollectionConcatInvocation(id="outer_src", first=[["a", "b"], ["c"]]),
+        CollectionConcatInvocation(id="outer_src", first=source_data),
         ForInvocation(id="for"),
         ForInvocation(id="ifor"),
         MarkedAnyTypeTestInvocation(id="ibody", marker="i:"),
         ForReturnInvocation(id="iret"),
         AnyTypeTestInvocation(id="mid"),
         AnyTypeTestInvocation(id="fallback", value="fb"),
-        IfInvocation(id="if", condition=False),
+        IfInvocation(id="if", condition=condition),
         ForReturnInvocation(id="ret"),
         AnyTypeTestInvocation(id="sink"),
     ]
@@ -4256,12 +4265,213 @@ def test_if_in_for_body_rejecting_nested_for_branch_completes(computed_condition
         ("for", "output_collection", "sink", "value"),
     ]
     if computed_condition:
-        nodes.append(FixedCollectionTestInvocation(id="condition", value=False))
+        nodes.append(FixedCollectionTestInvocation(id="condition", value=condition))
         edges.append(("condition", "condition", "if", "condition"))
+    if side_input:
+        nodes.extend(
+            [
+                CollectionConcatInvocation(id="extra_source", first=["x"]),
+                AnyTypeTestInvocation(id="extra"),
+                CollectionConcatInvocation(id="join"),
+            ]
+        )
+        edges.remove(("ifor", "output_collection", "mid", "value"))
+        edges.extend(
+            [
+                ("ifor", "output_collection", "join", "first"),
+                ("extra_source", "collection", "extra", "value"),
+                ("extra", "value", "join", "second"),
+                ("join", "collection", "mid", "value"),
+            ]
+        )
 
-    _trace, state = _run_to_completion(_graph_from(nodes, edges))
+    trace, state = _run_to_completion(_graph_from(nodes, edges))
 
-    assert _source_values(state, "sink") == {(): ["fb", "fb"]}
+    extra = ["x"] if side_input else []
+    expected = [[f"i:{item}" for item in group] + extra if condition else "fb" for group in source_data]
+    assert _source_values(state, "sink") == {(): expected}
+    assert _source_values(state, "if") == {(index,): value for index, value in enumerate(expected)}
+    assert trace.count("if") == trace.count("mid") == len(source_data)
+    assert trace.count("ibody") == sum(map(len, source_data))
+    assert trace.count("fallback") == 1
+    assert trace.count("condition") == int(computed_condition)
+    if side_input:
+        assert trace.count("extra") == trace.count("extra_source") == 1
+        assert trace.count("join") == len(source_data)
+        if computed_condition or not condition:
+            assert trace.index("iret") < trace.index("extra_source")
+    selected_field = "true_input" if condition else "false_input"
+    for exec_id in state._prepared_registry().get_prepared_ids("if"):
+        assert [
+            edge.destination.field
+            for edge in state.execution_graph._get_input_edges(exec_id)
+            if edge.destination.field != "condition"
+        ] == [selected_field]
+
+
+def _add_if_in_nested_for_continuation(
+    graph: Graph, owner: str, child: str, fallback_value: Any, *, computed_condition: bool
+) -> None:
+    child_final = (f"{child}_for", "output_collection")
+    if_id = f"{owner}_if"
+    fallback_id = f"{owner}_fallback"
+    graph.delete_edge(create_edge(*child_final, f"{owner}_return", "output"))
+    graph.add_node(AnyTypeTestInvocation(id=fallback_id, value=fallback_value))
+    graph.add_node(IfInvocation(id=if_id, condition=True))
+    graph.add_edge(create_edge(*child_final, if_id, "true_input"))
+    graph.add_edge(create_edge(fallback_id, "value", if_id, "false_input"))
+    graph.add_edge(create_edge(if_id, "value", f"{owner}_return", "output"))
+    if computed_condition:
+        condition_id = f"{owner}_condition"
+        graph.add_node(FixedCollectionTestInvocation(id=condition_id))
+        graph.add_edge(create_edge(*child_final, condition_id, "value"))
+        graph.add_edge(create_edge(condition_id, "condition", if_id, "condition"))
+
+
+@pytest.mark.parametrize(("owner", "child"), [("outer", "middle"), ("middle", "inner")], ids=["outer", "middle"])
+@pytest.mark.parametrize("computed_condition", [False, True], ids=["literal", "per-frame"])
+@pytest.mark.parametrize(
+    "source_data",
+    [[[], [["a", "b"], []], [["c"]]], [[], []], []],
+    ids=["leading-empty", "all-empty-middle", "empty-outer"],
+)
+def test_if_in_three_level_for_continuation_keeps_owning_frames(
+    owner: str, child: str, computed_condition: bool, source_data: list[list[list[str]]]
+) -> None:
+    graph = _input_driven_three_level_nested_for_graph_with_collection(source_data)
+    _add_if_in_nested_for_continuation(graph, owner, child, "fb", computed_condition=computed_condition)
+    graph.validate_self()
+
+    trace, state = _run_to_completion(graph)
+
+    expected_frames = (
+        {(index,): group for index, group in enumerate(source_data)}
+        if owner == "outer"
+        else {(i, j): group for i, groups in enumerate(source_data) for j, group in enumerate(groups)}
+    )
+    if computed_condition:
+        expected_frames = {path: value or "fb" for path, value in expected_frames.items()}
+    expected = (
+        list(expected_frames.values())
+        if owner == "outer"
+        else [[expected_frames[(i, j)] for j in range(len(groups))] for i, groups in enumerate(source_data)]
+    )
+    assert _source_values(state, "after") == {(): expected}
+    assert _source_values(state, f"{owner}_if") == expected_frames
+    assert trace.count(f"{owner}_if") == len(expected_frames)
+    assert trace.count("inner_body") == sum(len(group) for groups in source_data for group in groups)
+    assert trace.count(f"{owner}_fallback") == int(bool(expected_frames))
+    assert trace.count(f"{owner}_condition") == len(expected_frames) * int(computed_condition)
+
+
+def test_nested_for_continuations_keep_middle_fallback_after_an_empty_outer_frame() -> None:
+    graph = _input_driven_three_level_nested_for_graph_with_collection([[], [[], ["a"]]])
+    _add_if_in_nested_for_continuation(graph, "middle", "inner", "fb", computed_condition=True)
+    _add_if_in_nested_for_continuation(graph, "outer", "middle", [], computed_condition=True)
+    graph.validate_self()
+
+    trace, state = _run_to_completion(graph)
+
+    assert _source_values(state, "after") == {(): [[], ["fb", ["a"]]]}
+    assert trace.count("middle_fallback") == 1
+
+
+@pytest.mark.parametrize("restore", [False, True], ids=["fresh", "restored"])
+@pytest.mark.parametrize("fail_condition", [False, True], ids=["success", "later-condition-fails"])
+def test_if_in_for_continuation_gates_branch_inputs_in_their_frame(restore: bool, fail_condition: bool) -> None:
+    graph = _input_driven_nested_for_graph(outer_collection=[["a"], ["b"], []])
+    graph.delete_edge(create_edge("inner_for", "output_collection", "outer_return", "output"))
+    for node in [
+        FixedCollectionTestInvocation(id="condition"),
+        AnyTypeTestInvocation(id="mid"),
+        AnyTypeTestInvocation(id="fallback", value="fb"),
+        IfInvocation(id="if"),
+    ]:
+        graph.add_node(node)
+    for edge in [
+        create_edge("inner_for", "output_collection", "condition", "value"),
+        create_edge("inner_for", "output_collection", "mid", "value"),
+        create_edge("condition", "condition", "if", "condition"),
+        create_edge("mid", "value", "if", "true_input"),
+        create_edge("fallback", "value", "if", "false_input"),
+        create_edge("if", "value", "outer_return", "output"),
+    ]:
+        graph.add_edge(edge)
+    graph.validate_self()
+
+    state = GraphExecutionState(graph=graph)
+    trace: list[tuple[str, tuple[int, ...]]] = []
+    while (node := state.next()) is not None:
+        source_id = state.prepared_source_mapping[node.id]
+        path = state._get_iteration_path(node.id)
+        if source_id == "mid":
+            assert ("condition", path) in trace, trace
+        trace.append((source_id, path))
+        if fail_condition and (source_id, path) == ("condition", (1,)):
+            state.set_node_error(node.id, "injected later condition failure")
+            break
+        state.complete(node.id, node.invoke(Mock()))
+        if restore and (source_id, path) == ("inner_return", (1, 0)):
+            state = load_execution_state(dump_execution_state(state))
+
+    assert state.is_complete(), trace
+    if fail_condition:
+        assert state.has_error()
+        assert ("mid", (1,)) not in trace and ("after", ()) not in trace
+        return
+    assert not state.has_error(), state.errors
+    assert _source_values(state, "after") == {(): [["a"], ["b"], "fb"]}
+    assert trace.count(("fallback", ())) == 1
+    for source_id in ("condition", "mid", "if"):
+        assert [path for source, path in trace if source == source_id] == [(0,), (1,), (2,)]
+
+
+def test_if_in_for_continuation_waits_for_independent_for_final_after_restore() -> None:
+    graph = _input_driven_nested_for_graph(outer_collection=[["a"], ["b"]])
+    graph.delete_edge(create_edge("inner_for", "output_collection", "outer_return", "output"))
+    for node in [
+        CollectionConcatInvocation(id="side_source", first=["x", "y"]),
+        ForInvocation(id="side_for"),
+        AnyTypeTestInvocation(id="side_body"),
+        ForReturnInvocation(id="side_return"),
+        CollectionConcatInvocation(id="join"),
+        IfInvocation(id="if", condition=False),
+        AnyTypeTestInvocation(id="fallback", value="fb"),
+    ]:
+        graph.add_node(node)
+    for edge in [
+        create_edge("side_source", "collection", "side_for", "collection"),
+        create_edge("side_for", "item", "side_body", "value"),
+        create_edge("side_body", "value", "side_return", "output"),
+        create_loop_linkage("side_for", "side_return"),
+        create_edge("inner_for", "output_collection", "join", "first"),
+        create_edge("side_for", "output_collection", "join", "second"),
+        create_edge("join", "collection", "if", "true_input"),
+        create_edge("fallback", "value", "if", "false_input"),
+        create_edge("if", "value", "outer_return", "output"),
+    ]:
+        graph.add_edge(edge)
+    graph.validate_self()
+
+    state = GraphExecutionState(graph=graph)
+    trace = []
+    while ("inner_for", (0,)) not in state.finalized_loop_contexts:
+        node = state.next()
+        assert node is not None
+        trace.append(state.prepared_source_mapping[node.id])
+        state.complete(node.id, node.invoke(Mock()))
+    assert ("side_for", ()) not in state.finalized_loop_contexts
+    assert "join" not in state.source_prepared_mapping
+
+    resumed_trace, state = _run(load_execution_state(dump_execution_state(state)))
+    trace += resumed_trace
+
+    assert state.is_complete()
+    assert not state.has_error(), state.errors
+    assert _source_values(state, "after") == {(): ["fb", "fb"]}
+    assert _source_values(state, "join") == {(0,): ["a", "x", "y"], (1,): ["b", "x", "y"]}
+    assert trace.count("if") == trace.count("join") == trace.count("side_body") == 2
+    assert trace.count("fallback") == 1
 
 
 @pytest.mark.parametrize(

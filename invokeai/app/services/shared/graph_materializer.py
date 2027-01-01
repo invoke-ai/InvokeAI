@@ -540,50 +540,81 @@ class _ExecutionNodeBuilder:
             if source_node_id not in body_path_nodes:
                 continue
 
-            node = self._state.graph.get_node(source_node_id)
-            new_edges: list[Edge] = []
-            input_edges = self._state.graph._get_input_edges(source_node_id)
-            if isinstance(node, IfInvocation):
-                input_edges = [edge for edge in input_edges if edge.destination.field == "condition"]
-            for edge in input_edges:
-                prepared_source_id = source_to_prepared.get(edge.source.node_id)
-                if prepared_source_id is None:
-                    prepared_source_id = self.get_iteration_node(
-                        edge.source.node_id,
-                        graph,
-                        execution_graph,
-                        [prepared_for_id],
-                    )
-                if prepared_source_id is None:
-                    raise RuntimeError(
-                        f"Unable to rematerialize For body input {edge}: no prepared source node is available"
-                    )
-                new_edges.append(
-                    Edge(
-                        source=EdgeConnection(node_id=prepared_source_id, field=edge.source.field),
-                        destination=EdgeConnection(node_id="", field=edge.destination.field),
-                    )
-                )
-
-            new_node = self._create_execution_node_copy(node, source_node_id, -1)
-            source_to_prepared[source_node_id] = new_node.id
-            self._state._prepared_registry().set_iteration_path(
-                new_node.id, self._state._get_iteration_path(prepared_for_id)
+            exec_id = self._rematerialize_for_body_node(
+                source_node_id, source_to_prepared, prepared_for_id, input_context="For body"
             )
-            self._state._discard_source_executed(source_node_id)
-            attached_edges = self._attach_execution_edges(new_node.id, new_edges)
-            self._initialize_execution_node(new_node.id, attached_edges)
-
+            assert exec_id is not None
+            source_to_prepared[source_node_id] = exec_id
             if source_node_id == source_return_id:
-                prepared_return_id = new_node.id
+                prepared_return_id = exec_id
 
         return prepared_return_id
 
-    def _is_deferred_nested_for_return(self, node_id: str) -> bool:
+    def _rematerialize_for_body_node(
+        self,
+        source_node_id: str,
+        source_to_prepared: dict[str, str],
+        prepared_for_id: str,
+        *,
+        input_context: str,
+        continuation_nodes: frozenset[str] = frozenset(),
+    ) -> Optional[str]:
+        node = self._state.graph.get_node(source_node_id)
+        # Pending If attachment admits the branch sources and wires only the selected value.
+        input_field = "condition" if isinstance(node, IfInvocation) else None
+        new_edges: list[Edge] = []
+        for edge in self._state.graph._get_input_edges(source_node_id, input_field):
+            prepared_source_id = source_to_prepared.get(edge.source.node_id)
+            if prepared_source_id is None:
+                if edge.source.node_id in continuation_nodes:
+                    return None
+                prepared_source_id = self.get_iteration_node(
+                    edge.source.node_id,
+                    self._state._loop_topology().flat_graph,
+                    self._state._get_execution_graph_flat(),
+                    [prepared_for_id],
+                )
+            if prepared_source_id is None:
+                if continuation_nodes:
+                    return None
+                raise RuntimeError(
+                    f"Unable to rematerialize {input_context} input {edge}: no prepared source node is available"
+                )
+            if (
+                continuation_nodes
+                and isinstance(source := self._state.graph.get_node(edge.source.node_id), ForInvocation)
+                and get_output_field_scope(source, edge.source.field) == OutputScope.Final
+                and not self._state._is_loop_context_finalized(
+                    source.id, self._state._get_for_parent_iteration_path(prepared_source_id)
+                )
+            ):
+                return None
+            new_edges.append(
+                Edge(
+                    source=EdgeConnection(node_id=prepared_source_id, field=edge.source.field),
+                    destination=EdgeConnection(node_id="", field=edge.destination.field),
+                )
+            )
+
+        new_node = self._create_execution_node_copy(node, source_node_id, -1)
+        self._state._prepared_registry().set_iteration_path(
+            new_node.id, self._state._get_iteration_path(prepared_for_id)
+        )
+        self._state._discard_source_executed(source_node_id)
+        attached_edges = self._attach_execution_edges(new_node.id, new_edges)
+        self._initialize_execution_node(new_node.id, attached_edges)
+        return new_node.id
+
+    def _is_deferred_nested_for_node(self, node_id: str) -> bool:
+        """Leave the If and return copies to the nested For continuation's owning frame."""
         return any(
-            isinstance(body_shape, NestedForBody) and body_shape.outer_return_id == node_id
+            isinstance(body_shape, NestedForBody)
+            and (body_shape.outer_return_id == node_id or node_id in body_shape.continuation_nodes)
             for body_shape in self._state._loop_topology().for_body_shapes.values()
         )
+
+    def _has_nested_for_continuation_if(self, body: NestedForBody) -> bool:
+        return any(isinstance(self._state.graph.get_node(node_id), IfInvocation) for node_id in body.continuation_nodes)
 
     def _get_final_prepared_for_id(self, source_for_id: str, parent_iteration_path: tuple[int, ...]) -> str:
         self._state._get_prepared_for_index()
@@ -613,31 +644,18 @@ class _ExecutionNodeBuilder:
             if isinstance(prepared_inner_for, ForInvocation) and prepared_inner_for.index == -1
             else inner_iteration_path[:-1]
         )
-        prepared_outer_for_id = next(
-            (
-                prepared_id
-                for prepared_id in self._state._prepared_registry().get_prepared_ids(outer_for_id)
-                if self._state._get_iteration_path(prepared_id) == outer_iteration_path
-            ),
-            None,
-        )
+        registry = self._state._prepared_registry()
+        prepared_outer_for_id = registry.get_prepared_id_at_path(outer_for_id, outer_iteration_path)
         if prepared_outer_for_id is None:
             raise RuntimeError("Unable to rematerialize nested ForReturn: owning outer For is unavailable")
 
         source_return_id = nested_body.outer_return_id
-        existing_return_ids = [
-            prepared_id
-            for prepared_id in self._state._prepared_registry().get_prepared_ids(source_return_id)
-            if self._state._get_iteration_path(prepared_id) == outer_iteration_path
-        ]
-        if len(existing_return_ids) > 1:
-            raise RuntimeError(
-                f"Multiple nested ForReturn executions exist for {source_return_id} at {outer_iteration_path}"
-            )
-        if existing_return_ids:
-            return existing_return_ids[0]
+        existing_return_id = registry.get_prepared_id_at_path(source_return_id, outer_iteration_path)
+        if existing_return_id is not None:
+            return existing_return_id
 
         continuation_nodes = nested_body.continuation_nodes
+        deferred_nodes = continuation_nodes if self._has_nested_for_continuation_if(nested_body) else frozenset()
         prepared_inner_ids: dict[str, str] = {inner_for_id: prepared_inner_for_id}
         if any(
             not self._state._is_loop_context_finalized(inner_id, outer_iteration_path)
@@ -656,33 +674,21 @@ class _ExecutionNodeBuilder:
             if source_node_id not in continuation_nodes:
                 continue
 
-            new_edges: list[Edge] = []
-            for edge in self._state.graph._get_input_edges(source_node_id):
-                prepared_source_id = source_to_prepared.get(edge.source.node_id)
-                if prepared_source_id is None:
-                    prepared_source_id = self.get_iteration_node(
-                        edge.source.node_id,
-                        graph,
-                        self._state._get_execution_graph_flat(),
-                        [prepared_outer_for_id],
-                    )
-                if prepared_source_id is None:
-                    raise RuntimeError(
-                        f"Unable to rematerialize nested For continuation input {edge}: no prepared source node is available"
-                    )
-                new_edges.append(
-                    Edge(
-                        source=EdgeConnection(node_id=prepared_source_id, field=edge.source.field),
-                        destination=EdgeConnection(node_id="", field=edge.destination.field),
-                    )
+            exec_id = registry.get_prepared_id_at_path(source_node_id, outer_iteration_path) if deferred_nodes else None
+            if exec_id is None:
+                exec_id = self._rematerialize_for_body_node(
+                    source_node_id,
+                    source_to_prepared,
+                    prepared_outer_for_id,
+                    input_context="nested For continuation",
+                    continuation_nodes=deferred_nodes,
                 )
+            if exec_id is not None:
+                source_to_prepared[source_node_id] = exec_id
 
-            new_node = self._create_execution_node_copy(self._state.graph.get_node(source_node_id), source_node_id, -1)
-            source_to_prepared[source_node_id] = new_node.id
-            self._state._prepared_registry().set_iteration_path(new_node.id, outer_iteration_path)
-            self._state._discard_source_executed(source_node_id)
-            attached_edges = self._attach_execution_edges(new_node.id, new_edges)
-            self._initialize_execution_node(new_node.id, attached_edges)
+        # A pending If can release an external branch prerequisite. The return still requires the full continuation.
+        if not continuation_nodes <= source_to_prepared.keys():
+            return None
 
         self._state._discard_source_executed(source_return_id)
         return_edges: list[Edge] = []
@@ -720,6 +726,61 @@ class _ExecutionNodeBuilder:
     _create_for_iteration_generic = create_for_iteration
     _create_for_body_iteration_generic = create_for_body_iteration
     _create_nested_for_return_generic = create_nested_for_return
+
+    def _retire_empty_nested_for_body(self, source_for_id: str, body: NestedForBody) -> bool:
+        registry = self._state._prepared_registry()
+        if (
+            not self._state._all_for_contexts_finalized(source_for_id)
+            or not all(
+                graph_if_runtime._is_activation_axis_complete(self._state, axis_id)
+                for axis_id in self._get_iteration_axes(source_for_id)
+            )
+            or any(
+                isinstance(node := self._state.execution_graph.get_node(exec_id), ForInvocation) and node.index >= 0
+                for exec_id in registry.get_prepared_ids(source_for_id)
+            )
+        ):
+            return False
+
+        retired = sorted(
+            node_id
+            for node_id in body.body_path_nodes
+            if not registry.get_prepared_ids(node_id)
+            and (node_id not in self._state.source_prepared_mapping or node_id not in self._state.executed)
+        )
+        for node_id in retired:
+            self._mark_source_node_empty(node_id)
+            self._state._invalidate_loop_caches_for_source(node_id)
+        return bool(retired)
+
+    def _prepare_nested_for_continuation(self) -> Optional[str]:
+        registry = self._state._prepared_registry()
+        for outer_for_id, body in self._state._loop_topology().for_body_shapes.items():
+            if not isinstance(body, NestedForBody):
+                continue
+            if self._retire_empty_nested_for_body(outer_for_id, body):
+                return outer_for_id
+            if not self._has_nested_for_continuation_if(body):
+                continue
+            inner_for_id = body.inner_for_ids[0]
+            # Each open parent context can be waiting on only its latest outer iteration.
+            open_parent_paths = (
+                path
+                for path in self._state._get_for_parent_iteration_paths(outer_for_id)
+                if not self._state._is_loop_context_finalized(outer_for_id, path)
+            )
+            for parent_path in sorted(open_parent_paths):
+                outer_exec_id = self._get_final_prepared_for_id(outer_for_id, parent_path)
+                outer_path = self._state._get_iteration_path(outer_exec_id)
+                if not self._state._is_loop_context_finalized(
+                    inner_for_id, outer_path
+                ) or registry.get_prepared_id_at_path(body.outer_return_id, outer_path):
+                    continue
+                prepared_count = len(self._state.prepared_source_mapping)
+                self.create_nested_for_return(inner_for_id, self._get_final_prepared_for_id(inner_for_id, outer_path))
+                if len(self._state.prepared_source_mapping) > prepared_count:
+                    return body.outer_return_id
+        return None
 
     def _create_serial_nested_iterate_copy(
         self,
@@ -2390,8 +2451,10 @@ class _ExecutionNodeBuilder:
         if not iterator_nodes:
             return iter(self._get_parent_iteration_mappings_without_iterators(next_node_id, input_edges))
 
+        # A nested loop can close a parent frame without preparing its own iterators.
+        registry = self._state._prepared_registry()
         iterator_nodes_prepared = [
-            sorted(self._state.source_prepared_mapping[node_id], key=self._state._get_iteration_path)
+            sorted(registry.get_prepared_ids(node_id), key=self._state._get_iteration_path)
             for node_id in iterator_nodes
         ]
         prepared_nodes_by_source = {
@@ -3601,8 +3664,8 @@ class _ExecutionNodeBuilder:
                 if node_id not in self._state.source_prepared_mapping
                 and node_id not in self._state.executed
                 and not (
-                    isinstance(self._state.graph.get_node(node_id), ForReturnInvocation)
-                    and self._is_deferred_nested_for_return(node_id)
+                    isinstance(self._state.graph.get_node(node_id), (ForReturnInvocation, IfInvocation))
+                    and self._is_deferred_nested_for_node(node_id)
                 )
                 and (
                     isinstance(self._state.graph.get_node(node_id), IfInvocation)
@@ -3655,7 +3718,7 @@ class _ExecutionNodeBuilder:
         )
 
         if next_node_id is None:
-            return None
+            return self._prepare_nested_for_continuation() if self._has_if_nodes else None
 
         next_node = self._state.graph.get_node(next_node_id)
         new_node_ids: list[str] = []
