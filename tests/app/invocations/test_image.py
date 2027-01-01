@@ -397,14 +397,24 @@ def test_apply_mask_to_image_alpha(
     assert [result.getpixel((x, 0)) for x in range(result.width)] == [(27, 140, 230, alpha) for alpha in expected]
 
 
-@pytest.mark.parametrize("mask_size", [(3, 2), (1, 2)])
-def test_apply_mask_to_image_rejects_a_different_mask_size(mask_size: tuple[int, int]) -> None:
+@pytest.mark.parametrize(
+    ("mask_size", "multiply_alpha"),
+    [
+        ((3, 2), False),
+        ((1, 2), False),
+        # ImageChops.multiply would crop this mask to the image without an error.
+        ((3, 2), True),
+    ],
+)
+def test_apply_mask_to_image_rejects_a_different_mask_size(mask_size: tuple[int, int], multiply_alpha: bool) -> None:
     context = _apply_mask_context(Image.new("RGBA", (2, 2)), Image.new("L", mask_size))
 
     with pytest.raises(ValueError, match="size mismatch"):
-        ApplyMaskToImageInvocation(image=ImageField(image_name="image"), mask=ImageField(image_name="mask")).invoke(
-            context
-        )
+        ApplyMaskToImageInvocation(
+            image=ImageField(image_name="image"),
+            mask=ImageField(image_name="mask"),
+            multiply_alpha=multiply_alpha,
+        ).invoke(context)
 
     context.images.save.assert_not_called()
 
