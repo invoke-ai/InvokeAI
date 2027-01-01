@@ -1656,6 +1656,65 @@ describe('remote model transfer socket subscription', () => {
       }
     );
 
+    it.each([
+      ['reconnect', 'before the first read completes'],
+      ['reconnect', 'after the first read completes'],
+      ['clear', 'before the first read completes'],
+      ['clear', 'after the first read completes'],
+    ] as const)('shows one retry notification after %s when the retry arrives %s', async (invalidation, order) => {
+      await withSubscription(async (emit, connection) => {
+        if (invalidation === 'reconnect') {
+          connection('disconnected');
+          connection('connected');
+        } else {
+          emit('queue_cleared', cleared);
+        }
+        vi.mocked(getQueueItem).mockResolvedValue(queueItem(10, 'waiting', 3));
+
+        emit('invocation_progress', transfer(10, 'preparing', 'a', undefined, 2));
+        if (order === 'after the first read completes') {
+          await flushReconciliation();
+          expect(toaster.create).not.toHaveBeenCalled();
+        }
+        emit('invocation_progress', transfer(10, 'retrying', 'a', undefined, 2));
+        await flushReconciliation();
+        // Delayed copies must not add a second notification.
+        emit('invocation_progress', transfer(10, 'preparing', 'a', undefined, 2));
+        emit('invocation_progress', transfer(10, 'retrying', 'a', undefined, 2));
+        await flushReconciliation();
+
+        expect(toaster.create).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ type: 'loading', description: 'Waiting to retry the model transfer…' })
+        );
+        expect(toaster.dismiss).not.toHaveBeenCalled();
+      });
+    });
+
+    it.each(['cancellation', 'a newer claim', 'a newer claim reported by the read'] as const)(
+      'keeps a rejected preparation silent after %s',
+      async (guard) => {
+        await withSubscription(async (emit, connection) => {
+          connection('disconnected');
+          connection('connected');
+          vi.mocked(getQueueItem).mockResolvedValue(queueItem(10, 'waiting', 3));
+          emit('invocation_progress', transfer(10, 'preparing', 'a', undefined, 2));
+          await flushReconciliation();
+
+          if (guard === 'cancellation') {
+            emit('queue_items_canceled', deleted([10]));
+          } else if (guard === 'a newer claim') {
+            emit('queue_item_status_changed', { ...status(10, 'in_progress'), status_sequence: 4 });
+          } else {
+            vi.mocked(getQueueItem).mockResolvedValue(queueItem(10, 'waiting', 5));
+          }
+          emit('invocation_progress', transfer(10, 'retrying', 'a', undefined, 2));
+          await flushReconciliation();
+
+          expect(toaster.create).not.toHaveBeenCalled();
+        });
+      }
+    );
+
     it('keeps a confirmed retry wait but retires it on a newer claim', async () => {
       await withSubscription(async (emit, connection) => {
         connection('disconnected');

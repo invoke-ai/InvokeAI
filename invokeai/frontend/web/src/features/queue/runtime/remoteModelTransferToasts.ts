@@ -204,6 +204,7 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     queueId: string;
     toastId?: string;
     blocked?: boolean;
+    retryMayFollow?: boolean;
     disconnected?: boolean;
   };
   type Settlement = {
@@ -315,7 +316,12 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     );
   };
 
-  const receive = (value: RemoteModelTransferProgress, queueId = 'default', executionUncertain = false): void => {
+  const receive = (
+    value: RemoteModelTransferProgress,
+    queueId = 'default',
+    executionUncertain = false,
+    verifiedRetry = false
+  ): void => {
     const itemId = value.backendItemId;
     const id = attemptId(value);
     const settlement = closedItems.get(itemId);
@@ -388,7 +394,9 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
       executionStarted(value) ||
       obsoleteProgress(value, queueVersions.get(itemId)) ||
       order < 0 ||
-      (order === 0 && current?.blocked)
+      (order === 0 &&
+        current?.blocked &&
+        !(verifiedRetry && current.retryMayFollow && current.queueId === queueId && value.phase === 'retrying'))
     ) {
       return;
     }
@@ -454,7 +462,11 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
         rememberItem(executionStarts, itemId, sequence);
       }
     }
-    if (current && !current.blocked && (sequence === undefined || current.value.claimSequence <= sequence)) {
+    if (
+      current &&
+      (!current.blocked || current.retryMayFollow) &&
+      (sequence === undefined || current.value.claimSequence <= sequence)
+    ) {
       retireRetry(current.value);
       hide(itemId, current, true);
     }
@@ -555,17 +567,24 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     }
   };
 
-  const invalidateProgress = (value: RemoteModelTransferProgress, queueId: string): void => {
+  const invalidateProgress = (value: RemoteModelTransferProgress, queueId: string, retryMayFollow = false): void => {
     const itemId = value.backendItemId;
     const entry = active.get(itemId) ?? recent.get(itemId);
     if (!entry || compareAttempts(entry.value, value) <= 0) {
       if (entry) {
+        if (compareAttempts(entry.value, value) === 0) {
+          // A matching waiting snapshot cannot soften an earlier hard fence.
+          retryMayFollow &&=
+            entry.queueId === queueId &&
+            attemptId(entry.value) === attemptId(value) &&
+            (!entry.blocked || entry.retryMayFollow === true);
+        }
         retireRetry(entry.value);
         hide(itemId, entry, true);
       }
       retireRetry(value);
-      // The read rejected this progress. A different attempt needs fresh verification.
-      rememberItem(recent, itemId, { value, queueId, blocked: true, disconnected: true });
+      // Only a verified retry of this same attempt may follow a rejected preparation.
+      rememberItem(recent, itemId, { value, queueId, blocked: true, retryMayFollow, disconnected: true });
     }
   };
 
@@ -801,7 +820,7 @@ export const subscribeRemoteModelTransferToasts = (
             !request.results.has(attemptId(latest))
           ) {
             if (retryWait) {
-              sink.receive(latest, request.queueId);
+              sink.receive(latest, request.queueId, false, true);
             } else if (item.status === 'in_progress' && sequence === latest.claimSequence) {
               if (item.remote_model_transfer_attempt_id === latest.transferAttemptId) {
                 // The owner-scoped snapshot confirms the exact live logical transfer, not just the claim.
@@ -811,7 +830,14 @@ export const subscribeRemoteModelTransferToasts = (
                 sink.suspendProgress(latest, request.queueId);
               }
             } else {
-              sink.invalidateProgress(latest, request.queueId);
+              sink.invalidateProgress(
+                latest,
+                request.queueId,
+                // The item is waiting at the version a retry of this claim would leave behind.
+                latest.phase === 'preparing' &&
+                  (item.status === 'waiting' || item.status === 'pending') &&
+                  sequence === latest.claimSequence + 1
+              );
             }
           }
         })
