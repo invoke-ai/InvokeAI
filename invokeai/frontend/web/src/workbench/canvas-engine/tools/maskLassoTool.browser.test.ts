@@ -9,20 +9,22 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ToolContext } from './tool';
 
-import { createLassoTool } from './lassoTool';
+import { createMaskLassoTool } from './lassoMask';
 import { createRecordingStrokeEdit } from './strokeEdit.testStub';
 
-const pointer = (x: number, y: number, timeStamp = 0, ctrl = false): PointerInput => ({
+type SubtractKey = 'ctrl' | 'meta';
+
+const pointer = (x: number, y: number, timeStamp = 0, key?: SubtractKey): PointerInput => ({
   buttons: 1,
   documentPoint: { x, y },
-  modifiers: { alt: false, ctrl, meta: false, shift: false },
+  modifiers: { alt: false, ctrl: key === 'ctrl', meta: key === 'meta', shift: false },
   pointerType: 'mouse',
   pressure: 0.5,
   screenPoint: { x, y },
   timeStamp,
 });
 
-const harness = (mask: CanvasLayerContract, prefill = false) => {
+const harness = (mask: CanvasLayerContract, prefill = false, isMacOs = false) => {
   const backend = createDomRasterBackend();
   const layers = createLayerCacheStore(backend);
   if (prefill) {
@@ -45,15 +47,15 @@ const harness = (mask: CanvasLayerContract, prefill = false) => {
     updateCursor: vi.fn(),
     viewport: { documentToScreen: (p: { x: number; y: number }) => p },
   } as unknown as ToolContext;
-  const tool = createLassoTool('maskLasso');
-  const draw = (shape: 'freehand' | 'polygon', ctrl = false) => {
-    stores.lassoOptions.set({ ...stores.lassoOptions.get(), shape });
+  const tool = createMaskLassoTool(isMacOs);
+  const draw = (shape: 'freehand' | 'polygon', key?: SubtractKey) => {
+    stores.maskLassoOptions.set({ ...stores.maskLassoOptions.get(), shape });
     if (shape === 'polygon') {
       for (const point of [
         pointer(20, 20, 0),
         pointer(80, 20, 1000),
         pointer(80, 60, 2000),
-        pointer(20, 20, 3000, ctrl),
+        pointer(20, 20, 3000, key),
       ]) {
         tool.onPointerDown?.(ctx, point);
         tool.onPointerUp?.(ctx, point);
@@ -63,7 +65,7 @@ const harness = (mask: CanvasLayerContract, prefill = false) => {
       for (const point of [pointer(80, 20), pointer(80, 60)]) {
         tool.onPointerMove?.(ctx, point, [point]);
       }
-      tool.onPointerUp?.(ctx, pointer(80, 60, 0, ctrl));
+      tool.onPointerUp?.(ctx, pointer(80, 60, 0, key));
     }
   };
   const alphaAt = (x: number, y: number) => {
@@ -92,9 +94,14 @@ describe('lasso direct inpaint mask pixels', () => {
     expect(h.strokeEdit.record.commits).toEqual([expect.objectContaining({ layerId: 'mask', tool: 'lasso-mask' })]);
   });
 
-  it.each(['freehand', 'polygon'] as const)('erases only the %s footprint with Ctrl', (shape) => {
-    const h = harness(layerContract('mask', 'inpaint_mask'), true);
-    h.draw(shape, true);
+  it.each([
+    ['freehand', 'ctrl', false],
+    ['polygon', 'ctrl', false],
+    ['freehand', 'meta', true],
+    ['polygon', 'meta', true],
+  ] as const)('erases only the %s footprint with the platform modifier %s', (shape, key, isMacOs) => {
+    const h = harness(layerContract('mask', 'inpaint_mask'), true, isMacOs);
+    h.draw(shape, key);
     expect(h.alphaAt(72, 40)).toBe(0);
     expect(h.alphaAt(25, 55)).toBe(255);
     expect(h.alphaAt(90, 40)).toBe(255);
@@ -103,10 +110,34 @@ describe('lasso direct inpaint mask pixels', () => {
     ]);
   });
 
+  it.each([
+    ['ctrl', true],
+    ['meta', false],
+  ] as const)('keeps the active mode on a closing click with non-platform modifier %s', (key, isMacOs) => {
+    const h = harness(layerContract('mask', 'inpaint_mask'), false, isMacOs);
+    h.draw('polygon', key);
+    expect(h.alphaAt(72, 40)).toBe(255);
+    expect(h.strokeEdit.record.commits).toEqual([expect.objectContaining({ layerId: 'mask', tool: 'lasso-mask' })]);
+  });
+
+  it('previews and places the same Shift-snapped polygon vertex', () => {
+    const h = harness(layerContract('mask', 'inpaint_mask'));
+    h.ctx.stores.maskLassoOptions.set({ mode: 'add', shape: 'polygon' });
+    const start = pointer(10, 10);
+    h.tool.onPointerDown?.(h.ctx, start);
+    h.tool.onPointerUp?.(h.ctx, start);
+    const input = pointer(52, 48, 1000);
+    input.modifiers.shift = true;
+    h.tool.onPointerMove?.(h.ctx, input, [input]);
+    expect(h.ctx.stores.lassoPreview.get()).toMatchObject({ cursor: { x: 50, y: 50 } });
+    h.tool.onPointerDown?.(h.ctx, input);
+    expect(h.ctx.stores.lassoPreview.get()?.points.at(-1)).toEqual({ x: 50, y: 50 });
+  });
+
   it('fills a small protrusion made of closely spaced polygon vertices', () => {
     const h = harness(layerContract('mask', 'inpaint_mask'));
-    const { lassoOptions } = h.ctx.stores;
-    lassoOptions.set({ ...lassoOptions.get(), shape: 'polygon' });
+    const { maskLassoOptions } = h.ctx.stores;
+    maskLassoOptions.set({ ...maskLassoOptions.get(), shape: 'polygon' });
     const points = [
       [10, 10],
       [40, 10],
@@ -133,8 +164,8 @@ describe('lasso direct inpaint mask pixels', () => {
     const selection = h.ctx.backend.createSurface(70, 70);
     selection.ctx.fillRect(0, 0, 70, 70);
     h.ctx.getSelectionMask = () => ({ rect: { x: 10, y: 10, width: 70, height: 70 }, surface: selection });
-    const { lassoOptions } = h.ctx.stores;
-    lassoOptions.set({ ...lassoOptions.get(), maskMode });
+    const { maskLassoOptions } = h.ctx.stores;
+    maskLassoOptions.set({ ...maskLassoOptions.get(), mode: maskMode });
     h.draw('polygon');
     expect(h.alphaAt(72, 40)).toBe(maskMode === 'replace' ? 255 : 0);
     expect(h.alphaAt(25, 55)).toBe(0);
@@ -144,8 +175,8 @@ describe('lasso direct inpaint mask pixels', () => {
 
   it('keeps the existing mask when a Replace polygon has no enclosed area', () => {
     const h = harness(layerContract('mask', 'inpaint_mask'), true);
-    const { lassoOptions } = h.ctx.stores;
-    lassoOptions.set({ ...lassoOptions.get(), maskMode: 'replace', shape: 'polygon' });
+    const { maskLassoOptions } = h.ctx.stores;
+    maskLassoOptions.set({ ...maskLassoOptions.get(), mode: 'replace', shape: 'polygon' });
     for (const point of [pointer(20, 20, 0), pointer(40, 40, 1000), pointer(60, 60, 2000)]) {
       h.tool.onPointerDown?.(h.ctx, point);
       h.tool.onPointerUp?.(h.ctx, point);
@@ -185,7 +216,7 @@ describe('lasso direct inpaint mask pixels', () => {
   it('restores existing mask pixels when publication refuses the stroke', () => {
     const h = harness(layerContract('mask', 'inpaint_mask'), true);
     h.ctx.beginStrokeEdit = () => ({ cancel: vi.fn(), commit: () => false, grow: () => true });
-    h.draw('freehand', true);
+    h.draw('freehand', 'ctrl');
     expect(h.alphaAt(72, 40)).toBe(255);
     expect(h.alphaAt(25, 55)).toBe(255);
   });

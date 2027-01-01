@@ -54,14 +54,12 @@ export interface LayerQuickSwitchState {
 }
 
 export interface LassoToolOptions {
-  maskMode: SelectionOp;
   /** Applies when no modifier overrides it. */
   mode: SelectionOp;
   shape: 'freehand' | 'polygon';
 }
 
 export const DEFAULT_LASSO_OPTIONS: LassoToolOptions = {
-  maskMode: 'add',
   mode: 'replace',
   shape: 'freehand',
 };
@@ -443,6 +441,7 @@ export interface EngineStores {
   historyEpoch: ScalarStore<number>;
   bboxOptions: ScalarStore<BboxToolOptions>;
   lassoOptions: ScalarStore<LassoToolOptions>;
+  maskLassoOptions: ScalarStore<LassoToolOptions>;
   marqueeOptions: ScalarStore<MarqueeToolOptions>;
   shapeOptions: ScalarStore<ShapeToolOptions>;
   gradientOptions: ScalarStore<GradientToolOptions>;
@@ -520,7 +519,7 @@ const bboxOptionsEqual = (a: BboxToolOptions, b: BboxToolOptions): boolean =>
   a.aspectLocked === b.aspectLocked && a.aspectRatio === b.aspectRatio;
 
 const lassoOptionsEqual = (a: LassoToolOptions, b: LassoToolOptions): boolean =>
-  a.mode === b.mode && a.shape === b.shape && a.maskMode === b.maskMode;
+  a.mode === b.mode && a.shape === b.shape;
 
 const marqueeOptionsEqual = (a: MarqueeToolOptions, b: MarqueeToolOptions): boolean =>
   a.kind === b.kind && a.mode === b.mode;
@@ -684,6 +683,7 @@ export const createEngineStores = (initialTool: ToolId = 'view'): EngineStores =
   ),
   gradientPreview: createScalarStore<GradientPreview | null>(null, gradientPreviewEqual),
   lassoOptions: createScalarStore<LassoToolOptions>({ ...DEFAULT_LASSO_OPTIONS }, lassoOptionsEqual),
+  maskLassoOptions: createScalarStore<LassoToolOptions>({ mode: 'add', shape: 'freehand' }, lassoOptionsEqual),
   lassoPreview: createScalarStore<LassoPreview | null>(null),
   marqueeOptions: createScalarStore<MarqueeToolOptions>({ ...DEFAULT_MARQUEE_OPTIONS }, marqueeOptionsEqual),
   marqueePreview: createScalarStore<{ rect: Rect; kind: 'rect' | 'ellipse' } | null>(null, rectShapePreviewEqual),

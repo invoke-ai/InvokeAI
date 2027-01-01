@@ -274,6 +274,9 @@ export const useCanvasHasFloatingSelection = (engine: CanvasCoreStoreCapability)
 export const useLassoOptions = (engine: CanvasCoreStoreCapability): LassoToolOptions =>
   useCanvasInteractionState(engine, 'lassoOptions');
 
+export const useMaskLassoOptions = (engine: CanvasCoreStoreCapability): LassoToolOptions =>
+  useCanvasInteractionState(engine, 'maskLassoOptions');
+
 export const useMarqueeOptions = (engine: CanvasCoreStoreCapability): MarqueeToolOptions =>
   useCanvasInteractionState(engine, 'marqueeOptions');
 

@@ -151,6 +151,23 @@ beforeEach(() => {
   pasteFromClipboard = vi.fn();
 });
 
+it.each([
+  ['lasso', 'lassoOptions', 'maskLassoOptions'],
+  ['maskLasso', 'maskLassoOptions', 'lassoOptions'],
+] as const)('cycles only the active %s shape on its shortcut', (tool, changed, unchanged) => {
+  const engine = createEngine({
+    activeTool: tool,
+    lassoOptions: { mode: 'replace', shape: 'freehand' },
+    maskLassoOptions: { mode: 'add', shape: 'freehand' },
+  });
+  const before = engine.interaction.get(unchanged);
+
+  run(`canvas.tool.${tool}`, { engine });
+
+  expect(engine.interaction.get(changed).shape).toBe('polygon');
+  expect(engine.interaction.get(unchanged)).toEqual(before);
+});
+
 describe('while results are staged', () => {
   it.each([
     ['canvas.prevEntity', -1],

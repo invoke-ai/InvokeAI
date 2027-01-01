@@ -59,7 +59,7 @@ const OpModeButton = ({
   );
 };
 
-/** The form places the operation buttons in a labelled row. */
+/** The four op-mode toggles alone; the form places them in a labelled row. */
 export const SelectionOpModeButtons = ({
   mode,
   onModeChange,

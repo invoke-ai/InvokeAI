@@ -199,6 +199,7 @@ export interface CanvasInteractionState {
   historyEpoch: number;
   invertBrushSizeScroll: boolean;
   lassoOptions: LassoToolOptions;
+  maskLassoOptions: LassoToolOptions;
   /** Callers write the bookmark; the engine maintains the previous selection. */
   layerQuickSwitch: LayerQuickSwitchState;
   marqueeOptions: MarqueeToolOptions;
@@ -240,6 +241,7 @@ export type CanvasWritableInteractionKey = Extract<
   | 'gradientOptions'
   | 'invertBrushSizeScroll'
   | 'lassoOptions'
+  | 'maskLassoOptions'
   | 'layerQuickSwitch'
   | 'marqueeOptions'
   | 'ruleOfThirds'

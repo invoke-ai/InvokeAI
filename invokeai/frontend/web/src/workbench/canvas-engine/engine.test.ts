@@ -9855,7 +9855,7 @@ describe('edit feedback on the surface', () => {
     ) => {
       const h = attachEngine(document);
       h.engine.tools.setTool('maskLasso');
-      h.engine.stores.lassoOptions.set({ ...h.engine.stores.lassoOptions.get(), shape });
+      h.engine.stores.maskLassoOptions.set({ ...h.engine.stores.maskLassoOptions.get(), shape });
       const strokes: StrokeCommittedEvent[] = [];
       h.engine.tools.onStrokeCommitted((event) => strokes.push(event));
       const point = (x: number, y: number, t = 0, ctrl = false, buttons = 1) => ({
@@ -9955,18 +9955,25 @@ describe('edit feedback on the surface', () => {
       h.engine.lifecycle.dispose();
     });
 
-    it.each(['mask', 'group'] as const)('paints the existing enabled mask when its %s is display-hidden', (hidden) => {
-      const mask = { ...maskLayer('hidden'), ...(hidden === 'mask' ? { isHidden: true } : {}) };
-      const nodes = hidden === 'group' ? [groupContract('group', [mask], { isHidden: true })] : [mask];
-      const h = createLasso('polygon', { ...makeDoc(), stacks: stacksFrom(nodes), selectedLayerId: mask.id });
-      h.vertices();
-      h.key('keydown', 'Enter');
-      expect(h.leaves()).toHaveLength(1);
-      expect(h.strokes).toEqual([expect.objectContaining({ layerId: mask.id })]);
-      expect(h.strokes[0]?.createdLayer).toBeUndefined();
-      expect(h.refusals).toEqual([]);
-      h.engine.lifecycle.dispose();
-    });
+    it.each(['mask', 'group'] as const)(
+      'refuses to paint the selected mask when its %s is display-hidden',
+      (hidden) => {
+        const mask = { ...maskLayer('hidden'), ...(hidden === 'mask' ? { isHidden: true } : {}) };
+        const nodes = hidden === 'group' ? [groupContract('group', [mask], { isHidden: true })] : [mask];
+        const h = createLasso('polygon', {
+          ...makeDoc(),
+          stacks: stacksFrom([maskLayer('visible'), ...nodes]),
+          selectedLayerId: mask.id,
+        });
+        h.vertices();
+        h.key('keydown', 'Enter');
+        expect(h.leaves()).toHaveLength(2);
+        expect(h.strokes).toEqual([]);
+        expect(h.refusals).toEqual([{ layerId: mask.id, layerName: mask.name, status: 'layer-display-hidden' }]);
+        expect(h.engine.stores.canUndo.get()).toBe(false);
+        h.engine.lifecycle.dispose();
+      }
+    );
 
     it('prefers the selected enabled mask over the first mask', () => {
       const first = maskLayer('first');

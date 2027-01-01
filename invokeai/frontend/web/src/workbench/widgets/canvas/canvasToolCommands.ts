@@ -300,16 +300,25 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
       engine.tools.setTool('eraser');
       return;
     case 'canvas.tool.lasso':
-    case 'canvas.tool.maskLasso': {
-      const tool = commandId === 'canvas.tool.maskLasso' ? 'maskLasso' : 'lasso';
-      if (engine.interaction.get('activeTool') === tool) {
+      // Repeating the active tool shortcut cycles its shape.
+      if (engine.interaction.get('activeTool') === 'lasso') {
         const lasso = engine.interaction.get('lassoOptions');
         engine.interaction.set('lassoOptions', {
           ...lasso,
           shape: lasso.shape === 'freehand' ? 'polygon' : 'freehand',
         });
       }
-      engine.tools.setTool(tool);
+      engine.tools.setTool('lasso');
+      return;
+    case 'canvas.tool.maskLasso': {
+      if (engine.interaction.get('activeTool') === 'maskLasso') {
+        const maskLasso = engine.interaction.get('maskLassoOptions');
+        engine.interaction.set('maskLassoOptions', {
+          ...maskLasso,
+          shape: maskLasso.shape === 'freehand' ? 'polygon' : 'freehand',
+        });
+      }
+      engine.tools.setTool('maskLasso');
       return;
     }
     case 'canvas.tool.marquee':

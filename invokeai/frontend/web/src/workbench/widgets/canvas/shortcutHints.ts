@@ -26,6 +26,7 @@ const FRAME_KEY = gesture('frameKey', ['c']);
 export const getCanvasShortcutHints = ({
   activeTool,
   lassoShape,
+  maskLassoShape,
   shapeKind,
   hasTransform,
   hasSelection,
@@ -35,6 +36,7 @@ export const getCanvasShortcutHints = ({
 }: {
   activeTool: ToolId;
   lassoShape: string;
+  maskLassoShape: string;
   shapeKind: string;
   hasTransform: boolean;
   hasSelection: boolean;
@@ -70,15 +72,16 @@ export const getCanvasShortcutHints = ({
       gesture('centerDuringDrag', ['alt']),
       CANCEL
     );
-  } else if (tool === 'lasso' || tool === 'maskLasso') {
-    const lassoDrawToMask = tool === 'maskLasso';
+  } else if (tool === 'lasso') {
     hints.push(
-      ...(lassoShape === 'polygon'
-        ? POLYGON_HINTS
-        : [gesture(lassoDrawToMask ? 'drawMask' : 'select', [], 'drag'), CANCEL]),
-      ...(lassoDrawToMask
-        ? [gesture('eraseMask', ['ctrl'])]
-        : [gesture('addSelection', ['shift']), gesture('subtractSelection', ['alt'])])
+      ...(lassoShape === 'polygon' ? POLYGON_HINTS : [gesture('select', [], 'drag'), CANCEL]),
+      gesture('addSelection', ['shift']),
+      gesture('subtractSelection', ['alt'])
+    );
+  } else if (tool === 'maskLasso') {
+    hints.push(
+      ...(maskLassoShape === 'polygon' ? POLYGON_HINTS : [gesture('drawMask', [], 'drag'), CANCEL]),
+      gesture('eraseMask', [MOD_KEY_LABEL])
     );
   } else if (tool === 'shape') {
     const isBox = shapeKind !== 'polygon' && shapeKind !== 'freehand';
@@ -130,6 +133,7 @@ export const getCanvasShortcutHints = ({
 const HINT_STATE_KEYS: readonly (keyof CanvasInteractionState)[] = [
   'activeTool',
   'lassoOptions',
+  'maskLassoOptions',
   'shapeOptions',
   'transformSession',
   'hasFloatingSelection',
@@ -159,6 +163,7 @@ export const createCanvasShortcutHintSource = (
         hasTransform:
           engine.interaction.get('transformSession') !== null || engine.interaction.get('hasFloatingSelection'),
         lassoShape: engine.interaction.get('lassoOptions').shape,
+        maskLassoShape: engine.interaction.get('maskLassoOptions').shape,
         operation: operation.status === 'active' ? operation.identity.kind : null,
         samVisual: sam?.input.type === 'visual' && sam.status !== 'committing',
         shapeKind: engine.interaction.get('shapeOptions').kind,

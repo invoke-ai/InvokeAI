@@ -2,7 +2,7 @@
  * Vector targets delegate to the v6 guide-creation gestures. Raster Shapes use box drags, polygon clicks or closed freehand. Place on = selected layer draws into a selected paint layer
  * or mask (as opaque mask coverage); any other selection, or Place on = new layer, adds a parametric shape layer.
  * Shift squares a box and Alt grows it from the press point, both read live on every move and the release, as the
- * marquee does. Shift snaps polygon edges. The platform's mod key (⌘ on macOS, where Ctrl-click opens the
+ * marquee does; polygon and freehand ignore them. The platform's mod key (⌘ on macOS, where Ctrl-click opens the
  * context menu; Ctrl elsewhere) cuts the shape's opaque footprint out of the selected paint layer or mask instead,
  * whatever Place on says, and never adds a layer: the release decides for drags and traces, the closing press for a
  * click-closed polygon; Enter always draws. Pixel commits clip to the selection and bbox. Hidden, locked or loading
@@ -266,7 +266,7 @@ export const createShapeTool = ({
       session = { closing: null, kind: 'polyline', pressed: true, session: startPolyline(input) };
     } else {
       session.pressed = true;
-      if (pressPolyline(ctx, session.session, input, input.modifiers.shift) === 'close') {
+      if (pressPolyline(ctx, session.session, input) === 'close') {
         // A refused close keeps the vertices, so the user can fix the layer (or let go of Ctrl) and close again.
         if (!refusesPress(ctx, mode)) {
           session.closing = mode;
@@ -402,7 +402,7 @@ export const createShapeTool = ({
         return;
       }
       if (session.kind === 'polyline') {
-        if (movePolyline(ctx, session.session, input, input.modifiers.shift)) {
+        if (movePolyline(ctx, session.session, input)) {
           ctx.updateCursor();
         }
         ctx.stores.lassoPreview.set(polylinePreview(session.session));

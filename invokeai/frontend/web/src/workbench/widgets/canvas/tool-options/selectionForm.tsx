@@ -5,8 +5,9 @@ import type {
   ToolPropertyGroup,
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
-import { Text } from '@chakra-ui/react';
-import { useLassoOptions, useMarqueeOptions } from '@workbench/widgets/canvas/engineStoreHooks';
+import { createListCollection, Text } from '@chakra-ui/react';
+import { Select } from '@platform/ui/Select';
+import { useLassoOptions, useMarqueeOptions, useMaskLassoOptions } from '@workbench/widgets/canvas/engineStoreHooks';
 import {
   PropertyControlRow,
   PropertySegmentedRow,
@@ -20,8 +21,7 @@ import { SelectionActions, SelectionOpModeButtons } from './SelectionOptionsRow'
 /** Share selection rows across lasso/marquee to preserve DOM identity while the picked tool's stores supply values. */
 const SelectionModeSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
-  const pickedTool = usePickedTool(engine);
-  const isMarquee = pickedTool === 'marquee';
+  const isMarquee = usePickedTool(engine) === 'marquee';
   const lasso = useLassoOptions(engine);
   const marquee = useMarqueeOptions(engine);
 
@@ -60,12 +60,6 @@ const SelectionModeSettings = ({ engine }: ToolFormProps) => {
     },
     [engine, isMarquee, lasso, marquee]
   );
-  const onMaskModeChange = useCallback(
-    (next: SelectionOp) => {
-      engine.interaction.set('lassoOptions', { ...lasso, maskMode: next });
-    },
-    [engine, lasso]
-  );
   return (
     <>
       <PropertySegmentedRow
@@ -74,20 +68,9 @@ const SelectionModeSettings = ({ engine }: ToolFormProps) => {
         value={shapeValue}
         onValueChange={onShapeChange}
       />
-      {pickedTool === 'maskLasso' ? (
-        <>
-          <PropertyControlRow label={t('widgets.properties.rows.mode')}>
-            <SelectionOpModeButtons mode={lasso.maskMode} onModeChange={onMaskModeChange} />
-          </PropertyControlRow>
-          <Text color="fg.muted" fontSize="sm">
-            {t('widgets.canvas.toolOptions.lassoDrawToMaskHint')}
-          </Text>
-        </>
-      ) : (
-        <PropertyControlRow label={t('widgets.properties.rows.mode')}>
-          <SelectionOpModeButtons mode={mode} onModeChange={onModeChange} />
-        </PropertyControlRow>
-      )}
+      <PropertyControlRow label={t('widgets.properties.rows.mode')}>
+        <SelectionOpModeButtons mode={mode} onModeChange={onModeChange} />
+      </PropertyControlRow>
     </>
   );
 };
@@ -114,7 +97,70 @@ export const marqueeForm: ToolPropertyForm = {
   id: 'marquee',
 };
 
+const MaskLassoSettings = ({ engine }: ToolFormProps) => {
+  const { t } = useTranslation();
+  const options = useMaskLassoOptions(engine);
+  const modes = useMemo(
+    () =>
+      createListCollection<{ label: string; value: SelectionOp }>({
+        items: [
+          { label: t('widgets.canvas.toolOptions.selectionAdd'), value: 'add' },
+          { label: t('widgets.canvas.toolOptions.selectionReplace'), value: 'replace' },
+          { label: t('widgets.canvas.toolOptions.selectionSubtract'), value: 'subtract' },
+          { label: t('widgets.canvas.toolOptions.selectionIntersect'), value: 'intersect' },
+        ],
+      }),
+    [t]
+  );
+  const modeValue = useMemo(() => [options.mode], [options.mode]);
+  const shapes = useMemo(
+    () => [
+      { label: t('widgets.canvas.toolOptions.lassoFreehand'), value: 'freehand' },
+      { label: t('widgets.canvas.toolOptions.lassoPolygon'), value: 'polygon' },
+    ],
+    [t]
+  );
+  const onShapeChange = useCallback(
+    (shape: string) => {
+      if (shape === 'freehand' || shape === 'polygon') {
+        engine.interaction.set('maskLassoOptions', { ...options, shape });
+      }
+    },
+    [engine, options]
+  );
+  const onModeChange = useCallback(
+    ({ items }: { items: { value: SelectionOp }[] }) => {
+      const mode = items[0]?.value;
+      if (mode) {
+        engine.interaction.set('maskLassoOptions', { ...options, mode });
+      }
+    },
+    [engine, options]
+  );
+  return (
+    <>
+      <PropertySegmentedRow
+        label={t('widgets.properties.rows.shape')}
+        options={shapes}
+        value={options.shape}
+        onValueChange={onShapeChange}
+      />
+      <PropertyControlRow label={t('widgets.properties.rows.mode')}>
+        <Select
+          aria-label={t('widgets.properties.rows.mode')}
+          collection={modes}
+          value={modeValue}
+          onValueChange={onModeChange}
+        />
+      </PropertyControlRow>
+      <Text color="fg.muted" fontSize="sm">
+        {t('widgets.canvas.toolOptions.lassoDrawToMaskHint')}
+      </Text>
+    </>
+  );
+};
+
 export const maskLassoForm: ToolPropertyForm = {
-  groups: [MODE_GROUP],
+  groups: [{ body: MaskLassoSettings, id: 'mask-lasso-mode', labelKey: 'widgets.properties.groups.selection' }],
   id: 'maskLasso',
 };

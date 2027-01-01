@@ -2,6 +2,7 @@ import type { CanvasEngine, CanvasInteractionState } from '@workbench/canvas-eng
 
 import { createEngineStores } from '@workbench/canvas-engine/engineStores';
 import { createShortcutHintSources } from '@workbench/hotkeys/hintSources';
+import { MOD_KEY_LABEL } from '@workbench/hotkeys/keys';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createCanvasShortcutHintSource, getCanvasShortcutHints } from './shortcutHints';
@@ -21,6 +22,7 @@ const state = {
   hasSelection: false,
   hasTransform: false,
   lassoShape: 'freehand',
+  maskLassoShape: 'freehand',
   operation: null,
   samVisual: false,
   shapeKind: 'rect',
@@ -29,12 +31,12 @@ const hintLabels = (input: Parameters<typeof getCanvasShortcutHints>[0]) =>
   getCanvasShortcutHints(input).hints.map((hint) => ('commandId' in hint ? hint.commandId : hint.labelKey));
 
 describe('Canvas gesture guidance', () => {
-  it('teaches mask drawing and Ctrl erase instead of selection operations in both lasso modes', () => {
-    for (const lassoShape of ['freehand', 'polygon']) {
-      const hints = getCanvasShortcutHints({ ...state, activeTool: 'maskLasso', lassoShape }).hints;
+  it('teaches mask drawing and the platform erase modifier in both mask lasso shapes', () => {
+    for (const maskLassoShape of ['freehand', 'polygon']) {
+      const hints = getCanvasShortcutHints({ ...state, activeTool: 'maskLasso', maskLassoShape }).hints;
       expect(hints).toContainEqual({
         labelKey: 'workbench.shortcuts.actions.eraseMask',
-        parts: ['ctrl'],
+        parts: [MOD_KEY_LABEL],
         pointerKey: undefined,
       });
       expect(
@@ -68,7 +70,7 @@ describe('Canvas gesture guidance', () => {
     const unsubscribe = sources.subscribe(() => notifications++);
     const brush = source.getSnapshot();
     expect(source.getSnapshot()).toBe(brush);
-    stores.lassoOptions.set({ maskMode: 'add', shape: 'freehand', mode: 'add' });
+    stores.lassoOptions.set({ shape: 'freehand', mode: 'add' });
     expect(source.getSnapshot()).toBe(brush);
     stores.activeTool.set('view');
     expect(sources.get('one', 'canvas')).toBe(source);

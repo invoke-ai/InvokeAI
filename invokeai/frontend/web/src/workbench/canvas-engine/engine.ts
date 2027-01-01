@@ -198,6 +198,7 @@ import { createBrushTool } from '@workbench/canvas-engine/tools/brushTool';
 import { createColorPickerTool } from '@workbench/canvas-engine/tools/colorPickerTool';
 import { createEraserTool } from '@workbench/canvas-engine/tools/eraserTool';
 import { createGradientTool } from '@workbench/canvas-engine/tools/gradientTool';
+import { createMaskLassoTool } from '@workbench/canvas-engine/tools/lassoMask';
 import { createLassoTool } from '@workbench/canvas-engine/tools/lassoTool';
 import { createMarqueeTool } from '@workbench/canvas-engine/tools/marqueeTool';
 import { layerMatrix } from '@workbench/canvas-engine/tools/moveHitTest';
@@ -395,6 +396,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     historyEpoch: stores.historyEpoch,
     invertBrushSizeScroll: stores.invertBrushSizeScroll,
     lassoOptions: stores.lassoOptions,
+    maskLassoOptions: stores.maskLassoOptions,
     layerQuickSwitch: stores.layerQuickSwitch,
     marqueeOptions: stores.marqueeOptions,
     layerPixelEpoch: stores.layerPixelEpoch,
@@ -459,7 +461,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     ['bbox', createBboxTool()],
     ['colorPicker', createColorPickerTool()],
     ['lasso', createLassoTool()],
-    ['maskLasso', createLassoTool('maskLasso')],
+    ['maskLasso', createMaskLassoTool()],
     ['marquee', createMarqueeTool()],
     ['shape', createShapeTool({ getVectorTool: () => vectorRuntime.shape })],
     ['gradient', createGradientTool()],

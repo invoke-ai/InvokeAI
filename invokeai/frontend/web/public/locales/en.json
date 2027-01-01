@@ -4897,7 +4897,7 @@
         "gradientStopColor": "Stop color",
         "gradientStops": "Stops",
         "invertSelection": "Invert",
-        "lassoDrawToMaskHint": "Apply the selected mode to the inpaint mask. Hold Ctrl to subtract. The current selection limits the edit.",
+        "lassoDrawToMaskHint": "Apply the selected mode to the inpaint mask. Hold Ctrl (Cmd on macOS) to subtract. The current selection limits the edit.",
         "lassoFreehand": "Freehand",
         "lassoPolygon": "Polygon",
         "lassoShape": "Lasso mode",
