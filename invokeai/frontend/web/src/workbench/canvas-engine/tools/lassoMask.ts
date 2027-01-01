@@ -4,6 +4,7 @@ import { lookupDocumentLeaf } from '@workbench/canvas-engine/document-model/docu
 import { getDocumentLeaves } from '@workbench/canvas-engine/document/documentIndex';
 import { createEmptyInpaintMask, nextInpaintMaskName } from '@workbench/canvas-engine/document/layerFactories';
 import { leafPaintRefusal } from '@workbench/canvas-engine/editing/controlPixelEdit';
+import { maskLassoModeFor } from '@workbench/canvas-engine/selection/selectionOpMode';
 import { IS_MAC_OS } from '@workbench/hotkeys/keys';
 
 import type { Tool, ToolContext } from './tool';
@@ -122,11 +123,11 @@ const appendFreehandPoint = (session: FreehandSession, sample: PointerInput): vo
 
 type MaskLassoSession =
   | FreehandSession
-  | ({ kind: 'polygon'; pressed: boolean; closing: { subtract: boolean } | null } & PolylineSession);
+  | ({ kind: 'polygon'; pressed: boolean; closing: { invert: boolean } | null } & PolylineSession);
 
 export const createMaskLassoTool = (isMacOs = IS_MAC_OS): Tool => {
   let session: MaskLassoSession | null = null;
-  const subtractHeld = (modifiers: PointerModifiers): boolean => (isMacOs ? modifiers.meta : modifiers.ctrl);
+  const invertHeld = (modifiers: PointerModifiers): boolean => (isMacOs ? modifiers.meta : modifiers.ctrl);
 
   const publishPreview = (ctx: ToolContext): void => {
     ctx.stores.lassoPreview.set(
@@ -144,9 +145,9 @@ export const createMaskLassoTool = (isMacOs = IS_MAC_OS): Tool => {
     publishPreview(ctx);
   };
 
-  const commit = (ctx: ToolContext, points: readonly Vec2[], subtract: boolean): void => {
+  const commit = (ctx: ToolContext, points: readonly Vec2[], invert: boolean): void => {
     cancel(ctx);
-    commitLassoMask(ctx, points, subtract ? 'subtract' : ctx.stores.maskLassoOptions.get().mode);
+    commitLassoMask(ctx, points, maskLassoModeFor(ctx.stores.maskLassoOptions.get().mode, invert));
   };
 
   return {
@@ -169,7 +170,7 @@ export const createMaskLassoTool = (isMacOs = IS_MAC_OS): Tool => {
         return false;
       }
       if (session.pressed) {
-        session.closing = { subtract: false };
+        session.closing = { invert: false };
       } else {
         commit(ctx, session.points, false);
       }
@@ -189,7 +190,7 @@ export const createMaskLassoTool = (isMacOs = IS_MAC_OS): Tool => {
       } else if (shape === 'polygon' && session.kind === 'polygon') {
         session.pressed = true;
         if (pressPolyline(ctx, session, input, input.modifiers.shift) === 'close') {
-          session.closing = { subtract: subtractHeld(input.modifiers) };
+          session.closing = { invert: invertHeld(input.modifiers) };
           return;
         }
       } else {
@@ -216,11 +217,11 @@ export const createMaskLassoTool = (isMacOs = IS_MAC_OS): Tool => {
       if (session?.kind === 'polygon') {
         session.pressed = false;
         if (session.closing) {
-          commit(ctx, session.points, session.closing.subtract);
+          commit(ctx, session.points, session.closing.invert);
         }
       } else if (session) {
         appendFreehandPoint(session, input);
-        commit(ctx, session.points, subtractHeld(input.modifiers));
+        commit(ctx, session.points, invertHeld(input.modifiers));
       }
     },
   };

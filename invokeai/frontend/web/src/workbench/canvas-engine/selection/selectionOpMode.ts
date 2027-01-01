@@ -18,3 +18,6 @@ export const selectionOpFor = (modifiers: Pick<PointerModifiers, 'shift' | 'alt'
   }
   return mode;
 };
+
+export const maskLassoModeFor = (mode: SelectionOp, invert: boolean): SelectionOp =>
+  invert ? (mode === 'subtract' ? 'add' : 'subtract') : mode;

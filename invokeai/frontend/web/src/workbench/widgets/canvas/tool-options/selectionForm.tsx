@@ -5,8 +5,10 @@ import type {
   ToolPropertyGroup,
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
-import { createListCollection, Text } from '@chakra-ui/react';
-import { Select } from '@platform/ui/Select';
+import { Text } from '@chakra-ui/react';
+import { useModifierHeld } from '@platform/react/useModifierHeld';
+import { maskLassoModeFor } from '@workbench/canvas-engine/api';
+import { IS_MAC_OS } from '@workbench/hotkeys/keys';
 import { useLassoOptions, useMarqueeOptions, useMaskLassoOptions } from '@workbench/widgets/canvas/engineStoreHooks';
 import {
   PropertyControlRow,
@@ -97,22 +99,12 @@ export const marqueeForm: ToolPropertyForm = {
   id: 'marquee',
 };
 
+const MASK_LASSO_MODES = ['add', 'subtract', 'replace', 'intersect'] as const;
+
 const MaskLassoSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
   const options = useMaskLassoOptions(engine);
-  const modes = useMemo(
-    () =>
-      createListCollection<{ label: string; value: SelectionOp }>({
-        items: [
-          { label: t('widgets.canvas.toolOptions.selectionAdd'), value: 'add' },
-          { label: t('widgets.canvas.toolOptions.selectionReplace'), value: 'replace' },
-          { label: t('widgets.canvas.toolOptions.selectionSubtract'), value: 'subtract' },
-          { label: t('widgets.canvas.toolOptions.selectionIntersect'), value: 'intersect' },
-        ],
-      }),
-    [t]
-  );
-  const modeValue = useMemo(() => [options.mode], [options.mode]);
+  const invert = useModifierHeld(IS_MAC_OS ? 'Meta' : 'Control');
   const shapes = useMemo(
     () => [
       { label: t('widgets.canvas.toolOptions.lassoFreehand'), value: 'freehand' },
@@ -129,12 +121,7 @@ const MaskLassoSettings = ({ engine }: ToolFormProps) => {
     [engine, options]
   );
   const onModeChange = useCallback(
-    ({ items }: { items: { value: SelectionOp }[] }) => {
-      const mode = items[0]?.value;
-      if (mode) {
-        engine.interaction.set('maskLassoOptions', { ...options, mode });
-      }
-    },
+    (mode: SelectionOp) => engine.interaction.set('maskLassoOptions', { ...options, mode }),
     [engine, options]
   );
   return (
@@ -146,11 +133,10 @@ const MaskLassoSettings = ({ engine }: ToolFormProps) => {
         onValueChange={onShapeChange}
       />
       <PropertyControlRow label={t('widgets.properties.rows.mode')}>
-        <Select
-          aria-label={t('widgets.properties.rows.mode')}
-          collection={modes}
-          value={modeValue}
-          onValueChange={onModeChange}
+        <SelectionOpModeButtons
+          mode={maskLassoModeFor(options.mode, invert)}
+          modes={MASK_LASSO_MODES}
+          onModeChange={onModeChange}
         />
       </PropertyControlRow>
       <Text color="fg.muted" fontSize="sm">

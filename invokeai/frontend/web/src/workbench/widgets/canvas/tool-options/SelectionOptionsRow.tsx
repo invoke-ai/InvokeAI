@@ -62,15 +62,17 @@ const OpModeButton = ({
 /** The four op-mode toggles alone; the form places them in a labelled row. */
 export const SelectionOpModeButtons = ({
   mode,
+  modes = OP_MODES,
   onModeChange,
 }: {
   mode: SelectionOp;
+  modes?: readonly SelectionOp[];
   onModeChange: (mode: SelectionOp) => void;
 }) => {
   const { t } = useTranslation();
   return (
     <HStack aria-label={t('widgets.canvas.toolOptions.selectionMode')} flexShrink={0} gap="1" role="group">
-      {OP_MODES.map((opMode) => (
+      {modes.map((opMode) => (
         <OpModeButton key={opMode} active={mode === opMode} mode={opMode} onSelect={onModeChange} />
       ))}
     </HStack>

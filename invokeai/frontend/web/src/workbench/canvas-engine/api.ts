@@ -25,4 +25,5 @@ export {
   resetMaskFillColors,
 } from './document/layerFactories';
 export { createVectorLayer, nextVectorLayerName } from './document/vectorLayerFactories';
+export { maskLassoModeFor } from './selection/selectionOpMode';
 export { shapeDrawsOnLayer } from './tools/shapeTarget';

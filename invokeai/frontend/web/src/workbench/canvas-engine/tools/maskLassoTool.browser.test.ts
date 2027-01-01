@@ -120,6 +120,21 @@ describe('lasso direct inpaint mask pixels', () => {
     expect(h.strokeEdit.record.commits).toEqual([expect.objectContaining({ layerId: 'mask', tool: 'lasso-mask' })]);
   });
 
+  it.each([
+    ['ctrl', false],
+    ['meta', true],
+  ] as const)('adds coverage while %s temporarily inverts Subtract', (key, isMacOs) => {
+    const h = harness(layerContract('mask', 'inpaint_mask'), false, isMacOs);
+    h.ctx.stores.maskLassoOptions.set({ mode: 'subtract', shape: 'polygon' });
+
+    h.draw('polygon', key);
+    expect(h.alphaAt(72, 40)).toBe(255);
+    expect(h.ctx.stores.maskLassoOptions.get().mode).toBe('subtract');
+
+    h.draw('polygon');
+    expect(h.alphaAt(72, 40)).toBe(0);
+  });
+
   it('previews and places the same Shift-snapped polygon vertex', () => {
     const h = harness(layerContract('mask', 'inpaint_mask'));
     h.ctx.stores.maskLassoOptions.set({ mode: 'add', shape: 'polygon' });
