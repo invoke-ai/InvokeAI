@@ -23,7 +23,18 @@ import {
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton, MenuContent, Scrollable, Tooltip, useTooltipTriggerIds } from '@platform/ui';
 import { DownloadIcon, EllipsisIcon, WorkflowIcon } from 'lucide-react';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { WorkflowPreviewStepperProps } from './WorkflowPreviewStepper';
@@ -52,6 +63,45 @@ import { getMissingNodePacks, resolveEntryRequirements, WorkflowRequirementsList
 /** Kept mounted across selections to prevent flashing. */
 
 const INSTALL_HOVER = { opacity: 0.85 } as const;
+const InstallPreview = lazy(() => import('./WorkflowInstallPreview'));
+
+const InstallButton = ({
+  count,
+  getRequests,
+  onConfirm,
+}: {
+  count: number;
+  getRequests: () => StarterInstallSource[];
+  onConfirm: (sources: Set<string>) => Promise<void>;
+}) => {
+  const { t } = useTranslation();
+  const [selection, setSelection] = useState<{
+    owner: ReturnType<typeof captureAccountScope>;
+    requests: StarterInstallSource[];
+  } | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const open = useCallback(
+    () => setSelection({ owner: captureAccountScope(), requests: getRequests() }),
+    [getRequests]
+  );
+  const close = useCallback(() => setSelection(null), []);
+  const focusTrigger = useCallback(() => trigger.current, []);
+
+  return (
+    <>
+      <Button ref={trigger} bg="bg.warning" color="fg.warning" size="sm" _hover={INSTALL_HOVER} onClick={open}>
+        <DownloadIcon />
+        {t('workflowLibrary.installModels', { count })}
+      </Button>
+      {selection && isAccountScopeCurrent(selection.owner) ? (
+        <Suspense fallback={null}>
+          <InstallPreview {...selection} finalFocusEl={focusTrigger} onClose={close} onConfirm={onConfirm} />
+        </Suspense>
+      ) : null}
+    </>
+  );
+};
+
 /** The large preview is wide-only; the expanded sheet's summary carries a small one. */
 const THUMBNAIL_SLOT_CSS = { ...WORKFLOW_DETAIL_WIDE_ONLY_CSS, ...WORKFLOW_SILHOUETTE_THUMBNAIL_CSS };
 
@@ -176,8 +226,7 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
     [onClose, openAddModels]
   );
 
-  const install = useCallback(async () => {
-    const owner = captureAccountScope();
+  const getInstallRequests = useCallback(() => {
     const starterBySource = new Map(deps.starterModels.map((starter) => [starter.source, starter]));
     const requests: StarterInstallSource[] = [];
     const seen = new Set<string>();
@@ -200,18 +249,20 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
       }
     }
 
-    if (requests.length === 0) {
-      return;
-    }
+    return requests;
+  }, [deps, resolved]);
+  const install = useCallback(
+    async (sources: Set<string>) => {
+      const owner = captureAccountScope();
+      const queued = await installMany(getInstallRequests().filter((request) => sources.has(request.source)));
 
-    const queued = await installMany(requests);
-
-    // One notice for the whole set; `installMany` toasts its own failures.
-    if (queued > 0 && isAccountScopeCurrent(owner)) {
-      notify.success(t('workflowLibrary.installQueued'));
-    }
-  }, [deps, installMany, notify, resolved, t]);
-  const handleInstall = useCallback(() => void install(), [install]);
+      // One notice for the whole set; `installMany` toasts its own failures.
+      if (queued > 0 && isAccountScopeCurrent(owner)) {
+        notify.success(t('workflowLibrary.installQueued'));
+      }
+    },
+    [getInstallRequests, installMany, notify, t]
+  );
 
   const item = entry?.item ?? null;
   const tags = entry?.tags ?? [];
@@ -499,10 +550,12 @@ export const WorkflowLibraryDetailPanel = memo(function WorkflowLibraryDetailPan
                 onFindModel={handleFindModel}
               />
               {installableCount > 0 ? (
-                <Button bg="bg.warning" color="fg.warning" size="sm" _hover={INSTALL_HOVER} onClick={handleInstall}>
-                  <DownloadIcon />
-                  {t('workflowLibrary.installModels', { count: installableCount })}
-                </Button>
+                <InstallButton
+                  key={item.workflow_id}
+                  count={installableCount}
+                  getRequests={getInstallRequests}
+                  onConfirm={install}
+                />
               ) : null}
 
               <DataList.Root data-workflow-detail-facts gap="1.5" orientation="horizontal">

@@ -289,6 +289,16 @@ export const getHuggingFaceModels = (repo: string, signal?: AbortSignal): Promis
     signal,
   });
 
+export const previewStarterModelInstalls = (
+  sources: string[],
+  signal?: AbortSignal
+): Promise<components['schemas']['StarterInstallPreview']> =>
+  requestJson(`${MODELS_BASE}/starter_models/install_preview`, {
+    body: JSON.stringify({ sources }),
+    method: 'POST',
+    signal,
+  });
+
 export const getStarterModels = (signal?: AbortSignal): Promise<StarterModelResponse> =>
   requestJson<StarterModelResponse>(`${MODELS_BASE}/starter_models`, { signal });
 

@@ -12,6 +12,8 @@ import { WorkflowGraphPreviewProvider, WorkflowUiProvider } from '@features/work
 import { createProjectGraph, serializeWorkflowJson } from '@features/workflow/utility';
 import { resolvedValues } from '@platform/core/resolvedValues.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
+import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act, StrictMode, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -37,11 +39,18 @@ const models = vi.hoisted(() => ({
   ensureStartersLoaded: vi.fn(),
   installedModels: { current: [] as unknown[] },
   installMany: vi.fn((requests: readonly unknown[]) => Promise.resolve(requests.length)),
+  preview: vi.fn((sources: string[]) =>
+    Promise.resolve({
+      available_bytes: 1000 as number | null,
+      downloads: sources.map((source) => ({ source, known_bytes: 100, has_unknown_files: false })),
+    })
+  ),
   starterModels: { current: [] as unknown[] },
 }));
 
 vi.mock('@features/models', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  previewStarterModelInstalls: models.preview,
   ensureModelsLoaded: models.ensureModelsLoaded,
   ensureStartersLoaded: models.ensureStartersLoaded,
   useActiveInstallSources: () => models.activeInstallSources.current,
@@ -398,24 +407,26 @@ describe('WorkflowLibraryDetailPanel', () => {
     canChangeVisibility = false
   ) => (
     <StrictMode>
-      <ChakraProvider value={system}>
-        <WorkflowUiProvider adapter={ADAPTER}>
-          <GalleryHostProvider host={GALLERY_HOST}>
-            <WorkflowGraphPreviewProvider adapter={GRAPH_PREVIEW}>
-              <PanesRail
-                entry={selected}
-                canChangeVisibility={canChangeVisibility}
-                projectWorkflows={projectWorkflows}
-                onClose={onClose}
-                onDeleted={onDeleted}
-                onDuplicated={onDuplicated}
-                onOpen={onOpen}
-                onPreview={onPreview}
-              />
-            </WorkflowGraphPreviewProvider>
-          </GalleryHostProvider>
-        </WorkflowUiProvider>
-      </ChakraProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <ChakraProvider value={system}>
+          <WorkflowUiProvider adapter={ADAPTER}>
+            <GalleryHostProvider host={GALLERY_HOST}>
+              <WorkflowGraphPreviewProvider adapter={GRAPH_PREVIEW}>
+                <PanesRail
+                  entry={selected}
+                  canChangeVisibility={canChangeVisibility}
+                  projectWorkflows={projectWorkflows}
+                  onClose={onClose}
+                  onDeleted={onDeleted}
+                  onDuplicated={onDuplicated}
+                  onOpen={onOpen}
+                  onPreview={onPreview}
+                />
+              </WorkflowGraphPreviewProvider>
+            </GalleryHostProvider>
+          </WorkflowUiProvider>
+        </ChakraProvider>
+      </QueryClientProvider>
     </StrictMode>
   );
 
@@ -499,6 +510,7 @@ describe('WorkflowLibraryDetailPanel', () => {
     models.ensureModelsLoaded.mockClear();
     models.ensureStartersLoaded.mockClear();
     models.installMany.mockClear();
+    models.preview.mockReset();
 
     queries.createLibraryWorkflow.mockClear();
     queries.createLibraryWorkflow.mockResolvedValue('wf-copy');
@@ -735,6 +747,9 @@ describe('WorkflowLibraryDetailPanel', () => {
 
     await clickButton('Install 2 models');
 
+    await vi.waitFor(() => expect(buttonWithText('workflowLibrary.installPreview.confirm')?.disabled).toBe(false));
+    expect(models.installMany).not.toHaveBeenCalled();
+    await clickButton('workflowLibrary.installPreview.confirm');
     expect(models.installMany).toHaveBeenCalledTimes(1);
 
     const requests = models.installMany.mock.calls[0]?.[0] as { source: string }[];
@@ -745,6 +760,38 @@ describe('WorkflowLibraryDetailPanel', () => {
       'https://models.test/lightning-lora',
     ]);
     expect(NOTIFICATIONS.success).toHaveBeenCalledWith('Model installs queued');
+  });
+
+  it('blocks a known shortfall and checks the server again before confirming a partially known download', async () => {
+    const main = WAN_MAIN_STARTER.source;
+    const downloads = [{ source: main, known_bytes: 1500, has_unknown_files: true }];
+    models.preview.mockImplementation(() => Promise.resolve({ downloads, available_bytes: 100 }));
+    await renderPanel(IMAGE_TO_VIDEO);
+    await clickButton('Install 2 models');
+    await vi.waitFor(() => expect(buttonWithText('workflowLibrary.installPreview.checkAgain')).toBeDefined());
+    expect(buttonWithText('workflowLibrary.installPreview.confirm')?.disabled).toBe(true);
+    models.preview.mockImplementation(() => Promise.resolve({ downloads, available_bytes: null }));
+    await clickButton('workflowLibrary.installPreview.checkAgain');
+    await vi.waitFor(() => expect(buttonWithText('workflowLibrary.installPreview.confirm')?.disabled).toBe(false));
+    await clickButton('workflowLibrary.installPreview.confirm');
+    expect(models.installMany.mock.calls[0]?.[0]).toEqual([expect.objectContaining({ source: main })]);
+  });
+
+  it.each([
+    [503, true],
+    [403, false],
+  ] as const)('handles preview response %s without bypassing permissions', async (status, fallback) => {
+    models.preview.mockRejectedValue(new ApiError('unavailable', status));
+    await renderPanel(IMAGE_TO_VIDEO);
+    await clickButton('Install 2 models');
+    await vi.waitFor(() => expect(buttonWithText('workflowLibrary.installPreview.checkAgain')).toBeDefined());
+    if (fallback) {
+      await clickButton('workflowLibrary.installPreview.continue');
+      expect(models.installMany).toHaveBeenCalledTimes(1);
+    } else {
+      expect(buttonWithText('workflowLibrary.installPreview.confirm')?.disabled).toBe(true);
+      expect(models.installMany).not.toHaveBeenCalled();
+    }
   });
 
   it('hides Delete for bundled defaults but still offers Duplicate', async () => {
