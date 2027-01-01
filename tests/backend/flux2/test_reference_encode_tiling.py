@@ -18,6 +18,7 @@ import invokeai.backend.flux2.ref_image_extension as ref_image_extension
 from invokeai.backend.flux2.ref_image_extension import REF_ENCODE_TILE_SIZE, encode_reference_image
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.vae_strips import encode_in_strips
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate, WorkingMemoryTerm
 
 # Larger than one 512 px tile, so the tiled and untiled encodes differ.
@@ -92,6 +93,46 @@ def test_the_conditional_mode_tiles_only_where_attention_would_materialize(
     latents = _encode(vae, image, tiling="if_attention_materializes")
 
     assert torch.allclose(latents, expected[kind], atol=1e-5)
+
+
+def test_an_untiled_reference_encode_runs_in_strips_where_they_run_and_is_priced_on_their_lines(
+    vae, image, expected, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The untiled encode of a GPU is the strips', and gives the whole pass's latent; the reservation follows it."""
+    monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
+    monkeypatch.setattr("invokeai.backend.util.vae_strips.runs_in_strips", lambda *_: True)
+    monkeypatch.setattr("invokeai.backend.util.vae_working_memory.runs_in_strips", lambda *_: True)
+    strips = Mock(wraps=encode_in_strips)
+    monkeypatch.setattr("invokeai.backend.util.vae_strips.encode_in_strips", strips)
+    priced: list[str] = []
+    loaded = _LoadedVae(vae)
+    window = loaded.model_on_device
+
+    @contextmanager
+    def record(*, working_memory: WorkingMemoryEstimate):
+        priced.append(working_memory.estimator)
+        with window(working_memory=working_memory) as entered:
+            yield entered
+
+    loaded.model_on_device = record
+
+    with torch.no_grad():
+        latents = encode_reference_image(loaded, image, tiling="if_attention_materializes")
+
+    strips.assert_called_once()
+    assert priced == ["vae.strips"]
+    assert torch.allclose(latents, expected["untiled"], atol=1e-4)
+
+
+def test_a_tiled_reference_encode_does_not_run_in_strips(vae, image, expected, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("invokeai.backend.util.vae_strips.runs_in_strips", lambda *_: True)
+    strips = Mock(wraps=encode_in_strips)
+    monkeypatch.setattr("invokeai.backend.util.vae_strips.encode_in_strips", strips)
+
+    latents = _encode(vae, image, tiling="always")
+
+    strips.assert_not_called()
+    assert torch.allclose(latents, expected["tiled"], atol=1e-5)
 
 
 def test_the_shared_vae_keeps_its_own_tiling_settings(vae, image, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { InstallByteProgress } from './queueModel';
 
-import { getInstallJobDisplayName } from './queueModel';
+import { getInstallJobDisplayName, isQuantizedCopyJob } from './queueModel';
 
 /**
  * Cancelling throws away what a download has fetched, so once it has real progress the cancel asks once, naming how
@@ -21,15 +21,16 @@ export const useConfirmedInstallCancel = (
 ): { dialog: ReactNode; requestCancel: () => void } => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
+  const isQuantizedCopy = isQuantizedCopyJob(job);
 
   const requestCancel = useCallback(() => {
-    if (progress.bytes > 0) {
+    if (!isQuantizedCopy && progress.bytes > 0) {
       setIsOpen(true);
       return;
     }
 
     cancel();
-  }, [cancel, progress.bytes]);
+  }, [cancel, isQuantizedCopy, progress.bytes]);
   const close = useCallback(() => setIsOpen(false), []);
 
   const downloaded = formatBytes(progress.bytes);

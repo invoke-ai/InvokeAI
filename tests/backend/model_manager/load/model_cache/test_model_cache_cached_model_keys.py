@@ -7,6 +7,7 @@ import threading
 import pytest
 import torch
 
+from invokeai.backend.model_manager.cache_key import is_text_encoder_cache_key
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
 
@@ -68,3 +69,27 @@ def test_cached_model_keys_does_not_block_on_contended_lock(cache: ModelCache) -
 
     # Uncontended again: the real contents are visible.
     assert cache.cached_model_keys() == {"aaaaaaaa-1111-2222-3333-444444444444"}
+
+
+@pytest.mark.parametrize(
+    ("cache_key", "expected"),
+    [
+        ("model:text_encoder", True),
+        ("namespace:model:text_encoder_2", True),
+        ("model:text_encoder_3:storage=full-float32", True),
+        ("model:text_encoder:as_qwen3_5_encoder", True),
+        ("model:text_encoder:as_qwen3_5_encoder:storage=fp8-bfloat16", True),
+        ("model:transformer:storage=full-float32", False),
+        ("model:tokenizer", False),
+        ("model:vae", False),
+        ("model:vision_encoder", False),
+        ("model:pe", False),
+        ("model", False),
+        ("text_encoder", False),
+        ("storage=demo", False),
+        ("as_vae:storage=full-float32", False),
+        ("model:part:text_encoder:C:\\models\\model.safetensors", False),
+    ],
+)
+def test_text_encoder_cache_keys_are_recognized(cache_key: str, expected: bool) -> None:
+    assert is_text_encoder_cache_key(cache_key) is expected

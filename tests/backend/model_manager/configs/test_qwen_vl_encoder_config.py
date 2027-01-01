@@ -16,9 +16,12 @@ from safetensors.torch import save_file
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
 from invokeai.backend.model_manager.configs.qwen_vl_encoder import (
     QwenVLEncoder_Checkpoint_Config,
+    QwenVLEncoder_Diffusers_Config,
     _has_qwen_vl_keys,
-    _read_safetensors_keys,
 )
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
+from tests.fixtures.safetensors_files import record_reads
 
 _OVERRIDE_FIELDS: dict[str, object] = {
     "hash": "blake3:fakehash",
@@ -52,27 +55,28 @@ def test_has_qwen_vl_keys_rejects_empty() -> None:
     assert not _has_qwen_vl_keys([])
 
 
-def test_read_safetensors_keys_returns_keys_without_loading_tensors() -> None:
-    with TemporaryDirectory() as tmpdir:
-        path = Path(tmpdir) / "tiny.safetensors"
-        _write_safetensors(path, ["model.embed_tokens.weight", "visual.patch_embed.proj.weight"])
+def test_checkpoint_config_matches_qwen_vl_safetensors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "qwen_vl.safetensors"
+    _write_safetensors(path, ["model.embed_tokens.weight", "visual.patch_embed.proj.weight"])
+    log = record_reads(
+        monkeypatch,
+        "invokeai.backend.model_manager.configs.qwen_vl_encoder",
+        "invokeai.backend.model_manager.model_on_disk",
+    )
 
-        keys = _read_safetensors_keys(path)
+    config = QwenVLEncoder_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(_OVERRIDE_FIELDS))
+    assert config.type.value == "qwen_vl_encoder"
+    assert config.format.value == "checkpoint"
+    assert log.backends == []
 
-        assert set(keys) == {"model.embed_tokens.weight", "visual.patch_embed.proj.weight"}
 
+def test_checkpoint_config_rejects_qwen_vl_keys_in_a_truncated_safetensors(tmp_path: Path) -> None:
+    path = tmp_path / "incomplete_qwen_vl.safetensors"
+    _write_safetensors(path, ["model.embed_tokens.weight", "visual.patch_embed.proj.weight"])
+    path.write_bytes(path.read_bytes()[:-1])
 
-def test_checkpoint_config_matches_qwen_vl_safetensors() -> None:
-    with TemporaryDirectory() as tmpdir:
-        path = Path(tmpdir) / "qwen_vl.safetensors"
-        _write_safetensors(path, ["model.embed_tokens.weight", "visual.patch_embed.proj.weight"])
-
-        mod = MagicMock()
-        mod.path = path
-
-        config = QwenVLEncoder_Checkpoint_Config.from_model_on_disk(mod, dict(_OVERRIDE_FIELDS))
-        assert config.type.value == "qwen_vl_encoder"
-        assert config.format.value == "checkpoint"
+    with pytest.raises(NotAMatchError, match="could not read safetensors header"):
+        QwenVLEncoder_Checkpoint_Config.from_model_on_disk(ModelOnDisk(path), dict(_OVERRIDE_FIELDS))
 
 
 def test_checkpoint_config_rejects_lm_only_safetensors() -> None:
@@ -120,3 +124,13 @@ def test_checkpoint_config_rejects_qwen3_vl_safetensors() -> None:
 
         with pytest.raises(NotAMatchError, match="Qwen3-VL"):
             QwenVLEncoder_Checkpoint_Config.from_model_on_disk(mod, dict(_OVERRIDE_FIELDS))
+
+
+@pytest.mark.parametrize("content", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_diffusers_config_refuses_an_unreadable_encoder_config(tmp_path: Path, content: str) -> None:
+    (tmp_path / "text_encoder").mkdir()
+    (tmp_path / "tokenizer").mkdir()
+    (tmp_path / "text_encoder" / "config.json").write_text(content)
+
+    with pytest.raises(NotAMatchError, match="could not read text_encoder/config.json"):
+        QwenVLEncoder_Diffusers_Config.from_model_on_disk(ModelOnDisk(tmp_path), dict(_OVERRIDE_FIELDS))

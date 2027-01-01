@@ -15,6 +15,7 @@ from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import S
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR
+from tests.backend.model_manager.load.state_dicts.utils import write_sd1_checkpoint_header
 from tests.backend.model_manager.load.test_fp8_shared_weight_variants import _loader as device_loader
 
 
@@ -37,6 +38,9 @@ def _public_load(loader, config, subtype=None):
 def _constructor_case(family, monkeypatch, tmp_path):
     """Use tiny geometry and real files for checkpoint constructors, with lightweight folder loaders."""
     import diffusers
+
+    # The simulated GPUs are Ampere or newer; a real machine cannot describe the ones it lacks.
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
 
     from invokeai.backend.model_manager.configs import main
     from invokeai.backend.model_manager.load.model_loaders import (
@@ -339,8 +343,7 @@ def test_a_pipeline_none_still_loads_the_whole_pipeline(monkeypatch, tmp_path):
 
     pipeline = SimpleNamespace(unet=_TinyTransformer(), text_encoder=_TinyTransformer())
     monkeypatch.setattr(StableDiffusionPipeline, "from_single_file", lambda *_a, **_kw: pipeline)
-    path = tmp_path / "pipeline.safetensors"
-    path.touch()
+    path = write_sd1_checkpoint_header(tmp_path / "pipeline.safetensors")
     config = Main_Checkpoint_SD1_Config.model_construct(
         key="pipeline",
         name="pipeline",

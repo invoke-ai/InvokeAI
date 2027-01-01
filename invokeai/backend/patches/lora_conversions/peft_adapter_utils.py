@@ -103,7 +103,7 @@ def peft_scale(metadata: Mapping[str, str] | None, *, family: str) -> float | No
         return None
     try:
         fields = json.loads(raw)
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, RecursionError) as e:
         raise ValueError(f"This {family} LoRA's lora_adapter_metadata header is not JSON ({e}).") from None
     if not isinstance(fields, dict):
         raise ValueError(f"This {family} LoRA's lora_adapter_metadata header is not a JSON object of PEFT settings.")

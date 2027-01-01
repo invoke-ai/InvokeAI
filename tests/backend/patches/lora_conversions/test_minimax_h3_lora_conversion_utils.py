@@ -8,8 +8,8 @@ class the base-model converter shipped with and had to fix).
 
 import pytest
 import torch
+from diffusers import MiniMaxH3Transformer3DModel
 
-from invokeai.backend.minimax_h3.transformer_minimax_h3 import MiniMaxH3Transformer3DModel
 from invokeai.backend.minimax_h3.transformer_minimax_h3_pruned import MiniMaxH3PrunedTransformer3DModel
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,

@@ -65,6 +65,7 @@ from invokeai.backend.quantization.dequantizing_linear import (
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import LTX2ConditioningInfo
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.util.sage_attention import sage_attention_scope
 
 LTX2Schedule = Literal["auto", "dev", "distilled"]
@@ -74,6 +75,27 @@ LTX2_SCHEDULE_LABELS: dict[str, str] = {
     "dev": "Dev (shifted, guided)",
     "distilled": "Distilled (8 fixed steps, no guidance)",
 }
+
+
+def _fp8_sidecar_patch_bytes(model: torch.nn.Module, patches: list[PatchSpec]) -> int:
+    """Patch tensors retained by FP8 layers whose sidecar routing is automatic in `LayerPatcher`."""
+    total = 0
+    for patch, _, _ in patches:
+        flattened = not any("." in key for key in patch.layers)
+        for key, layer in patch.layers.items():
+            if not key.startswith(LTX2_LORA_TRANSFORMER_PREFIX):
+                continue
+            try:
+                _, module = LayerPatcher._get_submodule(
+                    model,
+                    key[len(LTX2_LORA_TRANSFORMER_PREFIX) :],
+                    layer_key_is_flattened=flattened,
+                )
+            except AttributeError:
+                continue
+            if LayerPatcher._is_any_part_of_layer_fp8(module):
+                total += layer.calc_size()
+    return total
 
 
 @invocation_output("ltx2_denoise_output")
@@ -225,9 +247,11 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
     )
 
     def _materialize_lora_patches(self, context: InvocationContext) -> list[PatchSpec]:
-        """Load every LoRA on the transformer field into (patch, weight, cache-pin) specs."""
+        """Load every nonzero LoRA on the transformer field into (patch, weight, cache-pin) specs."""
         patch_specs: list[PatchSpec] = []
         for lora in self.transformer.loras:
+            if lora.weight == 0:
+                continue
             lora_info = context.models.load(lora.lora)
             if not isinstance(lora_info.model, ModelPatchRaw):
                 raise TypeError(
@@ -589,13 +613,21 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
         # that while holding this one is the deadlock `apply_smart_model_patches` documents. It also
         # has to happen before the reservation below, which is sized from these patches.
         lora_patch_specs = self._materialize_lora_patches(context)
-        # Resolved from the unlocked model, like the dequant transient below: only a quantized build
-        # (GGUF, or weights held as buffers rather than parameters) takes the sidecar path, and only
-        # that path leaves patch tensors on the device.
-        # Walks the whole 22B module tree, so it is only asked when there is something to patch.
+        # Resolved from the unlocked model, like the transients below. Quantized builds force every
+        # patch to a sidecar; FP8 weights are sidecars automatically, so count only patches targeting
+        # those modules. Other direct patches leave the device as they are applied.
+        # Skip the full-tree routing check on runs with no patches.
         force_sidecar = bool(lora_patch_specs) and requires_sidecar_patching(
             transformer_info.model, transformer_config.format
         )
+        # This peak prices both generated FP8 weights and FP8 Storage layers, and its nonzero result
+        # lets us skip per-target patch routing for models with no FP8 weights.
+        fp8_cast_transient_bytes = peak_fp8_cast_transient_bytes(transformer_info.model, inference_dtype)
+        sidecar_patch_bytes = 0
+        if force_sidecar:
+            sidecar_patch_bytes = sum(spec[0].calc_size() for spec in lora_patch_specs)
+        elif fp8_cast_transient_bytes:
+            sidecar_patch_bytes = _fp8_sidecar_patch_bytes(transformer_info.model, lora_patch_specs)
 
         estimated_working_memory = self._estimate_working_memory(
             # The sequence as built, not the grid: a held keyframe rides on the end of it and is
@@ -607,12 +639,16 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             # VRAM *before* any weight streams in, so over-reserving is not free -- it directly buys
             # fewer resident transformer weights, and a blind constant large enough for the rank-450
             # distilled accelerator (8.3 GiB) would cost a rank-16 style LoRA the same.
-            sum(spec[0].calc_size() for spec in lora_patch_specs) if force_sidecar else 0,
+            sidecar_patch_bytes,
         )
         # An int8-convrot, nvfp4 or GGUF build materializes each linear's dequantized weight inside the
         # forward, which the model's resident size does not account for. Read from the unlocked model,
         # before the VRAM lock the reservation applies to; zero on a bf16 build.
-        estimated_working_memory += peak_dequant_transient_bytes(transformer_info.model, inference_dtype)
+        # Distinct linears run sequentially, so their per-forward scratch peaks do not add together.
+        estimated_working_memory += max(
+            peak_dequant_transient_bytes(transformer_info.model, inference_dtype),
+            fp8_cast_transient_bytes,
+        )
 
         with (
             transformer_info.model_on_device(working_mem_bytes=estimated_working_memory) as (

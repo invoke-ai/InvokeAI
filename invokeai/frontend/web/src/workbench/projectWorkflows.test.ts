@@ -66,6 +66,50 @@ describe('project workflow collection', () => {
     expect(next.workflowHistories.blank?.past).toHaveLength(2);
   });
 
+  it('undoes a selection drop and its membership changes together, but skips plain drags without frames', () => {
+    const nodes = ['a', 'b'].map((id) => ({ ...buildInvocationNode(template, { x: 0, y: 0 }), id }));
+    const document = { ...createProjectGraph('draft'), nodes };
+    const drop = {
+      type: 'setNodePositions' as const,
+      fromDrag: true,
+      positions: { a: { x: 500, y: 50 }, b: { x: 800, y: 50 } },
+    };
+    const plain = applyProjectWorkflowAction(session(document), 'draft', drop).project;
+    expect(undoProjectWorkflow(plain, 'draft')).toBe(plain);
+
+    const frame = { id: 'frame', label: 'References', x: 450, y: 0, width: 700, height: 400 };
+    const original = { ...document, visualGroups: [frame] };
+    const grouped = applyProjectWorkflowAction(session(original), 'draft', drop).project;
+    expect(getActiveProjectGraph(grouped).nodes.map((node) => node.visualGroup?.id)).toEqual(['frame', 'frame']);
+    expect(getActiveProjectGraph(undoProjectWorkflow(grouped, 'draft'))).toEqual(original);
+  });
+
+  it('preserves a reopened workflow containing only a frame when the first library copy opens', () => {
+    let project = session(createProjectGraph('draft'));
+    project = addNode(addNode(project, 'draft', 'a'), 'draft', 'b');
+    project = applyProjectWorkflowAction(project, 'draft', {
+      type: 'groupNodes',
+      groupId: 'references',
+      label: 'References',
+      nodeIds: ['a', 'b'],
+      bounds: { x: 20, y: 30, width: 600, height: 300 },
+    }).project;
+    project = applyProjectWorkflowAction(project, 'draft', { type: 'removeNodes', nodeIds: ['a', 'b'] }).project;
+
+    const reopened = normalizeProjectWorkflowCollection(JSON.parse(JSON.stringify(project.workflows)))!;
+    const next = addProjectWorkflow({ workflows: reopened, workflowHistories: {} }, createProjectGraph('template'), {
+      reusePlaceholder: true,
+      source: { libraryWorkflowId: 'library-template', revision: 1 },
+    });
+
+    expect(ids(next)).toEqual(['draft', 'template']);
+    expect(next.workflows.activeWorkflowId).toBe('template');
+    expect(next.workflows.entries[0]?.document).toMatchObject({
+      nodes: [],
+      visualGroups: [{ id: 'references', label: 'References', x: 4, y: -18, width: 632, height: 364 }],
+    });
+  });
+
   it('opens a template over the untouched blank a project starts with, but never over authored work', () => {
     const blank = createProjectGraph('blank');
     const template1 = createProjectGraph('template-1', 'Template');
@@ -486,5 +530,41 @@ describe('persisted collections', () => {
         entries: [{ ...collection.entries[0]!, source: { libraryWorkflowId: 'lib', revision: 1 } }],
       }).entries[0]
     ).toEqual({ document: collection.entries[0]!.document });
+  });
+
+  it('keeps resizing and immediately resetting a current_image node as separate undo steps', () => {
+    let project = session(createProjectGraph('wf-resize-undo'));
+    project = applyProjectWorkflowAction(
+      project,
+      'wf-resize-undo',
+      {
+        node: { data: { label: 'Preview' }, id: 'ci-1', position: { x: 0, y: 0 }, type: 'current_image' },
+        type: 'addNode',
+      },
+      '2026-11-24T00:00:01.000Z'
+    ).project;
+
+    // Resize to 640x480 and reset within the 1.5s undo merge window.
+    project = applyProjectWorkflowAction(
+      project,
+      'wf-resize-undo',
+      { height: 480, nodeId: 'ci-1', type: 'setCurrentImageNodeSize', width: 640 },
+      '2026-11-24T00:00:02.000Z'
+    ).project;
+    project = applyProjectWorkflowAction(
+      project,
+      'wf-resize-undo',
+      { height: undefined, nodeId: 'ci-1', type: 'setCurrentImageNodeSize', width: undefined },
+      '2026-11-24T00:00:02.500Z'
+    ).project;
+
+    expect(getActiveProjectGraph(project).nodes[0]).toMatchObject({ data: { label: 'Preview' }, id: 'ci-1' });
+    expect('width' in getActiveProjectGraph(project).nodes[0]!.data).toBe(false);
+
+    const undone = undoProjectWorkflow(project, 'wf-resize-undo');
+    expect(getActiveProjectGraph(undone).nodes[0]).toMatchObject({
+      data: { height: 480, label: 'Preview', width: 640 },
+      id: 'ci-1',
+    });
   });
 });

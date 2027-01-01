@@ -1,11 +1,11 @@
 ---
 title: v7 में अपग्रेड करना
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-28
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 
-किसी मौजूदा इंस्टॉल को v7 में अपग्रेड करना एकतरफ़ा है। यह पेज बताता है कि अपग्रेड क्या बदलता है, आपके डेटाबेस का बैकअप कहाँ है, किसी पुराने वर्ज़न पर कैसे लौटें और फिर v7 पर वापस कैसे आएँ, और अपने मौजूदा इंस्टॉल को छुए बिना v7 को कैसे आज़माएँ।
+v7 पर जाने के लिए होने वाला डेटाबेस माइग्रेशन एकतरफ़ा है। यह पेज बताता है कि अपग्रेड क्या बदलता है, आपके डेटाबेस का बैकअप कहाँ है, किसी पुराने वर्ज़न पर कैसे लौटें और फिर v7 पर वापस कैसे आएँ, और अपने मौजूदा इंस्टॉल को छुए बिना v7 को कैसे आज़माएँ।
 
 :::caution[Docker container बदलने से पहले]
 कस्टम `INVOKEAI_ROOT` वाली किसी पुरानी ROCm Compose service ने आपका डेटाबेस और फ़ाइलें container की writable layer में, उसके volume के बाहर सहेजी हो सकती हैं। `docker compose up`, `docker compose down` या `./run.sh` चलाने से पहले, पुराने container के startup log में दिए root की तुलना उसके mounts से करें। Compose उस इकलौते container को हटा या दोबारा बना सकता है जिसमें वह डेटा है। अगर root, mounts के बाहर है, तो [container बदलने से पहले उसे रिकवर करें](/configuration/docker/#recover-data-before-replacing-a-container)।
@@ -34,14 +34,28 @@ Compose फ़ाइलें अपडेट करने के बाद, द
 
 ## अपग्रेड एकतरफ़ा है
 
-जब v7 किसी मौजूदा इंस्टॉल पर पहली बार शुरू होता है, तो वह `<root>/databases/invokeai.db` पर मौजूद डेटाबेस को उसी जगह अपडेट करता है। उसके बाद, पुराने वर्ज़न उसका उपयोग नहीं कर सकते:
+जब v7 पहली बार पुराने डेटाबेस स्कीमा वाली इंस्टॉलेशन पर शुरू होता है, तो वह `<root>/databases/invokeai.db` को उसी जगह अपडेट करता है। लागू माइग्रेशन से पुराने releases उस डेटाबेस को सुरक्षित रूप से इस्तेमाल नहीं कर सकते:
 
-- v6.14 और बाद के वर्ज़न, और पहले के v7 builds, शुरू होते समय एक error के साथ रुक जाते हैं जो `Database contains unknown applied migration IDs` से शुरू होती है।
-- v6.13 और पहले के वर्ज़न इस अपडेट को नहीं पहचानते। वे शुरू होते हैं, `Database update needed` log करते हैं, एक बैकअप लिखते हैं, और `Database updated successfully` log करते हैं, हालाँकि उन्होंने कुछ नहीं बदला। फिर वे ऐसे डेटाबेस पर चलते हैं जिसके लिए वे नहीं लिखे गए थे, जहाँ वे गलत व्यवहार कर सकते हैं या उसे नुकसान पहुँचा सकते हैं। वे हर बार शुरू होने पर ऐसा करते हैं, और इनमें से हर बैकअप में v7 डेटाबेस होता है, v6 वाला नहीं।
+- v6.14 और बाद के v6 releases, साथ ही माइग्रेशन से पहले के v7 builds, शुरू होते ही रुक जाते हैं। उनकी त्रुटि `Database contains unknown applied migration IDs` से शुरू होती है।
+- v6.13 और उससे पुराने releases इस अपडेट को नहीं पहचानते। वे शुरू होते हैं, `Database update needed` लिखते हैं, बैकअप बनाते हैं और बिना कुछ बदले `Database updated successfully` लिखते हैं। फिर वे ऐसे डेटाबेस पर चलते हैं जिसके लिए उन्हें बनाया नहीं गया था। इससे वे गलत ढंग से काम कर सकते हैं या डेटाबेस को नुकसान पहुँचा सकते हैं। हर बार शुरू करने पर ऐसा होता है और इन बैकअप में v7 का डेटाबेस होता है।
 
-इस इंस्टॉल पर कोई भी पुराना वर्ज़न चलाने से पहले एक बैकअप रीस्टोर करें।
+डेटाबेस माइग्रेशन से पहले के release पर लौटने से पहले संगत बैकअप रीस्टोर करें। माइग्रेशन सिर्फ़ डेटाबेस बदलता है। `outputs/` में आपकी इमेज और आपके models सुरक्षित रहते हैं।
 
-अपडेट केवल डेटाबेस को बदलता है। `outputs/` में आपकी इमेज और आपके models जैसे हैं वैसे ही रहते हैं।
+## v7 releases में weight storage और compute की संगतता
+
+**Weight Storage** selector बिना डेटाबेस माइग्रेशन के model settings जोड़ता है। v7.0.1 इस release का डेटाबेस खोल सकता है, लेकिन `weight_storage` वाले model records छोड़ देता है। सिर्फ़ पुराना **FP8 storage** toggle बंद करने पर भी record में यह field सेव हो सकता है।
+
+SQLite डेटाबेस के लिए source checkout में `scripts/export_model_records_for_downgrade.py` मौजूद है। इसे चलाने से पहले Invoke बंद करें। Script डेटाबेस और उसकी sidecar files की copy बनाता है और copy करते समय source बदलने पर रुक जाता है। यह source को सुरक्षित रखता है, नई directory में model settings को पुराने format में बदलता है और YAML की copy से `nvfp4_compute` हटाता है। पहले `--dry-run` से प्रस्तावित बदलाव देखें। फिर export और उसकी report लिखने के लिए यह विकल्प हटाकर चलाएँ। जिन storage विकल्पों का समर्थन पुराने release में नहीं है, वहाँ उसका default व्यवहार लागू होता है। इससे memory उपयोग या output बदल सकता है।
+
+Export का इस्तेमाल ऐसे release के साथ ही करें जो source डेटाबेस के स्कीमा का समर्थन करता हो। स्कीमा माइग्रेशन से पहले के release पर लौटने के लिए ऊपर बताए अनुसार संगत बैकअप रीस्टोर करें।
+
+```bash
+uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
+```
+
+**Krea-2 और Z-Image के प्रकाशित scaled FP8 checkpoints।** मौजूदा model records में स्पष्ट `weight_storage` चयन न हो और `fp8_storage` मौजूद न हो, `null` हो या `false` हो, तो **Default** लागू होता है। FP8 storage की जाँच पास करने वाले devices पर **Default** अब प्रकाशित weights और scales को packed रखता है, भले ही `fp8_compute` बंद हो। पुराने releases दोनों FP8 settings बंद होने पर इन्हें load के समय expand करते थे। पहले जैसा load behavior रखने के लिए Model Manager में **Weight Storage** → **Dense** चुनें। स्पष्ट `weight_storage` चयन को प्राथमिकता मिलती है। उसके बिना `fp8_storage: true` अब भी योग्य dense weights के लिए पुराने unscaled FP8 cast का अनुरोध करता है। [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8) देखें।
+
+**FP16 inference के साथ rotated INT8।** [FP16 weight decoding](/configuration/optimization/int8-compute/#what-stays-on-the-default-path) अधिक सटीक weights के लिए rows को समूहों में FP32 पर process करता है। समान seed पर output बदल सकता है, भले ही `int8_compute: false` हो।
 
 ## बैकअप
 
