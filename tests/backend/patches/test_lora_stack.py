@@ -32,10 +32,16 @@ from invokeai.backend.patches.layers.dora_layer import DoRALayer
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
-from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer, LoRAUse, LoRAUses
 from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.patches.region_mask import RegionMask, SequenceRegion, SequenceTokenMask, TokenKind
+from invokeai.backend.patches.region_mask import (
+    RegionMask,
+    SequenceRegion,
+    SequenceTokenMask,
+    TokenKind,
+    mask_model_patch,
+)
 from invokeai.backend.quantization.fp8_rowwise import FP8_ROWWISE_WEIGHT_DTYPE, Fp8Linear
 from invokeai.backend.quantization.int8_convrot import Int4ConvrotLinear, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
@@ -120,6 +126,10 @@ def _apply(
     )
 
 
+def _used_once(loras: Sequence[_LoRA], masks: Sequence[RegionMask | None] | None = None) -> LoRAUses:
+    return {lora.layer(): [(lora.weight, mask)] for lora, mask in zip(loras, masks or [None] * len(loras), strict=True)}
+
+
 def _add_one_stack(
     model: torch.nn.Module,
     loras: Sequence[_LoRA],
@@ -128,10 +138,7 @@ def _add_one_stack(
 ) -> None:
     """Give the module one stack of all `loras`. The patcher builds it on an accelerator; this one is in RAM, so that its
     values can be checked on any machine."""
-    stacked = [
-        (lora.layer(), lora.weight, mask) for lora, mask in zip(loras, masks or [None] * len(loras), strict=True)
-    ]
-    model.proj.add_patch(LoRAStackLayer(stacked, torch.device("cpu"), dtype), 1.0)
+    model.proj.add_patch(LoRAStackLayer(_used_once(loras, masks), torch.device("cpu"), dtype), 1.0)
 
 
 def _stacks(model: torch.nn.Module) -> list[LoRAStackLayer]:
@@ -284,7 +291,7 @@ def test_the_residual_is_added_to_an_output_that_the_up_matmul_cannot_write_to(
     output_dtype: torch.dtype, autocast: bool
 ) -> None:
     loras = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT]
-    stack = LoRAStackLayer([(*lora.spec(), None) for lora in loras], torch.device("cpu"), torch.float32)
+    stack = LoRAStackLayer(_used_once(loras), torch.device("cpu"), torch.float32)
     x = torch.randn(7, IN)
     base = torch.randn(7, OUT)
     output = base.to(output_dtype, copy=True)
@@ -368,6 +375,25 @@ def test_the_loras_of_one_stack_are_moved_in_one_piece() -> None:
         pass
 
     assert sorted(created.shapes) == [(10, IN), (OUT, 10)]
+
+
+def test_a_lora_used_several_times_is_held_once() -> None:
+    """In several regions and everywhere, it takes no more of an accelerator's memory than in one place."""
+    model = _linear(torch.float32, device="meta")
+    layer, other = (_lora(*values, dtype=torch.float32).layer() for values in _DIFFERENT[:2])
+
+    def in_region(index: int) -> BaseLayerPatch:
+        # As the denoise nodes do, from the one patch in the model cache.
+        mask = _LAYOUTS["image-tokens"].mask(_region(index))
+        cached = ModelPatchRaw(layers={"p-proj": layer})
+        return mask_model_patch(cached, prefix="p-", name="x", mask_for_key=lambda _: mask).layers["p-proj"]
+
+    specs = [(in_region(0), 0.7), (other, 1.0), (in_region(1), 0.4), (layer, -1.3)]
+    with _MatricesOnMeta() as created, _apply(model, specs, dtype=torch.float32):
+        assert model.proj.get_num_patches() == 1
+
+    # Ranks 2 and 5.
+    assert sorted(created.shapes) == [(7, IN), (OUT, 7)]
 
 
 # --- Beside patches that do not go into the stack -------------------------------------------------------------------
@@ -528,21 +554,70 @@ def test_two_region_loras_and_a_global_one_each_add_their_residual_to_their_own_
         model.proj.clear_patches()
 
 
+@pytest.mark.parametrize(
+    "places",
+    [(None, 0), (0, 1), (None, 0, 1), (None, None)],
+    ids=["everywhere-and-region", "two-regions", "everywhere-and-two-regions", "everywhere-twice"],
+)
+def test_every_use_of_one_lora_adds_its_residual_to_its_own_tokens(places: tuple[int | None, ...]) -> None:
+    """Everywhere (None) and in two regions that overlap, with another weight in each place. A second LoRA shares one of
+    the regions."""
+    layout = _LAYOUTS["joint-tokens"]
+    model = _linear()
+    other, lora = [_lora(*values) for values in _DIFFERENT[:2]]
+    other_layer, layer = other.layer(), lora.layer()
+    masks = [layout.mask(_region(index)) for index in (0, 1)]
+    token_weights = [
+        layout.weights(torch.tensor(image), torch.tensor(text))
+        for image, text in zip(_IMAGE_WEIGHTS, _TEXT_WEIGHTS, strict=True)
+    ]
+    x = torch.randn(*layout.shape, IN, dtype=torch.float64)
+    applied: list[tuple[LoRALayer, LoRAUse]] = [(other_layer, (other.weight, masks[0]))]
+    expected = model.proj(x) + other.residual(x) * token_weights[0]
+    for place, weight in zip(places, (0.7, -1.3, 0.4)[: len(places)], strict=True):
+        applied.append((layer, (weight, None if place is None else masks[place])))
+        expected += lora._replace(weight=weight).residual(x) * (1.0 if place is None else token_weights[place])
+
+    for order in itertools.permutations(applied):
+        specs = [
+            (used if mask is None else RegionMaskedLayerPatch(used, mask), weight) for used, (weight, mask) in order
+        ]
+        with _apply(model, specs):
+            torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+            # In RAM every LoRA has its own stack, which shares the cached tensors.
+            held = [stack.up.untyped_storage().data_ptr() for stack in _stacks(model)]
+            assert sorted(held) == sorted(used.up.untyped_storage().data_ptr() for used in (other_layer, layer))
+            assert model.proj.get_num_patches() == 2
+
+        joined: dict[LoRALayer, list[LoRAUse]] = {}
+        for used, use in order:
+            joined.setdefault(used, []).append(use)
+        model.proj.add_patch(LoRAStackLayer(joined, torch.device("cpu"), torch.float64), 1.0)
+        torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+        model.proj.clear_patches()
+
+
+@pytest.mark.parametrize("also_everywhere", [False, True])
 @pytest.mark.parametrize("name", ["joint-tokens", "krea2-text-rows", "z-image-streams"])
-def test_the_text_weights_of_each_pass_reach_its_forward(name: str) -> None:
+def test_the_text_weights_of_each_pass_reach_its_forward(name: str, also_everywhere: bool) -> None:
     """One denoise sets them before every transformer pass, while the LoRAs stay applied."""
     layout = _LAYOUTS[name]
     model = _linear()
     everywhere, regional = [_lora(*values) for values in _DIFFERENT[:2]]
     region, image = _region(0), torch.tensor(_IMAGE_WEIGHTS[0])
     x = torch.randn(*layout.shape, IN, dtype=torch.float64)
-    base = model.proj(x)
+    base = model.proj(x) + everywhere.residual(x)
+    uses: list[LoRAUse] = [(regional.weight, layout.mask(region))]
+    if also_everywhere:
+        uses.append((0.4, None))
+        base += regional._replace(weight=0.4).residual(x)
 
-    _add_one_stack(model, [everywhere, regional], masks=[None, layout.mask(region)])
+    loras = {everywhere.layer(): [(everywhere.weight, None)], regional.layer(): uses}
+    model.proj.add_patch(LoRAStackLayer(loras, torch.device("cpu"), torch.float64), 1.0)
     for weights in (*_TEXT_WEIGHTS, _TEXT_WEIGHTS[0]):
         text = torch.tensor(weights)
         region.set_text_weights(text)
-        expected = base + everywhere.residual(x) + regional.residual(x) * layout.weights(image, text)
+        expected = base + regional.residual(x) * layout.weights(image, text)
         torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
 
 
@@ -711,8 +786,7 @@ _cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not av
 _mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS is not available.")
 
 
-@pytest.mark.parametrize("shape", [(2, 300), (1,), (1, 1)], ids=["many-rows", "one-row", "one-row-3d"])
-@pytest.mark.parametrize(
+_every_device = pytest.mark.parametrize(
     ("device", "dtype", "fp16_accumulation"),
     [
         # The half precisions are left to the accelerators: a bf16 matmul on the CPU is not safe everywhere.
@@ -723,6 +797,10 @@ _mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS is 
         pytest.param("cuda", torch.float16, True, marks=_cuda, id="cuda-fp16-accumulation"),
     ],
 )
+
+
+@pytest.mark.parametrize("shape", [(2, 300), (1,), (1, 1)], ids=["many-rows", "one-row", "one-row-3d"])
+@_every_device
 def test_two_loras_add_their_residual_on_every_device(
     device: str, dtype: torch.dtype, fp16_accumulation: bool, shape: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -748,6 +826,31 @@ def test_two_loras_add_their_residual_on_every_device(
         # How strong the LoRAs are as a whole: the rounding of single values averages out.
         strength = (added * residual).sum() / residual.square().sum()
         assert abs(strength - 1) < (1e-3 if dtype == torch.bfloat16 else 2e-4)
+
+
+@_every_device
+def test_the_uses_of_one_lora_add_up_to_its_strength_on_every_device(
+    device: str, dtype: torch.dtype, fp16_accumulation: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """To 0.5213, everywhere and in a region that is the whole image: see above for what rounding it does."""
+    if fp16_accumulation:
+        monkeypatch.setattr(torch.backends.cuda.matmul, "allow_fp16_accumulation", True)
+    linear = torch.nn.Linear(IN, OUT, bias=False, dtype=dtype)
+    weight = linear.weight.clone()
+    model = _model(linear.to(device))
+    lora = _lora(4, 0.5213, dtype=dtype)
+    layer = lora.layer()
+    region = RegionMaskedLayerPatch(layer, SequenceTokenMask(SequenceRegion(torch.ones(300)), TokenKind.IMAGE))
+    x = torch.randn(2, 300, IN, dtype=dtype)
+
+    with _apply(model, [(layer, 0.3), (region, 0.2213)], dtype=dtype):
+        patched = model.proj(x.to(device))
+        assert len(_stacks(model)) == model.proj.get_num_patches() == 1
+
+    residual = lora.residual(x.double())
+    added = patched.cpu().double() - x.double() @ weight.double().T
+    strength = (added * residual).sum() / residual.square().sum()
+    assert abs(strength - 1) < (1e-3 if dtype == torch.bfloat16 else 2e-4)
 
 
 def test_an_fp32_module_in_a_bf16_model_gets_an_fp32_residual() -> None:

@@ -11,7 +11,8 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import patch_tr
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
-from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer, StackedLoRA
+from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer, LoRAUse, LoRAUses
 from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
@@ -22,6 +23,10 @@ from invokeai.backend.util.original_weights_storage import OriginalWeightsStorag
 # The optional third item pins the patch's model-cache record without moving the whole patch to VRAM.
 # Two-item specs remain valid for patches that do not come from the model cache.
 PatchSpec = Tuple[ModelPatchRaw, float] | Tuple[ModelPatchRaw, float, AbstractContextManager[object]]
+
+# The plain LoRAs of each module that runs them as a stack, in the order they were first applied. A LoRA that is used
+# more than once on a module is one entry with every use.
+StackedLoRAs = dict[torch.nn.Module, dict[LoRALayer, list[LoRAUse]]]
 
 
 class LayerPatcher:
@@ -54,8 +59,7 @@ class LayerPatcher:
         # can put them back. Keyed by identity: one patch object can be applied to many modules, and only its
         # first, pre-move tensors are the ones to restore. A LoRA that went into a stack was not moved.
         patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]] = {}
-        # The plain LoRAs of each module that runs them as a stack, in the order they were applied.
-        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]] = {}
+        stacked_loras: StackedLoRAs = {}
         cache_pins = ExitStack()
         # Storage shared with another parameter or buffer, as of before the first patch of this scope.
         shared_storage: set[int] = set()
@@ -142,7 +146,7 @@ class LayerPatcher:
         original_weights: OriginalWeightsStorage,
         original_modules: dict[str, torch.nn.Module],
         patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]],
-        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]],
+        stacked_loras: StackedLoRAs,
         dtype: torch.dtype,
         force_direct_patching: bool,
         force_sidecar_patching: bool,
@@ -152,8 +156,8 @@ class LayerPatcher:
         """Apply a single LoRA patch to a model using the 'smart' patching strategy that chooses whether to use direct
         patching or a sidecar wrapper for each module.
 
-        The LoRAs that are to run in a stack are only added to `stacked_loras`. The caller builds the stacks after its last
-        patch (`_add_lora_stacks`).
+        The LoRAs that are to run in a stack are only added to `stacked_loras`. The caller builds the stacks after its
+        last patch (`_add_lora_stacks`).
         """
         if patch_weight == 0:
             return
@@ -296,7 +300,7 @@ class LayerPatcher:
         module: torch.nn.Module,
         force_direct: bool,
         force_sidecar: bool,
-        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]],
+        stacked_loras: StackedLoRAs,
     ) -> bool:
         if force_direct and force_sidecar:
             raise ValueError("Cannot force both direct and sidecar patching.")
@@ -478,7 +482,7 @@ class LayerPatcher:
         patch_weight: float,
         original_modules: dict[str, torch.nn.Module],
         patch_placements: dict[int, tuple[BaseLayerPatch, torch.device, torch.dtype]],
-        stacked_loras: dict[torch.nn.Module, list[StackedLoRA]],
+        stacked_loras: StackedLoRAs,
         dtype: torch.dtype,
     ):
         """Apply a single LoRA wrapper patch to a module, or note it for the module's stack."""
@@ -492,7 +496,7 @@ class LayerPatcher:
                     f"but the module has {module_shape[1]} and {module_shape[0]}. The LoRA may have been made for another "
                     "model."
                 )
-            stacked_loras.setdefault(module_to_patch, []).append((layer, patch_weight, mask))
+            stacked_loras.setdefault(module_to_patch, {}).setdefault(layer, []).append((patch_weight, mask))
         else:
             # Same in-place mutation of the cache's own object as the direct path, but this one had no
             # counterpart: `clear_patches()` drops the module's reference and leaves the tensors on the
@@ -509,15 +513,15 @@ class LayerPatcher:
 
     @staticmethod
     @torch.no_grad()
-    def _add_lora_stacks(module: torch.nn.Module, loras: list[StackedLoRA], dtype: torch.dtype) -> None:
+    def _add_lora_stacks(module: torch.nn.Module, loras: LoRAUses, dtype: torch.dtype) -> None:
         """Give a module the stack of its plain LoRAs, in one go: growing it LoRA by LoRA would free a smaller pair of
         factors each time and leave VRAM full of holes.
 
-        A module on the CPU gets a stack per LoRA. Joined, they would be a second copy of every LoRA in RAM, where a stack
-        of one that needs no cast shares the cached tensors.
+        A module on the CPU gets a stack per LoRA. Joined, they would be a second copy of every LoRA in RAM, where a
+        stack of one that needs no cast shares the cached tensors.
         """
         device = LayerPatcher._module_device(module)
-        for stack in [[lora] for lora in loras] if device.type == "cpu" else [loras]:
+        for stack in [{layer: uses} for layer, uses in loras.items()] if device.type == "cpu" else [loras]:
             # The stack holds each LoRA's own weight, and its forward ignores this one.
             module.add_patch(LoRAStackLayer(stack, device, dtype), 1.0)
 

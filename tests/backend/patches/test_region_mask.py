@@ -17,6 +17,7 @@ from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMask
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.region_mask import (
     RegionMask,
+    RegionMaskSum,
     SequenceRegion,
     SequenceRegionalLoRAs,
     SequenceTokenMask,
@@ -172,6 +173,14 @@ def test_sequence_mask_lies_on_the_token_axis_of_its_kind(kind, shape, weights) 
     torch.testing.assert_close(mask, torch.tensor(weights)[None])
     with pytest.raises(ValueError, match="token axis"):
         SequenceTokenMask(region, kind).for_output(torch.zeros(7, 7, 3))
+
+
+def test_a_mask_sum_keeps_patch_weights_that_half_precision_does_not_hold() -> None:
+    mask = RegionMaskSum(0.7, [(-1.3, _Mask(1.0, 0.25, 0.0)), (0.4, _Mask(0.0, 1.0, 0.5))])
+
+    weights = mask.for_output(torch.zeros(1, 3, 2, dtype=torch.bfloat16))
+
+    torch.testing.assert_close(weights, torch.tensor([[[-0.6], [0.775], [0.9]]]), rtol=1e-6, atol=1e-6)
 
 
 def _region_patch(*keys_and_layers) -> ModelPatchRaw:

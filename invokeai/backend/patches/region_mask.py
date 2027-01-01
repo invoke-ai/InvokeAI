@@ -31,11 +31,29 @@ class RegionMask(ABC):
 
     @abstractmethod
     def for_output(self, output: torch.Tensor) -> torch.Tensor:
-        """The mask, broadcastable to `output` and on its device and dtype.
+        """The mask, broadcastable to `output` and on its device and dtype (`RegionMaskSum`: in float32).
 
         For a Linear it has one weight per token, so its last dimension is 1: in a `LoRAStackLayer` it is applied to the
         LoRA's ranks, before they become features of the output.
         """
+
+
+class RegionMaskSum(RegionMask):
+    """Several uses of one LoRA as a single mask: the mask of each region times the LoRA's patch weight there, plus its
+    patch weight everywhere.
+
+    The sum is made anew for every output, because the masks change with the text weights of a pass.
+    """
+
+    def __init__(self, everywhere: float, regional: Sequence[tuple[float, RegionMask]]):
+        """`everywhere` is 0 if the LoRA is only used in regions, of which there is at least one."""
+        self._everywhere = everywhere
+        self._regional = regional
+
+    def for_output(self, output: torch.Tensor) -> torch.Tensor:
+        # In float32, because these are patch weights, which bf16 would round by up to 0.4%.
+        weighted = (weight * mask.for_output(output).float() for weight, mask in self._regional)
+        return sum(weighted, start=self._everywhere)
 
 
 class TokenKind(Enum):

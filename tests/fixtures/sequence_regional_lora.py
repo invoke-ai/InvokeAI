@@ -18,8 +18,8 @@ def random_lora_layer(out_features: int, in_features: int, generator: torch.Gene
     rank = min(2, out_features, in_features)
 
     def factor(*shape: int) -> torch.Tensor:
-        # Rounded to what bf16 holds: a node that computes in bf16 casts the LoRA, and the tests compare the residual with
-        # that of these values.
+        # Rounded to what bf16 holds: a node that computes in bf16 casts the LoRA, and the tests compare the residual
+        # with that of these values.
         return (torch.randn(shape, generator=generator) * 0.3).to(torch.bfloat16).float()
 
     return LoRALayer(
