@@ -514,8 +514,9 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
             transformer_info = context.models.load(self.transformer.transformer)
             # Cold adapter loads can take the global model-load write lock. Finish them before
             # moving the transformer and before the patcher takes the read lock.
-            lora_patches = self._materialize_lora_patches(context, exit_stack)
-            regional_patches = self._materialize_lora_patches(context, exit_stack, regional_lora_fields)
+            all_patches = self._materialize_lora_patches(context, exit_stack, regional_lora_fields)
+            global_count = len(self.transformer.loras)
+            lora_patches, regional_patches = all_patches[:global_count], all_patches[global_count:]
             text_seq_len = max(txt.shape[1], neg_txt.shape[1] if neg_txt is not None else 0)
 
             # Ask the model cache to keep free what the transformer forward needs. Without it the cache keeps only
@@ -538,10 +539,10 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
                 # broadcasts the two, so `x` is the only thing that knows how many samples actually go through the
                 # transformer. Reference latents are repeated to match it (`ensure_batch_size` below).
                 batch_size=x.shape[0],
-                lora_count=len(lora_patches) + len(regional_patches),
+                lora_count=len(all_patches),
                 dora_patch_bytes=flux2_dora_patch_bytes(
                     transformer_info.model,
-                    [*lora_patches, *regional_patches],
+                    all_patches,
                     dtype=inference_dtype,
                     rows=(image_seq_len + ref_image_seq_len + text_seq_len) * x.shape[0],
                 ),
@@ -830,23 +831,28 @@ class Flux2DenoiseInvocation(BaseInvocation, WithMetadata):
             raise ValueError("FLUX.2 regional LoRAs cannot be combined with reference images. Disconnect one.")
 
     def _materialize_lora_patches(
-        self, context: InvocationContext, stack: ExitStack, loras: Sequence[LoRAField] | None = None
+        self, context: InvocationContext, stack: ExitStack, regional_loras: Sequence[LoRAField] = ()
     ) -> list[tuple[ModelPatchRaw, float]]:
-        """Load and RAM-pin the LoRAs through patch restoration and transformer unlock.
+        """Load and RAM-pin the LoRAs through patch restoration and transformer unlock: one patch and weight for each
+        global LoRA, then for each of `regional_loras`, without its mask.
 
         Converts BFL-format LoRA keys to diffusers format if needed, since FLUX.2 Klein
         uses Flux2Transformer2DModel (diffusers naming) but LoRAs may have been loaded
         with BFL naming (e.g. when a Klein 4B LoRA is misidentified as FLUX.1).
         """
+        # Copy each adapter's patch objects, including wrapper leaves, once per generation; their tensors remain shared
+        # until a patch's `to()` rebinds them. The cached objects must not be moved by patching. An adapter that is
+        # used several times, e.g. in two regions, is the same copy every time, so the device holds it once (except for
+        # a `FusedInputDoRALayer`, which the patcher binds to the weights anew for each use).
+        copies: dict[ModelPatchRaw, ModelPatchRaw] = {}
         patches = []
-        for lora in self.transformer.loras if loras is None else loras:
+        for lora in [*self.transformer.loras, *regional_loras]:
             adapter = stack.enter_context(context.models.load(lora.lora).model_in_ram())
             assert isinstance(adapter, ModelPatchRaw)
-            converted = convert_bfl_lora_patch_to_diffusers(adapter)
-            # Copy patch objects, including wrapper leaves, per application; their tensors remain shared
-            # until a patch's `to()` rebinds them. The cached objects must not be moved by patching.
-            local = ModelPatchRaw({key: copy.copy(layer) for key, layer in converted.layers.items()})
-            patches.append((local, lora.weight))
+            if adapter not in copies:
+                converted = convert_bfl_lora_patch_to_diffusers(adapter)
+                copies[adapter] = ModelPatchRaw({key: copy.copy(layer) for key, layer in converted.layers.items()})
+            patches.append((copies[adapter], lora.weight))
         return patches
 
     def _build_step_callback(self, context: InvocationContext) -> Callable[[PipelineIntermediateState], None]:
