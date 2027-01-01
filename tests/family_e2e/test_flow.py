@@ -101,6 +101,14 @@ class FakeGpu:
         return runner.Gpu(adapter=self.adapter, process_usage=self.process_usage, sampler=self.sampler)
 
 
+def fake_export_response(request: dict, graph: dict) -> dict:
+    batch = {"graph": graph, "data": [], "origin": "test", "destination": "test"}
+    return {
+        "version": request["version"],
+        "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}],
+    }
+
+
 def _graph() -> dict:
     return {
         "id": "fake-graph",
@@ -200,8 +208,7 @@ def test_run_survives_a_server_crash_retries_foreign_load_and_resumes(
 
     def export(request: dict, work_dir: Path) -> dict:
         requests.append(request)
-        batch = {"graph": _graph(), "data": [], "origin": "test", "destination": "test"}
-        return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
+        return fake_export_response(request, _graph())
 
     run_dir = runner.new_run(manifest_path, [], [])
     crash_during_first_measure(monkeypatch, manifest_path, run_dir)
@@ -210,7 +217,7 @@ def test_run_survives_a_server_crash_retries_foreign_load_and_resumes(
     case = requests[0]["cases"][0]
     assert (case["id"], case["width"], case["height"], case["seed"]) == (CASE_KEY, 64, 48, 1234)
     # Reference images go as they are; a control image is resized to the case size first, as the canvas would.
-    assert case["reference_images"] == ["upload-1.png"]
+    assert case["reference_images"] == [{"image_name": "upload-1.png", "width": 8, "height": 8}]
     assert case["control"] == [
         {"model_key": "fake-controlnet", "image_name": "upload-2.png", "weight": 1.0, "begin": 0.0, "end": 1.0}
     ]
@@ -309,8 +316,7 @@ def test_the_time_per_step_counts_the_steps_of_the_compiled_graph_not_the_manife
     def export(request: dict, work_dir: Path) -> dict:
         graph = _graph()
         graph["nodes"]["denoise"]["steps"] = 8
-        batch = {"graph": graph, "data": [], "origin": "test", "destination": "test"}
-        return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
+        return fake_export_response(request, graph)
 
     run_dir = runner.new_run(manifest_path, [], [])
     assert runner.run(run_dir, gpu_factory=lambda _: gpu.gpu(), export=export) == 0
@@ -327,8 +333,7 @@ def test_a_run_stopped_between_steps_ends_before_the_next_step_and_stays_stopped
     monkeypatch.setattr(client.InvokeClient, "enqueue", gpu.watch_enqueue(client.InvokeClient.enqueue))
 
     def export(request: dict, work_dir: Path) -> dict:
-        batch = {"graph": _graph(), "data": [], "origin": "test", "destination": "test"}
-        return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
+        return fake_export_response(request, _graph())
 
     run_dir = runner.new_run(manifest_path, [], [])
     store = runner._Session.store
@@ -365,8 +370,7 @@ def test_a_run_stopped_during_the_graph_export_is_not_put_back_to_running(
         # `stop` marks the run during the export, which takes tens of seconds, and its kill misses the runner.
         assert runner.finish_run(run_dir, "stopped")
         stopped.append((run_dir / RUN_INFO_FILE).read_bytes())
-        batch = {"graph": _graph(), "data": [], "origin": "test", "destination": "test"}
-        return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
+        return fake_export_response(request, _graph())
 
     with pytest.raises(runner.RunStopped):
         runner.run(run_dir, gpu_factory=lambda _: gpu.gpu(), export=export)

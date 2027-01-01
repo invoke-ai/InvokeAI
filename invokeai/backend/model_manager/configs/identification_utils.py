@@ -7,6 +7,7 @@ from pydantic_core import CoreSchema, SchemaValidator
 from typing_extensions import Any
 
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.quantization.sdnq.loaders import read_sdnq_quantization_config
 
 
 class NotAMatchError(Exception):
@@ -83,6 +84,23 @@ def get_config_dict_or_raise(config_path: Path | set[Path]) -> dict[str, Any]:
             continue
 
     raise NotAMatchError(f"unable to load config file(s): {problems}")
+
+
+def raise_if_sdnq_settings_unreadable(weights_path: Path) -> None:
+    """Refuse SDNQ weights whose `quantization_config.json` is there but cannot be read: they cannot be unpacked.
+
+    `weights_path` is the folder or file the loader hands to `sdnq_sd_loader`.
+
+    Raises:
+        InvalidMatchError: The loader would fail on the file.
+    """
+    try:
+        read_sdnq_quantization_config(weights_path)
+    except (OSError, ValueError) as e:
+        raise InvalidMatchError(
+            f"the SDNQ quantization settings cannot be read, so the weights cannot be unpacked: {e}. "
+            "Download the file again or replace it."
+        ) from e
 
 
 def get_class_name_from_config_dict_or_raise(config: Path | set[Path] | dict[str, Any]) -> str:

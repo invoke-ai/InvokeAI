@@ -37,6 +37,7 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.model_manager.util.llamacpp_keys import convert_llamacpp_decoder_keys
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
+from invokeai.backend.quantization import nvfp4_tuning
 from invokeai.backend.quantization.compute_report import packed_storage_line
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
@@ -439,6 +440,10 @@ class QwenImageCheckpointModel(ModelLoader):
                     f"FP8 layerwise casting enabled for {config.name} (storage=float8_e4m3fn, compute={model_dtype}); "
                     f"kept {attached} scaled fp8 layer(s) with their own scale."
                 )
+        if installed.nvfp4_packed and nvfp4_tuning.has_calibrated_qwen_group():
+            from invokeai.backend.qwen_image.nvfp4_projections import install_nvfp4_projections
+
+            install_nvfp4_projections(model)
         return model
 
 
