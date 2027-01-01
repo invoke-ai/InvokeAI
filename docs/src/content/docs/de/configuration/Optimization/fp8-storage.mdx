@@ -30,8 +30,9 @@ Laden zu konvertieren. Bei BF16-Rechengenauigkeit verwendet InvokeAI dafür auto
 - Linux x86-64 (einschließlich WSL2) oder Windows x64 mit PyTorch 2.14.1+cu130 (CUDA 13.0) und einer dedizierten
   NVIDIA-GPU mit bekannten Eigenschaften, nativem BF16 (ab SM 8.0) und kompatiblen kompilierten CUDA-Kernels.
 
-Die INT8-Tests auf integrierten GPUs nutzten LTX-2.5 Dev mit Treiber 621.47 unter Windows auf N1X
-und 580.178.04 unter Linux auf GB10.
+Auf N1X und GB10 unterstützt die Konvertierung in rotiertes INT8 die Projektionsbreiten von LTX-2.5 Dev
+und neun weitere Matrixgrößen für die Gewichte von Krea-2 Turbo und Z-Image Turbo. Die Tests liefen
+mit Treiber 621.47 unter Windows auf N1X und 580.178.04 unter Linux auf GB10.
 
 Für integrierte CUDA-GPUs prüft InvokeAI den freien RAM, weil sich CPU und GPU den Speicher teilen. Für
 dedizierte GPUs schätzt der Konvertierungsplaner den RAM-Bedarf der Ausgangsgewichte und gepackten
