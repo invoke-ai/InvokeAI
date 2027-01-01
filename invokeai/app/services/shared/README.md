@@ -862,7 +862,9 @@ Run `C` -> `D:0` -> enqueue `D`. Run `D` -> done.
   iteration indexes alone do not align unrelated sources. A selected `For` final output keeps its parent frame grouped
   when the condition establishes that frame, including through `Collect`; selecting the other branch does not retain
   those parent groups. This runtime behavior is separate from static graph validation and admissibility. A `Collect` of
-  a `For` final output groups in the `For`'s parent frame, so it keeps that frame open.
+  a `For` final output groups in the `For`'s parent frame, so it keeps that frame open. An `If` prepared before
+  its selected `Collect` uses the frames that `Collect` will get, including parent frames whose inner `Iterate` is
+  empty, where the `If`s around the `Collect` admit it.
 - A `For` whose loop body belongs to an `If` branch (its body feeds the `ForReturn`, which reaches the `For` only
   through the loop linkage) is admitted when that branch's frame gate opens; a `For` nested in that body comes along
   with the branch closure. After the frame-local condition resolves, eager execution admits both closures, so an
