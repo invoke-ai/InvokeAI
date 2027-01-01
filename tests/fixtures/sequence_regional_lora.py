@@ -16,16 +16,10 @@ from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 
 def random_lora_layer(out_features: int, in_features: int, generator: torch.Generator) -> LoRALayer:
     rank = min(2, out_features, in_features)
-
-    def factor(*shape: int) -> torch.Tensor:
-        # Rounded to what bf16 holds: a node that computes in bf16 casts the LoRA, and the tests compare the residual
-        # with that of these values.
-        return (torch.randn(shape, generator=generator) * 0.3).to(torch.bfloat16).float()
-
     return LoRALayer(
-        up=factor(out_features, rank),
+        up=torch.randn((out_features, rank), generator=generator) * 0.3,
         mid=None,
-        down=factor(rank, in_features),
+        down=torch.randn((rank, in_features), generator=generator) * 0.3,
         alpha=None,
         bias=None,
     )
@@ -37,6 +31,18 @@ def random_lora(transformer: torch.nn.Module, prefix: str, seed: int, names: lis
     return ModelPatchRaw(
         {prefix + name: random_lora_layer(*transformer.get_submodule(name).weight.shape, generator) for name in names}
     )
+
+
+def bf16_lora(transformer: torch.nn.Module, prefix: str, seed: int, names: list[str]) -> ModelPatchRaw:
+    """A `random_lora` with weights that bf16 holds exactly, for a node that always computes in bf16. It casts copies of
+    the layers, which would leave the recorders with more precise weights than the ones that ran.
+
+    Not for a node that takes its dtype from the device: the tests run it in fp32, and a LoRA that it cast to another
+    dtype would go unnoticed."""
+    lora = random_lora(transformer, prefix, seed, names)
+    for layer in lora.layers.values():
+        layer.to(dtype=torch.bfloat16)
+    return lora
 
 
 def _record_residuals(module: torch.nn.Module, record) -> None:

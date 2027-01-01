@@ -29,6 +29,7 @@ from tests.fixtures.flux_regional_lora import tiny_flux
 from tests.fixtures.sequence_regional_lora import (
     ModelInfo,
     assert_two_region_factors,
+    bf16_lora,
     model_id,
     node_context,
     random_lora,
@@ -117,7 +118,7 @@ def _run(invocation: FluxDenoiseInvocation, transformer: Any, loras: dict[str, M
 def test_passes_get_the_weights_of_their_own_prompts_and_redux() -> None:
     transformer = _transformer()
     names = ["txt_in", "single_blocks.0.linear1", "img_in"]
-    lora = random_lora(transformer, _PREFIX, 5, names)
+    lora = bf16_lora(transformer, _PREFIX, 5, names)
     text, joint, image = (
         record_token_factors(transformer.get_submodule(name), lora.layers[_PREFIX + name]) for name in names
     )
@@ -186,13 +187,8 @@ def test_control_lora_widens_img_in_beside_a_region_lora(monkeypatch) -> None:
 
 def test_the_node_leaves_out_an_img_in_layer_of_another_width() -> None:
     transformer = _transformer()
-    generator = torch.Generator().manual_seed(1)
-    lora = ModelPatchRaw(
-        {
-            f"{_PREFIX}img_in": random_lora_layer(16, 32, generator),
-            f"{_PREFIX}txt_in": random_lora_layer(16, 8, generator),
-        }
-    )
+    lora = bf16_lora(transformer, _PREFIX, 5, ["txt_in"])
+    lora.layers[f"{_PREFIX}img_in"] = random_lora_layer(16, 32, torch.Generator().manual_seed(1))
     text = record_token_factors(transformer.txt_in, lora.layers[f"{_PREFIX}txt_in"])
 
     _run(_flux(), transformer, {"lora": lora})

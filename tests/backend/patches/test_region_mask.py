@@ -43,13 +43,14 @@ class _Mask(RegionMask):
         return self._weights.to(device=output.device, dtype=output.dtype).reshape(1, -1, 1)
 
 
-def _lora_layer(out_features: int, in_features: int, seed: int = 1) -> LoRALayer:
+def _lora_layer(out_features: int, in_features: int, seed: int = 1, *, bias: bool = False) -> LoRALayer:
+    """With a bias, one that the patcher puts beside a module's stack (`LoRAStackLayer.accepts`)."""
     return LoRALayer(
         up=_random(out_features, 2, seed=seed),
         mid=None,
         down=_random(2, in_features, seed=seed + 1),
         alpha=None,
-        bias=None,
+        bias=_random(out_features, seed=seed + 2) if bias else None,
     )
 
 
@@ -85,7 +86,7 @@ class _Model(torch.nn.Module):
 
 def test_unmasked_and_masked_patches_add_up_on_one_module():
     model = _Model()
-    shared, regional = _lora_layer(6, 4, seed=1), _lora_layer(6, 4, seed=5)
+    shared, regional = (_lora_layer(6, 4, seed=seed, bias=True) for seed in (1, 5))
     input = _random(1, 4, 4, seed=4)
     empty, full = _Mask(0.0), _Mask(1.0)
 
@@ -111,7 +112,7 @@ def test_unmasked_and_masked_patches_add_up_on_one_module():
 def test_linear_residual_matches_the_weight_update_inside_the_mask(kind):
     model = _Model()
     if kind == "lora":
-        layer = _lora_layer(6, 4)
+        layer = _lora_layer(6, 4, bias=True)
     else:
         layer = DoRALayer(
             up=_random(6, 2, seed=1),
@@ -407,12 +408,12 @@ def test_a_fused_input_axis_dora_is_bound_first_and_masked_per_projection(weight
 def test_a_region_forward_leaves_the_tensors_of_the_cached_layer_alone() -> None:
     """A forward moves and casts its copy. Rebinding the cached layer would keep its copy on the device."""
     model = _Model()
-    layer = _lora_layer(6, 4)
-    up, down = layer.up, layer.down
+    layer = _lora_layer(6, 4, bias=True)
+    up, down, bias = layer.up, layer.down, layer.bias
     model.linear.add_patch(RegionMaskedLayerPatch(layer, _Mask(1.0)), 1.0)
 
     with torch.no_grad():
         model.linear.to(torch.float64)
         model.linear(_random(1, 3, 4).double())
 
-    assert layer.up is up and layer.down is down
+    assert layer.up is up and layer.down is down and layer.bias is bias

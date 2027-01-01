@@ -32,9 +32,9 @@ from tests.fixtures.flux2_regional_lora import tiny_flux2
 from tests.fixtures.sequence_regional_lora import (
     ModelInfo,
     assert_two_region_factors,
+    bf16_lora,
     model_id,
     node_context,
-    random_lora,
     record_token_factors,
     record_two_region_factors,
     regional_lora_field,
@@ -72,15 +72,6 @@ def _transformer() -> torch.nn.Module:
 
     transformer.forward = forward
     return transformer
-
-
-def _bf16_lora(transformer: torch.nn.Module, names: list[str]) -> ModelPatchRaw:
-    """A random LoRA with weights that bf16 holds exactly. The node casts to bf16, which on copies of the layers would
-    leave the recorders with more precise weights than the ones that ran."""
-    lora = random_lora(transformer, _PREFIX, 5, names)
-    for layer in lora.layers.values():
-        layer.to(dtype=torch.bfloat16)
-    return lora
 
 
 def _prompt(name: str, mask: str | None = None) -> FluxConditioningField:
@@ -130,7 +121,7 @@ def _run(invocation: Flux2DenoiseInvocation, transformer: Any, loras: dict[str, 
 def test_passes_get_the_weights_of_their_own_prompts() -> None:
     transformer = _transformer()
     names = ["context_embedder", "x_embedder"]
-    lora = _bf16_lora(transformer, names)
+    lora = bf16_lora(transformer, _PREFIX, 5, names)
     # A fused BFL layer, which the node splits into the diffusers projections. Whole numbers, which survive bf16.
     generator = torch.Generator().manual_seed(6)
     up = torch.randint(-2, 3, (48, 2), generator=generator).float()
@@ -150,7 +141,7 @@ def test_passes_get_the_weights_of_their_own_prompts() -> None:
 
 def test_the_manual_euler_loop_sets_the_weights_of_each_pass() -> None:
     transformer = _transformer()
-    lora = _bf16_lora(transformer, ["context_embedder"])
+    lora = bf16_lora(transformer, _PREFIX, 5, ["context_embedder"])
     text = record_token_factors(transformer.context_embedder, lora.layers[f"{_PREFIX}context_embedder"])
     # Image-to-image from half way, which steps without a scheduler.
     invocation = _flux2(
@@ -186,7 +177,7 @@ def test_every_lora_reaches_its_own_region_with_its_own_weight() -> None:
 @pytest.mark.parametrize(("weight", "counted"), [(1.0, 2), (0.0, 1)])
 def test_region_loras_count_in_the_working_memory_estimate(monkeypatch, weight: float, counted: int) -> None:
     transformer = _transformer()
-    lora = _bf16_lora(transformer, ["context_embedder"])
+    lora = bf16_lora(transformer, _PREFIX, 5, ["context_embedder"])
     estimate = flux2_denoise.estimate_flux2_denoise_working_memory
     counts: list[int] = []
 

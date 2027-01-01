@@ -29,8 +29,7 @@ class ZImageTokenMask(RegionMask):
         self._padding_weight = region_text_weight(image_weights, None)
 
     def for_output(self, output: torch.Tensor) -> torch.Tensor:
-        device, dtype = output.device, output.dtype
-        weights = self._region.cached(self._streams, device, dtype, lambda: self._padded_weights(device, dtype))
+        weights = self._region.cached(self._streams, output.device, output.dtype, self._padded_weights)
         if output.ndim < 2 or output.shape[-2] != weights.shape[0]:
             raise ValueError(
                 f"A region LoRA has weights for {weights.shape[0]} padded tokens, but met an output of shape "
@@ -38,10 +37,10 @@ class ZImageTokenMask(RegionMask):
             )
         return weights.unsqueeze(-1)
 
-    def _padded_weights(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    def _padded_weights(self) -> torch.Tensor:
         parts: list[torch.Tensor] = []
         for kind in self._streams:
-            weights = self._region.weights(kind, device, dtype)
+            weights = self._region.weights(kind, torch.device("cpu"), torch.float32)
             parts.append(F.pad(weights, (0, -weights.shape[0] % SEQ_MULTI_OF), value=self._padding_weight))
         return torch.cat(parts)
 

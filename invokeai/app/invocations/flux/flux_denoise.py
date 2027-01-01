@@ -1196,8 +1196,8 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
     ) -> ModelPatchRaw:
         """`patch` without an `img_in` layer of another input width, e.g. a FLUX dev LoRA's on FLUX Fill.
 
-        Neither way of applying it would skip it: merging raises when it shapes the update like the weight, and a
-        sidecar fails in the forward.
+        No way of applying it would skip it: merging raises when it shapes the update like the weight, and as a sidecar
+        a plain LoRA is refused while patching, and any other layer fails in the forward.
         """
         key = f"{FLUX_LORA_TRANSFORMER_PREFIX}img_in"
         layer = patch.layers.get(key)
