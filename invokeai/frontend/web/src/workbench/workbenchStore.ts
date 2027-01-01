@@ -261,10 +261,6 @@ const createCommands = (
         projectId,
         starredOnly,
       })),
-      setSemanticSearchMode: command('setGallerySemanticSearchMode', (enabled: boolean, projectId?: string) => ({
-        enabled,
-        projectId,
-      })),
       setSemanticSearchText: command('setGallerySemanticSearchText', (text: string, projectId?: string) => ({
         projectId,
         text,

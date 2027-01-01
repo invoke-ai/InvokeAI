@@ -23,7 +23,7 @@ import {
 } from '@features/models/core/workingMemory';
 import { useModelsSelector } from '@features/models/data/modelsStore';
 import {
-  attachWorkingMemoryRealtime,
+  watchWorkingMemory,
   compileWorkingMemoryPlan,
   fetchCurrentWorkingMemoryPlan,
   calibrationOnGpuNow,
@@ -53,7 +53,15 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { WorkingMemoryCalibrateDialog } from './WorkingMemoryCalibrateDialog';
-import { LineMeasurements, LineStateBadge, SharedModelsList, useCaseLabel } from './WorkingMemoryParts';
+import {
+  LineMeasurements,
+  LineStateBadge,
+  SharedModelsList,
+  UncoveredDecodes,
+  useCaseLabel,
+} from './WorkingMemoryParts';
+
+const NO_DECODE_LINES: readonly string[] = [];
 
 const INDICATOR_OPEN_STYLES = { transform: 'rotate(90deg)' } as const;
 const EMPTY_LIVE_REGION = { position: 'absolute' } as const;
@@ -75,10 +83,10 @@ export const WorkingMemorySection = ({ modelKey }: { modelKey: string }) => {
   const summary = useQuery(
     workingMemorySummaryQueryOptions(modelKey, { isConnected, isSubmitting: local?.submitting ?? false })
   );
-  const status = useQuery(workingMemoryStatusQueryOptions());
+  const status = useQuery(workingMemoryStatusQueryOptions({ isConnected }));
   const activityCaption = useActivityCaption();
 
-  useMountEffect(() => attachWorkingMemoryRealtime(queryClient));
+  useMountEffect(() => watchWorkingMemory(queryClient));
 
   const progress = deriveCalibrationProgress({
     local,
@@ -187,7 +195,7 @@ export const WorkingMemorySection = ({ modelKey }: { modelKey: string }) => {
               </HStack>
             ) : null}
           </HStack>
-          <Text color="fg.subtle" fontSize="xs">
+          <Text color="fg.muted" fontSize="xs">
             {t('models.workingMemory.description')}
           </Text>
         </Stack>
@@ -495,7 +503,10 @@ const WorkingMemoryBody = ({
         <Stack gap="4">
           {lines.map((line) => (
             <LineMeasurements
-              key={`${line.estimator}\u0000${line.line}\u0000${line.env_id}`}
+              currentEnvId={summary?.current_env_id ?? null}
+              decodeLines={summary?.decode_lines ?? NO_DECODE_LINES}
+              decodesOnCpu={summary?.decodes_on_cpu ?? false}
+              key={`${line.estimator}\u0000${line.version}\u0000${line.line}\u0000${line.env_id}`}
               line={line}
               modelKey={modelKey}
             />
@@ -507,6 +518,7 @@ const WorkingMemoryBody = ({
 
       <Stack color="fg.subtle" fontSize="xs" gap="1">
         {plan.not_covered.length > 0 ? <Text>{t('models.workingMemory.encodeNotCovered')}</Text> : null}
+        <UncoveredDecodes plan={plan} />
         <Text>{t('models.workingMemory.floorNote')}</Text>
       </Stack>
 

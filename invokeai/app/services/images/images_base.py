@@ -13,6 +13,7 @@ from invokeai.app.services.image_records.image_records_common import (
     ResourceOrigin,
 )
 from invokeai.app.services.images.images_common import ImageDTO
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard, IntermediateDeleteResult
 from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
@@ -62,13 +63,15 @@ class ImageServiceABC(ABC):
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
         *,
         authorize_board: bool = False,
     ) -> ImageDTO:
         """Creates an image, storing its metadata and optional per-image resolved-input Graph JSON.
 
         `authorize_board` makes the record and board association one authorized database write;
-        only a deleted destination is allowed to fall back to no board.
+        only a deleted destination is allowed to fall back to no board. This option is mutually
+        exclusive with direct upload admission (`upload`).
         """
         pass
 
@@ -142,12 +145,15 @@ class ImageServiceABC(ABC):
         pass
 
     @abstractmethod
-    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+    def get_served_path(
+        self, image_name: str, thumbnail: bool = False, *, batch_started_at: float | None = None
+    ) -> str:
         """Gets the path of an image or thumbnail to serve.
 
         Raises `ImageRecordNotFoundException` when there is no record and `ImageFileNotFoundException` when the
         record exists but its original file does not (the thumbnail alone cannot stand in for it), and
-        `ImageStorageUnavailableException` when the storage folder itself is missing.
+        `ImageStorageUnavailableException` when the storage folder itself is missing. `batch_started_at`, when
+        provided, is a `time.monotonic()` timestamp used to bound lock waits across a batch response.
         """
         pass
 

@@ -7,6 +7,7 @@ from PIL import Image
 
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard, IntermediateDeleteResult
 from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
@@ -66,6 +67,7 @@ class VideoServiceABC(ABC):
         move_source: bool = True,
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
         *,
         authorize_board: bool = False,
         strict_provenance: bool = False,
@@ -73,7 +75,8 @@ class VideoServiceABC(ABC):
         """Creates a video by moving the file at `source_path` into storage and recording it.
 
         `authorize_board` makes the record and board association one authorized database write;
-        only a deleted destination is allowed to fall back to no board.
+        only a deleted destination is allowed to fall back to no board. This option is mutually
+        exclusive with direct upload admission.
 
         `strict_provenance` requires replacement of conflicting embedded tags before
         publishing a video imported from another server, even when the tags contain

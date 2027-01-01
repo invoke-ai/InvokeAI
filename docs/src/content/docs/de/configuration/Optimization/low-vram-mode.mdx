@@ -87,7 +87,7 @@ keine davon.
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Jedes Modell, das Sie verwenden, in den VRAM passt und Sie es vollständig laden möchten. | Deaktiviert: Einem Modell, das größer als der freie VRAM ist, geht der Speicher aus. |
 | `device_working_mem_gb` | `3` | Während der Generierung Out-of-Memory-Fehler auftreten. | Mehr VRAM für Berechnungen lässt weniger VRAM für Modellschichten übrig, sodass mehr davon aus dem RAM gestreamt werden. |
-| `reserve_vram_gb` | `0` | Ein anderes GPU-Programm VRAM benötigt, den Invoke nicht anrühren soll. | Modelle werden früher ausgelagert oder teilweise geladen. |
+| `reserve_vram_gb` | `0` | Andere GPU-Programme später VRAM belegen könnten, den Invoke ihnen lassen soll. | Modelle werden früher ausgelagert oder teilweise geladen, und das automatische Kacheln beginnt früher. |
 | `max_cache_vram_gb` | nicht gesetzt: gemessen | Invoke weniger VRAM verwenden soll, als es könnte. | Bei einer dedizierten GPU kann der Cache den Speicherbedarf anderer Programme übersehen. |
 | `max_cache_ram_gb` | Automatisch die Hälfte des RAM minus 2 GB, innerhalb von Grenzen. Spark nutzt den gemeinsamen Speicher. | Sie mehr Modellgewichte zwischenspeichern oder weniger RAM verwenden möchten. | Mehr Modelle bleiben geladen. Auf integrierten GPUs wie Spark belegen sie Speicher, den auch die GPU nutzt. |
 | `model_cache_keep_alive_min` | `0` (kein Zeitlimit) | Invoke bei Inaktivität Speicher für andere Programme freigeben soll. | Nach Ablauf der Frist werden die Gewichte beim nächsten Zugriff neu geladen. |
@@ -98,6 +98,7 @@ keine davon.
 | `pytorch_cuda_alloc_conf` | nicht gesetzt | Sie den maximal reservierten VRAM abstimmen möchten, zum Beispiel mit `backend:cudaMallocAsync`. | Der beste Wert hängt von GPU, Treiber und CUDA-Version ab: Testen Sie ihn. |
 | `auto_tiled_decode` | `true` | Eine Dekodierung nie gekachelt werden soll, sofern Sie es nicht verlangen. | Dekodierungen, die zu groß für die Karte sind, geht der Speicher aus. |
 | `force_tiled_decode` | `false` | Jede unterstützte Dekodierung und Kodierung gekachelt werden soll. | Langsamer und nicht pixelidentisch mit einer ungekachelten Dekodierung. |
+| `vae_strips` | `true` | Die Streifen ein Problem verursachen. | Ausgeschaltet braucht der VAE ein Mehrfaches an Speicher. Das kann das Modell aus dem VRAM verdrängen und Generierungen verlangsamen, und große FLUX.2-Dekodierungen werden viel früher gekachelt. Erfordert einen Neustart. |
 | `wan_memory_optimization` | `false` | Wan-Videos der Speicher ausgeht. | Deutlich langsamer und beim selben Seed nicht bitidentisch. |
 | `pid_memory_optimization` | `false` | PiD-Dekodierungen der Speicher ausgeht. | Beim selben Seed nicht bitidentisch. |
 
@@ -137,7 +138,11 @@ der Schätzung und `device_working_mem_gb` ein und addiert `reserve_vram_gb`. De
 <summary><span>`reserve_vram_gb`: VRAM außerhalb des Modell-Caches</span></summary>
 
 Diese zusätzliche Reserve hält VRAM für andere GPU-Programme frei. Das Beispiel reserviert 1 GiB zusätzlich zum
-Speicher für Berechnungen.
+Speicher für Berechnungen. Sie ist zusätzlicher Platz für das, was andere Programme später belegen könnten: Was sie
+jetzt belegen, berücksichtigt Invoke von selbst, mit zwei Ausnahmen. Unter Windows mit einer NVIDIA-Karte braucht es
+dafür NVML, das mit dem Treiber kommt; ohne NVML nutzt Invoke den Wert von PyTorch, der andere Programme übersehen
+kann. Und auf einer dedizierten GPU legt `max_cache_vram_gb` das Budget des Caches fest, egal was andere Programme
+belegen. Das automatische Kacheln lässt die Reserve ebenfalls frei.
 
 ```yaml
 reserve_vram_gb: 1
@@ -153,7 +158,8 @@ Alle GPUs eines Invoke-Prozesses teilen sich das Budget `max_cache_ram_gb`. Geme
 können den gesamten Speicherverbrauch über diese Budgets hinaus erhöhen.
 
 - **VRAM**: Sofern Sie `max_cache_vram_gb` nicht setzen, misst Invoke vor jedem Ladevorgang den freien VRAM und berücksichtigt dabei,
-  was andere Programme verwenden (bei einem ROCm-Build unter Windows das Budget, das Windows Invoke gewährt).
+  was andere Programme verwenden (unter Windows mit einer NVIDIA-Karte über NVML; bei einem ROCm-Build dort das Budget, das
+  Windows Invoke gewährt).
 - **RAM** wird ohne `max_cache_ram_gb` auf die Hälfte des System-RAM minus 2 GB angesetzt. Bei dediziertem Speicher gilt als
   Obergrenze der VRAM abzüglich `device_working_mem_gb` oder das gesetzte `max_cache_vram_gb`, sonst 32 GB. Das Minimum
   beträgt 4 GB. Beim Start erscheint `Calculated model RAM cache size: … MB` im Log.
@@ -329,7 +335,7 @@ an.
 
 - **Was ausgeführt wird**: einige kurze Text-zu-Bild-Generierungen des Modells in drei Größen, bis zur größten, die Ihre GPU
   in einem Stück dekodieren kann, wenn das VAE vollständig in den Speicher geladen ist, der bei der Planung der Kalibrierung auf ihr frei ist, in jeder VAE-Präzision,
-  in der das Modell dekodieren kann. Vor jeder gemessenen Operation verschiebt Invoke die anderen Modelle von der GPU, sodass das
+  in der das Modell dekodieren kann. FLUX.2-Modelle, die in Streifen dekodieren, enden bei 2048 px. Vor jeder gemessenen Operation verschiebt Invoke die anderen Modelle von der GPU, sodass das
   gemessene Modell vollständig geladen ist. Jede Größe läuft einmal zum Aufwärmen und zwei weitere Male. Die Generierungen laufen über die normale
   Warteschlange, warten also hinter anstehender Arbeit und erscheinen dort wie jede andere Generierung. Ihre Bilder sind Intermediates:
   Sie erscheinen nie in der Galerie oder auf einem Board, und Clear Intermediates entfernt sie, sobald die Kalibrierung
@@ -347,9 +353,20 @@ an.
   die eingebauten Werte enthalten. Messungen, die ein fragmentierter GPU-Speicherpool aufgebläht hat oder die entstanden, während das VAE nur teilweise
   auf der GPU lag, werden ausgelassen, und der Model Manager zeigt diese Größen als nicht gezählt an. Größere Dekodierungen verwenden den jeweils größeren Wert aus
   Messung und eingebauter Schätzung. Eine gekachelte Dekodierung verwendet die Messungen für jede Kachel, wo diese
-  mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Andere Modelle, die auf dieselbe Weise dekodieren (zum Beispiel SD1.5- und SDXL-Modelle,
+  mehr als die eingebauten Werte benötigen, und behält die eingebauten Werte für das, was das Kacheln hinzufügt. Ein
+  Modell, dessen ungekachelte Dekodierung in [Streifen](#tiled-vae-decode-and-encode) läuft (FLUX.2 auf NVIDIA- und
+  AMD-GPUs, es sei denn, `vae_strips` ist ausgeschaltet oder die Konfiguration seines VAE nennt andere Layer oder breitere Blöcke als der Standard-VAE, dann läuft stattdessen der ganze Durchlauf), wird
+  in Streifen gemessen, und Streifenmessungen ändern seine gekachelten Dekodierungen nicht: Diese werden mit den
+  Messungen des ganzen Durchlaufs bewertet, sodass eine ältere Kalibrierung aus der Zeit vor den Streifen oder eine, die
+  ein anderes Modell mit derselben Zeile gemessen hat, den Speicher pro Kachel weiterhin erhöhen kann. Ohne eine Messung des ganzen Durchlaufs gelten für Kacheln die
+  eingebauten Werte. Andere
+  Modelle, die auf dieselbe Weise dekodieren (zum Beispiel SD1.5- und SDXL-Modelle,
   wenn Sie ein SDXL-Modell kalibrieren), verwenden die Messungen ebenfalls. Da die Schätzung entscheidet, wann eine große Dekodierung
   von vornherein in Kacheln aufgeteilt wird, kann eine Kalibrierung ändern, welche großen Bilder gekachelt dekodiert werden.
+  Ändert eine Einstellung den Dtype der Dekodierung eines VAE (zum Beispiel `precision: float32`), bleiben Messungen in
+  der alten Präzision im Model Manager als „Not used“ mit Begründung aufgelistet. Sie bestimmen den Status des Modells
+  nicht mehr, sobald die Präzision gemessen ist, in der es jetzt läuft; bis dahin zeigt das Modell das Badge „Not used“
+  und eine Schaltfläche „Recalibrate“.
 - **Wo sie gilt**: nur auf dieser Art von GPU (identische Karten teilen sie sich) und nur, solange die Software, die den
   Speicher beeinflusst, gleich bleibt: das Betriebssystem, die Versionen von PyTorch und der GPU-Laufzeit, die speicherbezogenen Umgebungsvariablen
   und die Speichereinstellungen von Invoke. Nach einer solchen Änderung kehrt Invoke zu den eingebauten Werten zurück, bis Sie
@@ -391,11 +408,19 @@ dekodierten Kacheln und zwei Kopien des Bildes gleichzeitig gehalten, etwa 23 By
 Nachbearbeitung kommen hinzu. Eine FLUX.1-Dekodierung mit 24576x24576 bei 512-px-Kacheln wurde auf einer RX 9060 XT mit 13,4 GiB und auf einer RTX 4090 mit 16,5 GiB
 gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren Bildern etwas Geschwindigkeit, und ein gekacheltes Ergebnis ist nicht pixelidentisch mit einem ungekachelten.
 
+Auf NVIDIA- und AMD-GPUs läuft der FLUX.2-VAE bei ausgeschalteten Kacheln in Streifen: Das Ergebnis entspricht einem ungekachelten Durchlauf, und bei 2048x2048 braucht eine Dekodierung etwa 3,6 GiB statt 16,6 GiB (gemessen auf einer RTX 4090). FLUX.3, ERNIE-Image, MOSS-Image und Ideogram 4 mit einem eigenständigen VAE nutzen denselben VAE. Wo automatisch gekachelt wird (siehe die Tabelle unten), beginnt das dann erst bei sehr großen Bildern. Auf der CPU, auf Apple-GPUs und auf Intel-GPUs läuft der VAE weiterhin als Ganzes, ebenso ein VAE, dessen Konfiguration andere Layer nennt, als der Standard-FLUX.2-VAE hat (eine andere Aktivierung oder Attention-Blöcke in den Up- oder Down-Blöcken) oder breitere Blöcke hat als der Standard-VAE mit (128, 256, 512, 512) Kanälen.
+
+Mit `vae_strips: false` läuft stattdessen nach einem Neustart das ganze Bild in einem Durchlauf. Schalten Sie die Streifen nur aus, wenn sie ein Problem verursachen. Ein ganzer Durchlauf braucht ein Mehrfaches an Speicher. Das kann das Modell aus dem VRAM verdrängen, sodass es für jedes Bild neu geladen wird. Auf einer RX 9060 XT mit 16 GB ist der VAE-Durchlauf selbst mit Streifen etwa 10 bis 20 % langsamer, ganze Image-to-Image-Generierungen mit FLUX.2 Klein 4B bei 1024x1024 sind mit ihnen aber schneller: 7,3 statt 8,5 Sekunden. Auf einer RTX 4090 sind Streifen schneller, und Generierungen in dieser Größe dauern so oder so etwa gleich lang. Unter Windows kann ein ganzer Durchlauf, der den Speicher der GPU füllt, eine Generierung außerdem minutenlang anhalten. Große FLUX.2-Dekodierungen werden viel früher gekachelt, auf NVIDIA-GPUs auch große FLUX.2- und FLUX.3-Referenzbilder, was die Bearbeitung leicht verändert. FLUX.2-Kodierungen und die Dekodierungen von ERNIE-Image und Ideogram 4 werden nicht automatisch gekachelt, sodass einer großen der Speicher ausgehen kann oder sie unter Windows in den Systemspeicher ausgelagert wird. Eine FLUX.2-Kodierung, der der Speicher ausgeht, wird gekachelt wiederholt. Die Kalibrierung des Arbeitsspeichers verwendet für FLUX.2- und Ideogram-4-Modelle dann die Messungen des ganzen Durchlaufs, sodass eine in Streifen erstellte Kalibrierung erst wieder genutzt wird, wenn die Streifen eingeschaltet sind.
+
+```yaml
+vae_strips: false
+```
+
 | Modell | Automatisch (`auto_tiled_decode`) | Immer (`force_tiled_decode`) | Pro Node (Feld **Tiled**) | Nach Out-of-Memory gekachelt wiederholt |
 | --- | --- | --- | --- | --- |
 | SD 1.5, SDXL | – | Dekodierung, Kodierung | **Latents to Image**, **Image to Latents** | – |
 | FLUX.1 | Dekodierung | Dekodierung, Kodierung | **Latents to Image**, **Image to Latents** | Dekodierung, Kodierung |
-| FLUX.2 | Dekodierung | Dekodierung, Kodierung, [dev]-ControlNet-Steuer- und Inpaint-Bilder | **Latents to Image**, **Image to Latents**, **FLUX.2 [dev] ControlNet** | Dekodierung, Kodierung |
+| FLUX.2 | Dekodierung | Dekodierung, Kodierung, Referenzbilder, [dev]-ControlNet-Steuer- und Inpaint-Bilder | **Latents to Image**, **Image to Latents**, **FLUX.2 [dev] ControlNet** | Dekodierung, Kodierung, Referenzbilder |
 | Z-Image | Dekodierung | Dekodierung, Kodierung, ControlNet-Steuerbild | **Latents to Image**, **Image to Latents**, **Z-Image ControlNet** | Dekodierung |
 | Qwen-Image | Dekodierung | Dekodierung, Kodierung, ControlNet-Steuer- und Inpaint-Bilder | **Latents to Image**, **Image to Latents**, **Qwen Image ControlNet** | – |
 | Qwen-Image-2.1 | Dekodierung, Kodierung | Dekodierung, Kodierung | **Latents to Image**, **Image to Latents** | – |
@@ -404,8 +429,9 @@ gemessen, und Invoke reserviert mindestens so viel. Kacheln kostet bei kleineren
 | Wan 2.2 | Videodekodierung (**Latents to Video - Wan 2.2**) | – | – | – |
 | SD 3, LTX-2 | – | – | – | – |
 
-- **Automatisches** Kacheln beginnt nur, wenn eine ungekachelte Dekodierung den größten Teil des Speichers beanspruchen würde, den die GPU resident hält; es
-  greift also nur bei Bildern, die zu groß für die Karte sind: bei Z-Image auf einer 16GB-GPU ab etwa 1850x1850 bei NVIDIA und ab
+- **Automatisches** Kacheln beginnt, wenn eine ungekachelte Dekodierung den größten Teil des Speichers beanspruchen würde, den die GPU resident hält,
+  unter Windows auf einer NVIDIA-Karte nicht neben andere Programme passt oder weniger als `reserve_vram_gb` freiließe. Ohne das
+  greift es nur bei Bildern, die zu groß für die Karte sind: bei Z-Image auf einer 16GB-GPU ab etwa 1850x1850 bei NVIDIA und ab
   etwa 1500x1500 bei AMD, dessen Faltungsbibliothek mehr Speicher benötigt. Anima kachelt etwas früher, weil seine ungekachelte
   Dekodierung das Anima-Modell auf 8GB-Karten aus dem VRAM verdrängt. Wan-Videos werden auf 8GB-Karten ab 832x480 und auf
   16GB-Karten ab 720p gekachelt.
@@ -424,7 +450,7 @@ auto_tiled_decode: false
 ```
 
 Dekodierungen laufen dann ungekachelt, sofern kein Kacheln angefordert wird. Einer Dekodierung, die zu groß für die Karte ist, geht der Speicher aus: Die Dekodierungen von FLUX.1,
-FLUX.2 und Z-Image werden gekachelt wiederholt (das Log meldet `VAE decode ran out of memory; retrying with tiling`), die anderen
+FLUX.2 und Z-Image werden gekachelt wiederholt (das Log meldet `VAE decode ran out of memory; retrying in tiles of the default size`), die anderen
 schlagen fehl, und unter Windows verschiebt der Treiber die Dekodierung möglicherweise stattdessen in den Systemspeicher und führt sie sehr langsam aus. Bei einem ROCm-Build
 unter Windows vergleicht das automatische Kacheln mit dem Videospeicher-Budget, das Windows Invoke gewährt; dieses ist niedriger als der
 Gesamtspeicher der Karte und nochmals niedriger, während ein anderes Programm die GPU verwendet.
@@ -453,19 +479,57 @@ Derselbe Seed reproduziert ein ungekacheltes Ergebnis jedoch nicht exakt.
 | Die Generierung ist sehr langsam, und der Task-Manager zeigt belegten gemeinsam genutzten GPU-Speicher an (Windows) | Deaktivieren Sie den Sysmem-Fallback bei diskreten NVIDIA-GPUs. Schließen Sie bei AMD andere GPU-Programme und lesen Sie die AMD-Hinweise. Beides finden Sie unter [Plattformhinweise](#platform-notes). |
 | Der Wechsel etwa zwischen SDXL und FLUX.1 dauert jedes Mal einige Sekunden | Wenn beide gemeinsam in den VRAM passen, `offload_on_architecture_switch: false`. |
 | Die RAM-Nutzung ist dauerhaft hoch | `keep_ram_copy_of_weights: false` oder ein niedrigerer Wert für `max_cache_ram_gb`. |
-| Invoke beendet sich unter Windows mit dem Fehlercode `3221225477` oder stürzt mit `0xc0000005` in `eventvwr.msc` ab | Die Windows-Auslagerungsdatei ist voll: siehe unten. |
+| Invoke beendet sich unter Windows mit dem Fehlercode `3221225477`, stürzt mit `0xc0000005` in `eventvwr.msc` ab oder bricht mit „Windows cannot provide enough virtual memory to read …“ ab | Windows hat keinen zugesicherten Speicher mehr (RAM plus Auslagerungsdatei): siehe unten. |
 
 ### Windows-Auslagerungsdatei
 
-Invoke benötigt viel virtuellen Speicher (auch zugesicherter Speicher, Committed Memory, genannt). Unter Windows kann dies die Größenbeschränkung der Auslagerungsdatei
-erreichen, und Invoke stürzt ab; [Issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) enthält die technischen Details.
-Der Absturz geht meist mit dem Windows-Fehlercode `3221225477` einher oder erfolgt ganz ohne Fehlermeldung mit einem Fehler `0xc0000005` (derselbe
-Code in Hexadezimalschreibweise) in `eventvwr.msc`.
+Invoke benötigt viel virtuellen Speicher (auch zugesicherter Speicher, Committed Memory, genannt: RAM plus Auslagerungsdatei). Unter Windows kann dies die
+Commit-Grenze erreichen; [Issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) enthält die technischen Details.
 
-- Stellen Sie sicher, dass auf dem Datenträger Platz zum Wachsen der Auslagerungsdatei ist. Beobachten Sie die Datenträgerauslastung, während Invoke läuft: Wenn sie
+Zwei Dinge verbrauchen davon mehr, als man erwartet:
+
+- Invoke liest die meisten großen Einzeldatei-Modelle (eine `.safetensors`-Datei) über eine Dateizuordnung (File Mapping). Beim Lesen rechnet Windows kurzzeitig
+  etwa die doppelte Dateigröße dem zugesicherten Speicher an, danach etwa die Dateigröße. Das Lesen des 25,3 GiB großen MiniMax-H3-Text-Encoders erreichte
+  eine Spitze von etwa 52 GiB.
+- Unter Windows zählt auch der VRAM, den PyTorch belegt, zum zugesicherten Speicher.
+
+Um einen Absturz zu vermeiden, prüft Invoke unter Windows vor einem solchen Lesevorgang, ob Windows den benötigten Speicher zusichern kann. Wenn nicht,
+gibt Invoke den GPU-Speicher frei, den PyTorch zwischengespeichert hält, und entlädt inaktive zwischengespeicherte Modelle, auch inaktive, die für eine andere GPU zwischengespeichert sind,
+und gibt danach noch einmal frei, was möglich ist. Gesperrte oder in Benutzung befindliche Modelle werden nie entladen. Nur wenn das immer noch nicht reicht,
+bricht die Generierung mit diesem Fehler ab (englischer Originaltext):
+
+```text
+Windows cannot provide enough virtual memory to read '<file>': reading it needs about N GiB of committed memory (RAM plus page file), and only about M GiB is available. Close other programs or enlarge the Windows page file by about D GiB: https://invoke.ai/configuration/optimization/low-vram-mode/#windows-page-file
+```
+
+Die Teile „and only about M GiB is available“ und „by about D GiB“ erscheinen nur, wenn Windows weniger meldet, als das Lesen braucht. D ist die Differenz:
+Wird die Auslagerungsdatei mindestens um so viel vergrößert, reicht es für diesen Lesevorgang. Könnte selbst das Entladen aller Modelle nicht genug Platz schaffen,
+bricht Invoke normalerweise ab, ohne etwas zu entladen, und behält die zwischengespeicherten Modelle. Die Meldung sagt dann „by up to about D GiB“: D wird gemessen, während diese Modelle noch im Cache liegen, und kann daher größer als das Minimum sein. Nicht vorzeitig bricht Invoke ab, solange ein anderes Modell im Cache in Benutzung ist, ein anderes Gerät arbeitet oder die Größe eines Cache-Eintrags unbekannt ist (etwa bei einem LoRA). Die Oberfläche zeigt die Meldung mit dem Präfix
+`Loading model '<name>' failed:`. Auf integrierten GPUs (zum Beispiel RTX Spark) lehnt stattdessen eine ältere Host-Speicher-Prüfung solche Ladevorgänge ab, mit
+„Insufficient host memory for a mapped safetensors load …“.
+
+Die Prüfung gilt für die großen Einzeldatei-Modelle, die Invoke selbst liest, etwa FLUX, Qwen-Image, Krea-2, MiniMax-H3 und LTX-2, sowie deren Text-Encoder. Sie gilt nicht
+für SD-1.5- und SDXL-Einzeldatei-Checkpoints, die diffusers liest, und auch nicht für SDNQ-quantisierte Modelle, ControlNets, IP-Adapter, LoRAs, VAEs oder die meisten als Ordner gespeicherten Modelle. Den Tokenizer in einem Mistral-Text-Encoder in einer Einzeldatei liest Invoke, ohne die Datei zuzuordnen. Auch bei geprüften Lesevorgängen kann ein anderes Programm
+oder eine Generierung auf einer anderen GPU Speicher belegen, während Invoke liest. Der zugesicherte Speicher kann dann trotzdem ausgehen, und der Prozess endet mit dem Windows-Fehlercode `3221225477`
+oder ganz ohne Fehlermeldung mit einem Fehler `0xc0000005` (derselbe Code in Hexadezimalschreibweise) in `eventvwr.msc`.
+
+Typisches Muster: Die erste Generierung funktioniert, eine spätere schlägt fehl oder stürzt ab, weil eine große Komponente erneut gelesen werden muss, etwa nach einer
+Änderung des Prompts. Der RAM-Cache war zu klein, um sie zu behalten, also liest Invoke sie noch einmal. Auf einer 16-GB-GPU beträgt der Standard-RAM-Cache höchstens etwa 13 GB und ist damit kleiner als
+der 27 GB große Text-Encoder und der 21 GB große Transformer von MiniMax-H3-Image, sodass beide bei jedem neuen Prompt erneut gelesen werden. Bei 2048×2048 mit MiniMax-H3-Image int8 auf einer auf 16 GB
+begrenzten RTX 4090 (damit sie sich wie eine 16-GB-Karte verhält) erreichte der zugesicherte Speicher von Invoke bei der ersten Generierung etwa 54 GiB und bei späteren etwa 62 GiB.
+
+Als Faustregel gilt: RAM plus Auslagerungsdatei müssen die Spitze von Invoke und alles andere, was läuft, abdecken. Die Spitze von Invoke beträgt etwa
+das Doppelte der größten einzelnen gelesenen Modelldatei, plus die im RAM gehaltenen Modelle, plus den belegten VRAM.
+
+- Stellen Sie sicher, dass auf dem Laufwerk mit der Auslagerungsdatei Platz zum Wachsen ist. Beobachten Sie die Datenträgerauslastung, während Invoke läuft: Wenn sie
   vor dem Absturz auf nahezu 100 % steigt, ist dies sehr wahrscheinlich die Ursache. Geben Sie Speicherplatz frei.
-- Lassen Sie die Auslagerungsdatei auf **System managed** (Standard), damit Windows sie bei Bedarf vergrößern kann.
-  Große CUDA-Zuweisungen auf RTX Spark können trotzdem die Commit-Grenze erreichen.
+- Eine vom System verwaltete Auslagerungsdatei (**System managed**, Standard) ist in Ordnung, solange auf dem Laufwerk Platz ist: Windows vergrößert sie, wenn der zugesicherte Speicher steigt,
+  aber möglicherweise nicht rechtzeitig für einen großen Lesevorgang: [Microsoft dokumentiert](https://learn.microsoft.com/troubleshoot/windows-client/performance/slow-page-file-growth-memory-allocation-errors), dass Speicheranforderungen scheitern können, wo dieses Vergrößern langsam ist. Große CUDA-Zuweisungen auf RTX Spark können trotzdem die Commit-Grenze erreichen; siehe den Hinweis unten.
+- Tritt der Fehler oder der Absturz trotzdem auf, legen Sie eine benutzerdefinierte Größe fest: Systemeigenschaften > Erweitert > Leistung > Einstellungen > Erweitert > Virtueller Arbeitsspeicher > Ändern.
+  Deaktivieren Sie „Auslagerungsdateigröße für alle Laufwerke automatisch verwalten“, wählen Sie das Laufwerk und dann „Benutzerdefinierte Größe“. Prüfen Sie vor dem Start von Invoke, was bereits zugesichert ist:
+  Task-Manager > Leistung > Arbeitsspeicher > „Zugesichert“. Setzen Sie die Anfangsgröße auf mindestens die Spitze von Invoke plus diesen Wert, abzüglich Ihres RAM, und die Maximalgröße auf mindestens die Anfangsgröße
+  (eine größere Maximalgröße lässt sie weiter wachsen). Beispiel: MiniMax-H3-Image auf einer 16-GB-Karte erreicht etwa 62 GiB. Bei 64 GB RAM und 15 GB bereits zugesichert sind das etwa 13 GB, also großzügig aufrunden,
+  zum Beispiel 32 GB Anfangsgröße. Hat die Meldung D genannt, können Sie die Anfangsgröße auch auf mindestens die derzeit zugeteilte Größe plus D setzen. Diese Größe steht unten im selben Dialog unter „Zurzeit zugeteilt“ (er rechnet in MB; 1 GiB sind 1024 MB). Lesen Sie sie gleich nach der Meldung ab, solange Invoke und Ihre anderen Programme noch laufen: Windows verkleinert eine vergrößerte Auslagerungsdatei wieder, sobald der Speicher freigegeben ist (innerhalb von Sekunden), und der Wert ist dann zu klein. Mit gesetzter Anfangsgröße muss Windows die Auslagerungsdatei nicht mitten in einem Lesevorgang vergrößern. Klicken Sie auf „Festlegen“, dann auf „OK“, und starten Sie Windows neu.
 
 :::note[Windows auf ARM64 (RTX Spark)]
 Windows kann die Grenze für zugesicherten Speicher erreichen, bevor das GPU-Budget von Spark erschöpft ist.

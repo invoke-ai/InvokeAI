@@ -24,6 +24,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: null,
         navigationSemanticKey: 'text:sunset',
@@ -36,6 +38,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: null,
         navigationSemanticKey: 'text:dawn',
@@ -46,6 +50,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'different-board',
         navigationMediaKind: null,
         navigationSemanticKey: 'text:sunset',
@@ -58,6 +64,8 @@ describe('getPreviewSelectedPage', () => {
     const pageFor = (stamped: 'image' | 'video' | null, navigated: 'image' | 'video' | null) =>
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: navigated,
         navigationSemanticKey: 'text:sunset',
@@ -71,10 +79,28 @@ describe('getPreviewSelectedPage', () => {
     expect(pageFor('image', 'video')).toBe(0);
   });
 
+  it('follows the filtered ranking when the description stays the same', () => {
+    const pageFor = (navigationSearchTerm: string, navigationStarredOnly: boolean) =>
+      getPreviewSelectedPage({
+        galleryPage: 0,
+        navigationBoardId: 'none',
+        navigationMediaKind: null,
+        navigationSemanticKey: 'text:sunset',
+        navigationSearchTerm,
+        navigationStarredOnly,
+        selectedImageQuery: { ...selectedImageQuery, searchTerm: 'from:7d', starredOnly: true },
+      });
+    expect(pageFor('from:7d', true)).toBe(3);
+    expect(pageFor('from:7d', false)).toBe(0);
+    expect(pageFor('date:today', true)).toBe(0);
+  });
+
   it('keeps an ordinary listing on its stamped page, whose media kind it navigates', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: 'video',
         navigationSemanticKey: '',
@@ -87,6 +113,8 @@ describe('getPreviewSelectedPage', () => {
     expect(
       getPreviewSelectedPage({
         galleryPage: 0,
+        navigationSearchTerm: '',
+        navigationStarredOnly: false,
         navigationBoardId: 'none',
         navigationMediaKind: null,
         navigationSemanticKey: '',
@@ -195,13 +223,13 @@ describe('mergePreviewBoardItems', () => {
 
 describe('getVideoFrameCopyNotice', () => {
   it.each([
-    [{ ok: true } as const, 'success', 'widgets.preview.copyCurrentFrameSuccess'],
-    [{ ok: false, reason: 'unsupported' } as const, 'error', 'widgets.preview.copyCurrentFrameUnsupported'],
-    [{ ok: false, reason: 'not-ready' } as const, 'error', 'widgets.preview.copyCurrentFrameNotReady'],
-    [{ ok: false, reason: 'draw-failed' } as const, 'error', 'widgets.preview.copyCurrentFrameDrawFailed'],
-    [{ ok: false, reason: 'encode-failed' } as const, 'error', 'widgets.preview.copyCurrentFrameEncodeFailed'],
-    [{ ok: false, reason: 'clipboard-failed' } as const, 'error', 'widgets.preview.copyCurrentFrameWriteFailed'],
-    [{ ok: false, reason: 'stale' } as const, 'error', 'widgets.preview.copyCurrentFrameStale'],
+    [{ ok: true } as const, 'success', 'common.videoPlayer.copyCurrentFrameSuccess'],
+    [{ ok: false, reason: 'unsupported' } as const, 'error', 'common.videoPlayer.copyCurrentFrameUnsupported'],
+    [{ ok: false, reason: 'not-ready' } as const, 'error', 'common.videoPlayer.copyCurrentFrameNotReady'],
+    [{ ok: false, reason: 'draw-failed' } as const, 'error', 'common.videoPlayer.copyCurrentFrameDrawFailed'],
+    [{ ok: false, reason: 'encode-failed' } as const, 'error', 'common.videoPlayer.copyCurrentFrameEncodeFailed'],
+    [{ ok: false, reason: 'clipboard-failed' } as const, 'error', 'common.videoPlayer.copyCurrentFrameWriteFailed'],
+    [{ ok: false, reason: 'stale' } as const, 'error', 'common.videoPlayer.copyCurrentFrameStale'],
   ])('maps %o to one localized notification', (result, kind, key) => {
     expect(getVideoFrameCopyNotice(result, (translationKey) => translationKey)).toEqual({ kind, title: key });
   });

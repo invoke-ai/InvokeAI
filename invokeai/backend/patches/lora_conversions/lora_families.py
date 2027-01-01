@@ -263,7 +263,7 @@ def _judge_ideogram4(p: LoRAProbe) -> BaseModelType | LoRARefusal:
     refusal = ideogram4_lora_refusal(p.state_dict)
     if refusal is not None:
         return LoRARefusal(f"Ideogram 4 LoRA cannot be applied: {refusal}", final=True)
-    return BaseModelType.Ideogram4
+    return _peft_scale_refusal(p.metadata, "Ideogram 4") or BaseModelType.Ideogram4
 
 
 def _judge_sd3(p: LoRAProbe) -> BaseModelType | LoRARefusal:
@@ -541,7 +541,8 @@ def _convert_ideogram4(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "
         lora_model_from_ideogram4_state_dict,
     )
 
-    return lora_model_from_ideogram4_state_dict(state_dict=state_dict)
+    # The header holds a diffusers file's PEFT config, which sets its scale.
+    return lora_model_from_ideogram4_state_dict(state_dict=state_dict, metadata=load.read_metadata())
 
 
 def _convert_sd3(state_dict: dict[str, torch.Tensor], load: LoRALoad) -> "ModelPatchRaw":

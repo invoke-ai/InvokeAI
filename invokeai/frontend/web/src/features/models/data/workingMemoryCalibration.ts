@@ -13,6 +13,7 @@ import {
   type LocalAttempt,
   type WorkingMemoryPlan,
   type WorkingMemoryRunCreated,
+  type WorkingMemoryStatus,
   type WorkingMemorySummary,
 } from '@features/models/core/workingMemory';
 import { createUuid } from '@platform/browser/randomUuid';
@@ -27,7 +28,7 @@ import { createExternalStore } from '@platform/state/externalStore';
 import { ApiError, getApiErrorCode, getApiErrorMessage, sleep } from '@platform/transport/http';
 import { socketHub } from '@platform/transport/socketHub';
 
-import { listModelsWithAvailability } from './modelsStore';
+import { getModelsSnapshot, listModelsWithAvailability, subscribeModels } from './modelsStore';
 import {
   acknowledgeCalibrationEnqueue,
   calibrateWorkingMemory,
@@ -36,11 +37,20 @@ import {
   type CalibrateRequest,
 } from './workingMemoryApi';
 import {
+  hasRunningRun,
+  isWorkingMemoryOutdated,
+  markWorkingMemoryAnswerStored,
+  markWorkingMemoryChanged,
+  runningDeviceRunIds,
+  WORKING_MEMORY_SCOPE,
   workingMemoryKeys,
   workingMemoryPlanQueryOptions,
   workingMemoryStatusQueryOptions,
   workingMemorySummaryQueryOptions,
 } from './workingMemoryQueries';
+
+/** The query clients whose working-memory reads are kept current for this account; each entry ends its watching. */
+const watched = new Map<QueryClient, () => void>();
 
 /** Tab-local attempt state by model key; kept outside the section so leaving and returning shows the same attempt. */
 const attemptsStore = createExternalStore<{ byModel: ReadonlyMap<string, LocalAttempt> }>({ byModel: new Map() });
@@ -65,6 +75,10 @@ registerAccountOwnedResource({
       flight.stopRequested = true;
     }
     flights.clear();
+    for (const stop of watched.values()) {
+      stop();
+    }
+    watched.clear();
     attemptsStore.setSnapshot({ byModel: new Map() });
   },
   name: 'working-memory-calibration',
@@ -126,11 +140,17 @@ const postStep = async (
   }
 };
 
-/** Every summary and plan moves (lines are shared). Plans are only marked stale: a read now measures skewed memory. */
+/**
+ * Every summary and plan moves (lines are shared). Plans are not read here, since a read during a run measures skewed
+ * memory: `refreshOutdated` reads them once none is active.
+ */
 const invalidateAfterChange = async (queryClient: QueryClient, owner: AccountScope) => {
+  markWorkingMemoryChanged();
+  // Cancelling a fetch under way would reject whoever waits for it; `fenced` repeats its request within it instead.
+  const keepPending = { cancelRefetch: false };
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: workingMemoryKeys.summaries(owner) }),
-    queryClient.invalidateQueries({ queryKey: workingMemoryKeys.status(owner) }),
+    queryClient.invalidateQueries({ queryKey: workingMemoryKeys.summaries(owner) }, keepPending),
+    queryClient.invalidateQueries({ queryKey: workingMemoryKeys.status(owner) }, keepPending),
     queryClient.invalidateQueries({ queryKey: workingMemoryKeys.plans(owner), refetchType: 'none' }),
   ]);
 };
@@ -143,7 +163,7 @@ export const refreshWorkingMemoryPlan = (queryClient: QueryClient, modelKey: str
 export const calibrationOnGpuNow = async (queryClient: QueryClient): Promise<string | null> => {
   const owner = captureAccountScope();
   const busy = modelCalibratingOnGpu(
-    await queryClient.fetchQuery({ ...workingMemoryStatusQueryOptions(owner), staleTime: 0 })
+    await queryClient.fetchQuery({ ...workingMemoryStatusQueryOptions(undefined, owner), staleTime: 0 })
   );
 
   if (busy !== null) {
@@ -241,6 +261,7 @@ export const startCalibration = ({
           graph: compiled.graph,
           graphModels: compiled.models,
           idempotencyKey,
+          plannedDecode: step.case.planned_decode,
         },
         owner.signal
       );
@@ -282,8 +303,9 @@ export const startCalibration = ({
       }
 
       if (isAccountScopeCurrent(owner)) {
-        updateAttempt(modelKey, attemptId, (attempt) => ({ ...attempt, submitting: false }));
+        // Invalidated first: the reads cached until now do not know the queued runs, so they must not count as idle.
         void invalidateAfterChange(queryClient, owner);
+        updateAttempt(modelKey, attemptId, (attempt) => ({ ...attempt, submitting: false }));
       }
     });
   flights.set(modelKey, flight);
@@ -346,15 +368,69 @@ export const resetCalibration = async ({
   await invalidateAfterChange(queryClient, owner);
 };
 
-/** A reconnect refreshes everything, since events during the gap were lost; polling covers time without a socket. */
-export const attachWorkingMemoryRealtime = (queryClient: QueryClient): (() => void) => {
+/** Whether this tab knows of a run: one it is still queuing, or one its cached status or a shown summary lists. */
+const isCalibrationActive = (queryClient: QueryClient, owner: AccountScope): boolean =>
+  [...attemptsStore.getSnapshot().byModel.values()].some((attempt) => attempt.submitting) ||
+  runningDeviceRunIds(queryClient.getQueryData<WorkingMemoryStatus>(workingMemoryKeys.status(owner))).length > 0 ||
+  // Shown summaries only: a hidden one is not read again, so it could list a finished run for as long as it is cached.
+  queryClient
+    .getQueriesData<WorkingMemorySummary | null>({ queryKey: workingMemoryKeys.summaries(owner), type: 'active' })
+    .some(([, summary]) => hasRunningRun(summary));
+
+/**
+ * Reads the shown queries whose answer is outdated (`isWorkingMemoryOutdated`): status and summaries at once, plans once
+ * the status and the shown summaries are current and no run is active. A failure counts as an answer, so a read that
+ * keeps failing is repeated once per change.
+ */
+const refreshOutdated = (queryClient: QueryClient, owner: AccountScope): void => {
+  const cache = queryClient.getQueryCache();
+  const status = cache.find({ exact: true, queryKey: workingMemoryKeys.status(owner) });
+  const summaries = cache.findAll({ queryKey: workingMemoryKeys.summaries(owner), type: 'active' });
+  const plans = cache.findAll({ queryKey: workingMemoryKeys.plans(owner), type: 'active' });
+  const isCurrent = [status, ...summaries].every(
+    (query) =>
+      query?.state.status === 'success' && query.state.fetchStatus === 'idle' && !isWorkingMemoryOutdated(query)
+  );
+  const due = isCurrent && !isCalibrationActive(queryClient, owner) ? plans : [];
+
+  for (const query of [...(status?.isActive() ? [status] : []), ...summaries, ...due]) {
+    if (query.state.fetchStatus === 'idle' && isWorkingMemoryOutdated(query)) {
+      void queryClient.refetchQueries({ exact: true, queryKey: query.queryKey });
+    }
+  }
+};
+
+/**
+ * Keeps `queryClient`'s working-memory reads current from the first call until the account changes, whether or not a
+ * section is shown. A changed model library, a calibration queue event, a reconnect (events during the gap were lost)
+ * and a run the status no longer lists as running all count as a change; polling covers time without a socket.
+ */
+export const watchWorkingMemory = (queryClient: QueryClient): void => {
+  if (watched.has(queryClient)) {
+    return;
+  }
+
   const owner = captureAccountScope();
+  const changed = () => {
+    if (isAccountScopeCurrent(owner)) {
+      void invalidateAfterChange(queryClient, owner);
+    }
+  };
+
+  // Which VAE decodes, and on which device, comes from the model records, whatever changed them.
+  let { models } = getModelsSnapshot();
+  const detachLibrary = subscribeModels(() => {
+    const next = getModelsSnapshot().models;
+
+    if (next !== models) {
+      models = next;
+      changed();
+    }
+  });
 
   const detachStatus = socketHub.on('queue_item_status_changed', (payload: never) => {
-    const origin = (payload as { origin?: unknown } | null)?.origin;
-
-    if (isCalibrationOrigin(origin) && isAccountScopeCurrent(owner)) {
-      void invalidateAfterChange(queryClient, owner);
+    if (isCalibrationOrigin((payload as { origin?: unknown } | null)?.origin)) {
+      changed();
     }
   });
 
@@ -363,14 +439,60 @@ export const attachWorkingMemoryRealtime = (queryClient: QueryClient): (() => vo
   const detachConnection = socketHub.onConnectionChange((status) => {
     const isConnected = status === 'connected';
 
-    if (isConnected && wasConnected === false && isAccountScopeCurrent(owner)) {
-      void queryClient.invalidateQueries({ queryKey: workingMemoryKeys.forAccount(owner) });
+    if (isConnected && wasConnected === false) {
+      changed();
     }
     wasConnected = isConnected;
   });
 
-  return () => {
+  let running: readonly string[] = [];
+  let isScheduled = false;
+  const detachCache = queryClient.getQueryCache().subscribe((event) => {
+    const { query } = event;
+
+    if (query.queryKey[1] !== WORKING_MEMORY_SCOPE) {
+      return;
+    }
+    // A fetch's answer or failure, not data written by hand.
+    if (
+      event.type === 'updated' &&
+      (event.action.type === 'error' || (event.action.type === 'success' && !event.action.manual))
+    ) {
+      markWorkingMemoryAnswerStored(query);
+    }
+    if (isScheduled) {
+      return;
+    }
+
+    // After the caller: a reopened plan's own invalidation starts its read first, so it is not sent twice.
+    isScheduled = true;
+    queueMicrotask(() => {
+      isScheduled = false;
+      if (!isAccountScopeCurrent(owner)) {
+        return;
+      }
+
+      const status = queryClient.getQueryData<WorkingMemoryStatus>(workingMemoryKeys.status(owner));
+
+      // A run's end that only the status poll sees.
+      if (status !== undefined) {
+        const listed = runningDeviceRunIds(status);
+        // By id: another run may have started since the status was last read.
+        const hasEnded = running.some((id) => !listed.includes(id));
+
+        running = listed;
+        if (hasEnded) {
+          changed();
+        }
+      }
+      refreshOutdated(queryClient, owner);
+    });
+  });
+
+  watched.set(queryClient, () => {
+    detachLibrary();
     detachStatus();
     detachConnection();
-  };
+    detachCache();
+  });
 };

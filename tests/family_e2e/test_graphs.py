@@ -1,5 +1,6 @@
 import pytest
 
+from scripts.family_e2e.client import UploadedImage
 from scripts.family_e2e.graphs import (
     IDEOGRAM4_PRESET_STEPS,
     build_export_request,
@@ -123,9 +124,12 @@ def test_export_request_carries_each_case_with_its_uploaded_images() -> None:
         negative_prompt="blurry",
         thresholds=Thresholds(psnr_min_db=30, time_tolerance=0.1, peak_tolerance_mb=256),
     )
-    names = {"sdxl-cn@1024x768": {("ref.png", False): "upload-1.png", ("canny.png", True): "upload-2.png"}}
-    request = build_export_request([case], [MAIN], {"sdxl": {}}, names)
-    assert request["version"] == 1
+    images = {
+        ("ref.png", False): UploadedImage("upload-1.png", 4032, 3024),
+        ("canny.png", True): UploadedImage("upload-2.png", 1024, 768),
+    }
+    request = build_export_request([case], [MAIN], {"sdxl": {}}, {"sdxl-cn@1024x768": images})
+    assert request["version"] == 2
     assert (request["models"], request["capabilities"]) == ([MAIN], {"sdxl": {}})
     assert request["cases"] == [
         {
@@ -140,7 +144,7 @@ def test_export_request_carries_each_case_with_its_uploaded_images() -> None:
             "positive_prompt": "a fox",
             "negative_prompt": "blurry",
             "loras": [{"key": "lora-key", "weight": 0.5}],
-            "reference_images": ["upload-1.png"],
+            "reference_images": [{"image_name": "upload-1.png", "width": 4032, "height": 3024}],
             "init_image": None,
             "control": [{"model_key": "cn-key", "image_name": "upload-2.png", "weight": 0.7, "begin": 0.0, "end": 0.8}],
             "settings": {"scheduler": "euler"},

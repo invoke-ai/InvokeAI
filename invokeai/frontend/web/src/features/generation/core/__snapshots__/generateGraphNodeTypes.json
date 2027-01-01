@@ -124,6 +124,8 @@
         "flux_denoise",
         "flux_fill",
         "flux_ip_adapter",
+        "flux_kontext",
+        "flux_kontext_image_prep",
         "flux_lora_collection_loader",
         "flux_model_loader",
         "flux_text_encoder",
@@ -245,16 +247,19 @@
         "standalone-components": [
           "qwenVLEncoderModel",
           "vae"
-        ]
+        ],
+        "edit-diffusers": []
       },
       "nodeTypes": [
         "collect",
         "core_metadata",
+        "image",
         "img_nsfw",
         "img_watermark",
         "integer",
         "lora_selector",
         "qwen_image_denoise",
+        "qwen_image_i2l",
         "qwen_image_l2i",
         "qwen_image_lora_collection_loader",
         "qwen_image_model_loader",
@@ -472,6 +477,22 @@
         "minimax_h3_image_lora_collection_loader",
         "minimax_h3_image_model_loader",
         "minimax_h3_image_text_encoder",
+        "string"
+      ]
+    },
+    "sensenova": {
+      "componentsFilled": {
+        "diffusers": []
+      },
+      "nodeTypes": [
+        "core_metadata",
+        "img_nsfw",
+        "img_watermark",
+        "integer",
+        "sensenova_denoise",
+        "sensenova_model_loader",
+        "sensenova_prompt",
+        "sensenova_rgb_to_image",
         "string"
       ]
     }
@@ -822,6 +843,7 @@
           "sd3_txt2img",
           "sdxl_img2img",
           "sdxl_txt2img",
+          "sensenova_txt2img",
           "txt2img",
           "wan_txt2img",
           "z_image_txt2img"
@@ -948,6 +970,9 @@
         ],
         "seamless_y": [
           false
+        ],
+        "sensenova_timestep_shift": [
+          3
         ],
         "steps": [
           16,
@@ -1208,6 +1233,7 @@
         "controlnet_vae",
         "fill_conditioning",
         "ip_adapter",
+        "kontext_conditioning",
         "positive_text_conditioning",
         "seed",
         "transformer"
@@ -1305,7 +1331,9 @@
       ]
     },
     "flux_kontext": {
-      "inputs": [],
+      "inputs": [
+        "image"
+      ],
       "literalInputs": {
         "image": [],
         "is_intermediate": [
@@ -1317,6 +1345,21 @@
       },
       "outputs": [
         "kontext_cond"
+      ]
+    },
+    "flux_kontext_image_prep": {
+      "inputs": [],
+      "literalInputs": {
+        "images": [],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "image"
       ]
     },
     "flux_lora_collection_loader": {
@@ -2587,6 +2630,7 @@
       "inputs": [
         "negative_conditioning",
         "positive_conditioning",
+        "reference_latents",
         "seed",
         "transformer",
         "vae"
@@ -2620,9 +2664,13 @@
     },
     "qwen_image_i2l": {
       "inputs": [
+        "image",
         "vae"
       ],
       "literalInputs": {
+        "height": [
+          1024
+        ],
         "image": [],
         "is_intermediate": [
           true
@@ -2632,6 +2680,9 @@
         ],
         "use_cache": [
           true
+        ],
+        "width": [
+          1024
         ]
       },
       "outputs": [
@@ -2698,7 +2749,8 @@
     "qwen_image_text_encoder": {
       "inputs": [
         "prompt",
-        "qwen_vl_encoder"
+        "qwen_vl_encoder",
+        "reference_images"
       ],
       "literalInputs": {
         "is_intermediate": [
@@ -2927,6 +2979,89 @@
       "outputs": [
         "clip2",
         "unet"
+      ]
+    },
+    "sensenova_denoise": {
+      "inputs": [
+        "conditioning",
+        "model",
+        "seed"
+      ],
+      "literalInputs": {
+        "cfg_scale": [
+          4
+        ],
+        "height": [
+          1024
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "steps": [
+          50
+        ],
+        "timestep_shift": [
+          3
+        ],
+        "use_cache": [
+          true
+        ],
+        "width": [
+          1024
+        ]
+      },
+      "outputs": [
+        "latents"
+      ]
+    },
+    "sensenova_model_loader": {
+      "inputs": [],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "model": [],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "model"
+      ]
+    },
+    "sensenova_prompt": {
+      "inputs": [
+        "model",
+        "prompt"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "conditioning"
+      ]
+    },
+    "sensenova_rgb_to_image": {
+      "inputs": [
+        "latents",
+        "metadata"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          false,
+          true
+        ],
+        "use_cache": [
+          false
+        ]
+      },
+      "outputs": [
+        "image"
       ]
     },
     "string": {

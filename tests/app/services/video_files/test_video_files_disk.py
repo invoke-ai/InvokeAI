@@ -188,6 +188,24 @@ def test_invalid_staged_delete_does_not_create_staging_directory(
     assert not list((tmp_path / "videos").glob(".delete_*"))
 
 
+def test_start_tolerates_a_journal_removed_during_enumeration(
+    storage: DiskVideoFileStorage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    journal = tmp_path / "videos" / ".delete_finished"
+    journal.mkdir()
+    glob = Path.glob
+
+    def disappearing_journal(self: Path, pattern: str):
+        for entry in glob(self, pattern):
+            if entry == journal:
+                journal.rmdir()
+            yield entry
+
+    monkeypatch.setattr(Path, "glob", disappearing_journal)
+    storage.start(MagicMock())
+    assert not journal.exists()
+
+
 def test_start_restores_staged_delete_when_record_still_exists(storage: DiskVideoFileStorage, tmp_path: Path):
     source = _make_source(tmp_path)
     storage.save(source_path=source, video_name=VIDEO_NAME, metadata='{"seed": 1}')
@@ -200,6 +218,25 @@ def test_start_restores_staged_delete_when_record_still_exists(storage: DiskVide
 
     assert storage.get_path(VIDEO_NAME).exists()
     assert not list((tmp_path / "videos").glob(".delete_*"))
+
+
+def test_start_keeps_repaired_video_when_a_stale_delete_still_holds_partial_files(
+    storage: DiskVideoFileStorage, tmp_path: Path
+):
+    video, thumbnail, sidecar = storage.get_storage_paths(VIDEO_NAME, "")
+    video.write_bytes(b"partial")
+    thumbnail.write_bytes(b"partial thumbnail")
+    sidecar.write_bytes(b"stale metadata")
+    journal = storage.stage_delete(VIDEO_NAME)
+    video.write_bytes(b"repaired video")
+    thumbnail.write_bytes(b"repaired thumbnail")
+
+    DiskVideoFileStorage(tmp_path / "videos").start(MagicMock())
+
+    assert video.read_bytes() == b"repaired video"
+    assert thumbnail.read_bytes() == b"repaired thumbnail"
+    assert not sidecar.exists()
+    assert {staged.read_bytes() for _, staged in journal.files} == {b"partial", b"partial thumbnail", b"stale metadata"}
 
 
 def test_start_keeps_staged_delete_when_the_record_cannot_be_read(storage: DiskVideoFileStorage, tmp_path: Path):
@@ -235,7 +272,8 @@ def test_start_purges_staged_delete_when_record_is_gone(storage: DiskVideoFileSt
 
     DiskVideoFileStorage(tmp_path / "videos").start(invoker)
 
-    assert _all_files(tmp_path / "videos") == []
+    # Unix keeps the shared lock inode after release. No staged or live files may survive.
+    assert set(_all_files(tmp_path / "videos")) <= {tmp_path / "videos" / ".video-delete.lock"}
     assert not list((tmp_path / "videos").glob(".delete_*"))
 
 

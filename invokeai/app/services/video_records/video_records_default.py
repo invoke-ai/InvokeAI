@@ -7,8 +7,10 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
+from invokeai.app.services.shared.media_uploads import admit_upload
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_base import VideoRecordStorageBase
 from invokeai.app.services.video_records.video_records_common import (
@@ -129,14 +131,20 @@ class VideoRecordStorage(VideoRecordStorageBase):
         video_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
         *,
         board_id_to_authorize: Optional[str] = None,
     ) -> datetime:
+        if upload is not None and board_id_to_authorize is not None:
+            raise ValueError("Direct upload and background board authorization are mutually exclusive")
         created_text = timestamp_text(created_at) if created_at is not None else None
 
         def insert(q: Queries) -> Optional[str]:
             target_board = None
-            if board_id_to_authorize is not None:
+            if upload is not None:
+                admit_upload(q, user_id, upload, "video", video_name)
+                target_board = upload.board_id
+            elif board_id_to_authorize is not None:
                 target_board = resolve_media_save_board(q, board_id_to_authorize, user_id)
             q.videos.insert(
                 video_name=video_name,
@@ -156,6 +164,7 @@ class VideoRecordStorage(VideoRecordStorageBase):
                 video_subfolder=video_subfolder,
                 project_id=project_id,
                 created_at=created_text,
+                strict=upload is not None,
             )
             if target_board is not None:
                 q.board_videos.add(target_board, video_name)

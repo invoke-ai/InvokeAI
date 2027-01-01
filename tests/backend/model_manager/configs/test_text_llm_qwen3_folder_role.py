@@ -5,11 +5,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
+from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.base import ModelRole
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Diffusers_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import ModelFormat, ModelType, Qwen3VariantType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 
 _FIELDS: dict[str, Any] = {
     "hash": "blake3:x",
@@ -69,3 +73,15 @@ def test_an_sdnq_folder_stays_a_plain_text_llm(tmp_path: Path) -> None:
     (root / "quantization_config.json").write_text(json.dumps({"quant_method": "sdnq"}))
 
     assert _identify(root).roles == []
+
+
+@pytest.mark.parametrize("packed", [False, True], ids=["plain-weights", "sdnq-weights"])
+def test_a_marker_nested_too_deep_leaves_no_text_llm(tmp_path: Path, packed: bool) -> None:
+    """Nothing identifying a Text LLM refuses SDNQ weights whose settings cannot be read, and `from_pretrained` would
+    load their packed integers as weights."""
+    root = _folder(tmp_path / "m")
+    weights = {"a.weight": torch.zeros(4, 4, dtype=torch.uint8), "a.scale": torch.zeros(4, 1)} if packed else None
+    save_file(weights or {"a.weight": torch.zeros(4, 4)}, str(root / "model.safetensors"))
+    (root / "quantization_config.json").write_text(JSON_NESTED_TOO_DEEP)
+
+    assert ModelConfigFactory.from_model_on_disk(root, allow_unknown=False).config is None

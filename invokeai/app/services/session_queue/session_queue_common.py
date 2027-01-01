@@ -226,6 +226,17 @@ class QueueItemLineage(NamedTuple):
     retried_from_item_id: Optional[int]
 
 
+class QueueItemStatus(NamedTuple):
+    """The minimal status and ownership projection for a queue item."""
+
+    item_id: int
+    batch_id: str
+    user_id: str
+    status: QUEUE_ITEM_STATUS
+    error_type: Optional[str]
+    has_error_message: bool
+
+
 class ItemIdsResult(BaseModel):
     """Response containing ordered item ids with metadata for optimistic updates."""
 

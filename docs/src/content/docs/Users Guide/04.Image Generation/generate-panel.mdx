@@ -73,7 +73,7 @@ The **Seed** sets the starting noise for the image. The same model, prompt, seed
 Some families add their own controls to the Render section:
 
 * **DyPE** (FLUX.1) — position extrapolation for sizes above the 1024px training resolution. **Auto** turns it on above 1536px, **Area** by image area and **4K optimized** is a fixed tuning; **Manual** exposes the **scale (λs)** and **exponent (λt)**.
-* **Shift** (Z-Image, Qwen Image) — an override for the sampling schedule's timestep shift, from 0.1 to 10. Left on auto, the model derives it from the image size; Qwen Image's Lightning LoRAs are trained for `3`.
+* **Shift** (Z-Image, Qwen Image) — an override for the sampling schedule's timestep shift, from 0.1 to 10. Left on auto, the model derives it from the image size; Qwen Image's Lightning LoRAs are trained for `3`. SenseNova uses a numeric Shift from 0.1 to 10, defaulting to 3.0, without an automatic option.
 * **Seed variance** (Krea-2, Z-Image) — perturbs the prompt conditioning so nearby seeds give more varied images; **Variance strength** and **Randomized channels** set how much.
 * **Conditioning rebalance** (Krea-2) — see [Krea-2](/users-guide/models/local-models/krea-2/).
 * **Prompt upsampler** (FLUX.3) — rewrites the prompt into a detailed caption before each generation, reading reference images and Regional Guidance boxes; see [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation).
@@ -95,7 +95,8 @@ The **Refiner** section appears for SDXL models. Pick an **SDXL Refiner** model 
 The **Advanced** section appears for models with extra options. Each setting you have changed from the model's default shows the reset dot, and while the section is folded its title shows how many of them there are. Depending on the model it can include:
 
 * **VAE** and **VAE precision** — for SD 1.5 and SDXL, choose a different VAE or decode at FP32 precision. The VAE's dot, **Use the bundled VAE**, returns to the VAE bundled with the model. The VAE the model's default settings name counts as unchanged, so it shows no dot and adds no override; to use the bundled VAE instead, clear the VAE field with its × button. Other families set their VAE in the Components section.
-* **CLIP skip** and **CFG rescale** — SD 1.5 and SD 2.x only.
+* **CLIP skip** — SD 1.5 and SD 2.x only.
+* **CFG rescale** — SD 1.5, SD 2.x and SDXL.
 * **HiDiffusion** — improves structure at large sizes for SD 1.5 and SDXL; see [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/).
 * **Color compensation** — SDXL only.
 * **PiD Decode** — decodes the image at up to four times its size; see [PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/).

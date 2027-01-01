@@ -11,6 +11,7 @@ from invokeai.app.services.image_records.image_records_common import (
     ImageRecordChanges,
     ResourceOrigin,
 )
+from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
@@ -129,13 +130,15 @@ class ImageRecordStorageBase(ABC):
         image_subfolder: str = "",
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
+        upload: UploadRequest | None = None,
         *,
         board_id_to_authorize: Optional[str] = None,
     ) -> datetime:
         """Saves an image record, created now unless `created_at`, a UTC moment, says when.
 
         If `board_id_to_authorize` is supplied, authorize the owner and attach to that board in the
-        same transaction. Only a missing board falls back to no board.
+        same transaction. Only a missing board falls back to no board. This option is mutually
+        exclusive with direct upload admission (`upload`).
         """
         pass
 

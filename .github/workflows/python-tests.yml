@@ -114,7 +114,8 @@ jobs:
             extra-index-url: 'https://download.pytorch.org/whl/cpu'
             github-env: $GITHUB_ENV
             pytest-workers: logical
-            timeout-minutes: 30
+            cuda: true
+            timeout-minutes: 45
           - platform: macos-default
             os: blacksmith-6vcpu-macos-15
             github-env: $GITHUB_ENV
@@ -131,8 +132,8 @@ jobs:
             # here than on linux, which runs it. macOS runs a different torch without bitsandbytes and keeps them.
             pytest-markers: 'not slow and not platform_independent and not ffmpeg'
             prepare-server-core: true
-            # Job takes 10-15 min (runner prep ~3.5, pytest startup ~2, tests ~5-8); 30 leaves linux's and macOS's room.
-            timeout-minutes: 30
+            cuda: true
+            timeout-minutes: 45
           - platform: windows-ffmpeg
             os: windows-2022
             github-env: $env:GITHUB_ENV
@@ -147,7 +148,7 @@ jobs:
             timeout-minutes: 15
     name: 'py${{ matrix.python-version }}: ${{ matrix.platform }}'
     runs-on: "${{ fromJSON(needs.reusable-results.outputs.verified || '{}')[format('py{0}: {1}', matrix.python-version, matrix.platform)] && (github.event_name == 'merge_group' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') || matrix.os }}"
-    # Per platform: expected run time is 8-14 min on linux and macos. See the matrix for windows.
+    # Linux and Windows CPU lanes also download and test the CUDA wheels after the full suite.
     timeout-minutes: ${{ matrix.timeout-minutes }}
     env:
       PIP_USE_PEP517: '1'
@@ -278,6 +279,45 @@ jobs:
         # one worker per vCPU is the right level where the runner has the headroom for it. The
         # matrix carries the count, because windows-ffmpeg needs a lower one.
         run: uv run --no-sync pytest -n ${{ matrix.pytest-workers }} --max-worker-restart=0 -m "${{ matrix.pytest-markers || 'not slow' }}"
+
+      - name: install locked CUDA packages
+        if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        # Reuse the environment without caching the large CUDA wheels or restoring Server Core's audio module.
+        run: >-
+          uv sync --no-progress --no-cache --locked --extra test --extra cuda
+          ${{ matrix.prepare-server-core && '--no-install-package sounddevice' || '' }}
+
+      - name: verify CUDA package versions
+        if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        run: >-
+          uv run --no-sync python -c "import importlib.metadata as m, platform, torch, torchvision;
+          assert torch.__version__ == '2.14.1+cu130', torch.__version__;
+          assert torchvision.__version__ == '0.29.1+cu130', torchvision.__version__;
+          assert torch.version.cuda == '13.0', torch.version.cuda;
+          name, version = ('triton-windows', '3.8.0.post29') if platform.system() == 'Windows' else ('triton', '3.8.0');
+          assert m.version(name) == version, (name, m.version(name));
+          print(torch.__version__, torchvision.__version__, 'triton ok')"
+
+      - name: run NVFP4 Triton interpreter pytest
+        if: ${{ matrix.platform == 'linux-cpu' && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        env:
+          TRITON_INTERPRET: '1'
+          CUDA_VISIBLE_DEVICES: ''
+        run: uv run --no-sync pytest -q tests/backend/quantization/nvfp4_interpreter.py
+
+      - name: run CUDA wheel pytest
+        if: ${{ matrix.cuda == true && (steps.changed-files.outputs.python_any_changed == 'true' || inputs.always_run == true) }}
+        # These runners exercise the CUDA wheels on CPU. Hardware tests use the slow marker.
+        run: >-
+          uv run --no-sync pytest -q -m "not slow and not ffmpeg"
+          tests/backend/quantization
+          tests/backend/ltx2/test_nvfp4_attention.py
+          tests/backend/ltx2/test_nvfp4_projection_guards.py
+          tests/backend/model_manager/load/test_ltx2_loader.py
+          tests/backend/model_manager/load/test_krea2_nvfp4_loader.py
+          tests/backend/model_manager/load/test_z_image_loader_boundaries.py
+          tests/backend/model_manager/load/test_tiny_autoencoder_loader.py
+          tests/backend/model_manager/model_loading/test_model_load.py
 
   # Decides whether the ARM64 jobs run: always with `always_run`; otherwise for every change the matrix's Python
   # filter matches, on every event. ARM64 has failures of its own that no other platform shows.
