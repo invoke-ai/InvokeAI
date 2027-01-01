@@ -45,7 +45,7 @@ consumers from `Collect.collection`, is planned by a private graph-state planner
 expansion, iteration paths, downstream admission, and explicit empty-stream barrier without calling the legacy
 materializer. The exact fresh two-source/two-`Iterate`/shared-`Collect.item` and exact fresh
 three-source/three-`Iterate`/ shared-`Collect.item` fan-in shapes also use the planner for independent stream
-expansions, closure gating, and deterministic source-ordered hydration. The exact fresh two-branch body-mediated shape
+expansions, closure gating, and hydration ordered by `Iterate` node ID. The exact fresh two-branch body-mediated shape
 `source_a -> Iterate_a -> body_a -> Collect.item` plus `source_b -> Iterate_b -> body_b -> Collect.item` uses the same
 planner: source IDs are ordered lexically, each branch preserves its item order, and `Collect` runs only after both
 streams close, including explicit empty closes. This is a private bounded planner case: exactly seven nodes and six
@@ -970,15 +970,16 @@ active invocation can also grow; the compact record is not universally a single 
   fan-in, and exact two-branch body-mediated fan-in shapes; broader body-mediated fan-in, four or more streams, and
   other fallback shapes retain materializer compatibility ownership.
 - Collectors wait for available direct Iterate streams to close, then aggregate their ledger values in stream order.
-  Items are ordered by iteration path; sources at the same path follow the order of the collector's input edges in the
-  source graph, except that a directly collected `Iterate.item` precedes the other items of its iteration. A graph
-  therefore collects in the same order on every run; random execution node IDs never decide it. The bounded fan-in
-  planners group by branch instead, ordered by the ID of the node that feeds each branch's `Iterate`. Repeated values
-  are preserved. Collectors may also merge incoming `collection` inputs during runtime hydration. A missing ledger
-  remains a legacy snapshot
-  fallback; stale legacy Iterate result mirrors do not override durable effects. Collectors nested under iterators
-  preserve enclosing iteration paths, so downstream consumers materialize per enclosing iteration instead of receiving
-  a mixed collection from unrelated outer iterations.
+  Items are ordered by iteration path; sources at the same path follow the order of the collector's distinct input
+  edges in the source graph, except that a directly collected `Iterate.item` precedes the other items of its iteration.
+  A graph therefore collects in the same order on every run; random execution node IDs never decide it. The position of
+  an exact duplicate edge is not defined: `Graph.add_edge()` rejects one, but batch validation accepts it. The bounded
+  fan-in planners group by branch instead: direct `Iterate.item` branches are ordered by the ID of their `Iterate` node,
+  body-mediated branches by the ID of the node that feeds their `Iterate`. Repeated values are preserved. Collectors may
+  also merge incoming `collection` inputs during runtime hydration. A missing ledger remains a legacy snapshot fallback;
+  stale legacy Iterate result mirrors do not override durable effects. Collectors nested under iterators preserve
+  enclosing iteration paths, so downstream consumers materialize per enclosing iteration instead of receiving a mixed
+  collection from unrelated outer iterations.
 - Fresh eager fallback may materialize and run both branch paths. Only the two private lazy candidates leave
   unselected branch-exclusive nodes unmaterialized. Legacy snapshots may retain skipped nodes for compatibility; they
   are not failed.

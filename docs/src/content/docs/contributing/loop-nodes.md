@@ -192,8 +192,8 @@ The exact fresh four-node `literal collection source -> Iterate -> one ordinary 
 of ordinary downstream consumers from `Collect.collection` use a private graph-state planner for prepared-copy
 expansion, iteration paths, and the empty-stream barrier. The exact fresh
 two-source/two-`Iterate`/shared-`Collect.item` and exact fresh three-source/three-`Iterate`/shared-`Collect.item`
-fan-in shapes also use the planner for independent stream expansion, closure gating, and deterministic source-ordered
-hydration. The exact fresh two-branch body-mediated shape, `source_a -> Iterate_a -> body_a -> Collect.item` plus
+fan-in shapes also use the planner for independent stream expansion, closure gating, and hydration ordered by `Iterate`
+node ID. The exact fresh two-branch body-mediated shape, `source_a -> Iterate_a -> body_a -> Collect.item` plus
 `source_b -> Iterate_b -> body_b -> Collect.item`, is also planner-owned: source IDs are ordered lexically, branch
 order is preserved, and `Collect` waits for both streams to close, including empty streams. This is a private bounded
 planner case with exactly seven nodes and six ordinary edges: two inputless ordinary sources, two `Iterate` nodes, two
