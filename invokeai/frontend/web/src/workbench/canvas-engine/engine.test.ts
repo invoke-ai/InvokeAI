@@ -7889,6 +7889,51 @@ describe('beginTransform', () => {
 });
 
 describe('transform session', () => {
+  it('repaints only the moved placement, but the whole layer while the session is warped', async () => {
+    const raf = createControllableRaf();
+    vi.stubGlobal('requestAnimationFrame', raf.requestFrame);
+    vi.stubGlobal('cancelAnimationFrame', raf.cancelFrame);
+    const composite = vi.spyOn(compositor, 'compositeDocument');
+    const { store } = createReactiveStore(selectedImageDoc());
+    const engine = createCanvasEngine({
+      backend: {
+        ...createTestStubRasterBackend(),
+        createImageBitmap: () => Promise.resolve({ close: vi.fn(), height: 10, width: 10 } as unknown as ImageBitmap),
+      },
+      bitmapStore: createSpyBitmapStore(),
+      imageResolver: () => Promise.resolve(new Blob()),
+      projectId: 'p1',
+      store,
+    });
+    engine.surface.attach(createInputCanvas().element, createInputCanvas().element);
+    engine.tools.setTool('transform');
+    const settle = async () => {
+      raf.flush();
+      await flushMicrotasks();
+      raf.flush();
+    };
+    const damageOfMoveTo = (x: number) => {
+      composite.mockClear();
+      engine.layers.updateTransformSession({ rotation: 0, scaleX: 1, scaleY: 1, x, y: 0 });
+      raf.flush();
+      return composite.mock.calls.map((call) => call[4]?.damage?.kind);
+    };
+    await settle();
+
+    expect(damageOfMoveTo(5)).toEqual(['regions']);
+
+    expect(engine.layers.transformEdit.setWarpPreset({ ...DEFAULT_WARP_PRESET_VALUES, style: 'arc' })).toBe(true);
+    await settle();
+    expect(damageOfMoveTo(10)).toEqual(['full']);
+
+    engine.layers.transformEdit.resetWarp();
+    await settle();
+    expect(damageOfMoveTo(15)).toEqual(['regions']);
+
+    composite.mockRestore();
+    engine.lifecycle.dispose();
+  });
+
   it('image layer Apply commits one structural transform with the exact inverse', async () => {
     const { store } = createReactiveStore(selectedImageDoc());
     const dispatch = store.dispatch as Mock;

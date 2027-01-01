@@ -319,7 +319,8 @@ const isMaskLayer = (
 type DrawMaskFill = (
   layerId: string,
   fill: CanvasMaskFillContract,
-  coverage: { surface: RasterSurface; rect: Rect; version: number },
+  /** A preview counts its own versions, so the layer cache's damage trail never applies to it. */
+  coverage: { surface: RasterSurface; rect: Rect; version: number; isPreview?: boolean },
   matrix: Mat2d,
   kind: 'mask-fill' | 'region-fill'
 ) => void;
@@ -366,7 +367,7 @@ const drawCachedLayer = (
   const origin = { x: entry.rect.x, y: entry.rect.y };
   const preview = isIsolated(opts) ? null : (opts.layerPreviews?.get(layer.id) ?? null);
   if (preview && isMaskLayer(layer)) {
-    const coverage = { rect: preview.rect, surface: preview.surface, version: preview.version ?? 0 };
+    const coverage = { isPreview: true, rect: preview.rect, surface: preview.surface, version: preview.version ?? 0 };
     drawMaskFill(layer.id, layer.mask.fill, coverage, screenMatrix, 'mask-fill');
   } else if (preview) {
     const displayPreview =
@@ -516,7 +517,7 @@ export const compositeDocument = (
     }
   }
   const drawMaskFill: DrawMaskFill = (layerId, fill, coverage, matrix, kind) => {
-    const { surface, rect, version } = coverage;
+    const { surface, rect, version, isPreview } = coverage;
     const tile = opts.maskPatternTile?.(fill.style, fill.color) ?? null;
     if (tile && opts.screenMask) {
       const { dpr, getScratch } = opts.screenMask;
@@ -569,7 +570,7 @@ export const compositeDocument = (
               fill,
               tile,
               target,
-              derivedRefresh(opts, layerId, target, reusableFromVersion)
+              isPreview ? null : derivedRefresh(opts, layerId, target, reusableFromVersion)
             ),
           kind,
           layerId,
