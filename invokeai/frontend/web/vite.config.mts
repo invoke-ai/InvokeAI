@@ -440,6 +440,12 @@ const CANVAS_LAYER_SHARED_MODULES = [
   '/workbench/canvas-operations/useCanvasEngine.ts',
   '/workbench/canvasProjectMutationPort.ts',
   '/workbench/useCanvasProjectMutationDispatch.ts',
+  // The canvas header and the layer menu both offer the frame commands; split out, they cost Canvas a request.
+  '/workbench/widgets/canvas/canvasHeaderCommands.ts',
+  '/workbench/widgets/canvas/fitBbox.ts',
+  '/workbench/widgets/canvas/frameIcons.ts',
+  '/workbench/widgets/canvas/useFitFrameSettings.ts',
+  '/workbench/widgets/canvas/zoomOptions.ts',
   '/workbench/widgets/canvas/canvasRestorePoints.ts',
   '/workbench/widgets/canvas/useCanvasRecovery.ts',
   '/workbench/widgets/canvas/canvasToolCommands.ts',
