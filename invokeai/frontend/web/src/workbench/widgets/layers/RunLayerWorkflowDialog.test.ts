@@ -1,13 +1,41 @@
 import type { WorkflowImageBinding } from '@features/workflow/graph';
 
+import openapi from '@api/openapi.json';
+import { parseOpenApiToTemplates } from '@features/workflow/react';
+import { buildInvocationNode, createProjectGraph } from '@features/workflow/utility';
 import { describe, expect, it } from 'vitest';
 
-import { getLayerWorkflowFailureKey, reconcileLayerWorkflowDialogSelection } from './RunLayerWorkflowDialog';
+import {
+  getLayerWorkflowCatalog,
+  getLayerWorkflowFailureKey,
+  reconcileLayerWorkflowDialogSelection,
+} from './RunLayerWorkflowDialog';
 
 const binding = (nodeId: string, fieldName = 'image', label = `${nodeId} → ${fieldName}`): WorkflowImageBinding => ({
   fieldName,
   label,
   nodeId,
+});
+
+describe('getLayerWorkflowCatalog', () => {
+  it('offers a runnable inactive workflow even when the active draft is empty', () => {
+    const templates = parseOpenApiToTemplates(openapi);
+    const draft = createProjectGraph('draft', 'Draft');
+    const blur = {
+      ...createProjectGraph('blur', 'Blur'),
+      nodes: [buildInvocationNode(templates.img_blur!, { x: 0, y: 0 })],
+    };
+    const catalog = getLayerWorkflowCatalog(
+      { activeWorkflowId: draft.id, entries: [{ document: blur }, { document: draft }] },
+      { error: null, status: 'loaded', templates }
+    );
+
+    expect(catalog.active.document).toBe(draft);
+    expect(catalog.active.canRunWorkflow).toBe(false);
+    expect(catalog.canRunWorkflow).toBe(true);
+    expect(catalog.hasWorkflowBindings).toBe(true);
+    expect(catalog.choices.find(({ document }) => document === blur)?.canRunWorkflow).toBe(true);
+  });
 });
 
 describe('reconcileLayerWorkflowDialogSelection', () => {
@@ -42,7 +70,7 @@ describe('reconcileLayerWorkflowDialogSelection', () => {
     ).toEqual({ destination: 'copy-raster', input: null, output: selectedOutput });
   });
 
-  it('falls back to the first runnable pair when the selected output disappeared', () => {
+  it('falls back to the only runnable pair when the selected output disappeared', () => {
     const fallbackOutput = binding('fallback-output');
     const fallbackInput = binding('fallback-input');
 

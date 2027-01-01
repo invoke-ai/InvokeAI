@@ -45,12 +45,15 @@ export type RunLayerWorkflowResult =
         | 'over-budget'
         | 'locked'
         | 'stale'
+        | 'workflow-changed'
         | 'busy';
     }
   | { status: 'failed'; message: string; stage: LayerWorkflowFailureStage }
   | AdjustmentRefusal;
 
 export interface RunLayerWorkflowDeps {
+  getWorkflowDocument(): ProjectGraphState | undefined;
+  getTemplatesSnapshot(): InvocationTemplatesSnapshot;
   exportLayer(layerId: string): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ imageName: string }>;
   buildGraph(options: BuildLayerWorkflowGraphOptions): BuiltLayerWorkflowGraph;
@@ -127,6 +130,10 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
     }
 
     failureStage = 'graph';
+    if (deps.getWorkflowDocument() !== options.document || deps.getTemplatesSnapshot() !== options.templatesSnapshot) {
+      return { status: 'workflow-changed' };
+    }
+
     const built = deps.buildGraph({
       document: options.document,
       imageName: uploaded.imageName,

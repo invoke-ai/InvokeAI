@@ -62,12 +62,12 @@ export const createProjectWorkflowCollection = (document: ProjectGraphState): Pr
   entries: [{ document }],
 });
 
-export const findProjectWorkflow = <Session extends ProjectWorkflowSession>(
+export const findProjectWorkflow = <Session extends Pick<ProjectWorkflowSession, 'workflows'>>(
   project: Session,
   workflowId: string
 ): ProjectWorkflowEntry | undefined => project.workflows.entries.find((entry) => entry.document.id === workflowId);
 
-export const getActiveProjectWorkflow = <Session extends ProjectWorkflowSession>(
+export const getActiveProjectWorkflow = <Session extends Pick<ProjectWorkflowSession, 'workflows'>>(
   project: Session
 ): ProjectWorkflowEntry => {
   const active = findProjectWorkflow(project, project.workflows.activeWorkflowId) ?? project.workflows.entries[0];

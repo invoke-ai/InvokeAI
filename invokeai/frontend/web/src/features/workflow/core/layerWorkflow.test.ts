@@ -317,7 +317,7 @@ describe('layer workflow batch guard', () => {
 });
 
 describe('layer workflow dialog selection', () => {
-  it('defaults to Gallery and the first output that has a runnable input', () => {
+  it('defaults to Gallery and the only output that has a runnable input', () => {
     const firstOutput = binding('first-output', 'image', 'First output');
     const secondOutput = binding('second-output', 'image', 'Second output');
     const secondInput = binding('second-input', 'image', 'Second input');
@@ -327,6 +327,23 @@ describe('layer workflow dialog selection', () => {
         candidate.nodeId === secondOutput.nodeId ? [secondInput] : []
       )
     ).toEqual({ destination: 'gallery', input: secondInput, output: secondOutput });
+  });
+
+  it('requires an explicit choice for ambiguous outputs or inputs', () => {
+    const first = binding('first', 'image');
+    const second = binding('second', 'image');
+    const inputs = [binding('left', 'image'), binding('right', 'image')];
+
+    expect(getDefaultLayerWorkflowSelection([first, second], () => inputs)).toEqual({
+      destination: 'gallery',
+      input: null,
+      output: null,
+    });
+    expect(getDefaultLayerWorkflowSelection([first], () => inputs)).toEqual({
+      destination: 'gallery',
+      input: null,
+      output: first,
+    });
   });
 
   it('returns an empty Gallery selection when no output has a runnable input', () => {
@@ -351,7 +368,7 @@ describe('layer workflow dialog selection', () => {
     ).toEqual({ destination: 'staging', input: refreshedInput, output: changedOutput });
   });
 
-  it('falls back to the first runnable input for a changed output', () => {
+  it('asks for an input when a changed output has multiple candidates and the previous choice is unavailable', () => {
     const changedOutput = binding('changed-output', 'image', 'Changed output');
     const firstRunnable = binding('first-input', 'image', 'First input');
 
@@ -361,7 +378,7 @@ describe('layer workflow dialog selection', () => {
         changedOutput,
         [firstRunnable, binding('second-input', 'image')]
       )
-    ).toEqual({ destination: 'copy-raster', input: firstRunnable, output: changedOutput });
+    ).toEqual({ destination: 'copy-raster', input: null, output: changedOutput });
   });
 });
 
