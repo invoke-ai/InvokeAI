@@ -162,6 +162,7 @@ la proporción de pasos, contados desde el primero, en los que la región se man
 Donde dos regiones se solapan, la imagen fluye de una a la otra; una región que queda en su mayor parte dentro de otra
 más grande se mantiene separada. En una región pequeña el LoRA puede no notarse con todas las semillas; un peso mayor
 ayuda.
+En el lienzo, [las capas de guía regional también los admiten](/users-guide/canvas/introduction/#concepts-in-a-region).
 
 Los LoRA DoRA se aplican con sus magnitudes en la estructura `lora_A`/`lora_B` (`dora_scale` de LyCORIS,
 `lora_magnitude_vector` de PEFT, `.magnitude` de ai-toolkit) así como en la estructura de kohya. DoRA funciona en las versiones GGUF, SDNQ, NVFP4, fp8 e int8, pero no con pesos bitsandbytes NF4 ni LLM.int8.

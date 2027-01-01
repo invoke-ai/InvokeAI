@@ -14,6 +14,7 @@ import {
   getControlValidationReason,
   toModelIdentifier,
 } from '@features/generation/graph';
+import { isLoraCompatibleWithModel } from '@features/generation/settings';
 import { createItemId } from '@platform/browser/randomUuid';
 import { assertAccountScopeCurrent, isAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
@@ -522,6 +523,31 @@ export const prepareCanvasRecall = async ({
           ref.id = createItemId('regional-reference');
           return true;
         });
+        if (node.loras) {
+          // The backend refuses a LoRA twice: a repeat keeps the first one's place, and the entry that took part in the
+          // image wins it.
+          const tookPart = (lora: { isEnabled: boolean; weight: number }) => lora.isEnabled && lora.weight !== 0;
+          const kept = new Map<string, NonNullable<typeof node.loras>[number]>();
+          for (const lora of node.loras) {
+            const resolved = resolveModel(lora.model, models);
+            if (!resolved || resolved.type !== 'lora') {
+              // Only one that took part in the image makes the recall partial.
+              if (tookPart(lora) && isLoraCompatibleWithModel(lora.model, model)) {
+                plan.problems.push(node.name);
+              }
+              continue;
+            }
+            const first = kept.get(resolved.key);
+            if (!first || (!tookPart(first) && tookPart(lora))) {
+              kept.set(resolved.key, { ...lora, model: toModelIdentifier(resolved) });
+            }
+          }
+          if (kept.size > 0) {
+            node.loras = [...kept.values()];
+          } else {
+            delete node.loras;
+          }
+        }
       }
       return [node];
     });

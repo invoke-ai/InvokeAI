@@ -159,6 +159,7 @@ der Anteil der Schritte, vom ersten an gezählt, in denen die Region getrennt bl
 zwei Regionen überlappen, geht das Bild fließend von einer in die andere über; eine Region, die überwiegend in einer
 größeren liegt, bleibt getrennt. In einer kleinen Region greift die LoRA nicht bei jedem Seed; ein höheres Gewicht
 hilft.
+Auf dem Canvas [nehmen auch Regional-Guidance-Layer sie auf](/users-guide/canvas/introduction/#concepts-in-a-region).
 
 DoRA-LoRAs werden mit ihren Magnituden im Layout `lora_A`/`lora_B` angewendet (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) sowie im kohya-Layout. DoRA läuft auf den GGUF-, SDNQ-, NVFP4-, fp8- und int8-Builds, aber nicht auf bitsandbytes-NF4- oder LLM.int8-Gewichten.

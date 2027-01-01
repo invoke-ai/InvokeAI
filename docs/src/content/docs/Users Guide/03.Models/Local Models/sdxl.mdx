@@ -134,6 +134,7 @@ and extend images on the Canvas. There is no SDXL inpainting model among the sta
 - **Regional LoRAs** (workflow editor): the **Apply Regional LoRA - SDXL** node applies a LoRA inside a mask
   only. Its CLIP outputs apply the LoRA to all they encode, so wire them into the prompt node of that region.
   HiDiffusion and **Tiled Multi-Diffusion Denoise** refuse regional LoRAs.
+  On the canvas, [regional guidance layers take them too](/users-guide/canvas/introduction/#concepts-in-a-region).
 - **Textual-inversion embeddings** for SDXL are supported in the positive and negative prompts. Type `<`
   in a prompt box to pick from the compatible embeddings you have installed.
 

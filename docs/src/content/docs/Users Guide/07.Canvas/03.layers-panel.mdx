@@ -206,6 +206,7 @@ Its child rows, added from the layer menu, set **Noise** (noise added inside the
 
 * **Positive prompt** and **Negative prompt** — the prompts for this region. Each is saved when you click away from the field. A region starts without a negative prompt: click **+ Negative prompt…** to add one, and **Remove negative prompt** (the **X** beside its label) to take it out of the region, text included. When the selected model does not use regional negatives, the negative prompt and its button are hidden, and any text it has is kept for other models.
 * **Auto-Negative** — also uses the region's positive prompt as a negative prompt outside the region.
+* **Concepts** — LoRAs that act only inside this region's mask; see [Concepts in a region](/users-guide/canvas/introduction/#concepts-in-a-region).
 * **Fill color**, **Fill style** and **Invert mask**, as for inpaint masks.
 
 If the selected model does not support regional guidance, a message says that the layer is skipped during generation.

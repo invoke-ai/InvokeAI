@@ -17,5 +17,6 @@ export { GenerationSectionJumpMenu } from './ui/shared/GenerationSectionJumpMenu
 export { GenerationSectionPanel } from './ui/shared/sectionPanel';
 export { CapabilitiesGate, type CapabilitiesGateProps } from './ui/shared/CapabilitiesGate';
 export { ConceptList, ConceptRow, type ConceptModelPort, type ConceptRowProps } from './ui/shared/ConceptRow';
+export type { DraftCommitResult } from './ui/useDebouncedDraftValue';
 // Only lazy widget UIs edit concept lists; exporting it from `settings` would put it in the editor's startup graph.
 export { addConcept, removeConcept, type ConceptUpdate, updateConcept } from './core/conceptList';

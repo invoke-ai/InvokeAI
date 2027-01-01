@@ -85,6 +85,9 @@ export type CanvasLayerConfigPatch =
       negativePrompt?: string | null;
       autoNegative?: boolean;
       referenceImages?: CanvasRegionalGuidanceLayerContract['referenceImages'];
+      /** Like `layout`: replaced whole, and `null` (or the `undefined` an inverse records) removes it. */
+      loras?: CanvasRegionalGuidanceLayerContract['loras'] | null;
+      loraBorder?: CanvasRegionalGuidanceLayerContract['loraBorder'] | null;
       /** Replaces the layout role whole; `null` (or the `undefined` an inverse records) removes it. */
       layout?: CanvasRegionalLayoutContract | null;
     }

@@ -1,7 +1,12 @@
 import type { CanvasStateContractV3 } from '@workbench/canvas-engine/api';
 
 import { createControlLayer, createVectorLayer } from '@workbench/canvas-engine/api';
-import { groupContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
+import { createStructuralEngineStub } from '@workbench/canvas-engine/controllers/structuralEngine.testStub';
+import {
+  groupContract,
+  layerContract,
+  stacksFrom,
+} from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { describe, expect, it } from 'vitest';
 
 import type { CanvasLoadResult } from './canvasLoadContracts';
@@ -544,6 +549,73 @@ describe('loadCanvasState', () => {
     expect(snapshotOnly.version).toBe(8);
     expect(snapshotOnly.document.version).toBe(3);
     expect(snapshotOnly.snapshots[0]?.document.version).toBe(8);
+  });
+
+  it('writes version 9 only for regional LoRA fields, and drops a broken entry alone', () => {
+    const lora = { isEnabled: true, model: { base: 'sdxl', key: 'one', name: 'One', type: 'lora' }, weight: 0.5 };
+    const regionWith = (fields: Record<string, unknown>) =>
+      withNodes([layerContract('rg', 'regional_guidance', fields)], 'regional_guidance');
+    const stored = (state: CanvasStateContractV3) => state.document.stacks.regional_guidance[0];
+
+    const plain = load(regionWith({}));
+    expect(plain.version).toBe(3);
+    expect(stored(plain)).not.toHaveProperty('loras');
+    expect(stored(plain)).not.toHaveProperty('loraBorder');
+
+    const loraBorder = { separation: 0.5, transition: 0.2 };
+    const full = load(regionWith({ loraBorder, loras: [lora] }));
+    expect(full.version).toBe(9);
+    expect(full.document.version).toBe(9);
+    expect(stored(full)).toMatchObject({ loraBorder, loras: [lora] });
+    expect(load(full)).toEqual(full);
+    expect(load(regionWith({ loraBorder })).version).toBe(9);
+
+    const broken = load(
+      regionWith({ loraBorder: { separation: 2, transition: 0 }, loras: [lora, { ...lora, weight: 'x' }] })
+    );
+    expect(stored(broken)).toMatchObject({ loras: [lora] });
+    expect(stored(broken)).toHaveProperty('loras.length', 1);
+    expect(stored(broken)).not.toHaveProperty('loraBorder');
+    const nothingLeft = load(regionWith({ loras: [{}] }));
+    expect(nothingLeft.version).toBe(3);
+    expect(stored(nothingLeft)).not.toHaveProperty('loras');
+  });
+
+  it('takes an emptied regional LoRA list as removing it', () => {
+    const loras = [{ isEnabled: true, model: { base: 'sdxl', key: 'one', name: 'One', type: 'lora' }, weight: 0.5 }];
+    const stub = createStructuralEngineStub({ layers: [layerContract('rg', 'regional_guidance', { loras })] });
+    const edit = stub.engine.document
+      .model()
+      .prepare({ config: { layerType: 'regional_guidance', loras: [] }, id: 'rg', type: 'patch-config' });
+    if (edit.status !== 'prepared') {
+      throw new Error(edit.status);
+    }
+
+    expect(stub.engine.layers.commitPrepared('Concepts', edit.edit)).toMatchObject({ status: 'committed' });
+    expect(stub.document().stacks.regional_guidance[0]).not.toHaveProperty('loras');
+  });
+
+  it('removes added regional LoRA fields again on undo', async () => {
+    const stub = createStructuralEngineStub({ layers: [layerContract('rg', 'regional_guidance')] });
+    const edit = stub.engine.document.model().prepare({
+      config: {
+        layerType: 'regional_guidance',
+        loraBorder: { separation: 0.5, transition: 0.2 },
+        loras: [{ isEnabled: true, model: { base: 'sdxl', key: 'one', name: 'One', type: 'lora' }, weight: 0.5 }],
+      },
+      id: 'rg',
+      type: 'patch-config',
+    });
+    if (edit.status !== 'prepared') {
+      throw new Error(edit.status);
+    }
+    stub.engine.layers.commitPrepared('Concepts', edit.edit);
+    expect(stub.document().version).toBe(9);
+
+    await stub.engine.history.undo();
+
+    expect(stub.document().stacks.regional_guidance[0]).not.toHaveProperty('loras');
+    expect(stub.document().stacks.regional_guidance[0]).not.toHaveProperty('loraBorder');
   });
 
   it('passes a valid state through normalized, keeping every persisted field', () => {

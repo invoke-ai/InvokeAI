@@ -33,6 +33,7 @@ import {
   planControlComposites,
   planRegionalMaskComposites,
 } from '@workbench/canvas-operations/generationCompositePlan';
+import { isLayerInFrame } from '@workbench/canvasLayerContent';
 
 /** Mirror CanvasGenerationMode without importing the feature; caller wiring checks compatibility in both directions. */
 export type GenerationCompositeMode = 'txt2img' | 'img2img' | 'inpaint' | 'outpaint';
@@ -54,7 +55,7 @@ export interface ComposeForGenerationOptions {
   detectMode(facts: GenerationModeFacts): GenerationCompositeMode;
   /** `false` skips the layer with no upload; a throw aborts the operation, dedupe uncommitted. */
   shouldCompositeControlLayer?(layer: CanvasControlLayerContract): boolean;
-  shouldCompositeRegionalMask?(layer: CanvasRegionalGuidanceLayerContract): boolean;
+  shouldCompositeRegionalMask?(layer: CanvasRegionalGuidanceLayerContract, isInFrame: boolean): boolean;
 }
 
 export type GenerationCompositeExecutorDeps = Omit<ExecuteCompositePlanDeps, 'dedupe' | 'getLayerSurface'>;
@@ -229,7 +230,10 @@ export const composeForGeneration = async (
       if (!layer || layer.type !== 'regional_guidance') {
         continue;
       }
-      if (options.shouldCompositeRegionalMask && !options.shouldCompositeRegionalMask(layer)) {
+      if (
+        options.shouldCompositeRegionalMask &&
+        !options.shouldCompositeRegionalMask(layer, isLayerInFrame(layer, document))
+      ) {
         continue;
       }
       const result = await executeRegionalMaskComposite(entry, deps);

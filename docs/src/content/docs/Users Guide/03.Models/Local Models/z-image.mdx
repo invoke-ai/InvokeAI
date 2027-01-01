@@ -161,6 +161,7 @@ border to its farthest point. 0 is a hard edge. **Separation** is the share of t
 which the region is kept apart; 1 is all of them, 0 is none. Where two regions overlap, the picture flows from one into
 the other; a region lying mostly inside a larger one stays apart. In a small region the LoRA may not take on with every
 seed; a higher weight helps.
+On the canvas, [regional guidance layers take them too](/users-guide/canvas/introduction/#concepts-in-a-region).
 
 DoRA LoRAs apply with their magnitudes in the `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) as well as in the kohya layout. DoRA runs on the GGUF, SDNQ, NVFP4, fp8 and int8 builds, but not on bitsandbytes NF4 or LLM.int8 weights.

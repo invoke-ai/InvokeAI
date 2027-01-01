@@ -51,6 +51,17 @@ describe('getInvocationIssueTarget', () => {
     ).toEqual({ kind: 'widget', widgetId: 'canvas' });
   });
 
+  it('leads a missing region concept to its layer', () => {
+    expect(
+      getInvocationIssueTarget(
+        {
+          canvasInputIssue: { conceptName: 'Ink', kind: 'region_concept_missing', layerId: 'rg-1', layerName: 'Hat' },
+        },
+        'canvas'
+      )
+    ).toEqual({ kind: 'layer', layerId: 'rg-1' });
+  });
+
   it('leads a plain reason to the source widget that owns it', () => {
     expect(getInvocationIssueTarget('Upscale settings are incomplete.', 'upscale')).toEqual({
       kind: 'widget',

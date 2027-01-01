@@ -52,6 +52,7 @@ import { PaletteIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { RegionalGuidanceConceptsSection } from './RegionalGuidanceConceptsSection';
 import { useSelectedCfgScale, useSelectedModelBase } from './useSelectedModelBase';
 
 /** The regional-guidance fields patchable via `updateCanvasLayerConfig`. */
@@ -480,6 +481,8 @@ export const RegionalGuidanceSettings = ({ engine, layer }: RegionalGuidanceSett
           </Switch.Label>
         </Switch.Root>
       )}
+
+      <RegionalGuidanceConceptsSection engine={engine} layer={layer} />
 
       <HStack gap="2">
         <Field flexShrink="0" label={t('widgets.layers.maskFill.color')}>

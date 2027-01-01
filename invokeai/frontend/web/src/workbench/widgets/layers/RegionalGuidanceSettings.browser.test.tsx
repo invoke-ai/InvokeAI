@@ -30,6 +30,9 @@ vi.mock('./useSelectedModelBase', () => ({
   useSelectedModelBase: () => selectedBase,
 }));
 
+// Covered by its own test; it reads the workbench and the model catalog.
+vi.mock('./RegionalGuidanceConceptsSection', () => ({ RegionalGuidanceConceptsSection: () => null }));
+
 type Layer = ComponentProps<typeof RegionalGuidanceSettings>['layer'];
 
 const i18n = createInstance();

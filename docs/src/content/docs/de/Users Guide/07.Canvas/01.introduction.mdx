@@ -130,6 +130,21 @@ Um eine Region statt mit Worten oder zusätzlich dazu mit einem Bild zu steuern,
 
 Regional Guidance funktioniert mit SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image und Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image und Ideogram 4 platzieren jede Region als Box in einem JSON-Prompt, statt ihren Prompt zu maskieren. MOSS-Image bietet einen **Region type** (standardmäßig Object, Character oder Text); siehe [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) und [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Regionale negative Prompts und Auto-Negative sind für SD 1.5, SDXL, Krea-2, Z-Image und Anima verfügbar. Bei Krea-2, Z-Image und Anima wirken sie nur bei einer CFG Scale über 1. Regionale Referenzbilder sind für SD 1.5, SDXL (IP-Adapter) und FLUX.1 (FLUX Redux) verfügbar. Bei anderen Modellen werden regionale Layer übersprungen, und die Einstellungen des Layers weisen darauf hin. Für ein Referenzbild, das für das ganze Bild gilt, verwenden Sie stattdessen **Add reference image** im Generate-Panel.
 
+### Concepts in einer Region
+
+Ein Regional-Guidance-Layer kann eigene Concepts (LoRAs) tragen. Jedes wirkt nur innerhalb der Maske dieses Layers, sodass sich zwei Figuren oder zwei Stile ein Bild teilen können. Wählen Sie sie im Bereich Layer unter den Prompts bei **Concepts** aus und stellen Sie dort jedes Gewicht ein. Das funktioniert mit SDXL, FLUX.1, FLUX.2 Klein, Krea-2, Z-Image und Anima. Bei anderen Modellen bleiben die Concepts des Layers erhalten, werden aber ignoriert.
+
+Ohne Prompt wenden die meisten Modelle ein Concept kaum an. Eine Region mit Concepts und ohne positiven Prompt verwendet deshalb den Haupt-Prompt. Ein eigener Prompt, der beschreibt, was in die Region gehört, funktioniert meist besser.
+
+Mit Z-Image hat eine Region mit Concepts zwei weitere Einstellungen:
+
+- **Transition** legt fest, wie weit der weiche Rand nach beiden Seiten reicht, als Anteil der Tiefe der Region; 0 % ist eine harte Kante.
+- **Separation** ist der Anteil der Schritte, in dem die Region vom Rest des Bildes getrennt bleibt. Bei niedrigeren Werten teilen sie sich mehr Licht und Hintergrund, das Concept wirkt dann aber schwächer.
+
+Ein Concept kann in einer Region schwächer wirken als auf dem ganzen Bild, weil sich manche seiner Schichten nicht auf eine Region begrenzen lassen und dort wegfallen. Erhöhen Sie sein Gewicht oder nennen Sie den Stil im Prompt der Region.
+
+Manche Funktionen lassen sich nicht mit Concepts in einer Region kombinieren; Invoke wird dann mit einer entsprechenden Meldung abgelehnt: HiDiffusion (SDXL), Kontext-Referenzbilder (FLUX.1), Referenzbilder (FLUX.2) sowie eine Stilreferenz oder ein Control-LoRA-Layer (Krea-2).
+
 ## Control Layers
 
 Ein Control Layer formt die Komposition mit einem Leitbild: den Kanten einer Skizze, der Tiefe einer Szene oder der Pose einer Person. Ein Control-Modell lässt das generierte Bild ihm folgen. Sie wählen, was der Layer steuert, und InvokeAI erkennt aus Ihrem Bild die passende Karte und wählt das Modell.
