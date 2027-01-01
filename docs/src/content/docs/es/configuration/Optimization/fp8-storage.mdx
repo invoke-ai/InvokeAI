@@ -1,12 +1,12 @@
 ---
 title: Almacenamiento de pesos
 description: Elige cómo se conservan o convierten los pesos compatibles al cargar un modelo.
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-31
 sidebar:
   order: 3
 ---
 
-La opción **Weight Storage** por modelo de la página Models controla la representación instalada al cargar un modelo compatible. Es independiente de los ajustes globales de cómputo, que eligen cómo se ejecutan los pesos instalados. **Default** conserva la representación habitual del cargador.
+La opción **Weight Storage** por modelo de la página Models controla la representación instalada al cargar un modelo compatible. Es independiente de los ajustes globales de cómputo, que determinan cómo se usan los pesos instalados aptos durante el cálculo. La opción habitual, **Default**, mantiene densos los pesos densos y conserva los pesos cuantizados publicados compatibles.
 
 En Blackwell u otra GPU compatible con NVFP4, consulta [qué opción NVFP4 elegir](/configuration/optimization/nvfp4-compute/#for-best-results-on-blackwell-or-other-nvfp4-capable-gpus).
 
@@ -22,16 +22,49 @@ La conversión y retención FP8 requieren que el dispositivo de carga admita alm
 CPU y convertirlos al tipo de cálculo. Si falla la comprobación del dispositivo, InvokeAI usa una representación de
 ancho completo. La multiplicación matricial FP8 nativa se comprueba por separado.
 
-En cargas aptas con pesos de origen BF16 y precisión de cálculo BF16, selecciona **Weight Storage** en **FP8** (scaled) para codificar los pesos durante la carga. La codificación en GPU está disponible en estas plataformas:
+Elige **FP8** (scaled) o **INT8** en **Weight Storage** para convertir los pesos BF16 aptos del transformer
+durante la carga. Si la precisión de cálculo es BF16, InvokeAI usa automáticamente una GPU validada:
 
 - Windows ARM64 con una GPU NVIDIA N1X integrada (capacidad de cómputo 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 con una GPU NVIDIA GB10 integrada (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+- Linux x86-64 (incluido WSL2) o Windows x64, con PyTorch 2.14.1+cu130 (CUDA 13.0) y una GPU NVIDIA dedicada
+  con propiedades conocidas, BF16 nativo (SM 8.0 o posterior) y kernels CUDA compilados compatibles.
 
-Para **INT8**, InvokeAI también puede convertir pesos BF16 en la GPU con las dos configuraciones indicadas arriba. InvokeAI no requiere una versión específica del controlador para la conversión GPU de FP8 o INT8. La conversión INT8 se probó con LTX-2.5 Dev en Windows N1X con el controlador 621.47 y en Linux GB10 con el controlador 580.178.04. La conversión es automática con cálculo BF16, precisión FP32 completa de cuBLAS y dimensiones compatibles en todas las capas aptas.
+En N1X y GB10, la conversión a INT8 rotado admite los anchos de proyección de LTX-2.5 Dev y nueve
+tamaños adicionales de matrices de pesos de Krea-2 Turbo y Z-Image Turbo. Las pruebas usaron el
+controlador 621.47 en Windows con N1X y 580.178.04 en Linux con GB10.
 
-Si la conversión en GPU no está disponible o la preparación no cabe en memoria, InvokeAI usa la CPU si el plan de CPU cabe en memoria. Para INT8, esta decisión se aplica a todo el modelo. Si la conversión falla, la carga se detiene. Estas opciones de almacenamiento no activan el cálculo FP8, INT8 ni NVFP4. **Save quantized copy** sigue ejecutándose en la CPU.
+En CUDA integrado, InvokeAI comprueba la memoria libre del sistema porque la CPU y la GPU comparten
+memoria. En GPU dedicadas, el plan estima la RAM para los pesos de origen y los resultados empaquetados y
+comprueba por separado la VRAM libre en ese momento para las copias y los datos temporales. En las GPU
+dedicadas, la caché de modelos aplica sus límites de tamaño habituales.
 
-**Weight storage para modelos BF16.** En LTX-2.5 Dev y Distilled, prueba primero la conversión de capas BF16 aptas al cargar para comprobar el uso de memoria y la calidad de salida. Para modelos compatibles de Krea-2, Z-Image y LTX-2.5, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo reutilizable en FP8 (scaled), INT8 o NVFP4. En LTX-2.5 guarda un transformer independiente de archivo individual que conserva Dev o Distilled. No se guardan componentes. Para usos repetidos, elige un archivo compatible ya guardado y deja **Weight Storage** en **Default**. El almacenamiento es independiente del cálculo nativo. **FP8 (legacy)** es solo una opción de carga y no se puede guardar como copia cuantizada.
+Con CUDA en una GPU dedicada, InvokeAI compara los pesos empaquetados y las escalas de una pequeña conversión
+en CPU y GPU y guarda el resultado en caché para cada formato. Si no puede confirmar la compatibilidad o falla
+la comparación, usa la CPU. FP8 escalado elige el dispositivo para cada peso. Una GPU dedicada puede convertir
+un peso BF16 de origen superior a 2 MiB si la conversión cabe en el presupuesto de memoria temporal.
+
+INT8 rotado requiere dimensiones y tamaños de bloque compatibles en todas las capas aptas, memoria suficiente para
+la mayor asignación prevista y cuBLAS en precisión FP32 completa con TF32 desactivado. Con CUDA en una GPU dedicada,
+también debe reconocerse el orden de rotación de la CPU. Consulta [Validar la conversión con CUDA](/development/guides/qualify-cuda-weight-conversion/)
+para ver los resultados de las pruebas y los comandos de medición.
+
+Si la GPU no es apta o le falta memoria, InvokeAI usa la CPU conforme a las reglas de admisión habituales
+de la caché. Para INT8, la decisión abarca toda la conversión y se toma antes de codificar. Si InvokeAI
+detecta una operación no compatible durante la conversión a FP8 o INT8 en una GPU CUDA dedicada y validada,
+descarta los resultados parciales y vuelve a leer todos los pesos una sola vez en la CPU, con las mismas
+reglas de admisión. Los errores de falta de memoria y los errores inesperados detienen la carga. Se conservan
+el archivo de origen y las capas protegidas. Los pesos ya cuantizados siguen las reglas de conservación del cargador.
+
+La conversión se realiza al cargar desde el disco. Las generaciones posteriores pueden reutilizar los pesos
+mientras el modelo siga en memoria. El dispositivo usado para convertir es independiente de los ajustes de
+cálculo nativo. **Save quantized copy** se ejecuta en la CPU.
+
+**Weight Storage para modelos BF16.** Prueba primero la conversión al cargar para comprobar el uso de memoria y la calidad de los resultados.
+
+Para el uso habitual, elige un archivo cuantizado compatible y deja **Weight Storage** en **Default**. Así evitas la conversión cada vez que InvokeAI vuelve a cargar el modelo desde el disco. Para los modelos aptos de Krea-2, Z-Image y LTX-2.5, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) crea un archivo reutilizable en FP8 escalado, INT8 o NVFP4. En LTX-2.5 guarda un transformer independiente en un solo archivo y conserva la variante Dev o Distilled. No se guardan los componentes. Si tienes espacio en disco, conserva el original BF16 para comparar la calidad o volver a usarlo si hace falta. El almacenamiento de pesos es independiente del cálculo nativo. Ni la conversión ni una copia guardada garantizan una velocidad de inferencia o una calidad determinadas.
+
+Los registros que ya tienen la etiqueta **FP8 (legacy)** conservan la conversión anterior a FP8 sin escala y sus exclusiones. InvokeAI no los cambia automáticamente a FP8 escalado. Elige FP8 explícitamente para usar el almacenamiento escalado. Con un checkpoint FP8 publicado, **Default** conserva los pesos publicados y **Dense** los decodifica una vez al cargar. Los cambios de almacenamiento no modifican el archivo en disco. Los interruptores de cómputo no cambian la representación de almacenamiento elegida. **FP8 (legacy)** es solo una opción de carga y no se puede guardar como copia cuantizada.
 
 ## Según el formato del archivo
 
@@ -50,6 +83,10 @@ elegida es una preferencia que se aplica después de identificar cada modelo, so
 conserva los ajustes predeterminados normales y la cola de instalación indica que se omitió esa opción. Una elección
 explícita para un solo modelo se valida y se rechaza si el cargador no la ofrece. No deduzcas el almacenamiento por el
 nombre del archivo. La disponibilidad depende del modelo identificado y de su cargador.
+
+La vista previa de la identificación de un modelo no cambia sus ajustes de almacenamiento. Si vuelves a identificar
+el modelo, conservas la opción de almacenamiento siempre que el nuevo cargador la admita. De lo contrario, InvokeAI
+usa el valor predeterminado del nuevo cargador.
 
 :::caution[MXFP8 y FP8 (legacy)]
 Un checkpoint cuyas ponderaciones FP8 son todas MXFP8 no se convierte a FP8 escalado. **FP8 (legacy)** vuelve a codificar los pesos decodificados a BF16 sin las escalas de bloque MXFP8; los valores de bloques con escalas pequeñas pueden caer a cero por underflow y reducir la calidad. Wan 2.2 es la excepción: su cargador conserva las capas MXFP8 desempaquetadas en la precisión de cómputo, así que FP8 Storage no las vuelve a codificar. Consulta [Según el formato del archivo](#by-file-format).
@@ -71,7 +108,13 @@ Las opciones aparecen solo cuando el cargador puede realizar la conversión de f
 
 Las escalas de activación FP8 y NVFP4 pueden depender de toda la entrada lógica. Cambiar otras muestras del lote puede cambiar el resultado de una muestra que no haya cambiado. INT8 escala las activaciones por token. Las LoRA se aplican con la precisión de cómputo y no forman parte de los pesos empaquetados. Una escala de activación fija aportada por un checkpoint no se adapta a una LoRA, lo que puede provocar recortes (clipping); consulta [Escalas, adaptadores y lotes](/configuration/optimization/nvfp4-compute/#scales-adapters-and-batches).
 
-Para mantener los pesos NVFP4 empaquetados y calcular en BF16, deja `nvfp4_compute: false`.
+Con `nvfp4_compute: false`, InvokeAI decodifica los pesos NVFP4 empaquetados a la precisión de la entrada en cada llamada.
+
+En GPU de NVIDIA anteriores a Ampere (serie RTX 20 y anteriores), Krea-2 usa FP16 para evitar emular las operaciones BF16.
+Esto se aplica a su transformer (incluidas las versiones GGUF) y a su codificador de texto Qwen3-VL y su codificador de
+imágenes, tanto si vienen incluidos como si se usan por separado. Las GTX 1650 y 1660 mantienen la política habitual de
+BF16. Los dispositivos o las familias de modelos que usan distintas precisiones de cálculo para estos pesos guardan
+copias separadas en la caché en RAM.
 
 Con carga parcial, la ruta de cálculo FP8 depende de qué pesos caben en la GPU, así que los resultados FP8 solo son repetibles con el modelo totalmente residente. El cálculo NVFP4 nativo y el INT8 son iguales para los pesos transferidos y los que ya están en la GPU. Consulta [FP8 Compute](/configuration/optimization/fp8-compute/), [INT8 Compute](/configuration/optimization/int8-compute/) y [NVFP4 Compute](/configuration/optimization/nvfp4-compute/).
 
