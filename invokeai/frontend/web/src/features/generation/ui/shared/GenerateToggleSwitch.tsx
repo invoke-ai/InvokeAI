@@ -2,7 +2,7 @@ import type { FeatureHintId } from '@platform/ui/hints';
 import type { ReactNode } from 'react';
 
 import { Box, Flex, Grid, Switch, Text, useRecipe } from '@chakra-ui/react';
-import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
+import { FEATURE_HINT_FIELD_BODY_PROPS, FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
 import { fieldLabelRecipe } from '@theme/recipes';
 import { useCallback, useId, useMemo } from 'react';
 
@@ -132,7 +132,7 @@ export const GenerateToggleSwitch = ({
         </Text>
       ) : null}
       {children ? (
-        <Box gridColumn="1 / -1" mt="0.5">
+        <Box gridColumn="1 / -1" mt="0.5" {...FEATURE_HINT_FIELD_BODY_PROPS}>
           {children}
         </Box>
       ) : null}

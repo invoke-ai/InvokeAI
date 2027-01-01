@@ -170,6 +170,7 @@
   "common": {
     "requestTimedOut": "The request timed out. Retry the operation.",
     "donateToInvokeAI": "Donate to Invoke",
+    "aboutFeature": "About {{feature}}",
     "actions": "Actions",
     "active": "Active",
     "activeFilterCount_one": "{{count}} filter active",

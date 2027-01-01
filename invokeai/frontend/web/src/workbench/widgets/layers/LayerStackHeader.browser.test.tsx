@@ -32,6 +32,7 @@ void i18n.use(initReactI18next).init({
   resources: {
     en: {
       translation: {
+        common: { aboutFeature: 'About {{feature}}' },
         hints: {
           layerStackRaster: { heading: HEADING, paragraphs: [GIST, 'Layers apply top to bottom.'] },
         },
@@ -67,7 +68,7 @@ const settle = (action: () => void): Promise<void> =>
     });
   });
 
-const render = async () => {
+const render = async (focused = true) => {
   applyThemeToRoot('classic');
   host = document.createElement('div');
   host.style.width = '320px';
@@ -84,7 +85,7 @@ const render = async () => {
               document={createEmptyCanvasDocument()}
               editingLocked={false}
               engine={null}
-              focused
+              focused={focused}
               leafCount={0}
               posInSet={1}
               rowKey="header:raster"
@@ -118,5 +119,18 @@ describe('LayerStackHeader hint', () => {
 
     expect(getHintCard()?.textContent).toContain(HEADING);
     expect(toggleCollapse).not.toHaveBeenCalled();
+  });
+
+  it('gives its hint a tab stop only while it holds the tree stop', async () => {
+    const aboutTabIndex = () =>
+      host!.querySelector<HTMLElement>(`[role="treeitem"] button[aria-label="About ${HEADING}"]`)!.tabIndex;
+
+    await render();
+    expect(aboutTabIndex()).toBe(0);
+
+    await settle(() => root?.unmount());
+    host?.remove();
+    await render(false);
+    expect(aboutTabIndex()).toBe(-1);
   });
 });

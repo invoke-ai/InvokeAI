@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 
-import { Box, ChakraProvider, HStack, Text } from '@chakra-ui/react';
+import { Box, ChakraProvider, HStack, Popover, Text } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import type { FeatureHintsAdapter } from './hintsContext';
 
@@ -23,8 +23,13 @@ void i18n.use(initReactI18next).init({
   resources: {
     en: {
       translation: {
-        common: { dontShowMeThese: "Don't show me these", learnMore: 'Learn more' },
+        common: {
+          aboutFeature: 'About {{feature}}',
+          dontShowMeThese: "Don't show me these",
+          learnMore: 'Learn more',
+        },
         hints: {
+          cfgScale: { heading: 'CFG Scale', paragraphs: ['How much the prompt counts.'] },
           clipSkip: {
             heading: 'CLIP Skip',
             paragraphs: ['How many layers of the CLIP model to skip.', 'Some models suit CLIP Skip better.'],
@@ -159,6 +164,57 @@ describe('FeatureHint', () => {
     await expect.poll(getHintCard).not.toBeNull();
     expect(panel.querySelector('input')!.checked).toBe(false);
     expect(document.activeElement).toBe(panel.querySelector('input'));
+  });
+
+  it('opens from the keyboard outside its enclosing control, and Escape closes only the card', async () => {
+    const onPress = vi.fn();
+    const onDisable = vi.fn();
+    const panel = await render(
+      { enabled: true, onDisable },
+      <Popover.Root defaultOpen>
+        <Popover.Content data-outer="">
+          <Box {...FEATURE_HINT_FIELD_PROPS}>
+            <button type="button" onClick={onPress} onKeyDown={onPress}>
+              <FeatureHint hint="cfgScale">CFG scale</FeatureHint>
+            </button>
+          </Box>
+        </Popover.Content>
+      </Popover.Root>
+    );
+    const control = panel.querySelector<HTMLElement>('[data-outer] button')!;
+    const windowKeys: string[] = [];
+    const recordKey = (event: KeyboardEvent) => {
+      windowKeys.push(event.ctrlKey ? `Control+${event.key}` : event.key);
+      if (event.ctrlKey) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', recordKey);
+    onTestFinished(() => window.removeEventListener('keydown', recordKey));
+    const about = page.getByRole('button', { name: 'About CFG Scale' }).element();
+
+    expect(control.contains(about)).toBe(false);
+    control.focus();
+    await act(() => userEvent.keyboard('{Tab}'));
+    onPress.mockClear();
+    expect(document.activeElement).toBe(about);
+    expect(getComputedStyle(getHintButton(panel)!).outlineStyle).toBe('solid');
+
+    await act(() => userEvent.keyboard('{Control>}{Enter}{/Control}'));
+    expect(windowKeys).toContain('Control+Enter');
+    expect(getHintCard()).toBeNull();
+    await act(() => userEvent.keyboard('{Enter}'));
+    const link = page.getByRole('link', { name: 'Learn more' });
+    await expect.poll(() => document.activeElement).toBe(link.query());
+    await act(() => userEvent.keyboard('{Tab}'));
+    expect(document.activeElement?.textContent).toBe("Don't show me these");
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await closed();
+    await expect.poll(() => document.activeElement).toBe(about);
+    expect(panel.querySelector('[data-outer]')?.getAttribute('data-state')).toBe('open');
+    expect(windowKeys).not.toContain('Escape');
+    expect(onPress).not.toHaveBeenCalled();
   });
 
   it('turns hints off from the card', async () => {

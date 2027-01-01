@@ -21,7 +21,12 @@ import {
 } from '@features/generation/core/settings';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Field, Select } from '@platform/ui';
-import { FEATURE_HINT_FIELD_PROPS, FeatureHint, type FeatureHintId } from '@platform/ui/hints';
+import {
+  FEATURE_HINT_FIELD_BODY_PROPS,
+  FEATURE_HINT_FIELD_PROPS,
+  FeatureHint,
+  type FeatureHintId,
+} from '@platform/ui/hints';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { fieldLabelRecipe } from '@theme/recipes';
 import { useId, useMemo } from 'react';
@@ -545,7 +550,7 @@ export const GenerateAdvancedFields = ({
           <chakra.span css={fieldLabel()} id={seamlessLabelId}>
             <FeatureHint hint="seamlessTiling">{t('widgets.generate.seamlessTiling')}</FeatureHint>
           </chakra.span>
-          <Stack gap="2.5">
+          <Stack gap="2.5" {...FEATURE_HINT_FIELD_BODY_PROPS}>
             {defaultedSwitch({ key: 'seamlessXAxis', label: t('widgets.generate.xAxis') })}
             {defaultedSwitch({ key: 'seamlessYAxis', label: t('widgets.generate.yAxis') })}
           </Stack>

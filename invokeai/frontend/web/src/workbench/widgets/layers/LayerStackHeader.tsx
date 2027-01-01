@@ -51,7 +51,7 @@ interface LayerStackHeaderProps {
 
 const stopPropagation = (event: { stopPropagation: () => void }): void => event.stopPropagation();
 
-/** Headers own the roving tree stop; pointer-only buttons are reachable through Shift+F10 menus. */
+/** Headers own the roving tree stop, and the focused one its hint's; other buttons are in the Shift+F10 menu. */
 const LayerStackHeaderComponent = ({
   collapsed,
   commands,
@@ -147,7 +147,7 @@ const LayerStackHeaderComponent = ({
         </IconButton>
         {/* The title shrinks to its text so the hint follows it; the end padding keeps the hint off the actions. */}
         <Flex align="center" flex="1" fontSize="xs" gap="1.5" minW="0" pe="5">
-          <FeatureHint hint={hintId}>
+          <FeatureHint hint={hintId} triggerTabIndex={focused && !pinned ? 0 : -1}>
             <Text css={CAPITALS_CSS} color="fg.muted" fontWeight="700" textTransform="uppercase" userSelect="none">
               {t(`widgets.layers.groups.${stack}`)}
             </Text>
