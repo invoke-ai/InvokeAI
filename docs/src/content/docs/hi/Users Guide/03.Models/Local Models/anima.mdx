@@ -166,6 +166,10 @@ Kohya / LyCORIS और Diffusers PEFT फ़ॉर्मैट वाले Anim
 में text-encoder layers हों, Qwen3 encoder पर भी। Workflow editor में **Apply LoRA - Anima** या
 **Apply LoRA Collection - Anima** का उपयोग करें।
 
+Workflow editor में **Apply Regional LoRA - Anima** किसी LoRA को केवल mask के भीतर लागू करता है। Model को यह बताने के लिए कि वहाँ क्या होना चाहिए,
+region को उसी mask वाला prompt दें; LoRA उसके बिना भी असर करता है, पर तब उसका असर इमेज के बाकी हिस्से तक ज़्यादा पहुँचता है।
+Regional LoRA, LLM adapter (और Anima-3.8B के semantic connector) की layers लागू नहीं करता।
+
 DoRA LoRAs, `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) के साथ-साथ kohya layout में भी, अपनी magnitudes के साथ लागू होते हैं। DoRA, GGUF, int8 और fp8 builds पर चलता है, लेकिन bitsandbytes NF4 या LLM.int8 weights पर नहीं।
 

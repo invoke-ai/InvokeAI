@@ -36,7 +36,8 @@ def random_lora(transformer: torch.nn.Module, prefix: str, seed: int, names: lis
 def _record_residuals(module: torch.nn.Module, record) -> None:
     def hook(module: torch.nn.Module, inputs: tuple[torch.Tensor, ...], output: torch.Tensor) -> None:
         x = inputs[0][..., : module.in_features]
-        record(x[0], (output - torch.nn.functional.linear(x, module.weight, module.bias))[0])
+        residual = output - torch.nn.functional.linear(x, module.weight, module.bias)
+        record(x.flatten(0, -2), residual.flatten(0, -2))
 
     module.register_forward_hook(hook)
 
