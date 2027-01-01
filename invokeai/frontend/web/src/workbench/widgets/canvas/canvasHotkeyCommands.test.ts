@@ -32,7 +32,12 @@ vi.mock('@workbench/widgets/layers/layerCommands', async (importOriginal) => ({
 
 import { CANVAS_HEADER_HOTKEYS } from './canvasHeaderCommands';
 import { CANVAS_ONLY_HOTKEYS, executeCanvasHotkeyCommand, type CanvasHotkeyContext } from './canvasHotkeyCommands';
-import { CANVAS_COMPANION_HOTKEYS, type HotkeyTableEntry, reportMergeDownRefusal } from './canvasToolCommands';
+import {
+  CANVAS_COMPANION_HOTKEYS,
+  type HotkeyTableEntry,
+  reportMergeDownRefusal,
+  reportTransformRefusal,
+} from './canvasToolCommands';
 
 const rasterLayer = (id: string, overrides: Partial<CanvasLayerContract> = {}): CanvasLayerContract =>
   ({
@@ -259,6 +264,39 @@ describe('layer commands', () => {
     expect(command).toHaveBeenCalledExactlyOnceWith(ctx.layerCommands, ['a', 'b']);
   });
 
+  it('Delete removes the splits through selected warp anchors, and nothing else', () => {
+    const removeSelectedWarpSplits = vi.fn(() => true);
+    const engine = createEngine({
+      hasSelection: true,
+      transformSession: { mode: 'warp' } as CanvasInteractionState['transformSession'],
+      transformWarpEdit: { armedSplit: null, selection: [4] },
+    });
+    Object.assign(engine.layers, { transformEdit: { removeSelectedWarpSplits } });
+
+    run('canvas.deleteSelected', { engine });
+
+    expect(removeSelectedWarpSplits).toHaveBeenCalledOnce();
+    expect(engine.selection.eraseSelection).not.toHaveBeenCalled();
+    expect(deleteLayers).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Warp mode with no anchors selected', 'warp', []],
+    ['another mode with a stale anchor selection', 'distort', [4]],
+  ] as const)('Delete deletes the layer in %s', (_name, mode, selection) => {
+    const removeSelectedWarpSplits = vi.fn(() => true);
+    const engine = createEngine({
+      transformSession: { mode } as CanvasInteractionState['transformSession'],
+      transformWarpEdit: { armedSplit: null, selection: [...selection] },
+    });
+    Object.assign(engine.layers, { transformEdit: { removeSelectedWarpSplits } });
+
+    run('canvas.deleteSelected', { engine });
+
+    expect(deleteLayers).toHaveBeenCalledOnce();
+    expect(removeSelectedWarpSplits).not.toHaveBeenCalled();
+  });
+
   it('Delete erases a live pixel selection instead of deleting layers', () => {
     const engine = run('canvas.deleteSelected', { engine: createEngine({ hasSelection: true }) });
     expect(engine.selection.eraseSelection).toHaveBeenCalledOnce();
@@ -314,6 +352,56 @@ describe('tool selection', () => {
     const engine = run('canvas.transformSelected');
     expect(engine.layers.beginTransform).toHaveBeenCalledExactlyOnceWith('a');
     expect(engine.tools.setTool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['canvas.skewSelected', 'skew'],
+    ['canvas.distortSelected', 'distort'],
+    ['canvas.perspectiveSelected', 'perspective'],
+    ['canvas.warpSelected', 'warp'],
+  ])('%s opens the session on the selected leaf in %s mode, reporting refusals', (commandId, mode) => {
+    const engine = createEngine();
+    engine.layers.beginTransform.mockReturnValue('ineligible');
+    const ctx = contextOf({ engine });
+
+    executeCanvasHotkeyCommand(commandId, ctx);
+
+    expect(engine.layers.beginTransform).toHaveBeenCalledExactlyOnceWith('a', { mode });
+    expect(ctx.reportTransformRefusal).toHaveBeenCalledExactlyOnceWith('ineligible', 'a');
+  });
+
+  it('says when a mode command opened Free because the layer cannot warp, not while its session waits', () => {
+    const notice = vi.fn();
+    const canWarp = contextOf({
+      engine: createEngine({ transformWarp: {} as CanvasInteractionState['transformWarp'] }),
+    });
+    executeCanvasHotkeyCommand('canvas.warpSelected', canWarp);
+    expect(canWarp.reportTransformRefusal).not.toHaveBeenCalled();
+
+    const waiting = contextOf({ engine: createEngine({ transformSession: null, transformWarp: null }) });
+    executeCanvasHotkeyCommand('canvas.warpSelected', waiting);
+    expect(waiting.reportTransformRefusal).not.toHaveBeenCalled();
+
+    const freeOnly = contextOf({
+      engine: createEngine({
+        transformSession: { layerId: 'a', mode: 'free' } as CanvasInteractionState['transformSession'],
+        transformWarp: null,
+      }),
+    });
+    executeCanvasHotkeyCommand('canvas.warpSelected', freeOnly);
+    expect(freeOnly.reportTransformRefusal).toHaveBeenCalledExactlyOnceWith('free-only', 'a');
+
+    reportTransformRefusal(
+      'free-only',
+      { id: 'a', name: 'Vector' },
+      { error: vi.fn(), notice },
+      ((key: string) => key) as TFunction
+    );
+    expect(notice).toHaveBeenCalledExactlyOnceWith(
+      'transform:free-only:a',
+      'widgets.layers.actions.transformFreeOnly',
+      'widgets.transform.modeUnavailable'
+    );
   });
 });
 

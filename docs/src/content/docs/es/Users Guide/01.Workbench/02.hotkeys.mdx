@@ -106,8 +106,8 @@ Estos funcionan mientras el Canvas tiene el foco. Las teclas de herramientas, ta
 | <kbd>[</kbd> / <kbd>]</kbd> | Decrease brush/eraser size / Increase brush/eraser size | Cambia el tamaño del pincel o del borrador |
 | <kbd>X</kbd> | Swap foreground and background colors | Intercambia el par de colores |
 | <kbd>D</kbd> | Reset colors to black and white | Restablece el par de colores |
-| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Deshace la última edición del lienzo |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> o <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Rehace la edición del lienzo que deshiciste |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Deshace la última edición del lienzo. Mientras hay una transformación abierta, retrocede primero por los cambios de la propia transformación |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> o <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Rehace la edición del lienzo que deshiciste. Mientras hay una transformación abierta, avanza primero por los cambios de la propia transformación |
 
 **Select generation frame tool** no tiene tecla predeterminada, porque <kbd>C</kbd> ya selecciona la herramienta de marco mientras la mantienes pulsada.
 
@@ -119,7 +119,7 @@ Estos funcionan mientras el Canvas tiene el foco. Las teclas de herramientas, ta
 | <kbd>Q</kbd> | Quick switch to bookmarked or previous layer | Selecciona la capa marcada, o la capa que tenías seleccionada antes |
 | Teclas de flecha | Nudge layer left, right, up, down | Mueve la capa seleccionada 1 px. Con más de un resultado preparado o en generación, <kbd>←</kbd> y <kbd>→</kbd> recorren los resultados en su lugar, salvo que esté activa la herramienta Move o Transform. |
 | <kbd>Shift</kbd>+teclas de flecha | Nudge layer left, right, up, down 10px | Mueve la capa seleccionada 10 px |
-| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete selected canvas item | Borra los píxeles seleccionados cuando hay una selección; si no, elimina las capas seleccionadas |
+| <kbd>Delete</kbd> o <kbd>Backspace</kbd> | Delete selected canvas item | Borra los píxeles seleccionados cuando hay una selección; si no, elimina las capas seleccionadas. Mientras deformas una capa en modo Warp con anclas seleccionadas, quita en su lugar las líneas de división que pasan por ellas |
 | <kbd>Shift</kbd>+<kbd>C</kbd> | Clear selected mask | Vacía la capa de máscara seleccionada |
 | <kbd>Shift</kbd>+<kbd>H</kbd> | Hide control, guidance and mask layers | Oculta o muestra las capas de control, de guía y de máscara |
 | <kbd>Mod</kbd>+<kbd>C</kbd> / <kbd>Mod</kbd>+<kbd>X</kbd> | Copy selection / Cut selection | Copia o corta la selección |
@@ -145,7 +145,7 @@ Estos funcionan mientras el Canvas tiene el foco. Las teclas de herramientas, ta
 | <kbd>=</kbd> o <kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> | Zoom in / Zoom out | Pasa al siguiente nivel del menú de zoom, alrededor del centro de la vista |
 | <kbd>Mod</kbd>+<kbd>0</kbd> | Fit to view | Encaja el marco de generación y todas las capas en la vista |
 
-**Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** y **Save Frame to Gallery** no tienen teclas predeterminadas.
+**Skew selected layer**, **Distort selected layer**, **Perspective-transform selected layer**, **Warp selected layer**, **Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** y **Save Frame to Gallery** no tienen teclas predeterminadas. Los cuatro primeros empiezan a transformar la capa seleccionada en ese modo, igual que <kbd>Shift</kbd>+<kbd>T</kbd> lo hace en el modo Free.
 
 ### Barra de preparación
 

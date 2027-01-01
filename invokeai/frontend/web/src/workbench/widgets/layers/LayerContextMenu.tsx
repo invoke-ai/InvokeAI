@@ -256,10 +256,6 @@ const LayerMenu = ({
   const canvas = useActiveProjectSelector((project) => project.canvas);
   const { document } = canvas;
   const { bbox } = document;
-  const documentRect = useMemo(
-    () => ({ height: document.height, width: document.width, x: 0, y: 0 }),
-    [document.height, document.width]
-  );
   const documentEditingLocked = useCanvasDocumentEditingLocked(engine);
   const { selectedIds } = useLayerPanelState(projectId, document.selectedLayerId);
   const hasLiveContent = useCanvasEngineRead(
@@ -621,12 +617,12 @@ const LayerMenu = ({
   }, [engine, layer.id, layer.name, makeStatusError, notify, t]);
 
   const handleFitToBbox = useCallback(() => {
-    const transform = fitLayerTransformToBbox(layer, bbox, documentRect);
+    const transform = fitLayerTransformToBbox(getSourceContentRect(layer, document), bbox);
     if (!transform) {
       throw makeStatusError('empty');
     }
     patchBase(getActionLabel('fit-to-bbox'), { transform });
-  }, [bbox, documentRect, getActionLabel, layer, makeStatusError, patchBase]);
+  }, [bbox, document, getActionLabel, layer, makeStatusError, patchBase]);
 
   const handleFlip = useCallback(
     (direction: 'horizontal' | 'vertical') => {

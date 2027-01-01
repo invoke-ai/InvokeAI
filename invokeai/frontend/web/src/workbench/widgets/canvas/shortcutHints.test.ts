@@ -24,6 +24,8 @@ const state = {
   operation: null,
   samVisual: false,
   shapeKind: 'rect',
+  transformMode: null,
+  canWarp: false,
 };
 const hintLabels = (input: Parameters<typeof getCanvasShortcutHints>[0]) =>
   getCanvasShortcutHints(input).hints.map((hint) => ('commandId' in hint ? hint.commandId : hint.labelKey));
@@ -103,6 +105,20 @@ describe('Canvas gesture guidance', () => {
     expect(marquee).toContain('workbench.shortcuts.actions.addBeforeDrag');
     expect(marquee).toContain('workbench.shortcuts.actions.constrainDuringDrag');
     expect(marquee).not.toContain('workbench.shortcuts.actions.sample');
+  });
+
+  it('teaches each transform mode its own drags, and the Mod shortcuts only where the layer can warp', () => {
+    const transform = { ...state, activeTool: 'transform' as const, hasTransform: true };
+    const distortCorner = 'workbench.shortcuts.actions.distortCorner';
+    expect(hintLabels({ ...transform, canWarp: true, transformMode: 'free' })).toContain(distortCorner);
+    expect(hintLabels({ ...transform, canWarp: false, transformMode: 'free' })).not.toContain(distortCorner);
+    const warp = hintLabels({ ...transform, canWarp: true, transformMode: 'warp' });
+    expect(warp.slice(0, 2)).toEqual(['workbench.shortcuts.actions.apply', 'workbench.shortcuts.actions.cancel']);
+    expect(warp).toContain('workbench.shortcuts.actions.splitWarp');
+    expect(warp).not.toContain('workbench.shortcuts.actions.scaleCenter');
+    expect(hintLabels({ ...transform, canWarp: true, transformMode: 'perspective' })).toContain(
+      'workbench.shortcuts.actions.slideSide'
+    );
   });
 
   it('replaces freehand instructions for polygons and restores selection/history commands only when available', () => {

@@ -5,23 +5,31 @@ import type {
   ToolPropertyGroup,
 } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
-import { createListCollection, Flex, Text } from '@chakra-ui/react';
+import { createListCollection, Flex, Grid, Stack, Text } from '@chakra-ui/react';
 import { AspectRatioLockButton, AspectRatioPicker } from '@features/generation/components';
 import { getLockedAspectRatioSettings } from '@features/generation/settings';
 import { Button } from '@platform/ui/Button';
 import { Select } from '@platform/ui/Select';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { sharesGenerateFrameLock } from '@workbench/autoRoutePolicy';
-import { bboxMinSize, lookupDocumentLeaf } from '@workbench/canvas-engine/api';
+import {
+  bboxMinSize,
+  getSourceContentRect,
+  smoothedWarpFilter,
+  transformFrameRect,
+  warpBakeFilter,
+  warpHonoursSmoothing,
+  willTransformApplyRasterize,
+} from '@workbench/canvas-engine/api';
 import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { getBboxSizeForRatio, resizeBboxAroundCentre } from '@workbench/widgets/canvas/bboxGrid';
 import {
-  useCanvasDocumentEditingLocked,
   useCanvasHasFloatingSelection,
   usePendingTransformLayerId,
   useTransformOptions,
   useTransformSession,
+  useTransformWarpState,
 } from '@workbench/widgets/canvas/engineStoreHooks';
 import {
   ApplyCancelBar,
@@ -36,6 +44,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { LayerTransformRows, layerPositionText, PositionFields, useLayerTransformEditor } from './layerTransformFields';
+import { TransformModeSettings, useTransformTarget } from './TransformModeSettings';
 import { useBboxEditor } from './useBboxEditor';
 
 /** Share geometry rows across frame, selected layer, and transform session to preserve X/Y DOM identity. */
@@ -71,44 +80,70 @@ const GeometryPositionSettings = ({ engine }: ToolFormProps) => {
   );
 };
 
-const RESAMPLE_MODES = createListCollection({
-  items: [
-    { label: 'Bilinear', value: 'bilinear' },
-    { label: 'Bicubic', value: 'bicubic' },
-    { label: 'Hamming', value: 'hamming' },
-    { label: 'Lanczos', value: 'lanczos' },
-  ],
-});
+interface ResampleItem {
+  disabled?: boolean;
+  label: string;
+  value: TransformOptions['resampleMode'];
+}
+const RESAMPLE_ITEMS: ResampleItem[] = [
+  { label: 'Bilinear', value: 'bilinear' },
+  { label: 'Bicubic', value: 'bicubic' },
+  { label: 'Hamming', value: 'hamming' },
+  { label: 'Lanczos', value: 'lanczos' },
+];
+const RESAMPLE_MODES = createListCollection({ items: RESAMPLE_ITEMS });
+let warpResampleModes: typeof RESAMPLE_MODES | undefined;
+/**
+ * Only the modes a warp can sample with stay choosable. Built on first use: the engine's chunk can still be
+ * initialising when this module evaluates.
+ */
+const getWarpResampleModes = (): typeof RESAMPLE_MODES =>
+  (warpResampleModes ??= createListCollection<ResampleItem>({
+    items: RESAMPLE_ITEMS.map((item) => ({ ...item, disabled: smoothedWarpFilter(item.value) !== item.value })),
+  }));
+
+/**
+ * Stacks every line that can show here in one cell, so showing, hiding or swapping them never moves the rows below
+ * mid-drag; `shown` is the visible one, or none.
+ */
+const ReservedLines = ({ lines, shown }: { lines: readonly string[]; shown: string | null }) =>
+  lines.length > 0 ? (
+    <Grid>
+      {lines.map((line) => (
+        <Text
+          key={line}
+          color="fg.muted"
+          fontSize="xs"
+          gridArea="1 / 1"
+          visibility={line === shown ? 'visible' : 'hidden'}
+        >
+          {line}
+        </Text>
+      ))}
+    </Grid>
+  ) : null;
 
 /** Transform-tool options act on its existing preview session, never on the layer-properties write path. */
 const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
-  const session = useTransformSession(engine);
+  const { editable, selected, session } = useTransformTarget(engine);
   const options = useTransformOptions(engine);
-  const locked = useCanvasDocumentEditingLocked(engine);
-  const hasFloat = useCanvasHasFloatingSelection(engine);
+  const warpState = useTransformWarpState(engine);
+  const warped = warpState === 'warped';
   const [error, setError] = useState<{ layerId: string; message: string } | null>(null);
-  const selected = useActiveProjectSelector(
-    (project): { layer: CanvasLayerContract; locked: boolean } | null => {
-      const document = project.canvas.document;
-      const leaf = document.selectedLayerId ? lookupDocumentLeaf(document, document.selectedLayerId) : null;
-      return leaf ? { layer: leaf.layer, locked: leaf.effectiveLocked } : null;
-    },
-    (a, b) => a?.layer === b?.layer && a?.locked === b?.locked
-  );
-  const editable =
-    !!session &&
-    !!selected &&
-    session.layerId === selected.layer.id &&
-    !session.processing &&
-    !selected.locked &&
-    !locked &&
-    !hasFloat;
   const pixelSource =
     selected &&
     (selected.layer.type === 'raster' || selected.layer.type === 'control') &&
     (selected.layer.source.type === 'image' || selected.layer.source.type === 'paint');
-  const smoothingAvailable = editable && !!pixelSource;
+  const warpSmoothable = !!selected && warpHonoursSmoothing(selected.layer);
+  const smoothableWarp = warped && warpSmoothable;
+  const smoothingAvailable = editable && (warped ? warpSmoothable : !!pixelSource);
+  const plainHint = options.smoothing ? t('widgets.transform.smoothingHint') : null;
+  const warpHint = warpState !== 'none' && warpSmoothable ? t('widgets.transform.warpResampleHint') : null;
+  const hintLines = useMemo(
+    () => [plainHint, warpHint].filter((line): line is string => line !== null),
+    [plainHint, warpHint]
+  );
   const fitCollection = useMemo(
     () =>
       createListCollection({
@@ -120,7 +155,8 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
       }),
     [t]
   );
-  const resampleValue = useMemo(() => [options.resampleMode], [options.resampleMode]);
+  const resampleMode = warped && selected ? warpBakeFilter(selected.layer, options) : options.resampleMode;
+  const resampleValue = useMemo(() => [resampleMode], [resampleMode]);
   const fitValue = useMemo(() => [options.fitMode], [options.fitMode]);
   const setSmoothing = useCallback(
     (smoothing: boolean) => engine.interaction.set('transformOptions', { ...options, smoothing }),
@@ -150,12 +186,12 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
     if (!editable || !selected || !document || !session) {
       return;
     }
-    const transform = fitLayerTransformToBbox(
-      selected.layer,
-      document.bbox,
-      { ...document.bbox, width: document.width, height: document.height },
-      options.fitMode
+    // The frame the handles show: a warped layer fits by its warped bounds.
+    const frame = transformFrameRect(
+      getSourceContentRect(selected.layer, document),
+      engine.interaction.get('transformWarp')
     );
+    const transform = fitLayerTransformToBbox(frame, document.bbox, options.fitMode);
     if (!transform) {
       setError({ layerId: selected.layer.id, message: t('widgets.canvas.structural.notReady') });
       return;
@@ -179,7 +215,7 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
       <PropertyControlRow label={t('widgets.transform.resampleMode')} labelWidth="6rem">
         <Select
           aria-label={t('widgets.transform.resampleMode')}
-          collection={RESAMPLE_MODES}
+          collection={smoothableWarp ? getWarpResampleModes() : RESAMPLE_MODES}
           disabled={!smoothingAvailable || !options.smoothing}
           gridColumn="2 / -1"
           value={resampleValue}
@@ -202,11 +238,7 @@ const TransformResamplingSettings = ({ engine }: ToolFormProps) => {
           </Button>
         </Flex>
       </PropertyControlRow>
-      {options.smoothing ? (
-        <Text color="fg.muted" fontSize="xs">
-          {t('widgets.transform.smoothingHint')}
-        </Text>
-      ) : null}
+      <ReservedLines lines={hintLines} shown={warped ? warpHint : plainHint} />
     </>
   );
 };
@@ -318,11 +350,31 @@ const FrameSizeSettings = ({ engine }: ToolFormProps) => {
   );
 };
 
+const rasterizeNoticeKey = (layer: CanvasLayerContract): string => {
+  const kind = layer.type === 'raster' ? layer.source.type : null;
+  return kind === 'text'
+    ? 'widgets.transform.rasterizeNotice.text'
+    : kind === 'shape'
+      ? 'widgets.transform.rasterizeNotice.shape'
+      : kind === 'gradient'
+        ? 'widgets.transform.rasterizeNotice.gradient'
+        : 'widgets.transform.rasterizeNotice.layer';
+};
+
 /** Apply / Cancel stay live for a floating selection; the numerics edit the settled selected layer. */
 const TransformActions = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
   const session = useTransformSession(engine);
   const hasFloat = useCanvasHasFloatingSelection(engine);
+  const { selected } = useTransformTarget(engine);
+  const warpState = useTransformWarpState(engine);
+  const sessionLayer = selected && session?.layerId === selected.layer.id ? selected.layer : null;
+  // Reserved while the session can warp, so the first distortion does not push Apply down under the pointer.
+  const rasterizeNotice =
+    sessionLayer && warpState !== 'none' && willTransformApplyRasterize(sessionLayer, true)
+      ? t(rasterizeNoticeKey(sessionLayer))
+      : null;
+  const rasterizeLines = useMemo(() => (rasterizeNotice ? [rasterizeNotice] : []), [rasterizeNotice]);
   const isPending = usePendingTransformLayerId(engine) !== null;
   const disabled = !session && !hasFloat;
   const onApply = useCallback(() => engine.layers.applyTransform(), [engine]);
@@ -339,24 +391,27 @@ const TransformActions = ({ engine }: ToolFormProps) => {
         ? t('widgets.canvas.transformPending')
         : '';
   return (
-    <ApplyCancelBar
-      applyDisabled={disabled || session?.processing === true}
-      applyLoading={session?.processing}
-      applyLabel={session?.applyFailed ? t('common.retry') : undefined}
-      cancelDisabled={disabled}
-      onApply={onApply}
-      onCancel={onCancel}
-    >
-      {/* Always mounted, so screen readers hear the wait start and end as the live region's text changes. The
-          tooltip shows the whole line where a narrow pane truncates it. */}
-      <Text color={session?.applyFailed ? 'fg.error' : 'fg.muted'} role="status" truncate>
-        {pendingText ? (
-          <Tooltip content={pendingText}>
-            <span>{pendingText}</span>
-          </Tooltip>
-        ) : null}
-      </Text>
-    </ApplyCancelBar>
+    <Stack gap="1">
+      <ReservedLines lines={rasterizeLines} shown={warpState === 'warped' ? rasterizeNotice : null} />
+      <ApplyCancelBar
+        applyDisabled={disabled || session?.processing === true}
+        applyLoading={session?.processing}
+        applyLabel={session?.applyFailed ? t('common.retry') : undefined}
+        cancelDisabled={disabled}
+        onApply={onApply}
+        onCancel={onCancel}
+      >
+        {/* Always mounted, so screen readers hear the wait start and end as the live region's text changes. The
+            tooltip shows the whole line where a narrow pane truncates it. */}
+        <Text color={session?.applyFailed ? 'fg.error' : 'fg.muted'} role="status" truncate>
+          {pendingText ? (
+            <Tooltip content={pendingText}>
+              <span>{pendingText}</span>
+            </Tooltip>
+          ) : null}
+        </Text>
+      </ApplyCancelBar>
+    </Stack>
   );
 };
 
@@ -380,6 +435,7 @@ export const bboxForm: ToolPropertyForm = {
 export const transformForm: ToolPropertyForm = {
   actions: TransformActions,
   groups: [
+    { body: TransformModeSettings, hideLabel: true, id: 'transform-mode', labelKey: 'widgets.transform.mode' },
     { body: TransformResamplingSettings, id: 'transform-resampling', labelKey: 'widgets.transform.resampling' },
     { ...POSITION_GROUP, hideLabel: true },
     { body: LayerTransformRows, id: 'transform-geometry', labelKey: 'widgets.transform.title', hideLabel: true },

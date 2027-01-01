@@ -8,9 +8,10 @@ import type {
 } from '@workbench/canvas-engine/contracts';
 import type { Mat2d } from '@workbench/canvas-engine/types';
 
+import { createCanvasDiagnostics } from '@workbench/canvas-engine/diagnostics';
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { identity } from '@workbench/canvas-engine/math/mat2d';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { RasterCallLogEntry, StubRasterSurface } from './raster.testStub';
 
@@ -135,6 +136,66 @@ describe('compositeDocument', () => {
     const drawImages = target.callLog.filter((entry) => entry.op === 'drawImage');
     expect(drawImages).toHaveLength(1);
     expect(drawImages[0]!.args[0]).toBe(isolated.surface.canvas);
+  });
+
+  describe('layer previews', () => {
+    const PREVIEW_RECT = { height: 40, width: 40, x: 50, y: 50 };
+
+    it('stretches a preview over its rect with smoothing, and culls by where the preview lands', () => {
+      const backend = createTestStubRasterBackend();
+      const caches = createLayerCacheStore(backend);
+      caches.getOrCreate('a', 10, 10);
+      const preview = backend.createSurface(20, 20);
+      const target = backend.createSurface(200, 200);
+
+      compositeDocument(target, makeDoc([rasterLayer('a')]), caches, VIEW, {
+        backend,
+        damage: { kind: 'regions', regions: [{ layerId: 'a', rect: { height: 5, width: 5, x: 60, y: 60 } }] },
+        imageSmoothing: false,
+        layerPreviews: new Map([['a', { displayed: true, rect: PREVIEW_RECT, surface: preview, version: 1 }]]),
+      });
+
+      const drawIndex = target.callLog.findIndex((entry) => entry.op === 'drawImage');
+      expect(target.callLog[drawIndex]!.args).toEqual([preview.canvas, 50, 50, 40, 40]);
+      expect(findSet(target.callLog.slice(0, drawIndex), 'imageSmoothingEnabled').at(-1)).toBe(true);
+      expect(findSet(target.callLog.slice(drawIndex), 'imageSmoothingEnabled')[0]).toBe(false);
+    });
+
+    it('fills a previewed mask through its stretched coverage, re-deriving the whole fill when the version steps', () => {
+      const backend = createTestStubRasterBackend();
+      const caches = createLayerCacheStore(backend);
+      caches.getOrCreate('m', 10, 10);
+      const diagnostics = createCanvasDiagnostics(true);
+      const derivedSurfaces = createDerivedSurfaceCache(diagnostics);
+      const coverage = backend.createSurface(20, 20);
+      const createSurface = vi.spyOn(backend, 'createSurface');
+      const draw = (version: number) => {
+        const target = backend.createSurface(200, 200);
+        compositeDocument(target, makeDoc([maskLayer('m')]), caches, VIEW, {
+          backend,
+          damageSince: () => ({ height: 5, width: 5, x: 0, y: 0 }),
+          derivedSurfaces,
+          layerPreviews: new Map([['m', { rect: PREVIEW_RECT, surface: coverage, version }]]),
+        });
+        return target.callLog.filter((entry) => entry.op === 'drawImage');
+      };
+
+      const [fill] = draw(1);
+      expect(fill!.args[0]).not.toBe(coverage.canvas);
+      expect(fill!.args.slice(1)).toEqual([50, 50, 40, 40]);
+      const fillSurface = createSurface.mock.results
+        .map(({ value }) => value as StubRasterSurface)
+        .find((surface) => surface.canvas === fill!.args[0])!;
+      const misses = diagnostics.snapshot().derivedCacheMisses;
+      draw(1);
+      expect(diagnostics.snapshot().derivedCacheMisses).toBe(misses);
+      fillSurface.callLog.length = 0;
+      draw(2);
+      expect(diagnostics.snapshot().derivedCacheMisses).toBe(misses + 1);
+      expect(fillSurface.callLog.filter((entry) => entry.op === 'fillRect').map((entry) => entry.args)).toEqual([
+        [0, 0, 20, 20],
+      ]);
+    });
   });
 
   it('applies per-layer opacity and maps blend mode to a composite operation', () => {
