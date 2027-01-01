@@ -1,5 +1,6 @@
 """Region LoRAs through the FLUX.2 Klein denoise node and loader."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,6 +24,8 @@ from invokeai.app.invocations.flux2.flux2_klein_lora_loader import (
 from invokeai.app.invocations.model import LoRAField, Qwen3EncoderField
 from invokeai.backend.flux2.extensions.regional_prompting_extension import Flux2RegionalPromptingExtension
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Flux2VariantType, ModelFormat, ModelType
+from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layers.base_layer_patch import patch_tensors
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -181,6 +184,91 @@ def test_every_lora_reaches_its_own_region_with_its_own_weight() -> None:
     _run(invocation, transformer, loras)
 
     assert_two_region_factors(records)
+
+
+def _whole_numbers(*shape: int) -> torch.Tensor:
+    """Fp32 values that survive the cast to bf16, which gives a LoRA's tensors memory of their own on the CPU too."""
+    return torch.randint(-2, 3, shape, generator=torch.Generator().manual_seed(6)).float()
+
+
+@pytest.mark.parametrize("key", ["x_embedder", "double_blocks.0.img_attn.qkv"], ids=["diffusers-key", "split-bfl-key"])
+@pytest.mark.parametrize("everywhere", [None, "sidecar", "merged"])
+def test_one_lora_used_several_times_is_held_once(monkeypatch, key: str, everywhere: str | None) -> None:
+    if everywhere == "merged":
+        # As on a GPU, where a LoRA applied before every sidecar is merged into the weights.
+        monkeypatch.setattr(LayerPatcher, "_is_any_part_of_layer_on_cpu", staticmethod(lambda _: False))
+    transformer = _transformer()
+    if key == "x_embedder":
+        module = transformer.x_embedder
+        up, down = _whole_numbers(16, 2), _whole_numbers(2, 128)
+        delta = up @ down
+    else:
+        module = transformer.transformer_blocks[0].attn.to_k
+        up, down = _whole_numbers(48, 2), _whole_numbers(2, 16)
+        delta = up[16:32] @ down
+    lora = ModelPatchRaw({_PREFIX + key: LoRALayer(up=up, mid=None, down=down, alpha=None, bias=None)})
+    regions = (regional_lora_field(_BASE, 1.0, "left_third"), regional_lora_field(_BASE, 0.5, "top_half"))
+    # On a grid of 6x4 tokens, of which the first region has two columns and the second two rows.
+    factors = torch.zeros(4, 6)
+    factors[:, :2] += 1.0
+    factors[:2, :] += 0.5
+    loras = []
+    if everywhere is not None:
+        loras.append(LoRAField(lora=model_id("lora", _BASE), weight=0.75))
+        factors += 0.75
+    weight = module.weight.detach().clone()
+    residuals: list[tuple[torch.Tensor, torch.Tensor]] = []
+    held: list[int] = []
+
+    def record(module: torch.nn.Module, inputs: tuple[torch.Tensor, ...], output: torch.Tensor) -> None:
+        x = inputs[0]
+        residuals.append((output - torch.nn.functional.linear(x, weight, module.bias), x @ delta.T))
+        tensors = [tensor for patch, _ in module._patches_and_weights for _, _, tensor in patch_tensors(patch)]
+        held.append(len({tensor.untyped_storage().data_ptr() for tensor in tensors if tensor.ndim == 2}))
+
+    module.register_forward_hook(record)
+    invocation = _flux2(
+        transformer=transformer_field(_BASE, *regions, loras=loras),
+        positive_text_conditioning=_prompt("two"),
+        negative_text_conditioning=None,
+        cfg_scale=1.0,
+        width=96,
+    )
+
+    _run(invocation, transformer, {"lora": lora})
+
+    assert residuals
+    for residual, full in residuals:
+        torch.testing.assert_close(residual, full * factors.reshape(1, -1, 1), atol=1e-4, rtol=1e-4)
+    # One up and one down.
+    assert set(held) == {2}
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_a_lora_used_several_times_leaves_the_cached_one_alone(fail: bool) -> None:
+    transformer = _transformer()
+    module = transformer.x_embedder
+    # With a bias, the patcher always moves the layer itself.
+    layer = LoRALayer(
+        up=_whole_numbers(16, 2), mid=None, down=_whole_numbers(2, 128), alpha=None, bias=_whole_numbers(16)
+    )
+    up, down = layer.up, layer.down
+    untouched: list[bool] = []
+
+    def record(*_args: Any) -> None:
+        untouched.append(layer.up is up and layer.down is down)
+        if fail:
+            raise InterruptedError
+
+    module.register_forward_hook(record)
+    field = transformer_field(_BASE, regional_lora_field(_BASE), regional_lora_field(_BASE, 0.5, "right"))
+
+    with pytest.raises(InterruptedError) if fail else nullcontext():
+        _run(_flux2(transformer=field), transformer, {"lora": ModelPatchRaw({f"{_PREFIX}x_embedder": layer})})
+
+    assert untouched and all(untouched)
+    assert layer.up is up and layer.down is down
+    assert module.get_num_patches() == 0
 
 
 @pytest.mark.parametrize(("weight", "counted"), [(1.0, 2), (0.0, 1)])
