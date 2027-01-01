@@ -337,8 +337,11 @@ class _SlotWaiter:
 
     user_id: str
     priority: int
-    item_id: int
+    # None while every eligible job is still reserved for Local workers.
+    item_id: int | None
     round_robin: bool
+    # Claims seen on the host before this job was chosen.
+    claims: int = 0
 
 
 # As in native round robin, who was served last outlives idle hosts and retired lanes.
@@ -356,8 +359,10 @@ class _RemoteHostSlots:
     Reducing capacity leaves existing leases intact and delays new claims until
     enough jobs finish. The remote queue still arbitrates its own submissions.
 
-    Each lane with eligible work waits in line, so a released lease goes to the
-    account the queue policy would serve next, not to whichever lane polls first.
+    In multi-user mode, lanes with eligible work wait in line, so a released lease
+    goes to the account the queue policy would serve next, not to whichever lane
+    polls first. While accounts compete, leases are granted one claim at a time: a
+    claim changes whose turn it is and which job each lane would take next.
     A lane must leave the line as soon as it no longer wants a lease.
     """
 
@@ -366,6 +371,9 @@ class _RemoteHostSlots:
         self._capacity = 1
         self._active = 0
         self._waiting: dict[threading.Thread, _SlotWaiter] = {}
+        # Lanes holding a lease they have not yet used to claim a job.
+        self._claiming: set[threading.Thread] = set()
+        self._claims = 0
 
     def set_capacity(self, capacity: int) -> None:
         with self._guard:
@@ -383,23 +391,42 @@ class _RemoteHostSlots:
             lane = threading.current_thread()
             mine = self._waiting.get(lane)
             if mine is not None:
-                ahead = [
-                    other.user_id
-                    for other in self._waiting.values()
-                    if other.user_id != mine.user_id and self._rank(other) < self._rank(mine)
-                ]
-                # Turns give each account one lease at a time; FIFO lets older work take several.
-                if (len(set(ahead)) if mine.round_robin else len(ahead)) >= free:
+                rivals = self._rivals(mine.user_id)
+                if rivals and (
+                    self._claiming
+                    or mine.item_id is None
+                    or mine.claims != self._claims
+                    or any(self._rank(rival) < self._rank(mine) for rival in rivals)
+                ):
                     return False
                 del self._waiting[lane]
+                self._claiming.add(lane)
             self._active += 1
             return True
 
+    def _rivals(self, user_id: str) -> list[_SlotWaiter]:
+        return [other for other in self._waiting.values() if other.user_id != user_id and other.item_id is not None]
+
     def _rank(self, waiter: _SlotWaiter) -> tuple[int, int]:
         # Match native dequeue: the account served longest ago, or else priority then age.
+        assert waiter.item_id is not None
         if waiter.round_robin:
             return _LAST_SERVED.get(waiter.user_id, 0), waiter.item_id
         return -waiter.priority, waiter.item_id
+
+    def claim_count(self) -> int:
+        with self._guard:
+            return self._claims
+
+    def is_contested(self, user_id: str) -> bool:
+        with self._guard:
+            return bool(self._rivals(user_id))
+
+    def record_claim(self, user_id: str) -> None:
+        with self._guard:
+            self._claims += 1
+            self._claiming.discard(threading.current_thread())
+            _record_service(user_id)
 
     def wait_in_line(self, waiter: _SlotWaiter) -> None:
         with self._guard:
@@ -413,6 +440,7 @@ class _RemoteHostSlots:
         with self._guard:
             if self._active < 1:
                 raise RuntimeError("Remote host slot released without acquisition")
+            self._claiming.discard(threading.current_thread())
             self._active -= 1
 
 
@@ -708,11 +736,32 @@ def _iter_worker_candidates(
     worker: WorkerSpec,
     excluded: set[int],
     item_ids: Iterable[int] | None = None,
+    turns: dict[int, int] | None = None,
+    local_reservation: int = 0,
 ) -> Iterator[tuple[int, Any, PoolSettings, WorkerSpec]]:
-    """Read authorized, unclaimed roots in the supplied discovery or claim order."""
+    """Read authorized, unclaimed roots in discovery order, or in claim order given the claim's turns and reservation."""
     excluded = excluded | _admission_retry_exclusions(services, worker)
     if item_ids is None:
         item_ids = _queue_root_priorities(services, queue_id=queue_id, user_id=user_id, statuses=("pending", "waiting"))
+    if turns:
+        priorities = item_ids if isinstance(item_ids, dict) else dict.fromkeys(item_ids, 0)
+        item_ids = _ordered_root_ids(priorities, turns)
+        # Rotation must not change the existing native reservation. Only when
+        # rotation differs from discovery order during the local grace period do
+        # we need a separate eligibility scan for the reserved Distributed roots.
+        if local_reservation and item_ids != list(priorities):
+            reserved_ids: set[int] = set()
+            for item_id, _, settings, _ in _iter_worker_candidates(
+                services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded, item_ids=priorities
+            ):
+                if settings.mode == "Distributed":
+                    reserved_ids.add(item_id)
+                    if len(reserved_ids) == local_reservation:
+                        break
+            excluded = excluded | reserved_ids
+            local_reservation = 0
+
+    reserved = 0
     for item_id in item_ids:
         if item_id in excluded:
             continue
@@ -723,8 +772,14 @@ def _iter_worker_candidates(
         if settings is None:
             continue
         job_worker = _matching_worker(settings, worker)
-        if job_worker is not None:
-            yield item_id, candidate, settings, job_worker
+        if job_worker is None:
+            continue
+        # Preserve the earliest eligible Distributed work for the idle Local GPUs.
+        # Remote Only remains remote-only and never participates in this reservation.
+        if settings.mode == "Distributed" and reserved < local_reservation:
+            reserved += 1
+            continue
+        yield item_id, candidate, settings, job_worker
 
 
 def _ordered_root_ids(priorities: dict[int, int], turns: dict[int, int]) -> list[int]:
@@ -750,6 +805,7 @@ def _claim_for_worker(
     local_reservation: int = 0,
     turns: dict[int, int] | None = None,
     active_item_ids: Collection[int] = (),
+    expected_item_id: int | None = None,
 ) -> tuple[Any, PoolSettings, WorkerSpec] | None:
     from invokeai.app.services.session_processor.session_processor_default import storage_maintenance_claim_guard
 
@@ -762,32 +818,20 @@ def _claim_for_worker(
     for item_id in tuple(turns):
         if item_id not in priorities and item_id not in active_item_ids:
             del turns[item_id]
-    ordered_ids = _ordered_root_ids(priorities, turns)
 
-    # Rotation must not change the existing native reservation. Only when
-    # rotation differs from discovery order during the local grace period do
-    # we need a separate eligibility scan for the reserved Distributed roots.
-    if local_reservation and ordered_ids != list(priorities):
-        reserved_ids: set[int] = set()
-        for item_id, _, settings, _ in _iter_worker_candidates(
-            services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded, item_ids=priorities
-        ):
-            if settings.mode == "Distributed":
-                reserved_ids.add(item_id)
-                if len(reserved_ids) == local_reservation:
-                    break
-        excluded = excluded | reserved_ids
-        local_reservation = 0
-
-    reserved = 0
     for item_id, candidate, settings, job_worker in _iter_worker_candidates(
-        services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded, item_ids=ordered_ids
+        services,
+        queue_id=queue_id,
+        user_id=user_id,
+        worker=worker,
+        excluded=excluded,
+        item_ids=priorities,
+        turns=turns,
+        local_reservation=local_reservation,
     ):
-        # Preserve the earliest eligible Distributed work for the idle Local GPUs.
-        # Remote Only remains remote-only and never participates in this reservation.
-        if settings.mode == "Distributed" and reserved < local_reservation:
-            reserved += 1
-            continue
+        if expected_item_id is not None and item_id != expected_item_id:
+            # The lane won its host slot with a job that is no longer its next one.
+            return None
 
         # Share the native claim boundary, not a second remote maintenance lock.
         # Keep graph inspection and network work outside this nonblocking guard.
@@ -839,16 +883,28 @@ def _has_eligible_item(
     worker: WorkerSpec,
     excluded: set[int] | None = None,
     head: list[tuple[int, int]] | None = None,
+    turns: dict[int, int] | None = None,
+    local_reservation: int = 0,
 ) -> bool:
-    """Whether a root is ready; ``head`` receives the first one's priority and item ID."""
+    """Whether a root is ready. ``head`` receives the priority and item ID of the one a claim would take now."""
+    excluded = excluded or set()
     found = next(
         _iter_worker_candidates(
-            services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded or set()
+            services,
+            queue_id=queue_id,
+            user_id=user_id,
+            worker=worker,
+            excluded=excluded,
+            turns=turns,
+            local_reservation=local_reservation,
         ),
         None,
     )
     if found is None:
-        return False
+        # Work reserved for Local workers still keeps the lane ready.
+        return bool(local_reservation) and _has_eligible_item(
+            services, queue_id=queue_id, user_id=user_id, worker=worker, excluded=excluded
+        )
     if head is not None:
         item_id, candidate, _, _ = found
         head.append((getattr(candidate, "priority", 0), item_id))
@@ -2368,6 +2424,8 @@ class _RemoteWorkerPool:
         last_unavailable_log = 0.0
         local_preference_first_seen: float | None = None
         attempted = False
+        # Accounts compete for a host only in multi-user mode, as in native dequeue.
+        multiuser = bool(self.services.configuration.multiuser)
 
         while not self._is_stopping():
             # Offline and paused lanes must not keep authenticating for revoked owners.
@@ -2392,6 +2450,7 @@ class _RemoteWorkerPool:
             with self._claim_guard:
                 self._prune_permanent_failures(force=not attempted)
                 worker_excluded = self._excluded_for_worker(worker, excluded, include_active=False)
+                turns = dict(self._retry_turns)
 
             # Preserve the ready turn across a slow availability probe.
             probe_exclusions = _admission_retry_exclusions(self.services, worker)
@@ -2410,16 +2469,24 @@ class _RemoteWorkerPool:
                 return
             attempted = True
 
+            lock = _slot_lock(worker)
             head: list[tuple[int, int]] = []
+            ranking: dict[str, Any] = {}
+            preference_seen = local_preference_first_seen
+            if multiuser:
+                # Count claims before choosing a job, so a later claim makes the choice stale.
+                claims = lock.claim_count()
+                reservation, preference_seen = _local_worker_reservation(self.services, local_preference_first_seen)
+                ranking = {"head": head, "turns": turns, "local_reservation": reservation}
             if not _has_eligible_item(
                 self.services,
                 queue_id=self.queue_id,
                 user_id=self.user_id,
                 worker=worker,
                 excluded=worker_excluded | probe_exclusions,
-                head=head,
+                **ranking,
             ):
-                _slot_lock(worker).leave_line()
+                lock.leave_line()
                 local_preference_first_seen = None
                 idle_checks += 1
                 if idle_checks >= 4:
@@ -2431,17 +2498,20 @@ class _RemoteWorkerPool:
 
             idle_checks = 0
             if _queue_is_paused(self.services) or storage_maintenance_active(self.services):
-                _slot_lock(worker).leave_line()
+                lock.leave_line()
                 local_preference_first_seen = None
                 time.sleep(0.25)
                 continue
 
-            lock = _slot_lock(worker)
-            priority, item_id = head[0] if head else (0, 0)
-            lock.wait_in_line(
-                _SlotWaiter(self.user_id, priority, item_id, round_robin=_takes_user_turns(self.services))
-            )
+            priority, head_item_id = head[0] if head else (0, None)
+            if multiuser:
+                lock.wait_in_line(
+                    _SlotWaiter(self.user_id, priority, head_item_id, _takes_user_turns(self.services), claims)
+                )
             if not lock.acquire(blocking=False):
+                if head_item_id is None:
+                    # Let the local preference expire while other accounts hold the host.
+                    local_preference_first_seen = preference_seen
                 time.sleep(0.05)
                 continue
 
@@ -2512,6 +2582,7 @@ class _RemoteWorkerPool:
                     if self._is_stopping():
                         return
                     worker_excluded = self._excluded_for_worker(worker, excluded)
+                    expected_item_id = head_item_id if lock.is_contested(self.user_id) else None
                     claimed = _claim_for_worker(
                         self.services,
                         queue_id=self.queue_id,
@@ -2521,10 +2592,11 @@ class _RemoteWorkerPool:
                         local_reservation=local_reservation,
                         turns=self._retry_turns,
                         active_item_ids=self._active_item_ids,
+                        expected_item_id=expected_item_id,
                     )
                     if claimed is not None:
                         self._active_item_ids.add(int(claimed[0].item_id))
-                        _record_service(self.user_id)
+                        lock.record_claim(self.user_id)
                 if claimed is None:
                     if isinstance(probe_rejection, RemoteWorkerPolicyError):
                         # A URL revoked since the probe began cannot be claimed.
@@ -2952,7 +3024,7 @@ def _has_equivalent_wakeup_locked(state: _PoolScheduler, request: tuple[int, str
         return due.deadline is not None
     if not capacity_wait:
         return due is not None or state.rescan
-    return due is None and state.rescan and len(state.pending) >= _MAX_PENDING_SCHEDULE_IDS
+    return request not in state.pending and state.rescan and len(state.pending) >= _MAX_PENDING_SCHEDULE_IDS
 
 
 def _roots_needing_wakeup(services: Any, item_ids: Iterable[int], worker_key: str, capacity_wait: bool) -> list[int]:
