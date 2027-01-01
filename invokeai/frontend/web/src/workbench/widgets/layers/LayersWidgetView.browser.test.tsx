@@ -210,6 +210,33 @@ describe('layers panel context menus', () => {
   });
 });
 
+describe('layers panel focus', () => {
+  it("focuses the prompt of guidance added from a mask's settings and commits what is typed there", async () => {
+    await mountPanel({
+      layers: [layerContract('art', 'raster', { name: 'Art' }), layerContract('m1', 'inpaint_mask', { name: 'Mask' })],
+    });
+    const mask = page.getByRole('treeitem', { name: /^Mask/ });
+    await userEvent.click(mask);
+    // As in Safari, where a clicked button takes no focus: the row blurs to nothing.
+    await act(() => (mask.element() as HTMLElement).blur());
+
+    await userEvent.click(page.getByRole('button', { name: 'Add regional guidance', exact: true }));
+
+    await expect
+      .element(page.getByRole('treeitem', { name: 'Regional guidance' }))
+      .toHaveAttribute('aria-selected', 'true');
+    await expect.element(page.getByRole('textbox', { name: 'Positive prompt' })).toHaveFocus();
+
+    await userEvent.keyboard('a red fox');
+    await userEvent.tab();
+    const mask1 = () => store().getSnapshot().activeProject.canvas.document.stacks.inpaint_mask[0];
+    await expect.poll(mask1).toMatchObject({ guidance: { isEnabled: true, positivePrompt: 'a red fox' } });
+    await act(() => harness.engine!.history.undo());
+    await act(() => harness.engine!.history.undo());
+    expect(mask1()).not.toHaveProperty('guidance');
+  });
+});
+
 describe('layer editor panes', () => {
   it('disables Layer and Tool with nothing to show and brings them back for a selection, a pick or a reveal', async () => {
     await mountPanel();

@@ -203,7 +203,7 @@ describe('readiness and the invocation judge layers alike', () => {
       {
         kind: 'layout_prompt',
         message:
-          'MOSS-Image needs a prompt to place regional guidance in its layout. Enter a prompt or disable the regional guidance layers.',
+          'MOSS-Image needs a prompt to place regional guidance in its layout. Enter a prompt or disable the regional guidance.',
       },
     ]);
   });

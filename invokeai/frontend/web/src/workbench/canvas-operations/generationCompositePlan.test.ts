@@ -442,6 +442,22 @@ describe('planRegionalMaskComposites', () => {
     expect(entries[0]!.entry.layers[0]!.opacity).toBe(1);
     expect(entries[0]!.entry.layers[0]!.blendMode).toBe('normal');
   });
+
+  it('adds a region for each inpaint mask with enabled guidance and pixels, after the regional layers', () => {
+    const guided = (id: string, isEnabled = true, overrides: Parameters<typeof inpaintMask>[1] = {}) => ({
+      ...inpaintMask(id, overrides),
+      guidance: { autoNegative: false, isEnabled, negativePrompt: null, positivePrompt: 'a fox' },
+    });
+    const layers = [
+      guided('guided'),
+      guided('disabled', false),
+      guided('empty', true, { bitmap: null }),
+      inpaintMask('plain'),
+      regionalLayer('region'),
+    ];
+
+    expect(planRegionalMaskComposites(makeDoc(layers), BBOX).map((item) => item.layerId)).toEqual(['region', 'guided']);
+  });
 });
 
 describe('planComposites — raster adjustments in the base key', () => {

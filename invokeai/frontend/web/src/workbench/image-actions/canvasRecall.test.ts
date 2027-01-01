@@ -3,7 +3,11 @@ import type { GalleryImage } from '@features/gallery';
 import type * as GalleryBackendModule from '@features/gallery/data/backend';
 import type { MainModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
-import type { CanvasControlLayerContract, CanvasLayerContract } from '@workbench/canvas-engine/api';
+import type {
+  CanvasControlLayerContract,
+  CanvasDocumentContractV3,
+  CanvasLayerContract,
+} from '@workbench/canvas-engine/api';
 import type { TFunction } from 'i18next';
 
 import { compileCanvasGraph } from '@features/generation/canvasGraph';
@@ -16,6 +20,7 @@ import {
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { QueryClient } from '@tanstack/react-query';
+import { createVectorLayer } from '@workbench/canvas-engine/api';
 import * as CanvasOperations from '@workbench/canvas-operations/api';
 import { recordCanvasMetadata } from '@workbench/canvas-operations/saveCanvasToGallery';
 import { createEmptyCanvasDocument } from '@workbench/canvasMigration';
@@ -447,6 +452,35 @@ describe('canvas record to recall', () => {
       })
     ).toBe(true);
     expect(target.getProject()!.canvas.document.stacks.inpaint_mask).toEqual([]);
+  });
+
+  it('gives recalled vector paths fresh ids, so appending a record twice never shares them', async () => {
+    const path = {
+      id: 'path',
+      isClosed: false,
+      name: null,
+      points: [{ anchor: { x: 0, y: 0 }, inHandle: null, outHandle: null, type: 'corner' as const }],
+    };
+    const authored: CanvasDocumentContractV3 = {
+      ...createEmptyCanvasDocument(),
+      stacks: {
+        ...createEmptyCanvasDocument().stacks,
+        vector: [{ ...createVectorLayer({ id: 'vector', name: 'Outline' }), paths: [path] }],
+      },
+      version: 7,
+    };
+    const target = targetFor(createWorkbenchStore());
+    const plan = await prepareCanvasRecall({
+      metadata: { canvas_v3_metadata: recordCanvasMetadata(authored) },
+      model: main,
+      models,
+      owner: captureAccountScope(),
+    });
+    const expectedDocument = target.getProject()!.canvas.document;
+    expect(commitCanvasRecall({ plan, target, expectedDocument, restorePointName: 'Before recall' })).toBe(true);
+
+    const recalled = target.getProject()!.canvas.document.stacks.vector?.[0];
+    expect(recalled).toMatchObject({ paths: [{ ...path, id: expect.not.stringMatching(/^path$/) }] });
   });
 
   it.each(['all', 'remix'] as const)(

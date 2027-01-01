@@ -527,6 +527,32 @@ describe('loadCanvasState', () => {
     });
   });
 
+  it('versions mask guidance 9 whether enabled, disabled, beside a Diagonal Left region or only in a snapshot', () => {
+    const guided = (isEnabled = true) => ({
+      ...createInpaintMaskLayer('Inpaint Mask 1', 'mask'),
+      guidance: { autoNegative: true, isEnabled, negativePrompt: null, positivePrompt: 'a red fox' },
+    });
+    const region = {
+      ...createEmptyPaintLayer('Layer 1', 'layer-1'),
+      inpaint: { fill: { color: '#e07575', style: 'diagonal_left' }, isEnabled: true, name: 'Region' },
+    };
+    const live = load(withNodes([groupContract('masks', [guided(false) as never])], 'inpaint_mask'));
+    expect([live.version, live.document.version]).toEqual([9, 9]);
+
+    const both = createEmptyCanvasState();
+    both.document.stacks = { ...both.document.stacks, inpaint_mask: [guided()], raster: [region as never] };
+    const loaded = load(both);
+    expect([loaded.version, loaded.document.version]).toEqual([9, 9]);
+    expect(load(JSON.parse(JSON.stringify(loaded))).document.stacks.inpaint_mask).toEqual([guided()]);
+
+    const snapshotOnly = load({
+      ...createEmptyCanvasState(),
+      snapshots: [{ createdAt: 'now', document: withNodes([guided()], 'inpaint_mask').document, id: 's', name: 'S' }],
+    });
+    expect([snapshotOnly.version, snapshotOnly.document.version]).toEqual([9, 3]);
+    expect(snapshotOnly.snapshots[0]?.document.version).toBe(9);
+  });
+
   it('writes version 8 for a Diagonal Left raster regenerate region in the live document or a snapshot', () => {
     const region = (style: 'diagonal' | 'diagonal_left') => ({
       ...createEmptyPaintLayer('Layer 1', 'layer-1'),

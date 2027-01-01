@@ -896,7 +896,9 @@ export const LayersTree = ({
     if (!host || !focusKey || !treeOwnsFocus.current || renamingId !== null) {
       return;
     }
-    if (host.contains(window.document.activeElement) && window.document.activeElement !== window.document.body) {
+    // The flag can be stale (a row blurred to nothing as focus moved elsewhere), so never take focus from an element.
+    const active = window.document.activeElement;
+    if (active && active !== window.document.body) {
       return;
     }
     host.querySelector<HTMLElement>(`[data-layer-row-id="${CSS.escape(focusKey)}"]`)?.focus();
