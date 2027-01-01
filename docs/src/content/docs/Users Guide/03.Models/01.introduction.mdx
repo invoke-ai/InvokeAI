@@ -33,7 +33,7 @@ Invoke generates with models: local models that run on your own hardware, and ex
   </Card>
 </CardGrid>
 
-Segmentation models (Segment Anything) are not installed here: they download the first time a tool uses them, as does the Grounding DINO behind **Select object** with a prompt. [Object detectors](/users-guide/models/model-format-support/#object-detection) for the **Detect Objects** workflow node are installed like other models.
+**SAM 3** (text-prompted segmentation) is installed here like any other model. The **Segment Anything 3** node in the workflow editor uses it. [Object detectors](/users-guide/models/model-format-support/#object-detection) for the **Detect Objects** workflow node are installed here too. Segment Anything 1 and 2 are not installed here: they download the first time a tool uses them, as does the Grounding DINO behind **Select object** with a prompt. SAM 3 is released under Meta's [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) and is gated: request access on its Hugging Face page, wait for Meta's approval, then add your HuggingFace token under **API Keys** in the Model Manager.
 
 ## Local or external
 

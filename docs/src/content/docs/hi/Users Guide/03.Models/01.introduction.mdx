@@ -33,7 +33,7 @@ Invoke, models के साथ जनरेट करता है: लोक�
   </Card>
 </CardGrid>
 
-Segmentation models (Segment Anything) यहाँ इंस्टॉल नहीं किए जाते: जब कोई टूल पहली बार उनका उपयोग करता है, तब वे डाउनलोड होते हैं, और prompt के साथ **Select object** के पीछे का Grounding DINO भी। **Detect Objects** workflow node के [Object detectors](/users-guide/models/model-format-support/#object-detection) दूसरे models की तरह इंस्टॉल किए जाते हैं।
+**SAM 3** (text prompt से segmentation) किसी भी दूसरे मॉडल की तरह यहीं इंस्टॉल होता है। Workflow editor का **Segment Anything 3** node इसका उपयोग करता है। **Detect Objects** workflow node के [Object detectors](/users-guide/models/model-format-support/#object-detection) भी यहीं इंस्टॉल होते हैं। Segment Anything 1 और 2 यहाँ इंस्टॉल नहीं किए जाते: जब कोई टूल पहली बार उनका उपयोग करता है, तब वे डाउनलोड होते हैं, और prompt के साथ **Select object** के पीछे का Grounding DINO भी। SAM 3 Meta के [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) के तहत जारी है और gated है: उसके Hugging Face पेज पर access माँगें, Meta की मंज़ूरी का इंतज़ार करें, फिर Model Manager में **API Keys** के तहत अपना HuggingFace token जोड़ें।
 
 ## लोकल या external
 

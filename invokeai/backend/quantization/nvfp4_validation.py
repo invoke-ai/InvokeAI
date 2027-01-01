@@ -20,6 +20,38 @@ class NVFP4PackingError(NVFP4ValidationError):
     """Activation packing failed before we could judge the multiply."""
 
 
+def _dynamic_global_scale(peak: torch.Tensor) -> torch.Tensor:
+    # Keep the divisor on the device: reciprocal multiplication can move a rounding tie.
+    return (peak / torch.full_like(peak, 2688.0)).clamp_min_(torch.finfo(torch.float32).tiny)
+
+
+@torch.no_grad()
+def validate_nvfp4_device_guard(
+    *,
+    minimum: torch.Tensor,
+    maximum: torch.Tensor,
+    g: torch.Tensor,
+    factors: tuple[torch.Tensor, ...],
+    calibrated: bool,
+    status: int,
+) -> None:
+    """Check the deferred scale verdict with independent FP32 Torch operations."""
+    nonfinite = ~(torch.isfinite(minimum) & torch.isfinite(maximum))
+    if not calibrated:
+        peak = torch.maximum(minimum.float().abs(), maximum.float().abs())
+        # The source already failed when nonfinite, and Triton may suppress NaN in its maximum.
+        g = torch.where(nonfinite, g, _dynamic_global_scale(peak))
+    expected = (~torch.isfinite(g) | (g <= 0)).int()
+    expected = expected | (nonfinite.int() << (3 if calibrated else 0))
+    for factor in factors:
+        invalid_weight = ~torch.isfinite(factor) | (factor <= 0)
+        product = factor * g
+        unsafe_product = ~torch.isfinite(product) | (product.abs() < torch.finfo(torch.float32).tiny)
+        expected = expected | (invalid_weight.int() << 1) | (unsafe_product.int() << 2)
+    if int(expected.item()) != status:
+        raise NVFP4ValidationError("deferred scale status differs from the protected scale checks")
+
+
 @torch.no_grad()
 def validate_nvfp4_global_scale(*, x: torch.Tensor, g: torch.Tensor, input_scale: torch.Tensor | None) -> None:
     """Check the full, possibly strided, input before validating individual chunks."""
@@ -28,8 +60,7 @@ def validate_nvfp4_global_scale(*, x: torch.Tensor, g: torch.Tensor, input_scale
         if not torch.isfinite(peak).item():
             raise ValueError("nvfp4 activation values must be finite")
         if input_scale is None:
-            # Keep the divisor on the device: reciprocal multiplication can move a rounding tie.
-            expected = (peak / peak.new_tensor(2688.0)).clamp_min_(torch.finfo(torch.float32).tiny)
+            expected = _dynamic_global_scale(peak)
         else:
             expected = input_scale.float().reshape(())
         if not torch.equal(g.reshape(()), expected):

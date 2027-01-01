@@ -5,7 +5,7 @@ Comfy names the nvfp4 layers of `krea2_turbo_nvfp4.safetensors` in the safetenso
 the loader: the layers leave the state dict before the conversion and the scale handling of either side-channel
 branch, come back under their diffusers paths -- packed where the model has a plain Linear, decoded under its
 precision-sensitive modules, dropped where a merged file bundles another model -- and the one reservation counts them
-as they end up. The compute dtype is bf16, as in production: the packed global scale must not be cast with it.
+as they end up. The packing tests load in bf16, as in production: the packed global scale must not be cast with it.
 """
 
 import json
@@ -14,13 +14,17 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+import torch.nn.functional as F
+from diffusers.models.transformers.transformer_krea2 import Krea2Transformer2DModel
 from safetensors.torch import save_file
 
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Krea2_Config, MainModelDefaultSettings
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import krea2
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2CheckpointModel
-from invokeai.backend.model_manager.taxonomy import Krea2VariantType
+from invokeai.backend.model_manager.taxonomy import Krea2VariantType, SubModelType
+from invokeai.backend.quantization import nvfp4_matmul
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from tests.fixtures.loader_seams import admission_cache, assert_fp8_storage_declined, logged_info
@@ -291,3 +295,61 @@ def test_fp8_storage_leaves_an_int8_neighbour_build_as_loaded(monkeypatch: pytes
 
     assert stored.model.img_in.weight.dtype is COMPUTE_DTYPE
     assert_fp8_storage_declined(stored.model, plain.model, logged_info(stored.loader._logger), "krea2_turbo_nvfp4")
+
+
+@torch.no_grad()
+def test_checkpoint_loader_installs_krea2_gate_up_grouping(monkeypatch, tmp_path):
+    geometry = {
+        "in_channels": 16,
+        "intermediate_size": 256,
+        "num_attention_heads": 1,
+        "num_key_value_heads": 1,
+        "num_layers": 1,
+        "num_layerwise_text_blocks": 0,
+        "num_refiner_text_blocks": 0,
+        "text_hidden_dim": 32,
+    }
+    model = Krea2Transformer2DModel(**geometry)
+    state_dict = model.state_dict()
+    layers = {}
+    for name in ("gate", "up"):
+        path = f"transformer_blocks.0.ff.{name}"
+        tensors, _ = nvfp4_signed_tensors(path, state_dict[f"{path}.weight"] >= 0)
+        state_dict.update(tensors)
+        layers[path] = {"format": "nvfp4"}
+    checkpoint = tmp_path / "krea2_gate_up.safetensors"
+    save_file(state_dict, checkpoint, metadata={"_quantization_metadata": json.dumps({"layers": layers})})
+    config = Main_Checkpoint_Krea2_Config.model_construct(
+        path=checkpoint.name, name=checkpoint.stem, variant=Krea2VariantType.Turbo
+    )
+    monkeypatch.setattr(krea2, "KREA2_TRANSFORMER_CONFIG", geometry)
+    monkeypatch.setattr(krea2.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    # Use float32 for the CPU forward on runners without a working bf16 GEMM.
+    monkeypatch.setattr(krea2.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
+
+    calls = []
+
+    def profile(x, n, count, *, calibrated, bias):
+        return x.shape == (1, 5, 128) and n == 256 and count == 2 and not (calibrated or bias)
+
+    def group(x, modules, *, report_replay):
+        assert report_replay
+        calls.append(modules)
+        return tuple(F.linear(x, module._dequantized_weight(x.device, x.dtype)) for module in modules)
+
+    monkeypatch.setattr(nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: not nvfp4_matmul._force_reference.get())
+    monkeypatch.setattr(nvfp4_matmul, "has_nvfp4_image_group_profile", profile)
+    monkeypatch.setattr(nvfp4_matmul, "try_nvfp4_projections", group)
+    cache = admission_cache()
+    loader = Krea2CheckpointModel(InvokeAIAppConfig(models_dir=tmp_path), MagicMock(), cache)
+    try:
+        with loader.load_model(config, SubModelType.Transformer) as loaded:
+            ff = loaded.transformer_blocks[0].ff
+            x = torch.randn(1, 5, 128, dtype=torch.float32)
+            with nvfp4_matmul.use_nvfp4_reference_strategy():
+                expected = ff(x)
+            assert not calls
+            torch.testing.assert_close(ff(x), expected, rtol=0, atol=0)
+            assert calls == [(ff.gate, ff.up)]
+    finally:
+        cache.shutdown()

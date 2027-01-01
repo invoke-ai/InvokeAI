@@ -5,13 +5,13 @@ import threading
 import weakref
 from subprocess import CalledProcessError
 from types import SimpleNamespace
-from typing import NamedTuple
 
 import pytest
 import torch
 
 from invokeai.backend.quantization import nvfp4_matmul as mmod
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from invokeai.backend.util.triton_kernels import TritonKernelHealth
 
 _TRITON_COMPILER_FAILURES = (
@@ -31,10 +31,6 @@ _TRITON_COMPILER_FAILURES = (
 )
 
 
-class _Context(NamedTuple):
-    device: torch.device
-
-
 def _layer(value: float = 1.0) -> NVFP4Linear:
     n, k = 128, 64
     return NVFP4Linear(
@@ -50,7 +46,7 @@ def test_cpu_and_unsupported_group_shape_decline_before_native_admission(monkeyp
     x = torch.ones((2, 64), dtype=torch.bfloat16)
     modules = (_layer(), _layer(2.0))
 
-    assert mmod.try_nvfp4_projections(x, modules) is None
+    assert mmod.try_nvfp4_projections(x, modules, report_replay=True) is None
     assert mmod.try_nvfp4_projections(x, modules[:1]) is None
 
 
@@ -88,7 +84,7 @@ def _mock_group_runtime(
 ):
     modules = tuple(_layer(float(index + 1)) for index in range(module_count))
     x = torch.arange(input_rows * 64, dtype=torch.float32).reshape(input_rows, 64).to(torch.bfloat16)
-    context = _Context(x.device)
+    context = _CapabilityKey("test", x.device, x.dtype, "serial")
     group_scale = torch.tensor(0.125, dtype=torch.float32)
     factor_statuses = factor_statuses + (0,) * max(0, module_count - len(factor_statuses))
     stats_by_factor = {id(module.weight_scale_2): factor_statuses[index] for index, module in enumerate(modules)}
@@ -96,6 +92,7 @@ def _mock_group_runtime(
     pack_calls = []
     matmul_calls = []
     packed_refs: list[weakref.ReferenceType[torch.Tensor]] = []
+    output_refs: list[weakref.ReferenceType[torch.Tensor]] = []
     health_runs = 0
 
     class MatmulHealth:
@@ -139,7 +136,11 @@ def _mock_group_runtime(
 
     def scaled_mm(packed, _grid, _g, _weight, _weight_scale, _weight_scale_2, bias, dtype):
         matmul_calls.append(len(packed))
-        return bias.expand(len(packed), -1).clone() if bias is not None else torch.zeros(len(packed), 128, dtype=dtype)
+        output = (
+            bias.expand(len(packed), -1).clone() if bias is not None else torch.zeros(len(packed), 128, dtype=dtype)
+        )
+        output_refs.append(weakref.ref(output))
+        return output
 
     monkeypatch.setattr(mmod, "_projection_group_layout", lambda _x, _modules: (128, 64))
     monkeypatch.setattr(mmod, "_qualified_context", lambda *_: context)
@@ -163,12 +164,19 @@ def _mock_group_runtime(
         pack_calls=pack_calls,
         matmul_calls=matmul_calls,
         packed_refs=packed_refs,
+        output_refs=output_refs,
     )
 
 
 @pytest.mark.parametrize("inference_mode", (False, True))
 def test_group_projects_once_in_order_under_no_grad_or_inference(monkeypatch, inference_mode):
     probe = _mock_group_runtime(monkeypatch)
+    shape = mmod.tuning.ProjectionShape(3, 128, 64, 3, True, False)
+    monkeypatch.setattr(
+        mmod.tuning,
+        "_PROFILES",
+        {"group": {mmod.tuning._GB10_STACK: {("group", (shape,) * 2, ()): ((16, 64, 64, 4, 2),) * 2}}},
+    )
     mode = torch.inference_mode() if inference_mode else torch.no_grad()
     with mode:
         outputs = mmod.try_nvfp4_projections(probe.x, probe.modules)
@@ -192,20 +200,57 @@ def test_unsafe_or_status_declines_before_pack_or_matmul(monkeypatch: pytest.Mon
     assert probe.matmul_calls == []
 
 
-def test_partial_group_failure_releases_chunk_buffers_before_next_pack(monkeypatch: pytest.MonkeyPatch):
-    probe = _mock_group_runtime(monkeypatch, chunk_rows=2, input_rows=5, health_none_at=5)
-    with torch.no_grad():
-        outputs = mmod.try_nvfp4_projections(probe.x, probe.modules)
+def test_calibrated_group_does_not_enter_dynamic_reference_group(monkeypatch):
+    probe = _mock_group_runtime(monkeypatch)
+    monkeypatch.setattr(mmod.tuning, "_PROFILES", {})
+    assert isinstance(mmod.try_nvfp4_projections(probe.x, probe.modules), tuple)
+    probe.group_guard_calls.clear()
+    for module in probe.modules:
+        module.input_scale = torch.tensor(0.125)
 
-    assert outputs is None
-    assert [rows for rows, _ in probe.pack_calls] == [2, 2, 1]
-    assert all(reference() is None for reference in probe.packed_refs)
+    assert mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=True) is None
+    shape = mmod.tuning.ProjectionShape(3, 128, 64, 3, True, True)
+    monkeypatch.setattr(
+        mmod.tuning,
+        "_PROFILES",
+        {"group": {mmod.tuning._GB10_STACK: {("group", (shape,) * 2, ()): ((16, 64, 64, 4, 2),) * 2}}},
+    )
+    with mmod.use_nvfp4_reference_strategy():
+        assert mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=True) is None
+    assert probe.group_guard_calls == []
+
+
+@pytest.mark.parametrize("kind", ["mixed", "non-scalar", "wrong-dtype", "negative-view"])
+def test_malformed_calibrated_group_declines_before_device_admission(monkeypatch, kind):
+    probe = _mock_group_runtime(monkeypatch)
+    probe.modules[0].input_scale = torch.tensor(0.125)
+    probe.modules[1].input_scale = {
+        "mixed": None,
+        "non-scalar": torch.ones(2),
+        "wrong-dtype": torch.tensor(0.125, dtype=torch.float64),
+        "negative-view": torch._neg_view(torch.tensor(-0.125)),
+    }[kind]
+    monkeypatch.setattr(mmod, "_qualified_context", lambda *_: pytest.fail("device admission was consulted"))
+    assert mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=True) is None
+
+
+@pytest.mark.parametrize(("failure_at", "chunks"), [(2, [2]), (4, [2, 2]), (6, [2, 2, 1])])
+@pytest.mark.parametrize("report_replay", [False, True])
+def test_partial_group_failure_releases_provisional_results_for_replay(monkeypatch, failure_at, chunks, report_replay):
+    probe = _mock_group_runtime(monkeypatch, chunk_rows=2, input_rows=5, health_none_at=failure_at)
+    with torch.no_grad():
+        outputs = mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=report_replay)
+
+    assert outputs is (mmod.NVFP4_PROJECTION_REPLAY if report_replay else None)
+    assert [rows for rows, _ in probe.pack_calls] == chunks
+    assert len(probe.matmul_calls) == failure_at - 1
+    assert all(reference() is None for reference in (*probe.packed_refs, *probe.output_refs))
 
 
 def test_group_oom_propagates(monkeypatch: pytest.MonkeyPatch):
     probe = _mock_group_runtime(monkeypatch, oom_at=2)
     with torch.no_grad(), pytest.raises(torch.OutOfMemoryError, match="injected OOM"):
-        mmod.try_nvfp4_projections(probe.x, probe.modules)
+        mmod.try_nvfp4_projections(probe.x, probe.modules, report_replay=True)
 
 
 @pytest.mark.parametrize(

@@ -41,6 +41,7 @@ import { GENERATE_COMPONENT_VALUE_KEYS } from './componentSlots';
 import { expandsDynamicPrompts, planGenerateSubmission, type GenerateSubmissionPrompts } from './dynamicPrompts';
 import { compileGenerateGraph } from './graph';
 import { stabilizeBackendGraphNodeIds } from './previewGraph';
+import { generatedImageToReferenceImage } from './referenceImage';
 import { resolveGenerateWidgetValues } from './resolveGenerateWidgetValues';
 import {
   deriveAspectRatioId,
@@ -69,8 +70,8 @@ export interface GraphExportCase {
   positivePrompt: string;
   negativePrompt: string;
   loras: readonly { key: string; weight: number }[];
-  /** Uploaded image names. */
-  referenceImages: readonly string[];
+  /** Uploaded images with their own dimensions, which can size the reference encode. */
+  referenceImages: readonly { imageName: string; width: number; height: number }[];
   /** An uploaded image already sized width × height, as the Canvas composite always is. */
   initImage: { imageName: string; strength: number } | null;
   /** Each image is an uploaded width × height control composite. */
@@ -340,10 +341,9 @@ const withReferenceImages = (
 
   const { model } = values;
   const { dropped, limit, referenceImages, refusal, unavailableReason } = addReferenceImages({
-    additions: input.referenceImages.map((imageName, index) => ({
+    additions: input.referenceImages.map((image, index) => ({
       id: `reference_image_${index + 1}`,
-      // Cases name images only; the output size stands in for dimensions that reach metadata, not inference.
-      image: { original: { image: { height: input.height, image_name: imageName, width: input.width } } },
+      image: generatedImageToReferenceImage(image),
     })),
     components: values,
     mode: 'strict',

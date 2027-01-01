@@ -127,6 +127,7 @@ class ModelType(str, Enum):
     TinyAutoencoder = "tiny_autoencoder"
     KandinskyImageSR = "kandinsky_image_sr"
     ObjectDetector = "object_detector"
+    SAM3 = "sam3"
     Unknown = "unknown"
 
 

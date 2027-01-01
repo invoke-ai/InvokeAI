@@ -25,6 +25,7 @@ describe('label fallbacks', () => {
     expect(getModelTypeLabel('pid_decoder')).toBe('PiD Decoder');
     expect(getModelTypeLabel('kandinsky_image_sr')).toBe('Kandinsky ImageSR');
     expect(getModelTypePluralLabel('object_detector')).toBe('Object Detectors');
+    expect(getModelTypeLabel('sam3')).toBe('SAM 3');
     expect(getModelFormatLabel('gguf_quantized')).toBe('GGUF');
     expect(getModelFormatLabel('sdnq_quantized')).toBe('SDNQ');
   });
