@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from invokeai.app.invocations.baseinvocation import (
     BaseInvocation,
     BaseInvocationOutput,
+    Classification,
     invocation,
     invocation_output,
 )
@@ -140,6 +141,9 @@ class UNetField(BaseModel):
     loras: List[LoRAField] = Field(description="LoRAs to apply on model loading")
     seamless_axes: List[str] = Field(default_factory=list, description='Axes("x" and "y") to which apply seamless')
     freeu_config: Optional[FreeUConfig] = Field(default=None, description="FreeU configuration")
+    regional_loras: List[RegionalLoRAField] = Field(
+        default_factory=list, description="LoRAs to apply to a region of the image only"
+    )
 
 
 class CLIPField(BaseModel):
@@ -703,6 +707,81 @@ class SDXLLoRALoaderInvocation(BaseInvocation):
                     weight=self.weight,
                 )
             )
+
+        return output
+
+
+@invocation(
+    "sdxl_regional_lora_loader",
+    title="Apply Regional LoRA - SDXL",
+    tags=["model", "lora", "regional"],
+    category="model",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class SDXLRegionalLoRALoaderInvocation(BaseInvocation):
+    """Applies a LoRA to the region of the image that the mask selects.
+
+    The UNet applies the LoRA inside the mask only. The text encoders have no image position, so the LoRA applies to
+    all of what they encode: wire the CLIP outputs into the prompt node of this region, not into other prompts.
+    """
+
+    lora: ModelIdentifierField = InputField(
+        description=FieldDescriptions.lora_model,
+        title="LoRA",
+        ui_model_base=BaseModelType.StableDiffusionXL,
+        ui_model_type=ModelType.LoRA,
+    )
+    weight: float = InputField(default=0.75, description=FieldDescriptions.lora_weight)
+    mask: TensorField = InputField(description="The region the LoRA applies to.", input=Input.Connection)
+    unet: Optional[UNetField] = InputField(
+        default=None,
+        description=FieldDescriptions.unet,
+        input=Input.Connection,
+        title="UNet",
+    )
+    clip: Optional[CLIPField] = InputField(
+        default=None,
+        description=FieldDescriptions.clip,
+        input=Input.Connection,
+        title="CLIP 1",
+    )
+    clip2: Optional[CLIPField] = InputField(
+        default=None,
+        description=FieldDescriptions.clip,
+        input=Input.Connection,
+        title="CLIP 2",
+    )
+
+    def invoke(self, context: InvocationContext) -> SDXLLoRALoaderOutput:
+        lora_key = self.lora.key
+
+        if not context.models.exists(lora_key):
+            raise Exception(f"Unknown lora: {lora_key}!")
+
+        if self.clip is not None and any(lora.lora.key == lora_key for lora in self.clip.loras):
+            raise Exception(f'LoRA "{lora_key}" already applied to clip')
+
+        if self.clip2 is not None and any(lora.lora.key == lora_key for lora in self.clip2.loras):
+            raise Exception(f'LoRA "{lora_key}" already applied to clip2')
+
+        check_regional_lora_family(
+            BaseModelType.StableDiffusionXL, lora=self.lora, model=None if self.unet is None else self.unet.unet
+        )
+
+        output = SDXLLoRALoaderOutput()
+
+        if self.unet is not None:
+            output.unet = self.unet.model_copy(deep=True)
+            output.unet.regional_loras.append(RegionalLoRAField(lora=self.lora, weight=self.weight, mask=self.mask))
+
+        if self.clip is not None:
+            output.clip = self.clip.model_copy(deep=True)
+            output.clip.loras.append(LoRAField(lora=self.lora, weight=self.weight))
+
+        if self.clip2 is not None:
+            output.clip2 = self.clip2.model_copy(deep=True)
+            output.clip2.loras.append(LoRAField(lora=self.lora, weight=self.weight))
 
         return output
 
