@@ -33,7 +33,11 @@ import {
   toGalleryMediaKind,
   toGalleryItemRef,
 } from '@features/gallery/contracts';
-import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
+import {
+  galleryBoardsOptions,
+  galleryRankingHoldOptions,
+  getGalleryListingBoardsQuery,
+} from '@features/gallery/queries';
 import { useGalleryImageRecovery, useHostGalleryBoards, useIsGalleryImageMissing } from '@features/gallery/react';
 import { createGenerateFormValuesSelector } from '@features/generation/react';
 import { useCapabilities } from '@features/identity';
@@ -237,10 +241,12 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   const hasSelectedItem = selectedItem !== null;
   const selectedImageQuery = getGallerySelectedImageQuery(galleryValues);
   // Memoize parsed ranking by raw value so unrelated Gallery updates do not rebuild navigation.
-  const gallerySemanticQuery = useMemo(
+  const storedSemanticQuery = useMemo(
     () => getGallerySemanticImageQuery({ semanticImageQuery: galleryValues.semanticImageQuery }),
     [galleryValues.semanticImageQuery]
   );
+  const { data: isRankingHeld } = useQuery(galleryRankingHoldOptions(storedSemanticQuery));
+  const gallerySemanticQuery = isRankingHeld ? null : storedSemanticQuery;
   const selectedItemKey = selectedItem ? toGalleryItemKey(selectedItem) : null;
   // With nothing selected to keep showing, a session that has not produced a frame yet is still the thing to show.
   const activeGalleryPlaceholder =

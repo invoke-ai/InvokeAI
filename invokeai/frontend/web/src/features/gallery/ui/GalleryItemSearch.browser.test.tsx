@@ -307,15 +307,13 @@ describe('GalleryItemSearch semantic filters', () => {
     expect(input.value).toBe('from:7d semantic:"red fox"');
   });
 
-  it('explains a missing model under a typed filter, and still permits a search', async () => {
+  it('explains a missing model under a typed filter', async () => {
     await renderSearch({}, { modelName: 'DFN2B-CLIP', state: 'model_missing' });
     await typeInto('semantic:dog');
 
     const hint = host?.querySelector('[role="status"]');
     expect(hint?.textContent).toBe('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP');
     expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
-    await act(() => getInput().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
-    expect(actions.commitSemanticSearch).toHaveBeenCalledWith('semantic:dog');
   });
 
   it('keeps mixed input live and commits the entire search only after the typing pause', async () => {

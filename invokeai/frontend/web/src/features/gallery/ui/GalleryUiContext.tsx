@@ -102,7 +102,8 @@ export interface GalleryCommandsPort {
   setSearchTerm(searchTerm: string): void;
   setStarredOnly(starredOnly: boolean): void;
   setSemanticSearchText(text: string): void;
-  commitSemanticSearch(text: string): void;
+  /** With `isRankingHeld`, applies only the ordinary filters and leaves the description in the field. */
+  commitSemanticSearch(text: string, isRankingHeld?: boolean): void;
   clearSearch(): void;
   setView(view: GalleryView): void;
   /** The grid page of whichever item becomes primary. */

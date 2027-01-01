@@ -93,6 +93,12 @@ export const toGallerySemanticTextReference = (text: string): GallerySemanticRef
   return query ? { kind: 'text', query } : null;
 };
 
+/** The field text that stands for a text ranking; older workspaces saved the description without its token. */
+export const toSemanticSearchDraft = (query: string, text: string | null, searchTerm: string): string =>
+  text !== null && parseSemanticTokens(text).tokens.length
+    ? text
+    : `${searchTerm.trim()} semantic:${JSON.stringify(query)}`.trim();
+
 export const toGallerySemanticQuery = (reference: GallerySemanticReference): GallerySemanticQuery => {
   switch (reference.kind) {
     case 'text':

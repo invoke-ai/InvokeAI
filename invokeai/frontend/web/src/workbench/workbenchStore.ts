@@ -264,10 +264,10 @@ const createCommands = (
         projectId,
         text,
       })),
-      commitSemanticSearch: command('commitGallerySemanticSearch', (text: string, projectId?: string) => ({
-        projectId,
-        text,
-      })),
+      commitSemanticSearch: command(
+        'commitGallerySemanticSearch',
+        (text: string, isRankingHeld?: boolean, projectId?: string) => ({ isRankingHeld, projectId, text })
+      ),
       clearSearch: command('clearGallerySearch', (projectId?: string) => ({ projectId })),
       setView: command(
         'setGalleryView',

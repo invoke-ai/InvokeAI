@@ -6,15 +6,17 @@ import type { TFunction } from 'i18next';
 import { toGalleryItemKey, toGalleryItemRef } from '@features/gallery/core/items';
 import { getBoundedRecentImages } from '@features/gallery/core/recentImages';
 import { getGalleryRevealRequest, subscribeGalleryRevealRequests } from '@features/gallery/core/selection';
+import { toSemanticSearchDraft } from '@features/gallery/core/semanticImageQuery';
 import { getGallerySettings, toGalleryMediaKind } from '@features/gallery/core/settings';
 import {
   GALLERY_PAGE_SIZE,
   galleryItemNamesOptions,
-  subscribeImageIndexModelMissing,
+  galleryRankingHoldOptions,
+  subscribeImageIndexModel,
 } from '@features/gallery/data/queries';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { StatusWidgetChip } from '@platform/ui';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImageIcon, TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -33,6 +35,7 @@ import {
   getGallerySearchScope,
   getGallerySearchTerm,
   getGallerySemanticImageQuery,
+  getGallerySemanticSearchText,
   getGalleryStarredOnly,
   getGalleryStateView,
   getGalleryTotalImages,
@@ -115,17 +118,38 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
   const knownTotalImages = getGalleryTotalImages(galleryValues);
   const settings = getGallerySettings(galleryValues);
   const queryClient = useQueryClient();
-  const semanticQuery = useGallerySemanticImageQuery(galleryValues.semanticImageQuery);
-  // Ranking needs the index's model, so without it a similarity search ends. A cluster is a client-held list and stays;
-  // a typed `semantic:` filter stays for the field to explain. Null then, so polls that find it still missing do nothing.
-  const leaveRankedSearchRef = useRef<(() => void) | null>(null);
+  const storedSemanticQuery = useGallerySemanticImageQuery(galleryValues.semanticImageQuery);
+  const { data: isRankingHeld } = useQuery(galleryRankingHoldOptions(storedSemanticQuery));
+  const semanticQuery = isRankingHeld ? null : storedSemanticQuery;
+  // Ranking needs the index's model. Without it a similarity search ends, a typed `semantic:` filter goes back to being
+  // a draft that is committed when the model arrives, and a cluster, a client-held list, stays.
+  const indexModelHandlersRef = useRef({ onArrived: () => {}, onMissing: () => {} });
+  const semanticSearchText = getGallerySemanticSearchText(galleryValues);
   // eslint-disable-next-line react/refs
-  leaveRankedSearchRef.current =
-    semanticQuery !== null && semanticQuery.kind !== 'cluster' && semanticQuery.kind !== 'text'
-      ? () => galleryCommands.clearSearch()
-      : null;
+  indexModelHandlersRef.current = {
+    onArrived: () => {
+      if (semanticSearchText !== null) {
+        galleryCommands.commitSemanticSearch(semanticSearchText);
+      }
+    },
+    onMissing: () => {
+      if (storedSemanticQuery?.kind === 'text') {
+        const draft = toSemanticSearchDraft(storedSemanticQuery.query, semanticSearchText, searchTerm);
 
-  useMountEffect(() => subscribeImageIndexModelMissing(queryClient, () => leaveRankedSearchRef.current?.()));
+        galleryCommands.setSemanticSearchText(draft);
+        galleryCommands.commitSemanticSearch(draft, true);
+      } else if (storedSemanticQuery !== null && storedSemanticQuery.kind !== 'cluster') {
+        galleryCommands.clearSearch();
+      }
+    },
+  };
+
+  useMountEffect(() =>
+    subscribeImageIndexModel(queryClient, {
+      onArrived: () => indexModelHandlersRef.current.onArrived(),
+      onMissing: () => indexModelHandlersRef.current.onMissing(),
+    })
+  );
 
   const data = useGalleryData({
     galleryView,

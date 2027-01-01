@@ -556,7 +556,7 @@ type WorkbenchReducerAction =
   | { type: 'setGallerySearchTerm'; searchTerm: string; projectId?: string }
   /** The semantic field's live text; the ranking follows only on commit. */
   | { type: 'setGallerySemanticSearchText'; text: string; projectId?: string }
-  | { type: 'commitGallerySemanticSearch'; text: string; projectId?: string }
+  | { type: 'commitGallerySemanticSearch'; text: string; isRankingHeld?: boolean; projectId?: string }
   | { type: 'clearGallerySearch'; projectId?: string }
   | { type: 'setGalleryStarredOnly'; starredOnly: boolean; projectId?: string }
   | { type: 'updateGallerySettings'; settings: Partial<GallerySettings>; projectId?: string }
@@ -4422,14 +4422,19 @@ const getGallerySelectionPage = (values: Record<string, unknown>, selectionPage:
       ? Math.max(0, Math.floor(values.galleryPage))
       : 0;
 
-const applyGallerySemanticSearch = (values: Record<string, unknown>): Record<string, unknown> => {
+const applyGallerySemanticSearch = (
+  values: Record<string, unknown>,
+  isRankingHeld = false
+): Record<string, unknown> => {
   if (typeof values.semanticSearchText !== 'string') {
     return values;
   }
 
   const { query, searchTerm, tokens } = parseSemanticTokens(values.semanticSearchText);
   // Older workspaces hold just the description and a separate committed reference.
-  const reference = toGallerySemanticTextReference(tokens.length ? query : values.semanticSearchText);
+  const reference = isRankingHeld
+    ? null
+    : toGallerySemanticTextReference(tokens.length ? query : values.semanticSearchText);
   const metadata = tokens.length ? searchTerm : getGallerySearchTerm(values);
 
   if (
@@ -6162,7 +6167,7 @@ const reduceWorkbenchAction = (
             return values;
           }
 
-          return applyGallerySemanticSearch(values);
+          return applyGallerySemanticSearch(values, action.isRankingHeld);
         },
         action.projectId
       );

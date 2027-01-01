@@ -36,7 +36,7 @@ import {
   isGalleryItemsPageAwaitingRefresh,
   getGalleryItemsFilterFromKey,
   isGalleryStarredStripQueryKey,
-  subscribeImageIndexModelMissing,
+  subscribeImageIndexModel,
   canonicalizeGalleryItemsFilter,
   type GalleryItemsFilter,
 } from './queries';
@@ -330,7 +330,7 @@ describe('Gallery item query read model', () => {
 
     backend.fetchImageIndexAvailability.mockResolvedValue({ modelName: null, state: 'ready' });
     await queryClient.fetchQuery(imageIndexAvailabilityOptions());
-    const stop = subscribeImageIndexModelMissing(queryClient, onModelMissing);
+    const stop = subscribeImageIndexModel(queryClient, { onArrived: vi.fn(), onMissing: onModelMissing });
 
     expect(onModelMissing).not.toHaveBeenCalled();
 

@@ -3914,6 +3914,19 @@ describe('workbenchReducer Phase 5 generation flow', () => {
       expect(workbenchReducer(state, { text: changed, type: 'commitGallerySemanticSearch' })).toBe(state);
     });
 
+    it('applies only the ordinary filters while the ranking is held, and ranks on the next commit', () => {
+      const text = 'semantic:dog from:7d';
+      const commit = { text, type: 'commitGallerySemanticSearch' } as const;
+      let state = workbenchReducer(createInitialWorkbenchState(), { text, type: 'setGallerySemanticSearchText' });
+
+      state = workbenchReducer(state, { ...commit, isRankingHeld: true });
+      expect(galleryValues(state)).toMatchObject({ searchTerm: 'from:7d', semanticSearchText: text });
+      expect(galleryValues(state).semanticImageQuery ?? null).toBeNull();
+
+      state = workbenchReducer(state, commit);
+      expect(galleryValues(state).semanticImageQuery).toEqual({ kind: 'text', query: 'dog' });
+    });
+
     it('retains ordinary filters when switching tabs before the ranking commits', () => {
       const text = 'semantic:dog date:today';
       let state = workbenchReducer(createInitialWorkbenchState(), { text, type: 'setGallerySemanticSearchText' });
