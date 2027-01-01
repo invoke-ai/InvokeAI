@@ -209,8 +209,13 @@ export const replaceLayersStep = (
   };
 };
 
-const removeLayerMutation = (layerId: string, selectedLayerId: string | null) =>
-  ({ enabledUpdates: [], removeIds: [layerId], selectedLayerId, type: 'applyCanvasLayerStackMutation' }) as const;
+const removeLayersMutation = (layerIds: readonly string[], selectedLayerId: string | null) =>
+  ({
+    enabledUpdates: [],
+    removeIds: [...layerIds],
+    selectedLayerId,
+    type: 'applyCanvasLayerStackMutation',
+  }) as const;
 
 /** Inserts `layer` (selecting it) and installs its prepared pixels; rolls back to the prior selection. */
 export const addLayerStep = (
@@ -224,16 +229,48 @@ export const addLayerStep = (
   install: prepared ? () => ctx.installPrepared(prepared, options.persist) : undefined,
   mutation: { anchor, layer, type: 'addCanvasLayer' },
   rollback: {
-    mutation: removeLayerMutation(layer.id, options.previousSelectedLayerId),
+    mutation: removeLayersMutation([layer.id], options.previousSelectedLayerId),
     restored: (document) => isNodeAbsent(document, layer.id),
   },
 });
 
-/** Removes a layer an edit added and restores the selection it replaced. */
-export const removeLayerStep = (layerId: string, selectedLayerId: string | null): EditStep => ({
-  accepted: (document) => isNodeAbsent(document, layerId) && document?.selectedLayerId === selectedLayerId,
-  mutation: removeLayerMutation(layerId, selectedLayerId),
+/** Adds several layers together at one anchor, top first, and selects the first. */
+export const addLayersStep = (
+  layers: readonly CanvasLayerContract[],
+  anchor: CanvasNodeInsertionAnchor,
+  previousSelectedLayerId: string | null
+): EditStep => {
+  const remove = removeLayersMutation(
+    layers.map(({ id }) => id),
+    previousSelectedLayerId
+  );
+  return {
+    accepted: (document) =>
+      document?.selectedLayerId === layers[0]?.id &&
+      layers.every((layer) => getDocumentLayer(document, layer.id) === layer),
+    mutation: {
+      add: [{ anchor, nodes: [...layers] }],
+      enabledUpdates: [],
+      selectedLayerId: layers[0]?.id ?? previousSelectedLayerId,
+      type: 'applyCanvasLayerStackMutation',
+    },
+    rollback: {
+      mutation: remove,
+      restored: (document) => layers.every((layer) => isNodeAbsent(document, layer.id)),
+    },
+  };
+};
+
+/** Removes the layers an edit added and restores the selection it replaced. */
+export const removeLayersStep = (layerIds: readonly string[], selectedLayerId: string | null): EditStep => ({
+  accepted: (document) =>
+    layerIds.every((id) => isNodeAbsent(document, id)) && document?.selectedLayerId === selectedLayerId,
+  mutation: removeLayersMutation(layerIds, selectedLayerId),
 });
+
+/** {@link removeLayersStep} for the one layer an edit added. */
+export const removeLayerStep = (layerId: string, selectedLayerId: string | null): EditStep =>
+  removeLayersStep([layerId], selectedLayerId);
 
 /** A raster paint layer placing pixels at `rect` with an identity transform. */
 export const paintLayerAt = (id: string, name: string, rect: Rect): CanvasLayerContract => ({

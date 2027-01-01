@@ -5,6 +5,7 @@ from PIL import Image
 from transformers.models.sam2 import Sam2Model
 from transformers.models.sam2.processing_sam2 import Sam2Processor
 
+from invokeai.backend.image_util.segment_anything.mask_upscaling import upscale_masks_per_object
 from invokeai.backend.image_util.segment_anything.shared import SAMInput
 from invokeai.backend.raw_model import RawModel
 
@@ -47,6 +48,7 @@ class SegmentAnything2Pipeline(RawModel):
 
         Returns:
             torch.Tensor: The segmentation masks. dtype: torch.bool. shape: [num_masks, channels, height, width].
+                On the CPU.
         """
 
         input_boxes: list[list[float]] = []
@@ -95,12 +97,10 @@ class SegmentAnything2Pipeline(RawModel):
         # Generate masks using the SAM2 model
         outputs = self._sam2_model(**processed_inputs)
 
-        # Post-process the masks to get the final segmentation
-        masks = self._sam2_processor.post_process_masks(
-            masks=outputs.pred_masks,
-            original_sizes=processed_inputs.original_sizes,
+        return upscale_masks_per_object(
+            outputs.pred_masks,
+            lambda pred_masks: self._sam2_processor.post_process_masks(
+                masks=pred_masks,
+                original_sizes=processed_inputs.original_sizes,
+            ),
         )
-
-        # There should be only one batch.
-        assert len(masks) == 1
-        return masks[0]

@@ -10,6 +10,7 @@ import type {
 import type { LucideIcon } from 'lucide-react';
 
 import {
+  collectSubtreeLeaves,
   getDocumentIndex,
   getSourceContentRect,
   hittableLayerRect,
@@ -21,6 +22,8 @@ import {
   isPixelBackedLayer,
   lookupLayerBelow,
 } from '@workbench/canvas-engine/api';
+import { computeFitBboxToMasks } from '@workbench/widgets/canvas/fitBbox';
+import { FitFrameToMasksIcon } from '@workbench/widgets/canvas/frameIcons';
 import {
   ApertureIcon,
   WandSparklesIcon,
@@ -101,6 +104,7 @@ export type LayerContextActionId =
   | 'rename'
   | 'transform'
   | 'fit-to-bbox'
+  | 'fit-frame-to-mask'
   | 'flip-horizontal'
   | 'flip-vertical'
   | 'save-to-board'
@@ -190,6 +194,8 @@ export interface LayerContextActionEffects {
   startFilter(layerId: string): void;
   transform(): void;
   fitToBbox(): void;
+  /** Sets the generation frame around the targeted inpaint masks. */
+  fitFrameToMask(): void;
   flip(direction: 'horizontal' | 'vertical'): void;
   openProperties(): void;
   saveToBoard(board: LayerContextBoardChoice): Promise<void>;
@@ -333,6 +339,15 @@ const layerEntry = (context: LayerContextActionState) => getDocumentIndex(contex
 /** The nodes a selection-wide action applies to, by the layer commands' rule. */
 export const actionTargets = (context: Pick<LayerContextActionState, 'layer' | 'selectedIds'>): readonly string[] =>
   layerCommandTargets(context.selectedIds, context.layer.id);
+
+/** The layers a fit to masks takes its bounds from: the targets, and everything inside a targeted group. */
+export const fitFrameTargets = (
+  context: Pick<LayerContextActionState, 'document' | 'layer' | 'selectedIds'>
+): ReadonlySet<string> => {
+  const index = getDocumentIndex(context.document);
+  const nodes = actionTargets(context).flatMap((id) => index.byId.get(id)?.node ?? []);
+  return new Set(nodes.flatMap((node) => collectSubtreeLeaves(node)).map(({ id }) => id));
+};
 
 const targetCount = (context: LayerContextActionState): number => actionTargets(context).length;
 const commandLabel = (context: LayerContextActionState, command: 'delete' | 'duplicate') =>
@@ -847,6 +862,28 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     isVisible: (context) => context.layer.type === 'inpaint_mask' && context.layer.denoise === undefined,
     labelKey: 'widgets.layers.actions.addDenoiseLimit',
     order: 56,
+    section: 'primary',
+    supportedLayerTypes: INPAINT_ONLY,
+  },
+  {
+    defaultLabel: 'Fit frame to mask',
+    getUnavailableReasonKey: (context) =>
+      !context.hasEngine
+        ? CANVAS_NOT_READY_REASON
+        : context.operationLocked
+          ? OPERATION_LOCKED_REASON
+          : 'widgets.layers.actions.fitFrameToMaskEmpty',
+    handler: ({ effects }) => effects.fitFrameToMask(),
+    icon: FitFrameToMasksIcon,
+    id: 'fit-frame-to-mask',
+    isEnabled: (context) =>
+      context.hasEngine &&
+      isOperationFree(context) &&
+      // Whether there is anything to frame does not depend on the grid or blur.
+      computeFitBboxToMasks(context.document, 1, 0, fitFrameTargets(context)) !== null,
+    isVisible: alwaysVisible,
+    labelKey: 'widgets.layers.actions.fitFrameToMask',
+    order: 30.5,
     section: 'primary',
     supportedLayerTypes: INPAINT_ONLY,
   },

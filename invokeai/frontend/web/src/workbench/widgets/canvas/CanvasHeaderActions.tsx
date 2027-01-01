@@ -1,9 +1,7 @@
-import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { CanvasDocumentContractV3, Rect } from '@workbench/canvas-engine/api';
 import type { CanvasGallerySaveRegion, CreateFromBboxDestination } from '@workbench/canvas-operations/api';
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
-import type { Project } from '@workbench/projectContracts';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 
 import { Checkbox, HStack, Menu, Portal, Spinner, Stack, Text } from '@chakra-ui/react';
@@ -19,8 +17,7 @@ import { useCanvasEngine } from '@workbench/canvas-operations/react';
 import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { useShortcutBinding } from '@workbench/hotkeys/useShortcutBinding';
 import { useNotify } from '@workbench/useNotify';
-import { getProjectWidgetValues } from '@workbench/widgetState';
-import { useActiveProjectId, useActiveProjectSelector, useWidgetValuesSelector } from '@workbench/WorkbenchContext';
+import { useActiveProjectId, useActiveProjectSelector } from '@workbench/WorkbenchContext';
 import {
   BugIcon,
   ChevronDownIcon,
@@ -38,7 +35,6 @@ import { useTranslation } from 'react-i18next';
 
 import type { CanvasHeaderCommandContext } from './canvasHeaderCommands';
 
-import { useModelGridSize } from './bboxGrid';
 import { CreateFromBboxMenuItems } from './CanvasCreateFromBboxSubmenu';
 import {
   applyFitBbox,
@@ -47,7 +43,6 @@ import {
   zoomAtViewportCentre,
 } from './canvasHeaderCommands';
 import { getInFlightCanvasItems } from './canvasRestorePoints';
-import { CANVAS_SNAP_TO_GRID_KEY, canvasSettingsEqual, resolveCanvasSettings } from './canvasSettings';
 import {
   useCanvasCanRedo,
   useCanvasCanUndo,
@@ -58,11 +53,11 @@ import {
 } from './engineStoreHooks';
 import { computeFitBboxToLayers, computeFitBboxToMasks } from './fitBbox';
 import { FitFrameToMasksIcon } from './frameIcons';
-import { readCanvasCompositingSettings } from './invoke/canvasCompositing';
 import { findCanvasSurface } from './surfaceFocus';
 import { useCanvasGallerySave } from './useCanvasGallerySave';
 import { useClearCanvas, useReadClearKeepsRestorePoint } from './useCanvasRecovery';
 import { useCreateFromBbox } from './useCreateFromBbox';
+import { useFitFrameSettings } from './useFitFrameSettings';
 import { reportStructuralCommit } from './useStructuralCommit';
 import { formatZoomPercent, zoomMenuOptions } from './zoomOptions';
 
@@ -83,20 +78,6 @@ type CanvasHeaderEngine = Pick<
 const ZOOM_OPTIONS = zoomMenuOptions();
 const MENU_POSITIONING = { placement: 'bottom-end' } as const;
 const ZOOM_MENU_POSITIONING = { placement: 'bottom-start' } as const;
-
-/** Reads the active generate model's base, so fit-bbox snaps to the same grid the bbox tool uses. */
-const selectModelBase = (project: Project): string | null => {
-  const values = getProjectWidgetValues(project, 'generate') as { model?: { base?: unknown } } | undefined;
-  return typeof values?.model?.base === 'string' ? values.model.base : null;
-};
-
-/** The project's clamped compositing mask blur, which fit-to-masks clears so the feathered edge stays in frame. */
-const selectMaskBlur = (values: ResolvedValues): number => readCanvasCompositingSettings(values).maskBlur;
-
-const selectModelVariant = (project: Project): string | null => {
-  const values = getProjectWidgetValues(project, 'generate') as { model?: { variant?: unknown } } | undefined;
-  return typeof values?.model?.variant === 'string' ? values.model.variant : null;
-};
 
 export const CanvasHeaderActions = ({ instance, runtime }: WidgetViewProps) => {
   const engine = useCanvasEngine();
@@ -137,10 +118,7 @@ const CanvasHeaderActionsInner = ({
     ? t('widgets.canvas.controls.savingToGallery')
     : t('widgets.canvas.contextMenu.saveToGallery');
   const document = useActiveProjectSelector((project) => project.canvas.document);
-  const modelBase = useActiveProjectSelector(selectModelBase);
-  const modelVariant = useActiveProjectSelector(selectModelVariant);
-  const settings = useWidgetValuesSelector('canvas', resolveCanvasSettings, canvasSettingsEqual);
-  const maskBlur = useWidgetValuesSelector('canvas', selectMaskBlur);
+  const { gridSize, maskBlur } = useFitFrameSettings();
 
   const stagedCount = useActiveProjectSelector((project) => project.canvas.stagingArea.pendingImages.length);
   const [isNewCanvasOpen, setIsNewCanvasOpen] = useState(false);
@@ -168,10 +146,6 @@ const CanvasHeaderActionsInner = ({
   const inFlightCount = useActiveProjectSelector(
     (project) => getInFlightCanvasItems(project.canvas, project.queue.items).length
   );
-
-  // Fit-bbox honors the snap-to-grid setting: snapping off ⇒ grid 1 (a plain round).
-  const modelGrid = useModelGridSize(modelBase, modelVariant);
-  const gridSize = settings[CANVAS_SNAP_TO_GRID_KEY] ? modelGrid : 1;
 
   const commandContext = (): CanvasHeaderCommandContext => ({
     document,

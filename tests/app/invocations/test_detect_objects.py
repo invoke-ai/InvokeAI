@@ -41,9 +41,12 @@ def _detr(masks: torch.Tensor | None = None) -> DetrObjectDetector:
     return DetrObjectDetector(FixedOutputModel(QUERIES, LABELS, masks), processor)
 
 
-def _run(detector=None, kind="rf_detr", is_canceled=lambda: False, image_modes=None, **inputs):
-    """Run the node; `detector=None` fails if the node loads the model."""
-    saved: list[torch.Tensor] = []
+def _run(detector=None, kind="rf_detr", is_canceled=lambda: False, image_modes=None, saved=None, **inputs):
+    """Run the node; `detector=None` fails if the node loads the model. Returns the output and the merged mask.
+
+    Every saved tensor is appended to `saved` and named after its position there.
+    """
+    saved = [] if saved is None else saved
 
     def load(_identifier):
         assert detector is not None, "the model was loaded"
@@ -51,7 +54,7 @@ def _run(detector=None, kind="rf_detr", is_canceled=lambda: False, image_modes=N
 
     def save(tensor):
         saved.append(tensor)
-        return "mask"
+        return str(len(saved) - 1)
 
     def get_pil(_name, mode=None):
         if image_modes is not None:
@@ -68,7 +71,7 @@ def _run(detector=None, kind="rf_detr", is_canceled=lambda: False, image_modes=N
         key="key", hash="hash", name="Detector", base=BaseModelType.Any, type=ModelType.ObjectDetector
     )
     output = DetectObjectsInvocation(image=ImageField(image_name="input"), model=model, **inputs).invoke(context)
-    return output, saved[0]
+    return output, saved[int(output.mask.tensor_name)]
 
 
 def _boxes(output) -> list[tuple[int, int, int, int]]:
@@ -163,3 +166,70 @@ def test_a_canceled_run_stops_between_two_outlines():
 
     with pytest.raises(CanceledException):
         _run(_detr(torch.ones(2, 10, 20)), is_canceled=lambda: next(answers))
+
+
+def _separate(output, saved) -> list[torch.Tensor]:
+    return [saved[int(mask.tensor_name)] for mask in output.masks]
+
+
+def test_boxes_carry_the_label_of_their_object():
+    output, _ = _run(_detr())
+
+    assert [box.label for box in output.bounding_boxes] == ["bicycle", "person"]
+
+
+def test_separate_masks_are_off_by_default_and_save_only_the_merged_mask():
+    saved: list[torch.Tensor] = []
+    output, _ = _run(_detr(), saved=saved)
+
+    assert output.masks == []
+    assert len(saved) == 1
+
+
+def test_separate_masks_follow_the_order_of_the_boxes():
+    saved: list[torch.Tensor] = []
+    output, mask = _run(_detr(), saved=saved, separate_masks=True)
+
+    small, large = _separate(output, saved)
+    assert torch.equal(small, _rectangles(SMALL_BOX))
+    assert torch.equal(large, _rectangles(LARGE_BOX))
+    assert torch.equal(mask, _rectangles(SMALL_BOX, LARGE_BOX))
+
+
+def test_overlapping_objects_keep_separate_masks():
+    # Two outlines over the left three quarters and the right three quarters of the image.
+    outlines = torch.full((2, 10, 20), -1.0)
+    outlines[0, :, :15] = 1.0
+    outlines[1, :, 5:] = 1.0
+    saved: list[torch.Tensor] = []
+
+    output, mask = _run(_detr(outlines), saved=saved, separate_masks=True)
+
+    # The second query has the higher score, so its outline comes first.
+    first, second = _separate(output, saved)
+    assert torch.equal(first, _rectangles((50, 0, 200, 100)))
+    assert torch.equal(second, _rectangles((0, 0, 150, 100)))
+    assert torch.equal(mask, _rectangles((0, 0, 200, 100)))
+
+
+@pytest.mark.parametrize(
+    ("detection_filter", "max_objects", "boxes"),
+    [
+        ("all", 0, [SMALL_BOX, LARGE_BOX]),
+        ("all", 1, [SMALL_BOX]),
+        ("all", 5, [SMALL_BOX, LARGE_BOX]),
+        ("largest", 1, [LARGE_BOX]),
+        ("highest_score", 1, [SMALL_BOX]),
+    ],
+)
+def test_max_objects_keeps_the_best_of_what_the_filter_leaves(detection_filter, max_objects, boxes):
+    saved: list[torch.Tensor] = []
+    output, mask = _run(
+        _detr(), saved=saved, detection_filter=detection_filter, max_objects=max_objects, separate_masks=True
+    )
+
+    assert _boxes(output) == boxes
+    assert torch.equal(mask, _rectangles(*boxes))
+    assert len(saved) == len(boxes) + 1
+    for separate, box in zip(_separate(output, saved), boxes, strict=True):
+        assert torch.equal(separate, _rectangles(box))

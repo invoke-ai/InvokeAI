@@ -107,6 +107,7 @@ const makeEffects = (): LayerContextActionEffects => ({
   delete: vi.fn(),
   duplicate: vi.fn(),
   extractMaskedArea: vi.fn(() => Promise.resolve()),
+  fitFrameToMask: vi.fn(),
   fitToBbox: vi.fn(),
   flip: vi.fn(),
   group: vi.fn(),
@@ -317,6 +318,7 @@ describe('getLayerContextActions', () => {
       'add-reference-image',
       'add-noise',
       'add-denoise-limit',
+      'fit-frame-to-mask',
       'merge-down',
       'merge-selected',
       'merge-masks',
@@ -618,5 +620,49 @@ describe('merge-masks', () => {
     const mixed = idsFor(m1, layers, { selectedIds: ['m1', 'region'] });
     expect(mixed).not.toContain('merge-masks');
     expect(mixed).toContain('merge-selected');
+  });
+});
+
+describe('fit-frame-to-mask', () => {
+  const painted = (id: string, patch: Partial<CanvasLayerContract> = {}) => {
+    const layer = createInpaintMaskLayer(id, id);
+    return {
+      ...layer,
+      mask: { ...layer.mask, bitmap: { height: 8, imageName: `${id}.png`, width: 8 } },
+      ...patch,
+    } as CanvasLayerContract;
+  };
+  const action = (layer: CanvasLayerContract, overrides: Partial<LayerContextActionState> = {}) =>
+    getLayerContextActions(makeState(layer, overrides)).find(({ id }) => id === 'fit-frame-to-mask');
+
+  it('is offered for inpaint masks only, and for one switched off', () => {
+    expect(action(painted('m'))?.isDisabled).toBe(false);
+    expect(action(painted('m', { isEnabled: false }))?.isDisabled).toBe(false);
+    expect(action(rasterLayer)).toBeUndefined();
+  });
+
+  it('says why it is disabled', () => {
+    expect(action(createInpaintMaskLayer('Empty', 'empty'))).toMatchObject({
+      isDisabled: true,
+      unavailableReasonKey: 'widgets.layers.actions.fitFrameToMaskEmpty',
+    });
+    expect(action(painted('m'), { operationLocked: true })).toMatchObject({
+      isDisabled: true,
+      unavailableReasonKey: 'widgets.layers.actions.operationLocked',
+    });
+  });
+
+  it('is enabled from an empty mask when another selected mask has content', () => {
+    const empty = createInpaintMaskLayer('Empty', 'empty');
+    const layers = [empty, painted('m')];
+
+    expect(action(empty, { document: makeDocument(layers), selectedIds: ['empty', 'm'] })?.isDisabled).toBe(false);
+  });
+
+  it('frames the masks inside a selected group', () => {
+    const empty = createInpaintMaskLayer('Empty', 'empty');
+    const layers = [empty, groupContract('g', [painted('inside')])];
+
+    expect(action(empty, { document: makeDocument(layers), selectedIds: ['empty', 'g'] })?.isDisabled).toBe(false);
   });
 });

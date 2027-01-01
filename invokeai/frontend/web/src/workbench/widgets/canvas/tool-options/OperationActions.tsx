@@ -26,6 +26,7 @@ export interface OperationRunAction {
 
 /** A running operation's verbs; a vanishing focused run button hands focus to Apply, or Cancel. */
 export const OperationActions = ({
+  applyLabel,
   applying,
   canApply,
   canCancel,
@@ -38,6 +39,8 @@ export const OperationActions = ({
   onCancel,
   onReset,
 }: {
+  /** What Apply does, where "Apply" would not say it. */
+  applyLabel?: string;
   /** The result is being applied: Apply keeps its label beside a spinner. */
   applying: boolean;
   canApply: boolean;
@@ -55,6 +58,7 @@ export const OperationActions = ({
 }) => {
   const { t } = useTranslation();
   const saveAsIds = useTooltipTriggerIds();
+  const applyText = applyLabel ?? t('common.apply');
   const applyRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const runStartedFocused = useRef(false);
@@ -97,10 +101,10 @@ export const OperationActions = ({
     [runLoading]
   );
   return (
-    <Flex align="center" gap="1" minW="0" w="full">
-      {/* Tighter padding keeps the row on one line down to a 280 px floating pane; past that, only the run button gives
-          way, truncating its label, so every verb stays visible. */}
-      <Button disabled={!canReset} flexShrink={0} px="2" variant="ghost" onClick={onReset}>
+    <Flex align="center" flexWrap="wrap" gap="1" justifyContent="flex-end" minW="0" w="full">
+      {/* Tighter padding keeps the row on one line down to a 280 px floating pane where the labels allow; longer ones
+          wrap, so every verb stays readable. */}
+      <Button disabled={!canReset} flexShrink={0} me="auto" px="2" variant="ghost" onClick={onReset}>
         {t('common.reset')}
       </Button>
       <Button
@@ -108,7 +112,6 @@ export const OperationActions = ({
         data-pane-action="cancel"
         disabled={!canCancel}
         flexShrink={0}
-        ms="auto"
         px="2"
         variant="ghost"
         onClick={onCancel}
@@ -120,6 +123,7 @@ export const OperationActions = ({
           ref={runButtonRef}
           disabled={run.disabled}
           flexShrink={1}
+          maxW="full"
           loading={run.loading}
           loadingText={
             <Text as="span" truncate>
@@ -142,14 +146,14 @@ export const OperationActions = ({
           data-pane-action="apply"
           disabled={!canApply}
           loading={applying}
-          loadingText={t('common.apply')}
+          loadingText={applyText}
           px="2"
           roundedRight="none"
           spinnerPlacement="start"
           variant="solid"
           onClick={onApply}
         >
-          {t('common.apply')}
+          {applyText}
         </Button>
         <Menu.Root ids={saveAsIds} positioning={APPLY_MENU_POSITIONING}>
           <Tooltip content={saveAsLabel} ids={saveAsIds}>

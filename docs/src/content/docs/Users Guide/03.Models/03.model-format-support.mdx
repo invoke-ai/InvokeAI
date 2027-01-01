@@ -293,6 +293,8 @@ a Hugging Face folder.
 | RF-DETR Seg | the classes it was trained on | boxes and outlines | ✓ | ✗ |
 | Grounding DINO | what the text in `labels` describes | boxes | ✓ | ✗ |
 
+The canvas uses the same detectors in **Select object** with **Detect**; see the [Canvas guide](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+
 - D-FINE and RF-DETR have fixed classes. `labels` takes their exact names, separated by commas, in any case; empty
   means all classes. An unknown name is refused with the list of known ones. A name that itself contains a comma cannot
   be picked on its own.
@@ -302,6 +304,7 @@ a Hugging Face folder.
 - Grounding DINO runs one pass per term in `labels`, so more terms take longer.
 - Only RF-DETR Seg gives the outline of an object. With every other detector the mask is a filled rectangle. For an
   exact mask, connect `bounding_boxes` to the **Segment Anything** node.
+- **Max Objects** keeps only that many objects, best score first (0 keeps all). With **Separate Masks** on, the node also returns one mask per object in `masks`, and the **Crop Masks** node cuts each of them to its painted area and saves it as an image.
 - A folder with quantized weights, without its processor files or without safetensors weights is refused with a message.
   The `.pth` files of the `rfdetr` package are not supported.
 - The detectors among the starter models are Apache-2.0. The RF-DETR detection models XL, 2XL, Atto, Femto and Pico are

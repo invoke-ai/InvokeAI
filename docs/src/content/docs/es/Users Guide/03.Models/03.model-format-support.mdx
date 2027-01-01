@@ -274,6 +274,8 @@ máscara. Instala un detector como carpeta de Hugging Face.
 | RF-DETR Seg | las clases con las que se entrenó | recuadros y contornos | ✓ | ✗ |
 | Grounding DINO | lo que describe el texto de `labels` | recuadros | ✓ | ✗ |
 
+El lienzo usa los mismos detectores en **Select object** con **Detect**; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+
 - D-FINE y RF-DETR tienen clases fijas. `labels` admite sus nombres exactos, separados por comas, sin distinguir
   mayúsculas y minúsculas; vacío significa todas las clases. Un nombre desconocido se rechaza con la lista de los
   conocidos. Un nombre que contiene una coma no se puede elegir por separado.
@@ -283,6 +285,7 @@ máscara. Instala un detector como carpeta de Hugging Face.
 - Grounding DINO hace una pasada por cada término de `labels`, así que más términos tardan más.
 - Solo RF-DETR Seg da el contorno de un objeto. Con cualquier otro detector la máscara es un rectángulo relleno. Para
   una máscara exacta, conecta `bounding_boxes` al nodo **Segment Anything**.
+- **Max Objects** conserva solo esa cantidad de objetos, primero los de mayor puntuación (0 los conserva todos). Con **Separate Masks** activado, el nodo devuelve además una máscara por objeto en `masks`, y el nodo **Crop Masks** recorta cada una a su área pintada y la guarda como imagen.
 - Una carpeta con pesos cuantizados, sin sus archivos del procesador o sin pesos safetensors se rechaza con un mensaje.
   Los archivos `.pth` del paquete `rfdetr` no son compatibles.
 - Los detectores que hay entre los modelos iniciales tienen licencia Apache-2.0. Los modelos de detección RF-DETR XL,

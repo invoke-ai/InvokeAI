@@ -26047,6 +26047,19 @@
             "default": null,
             "description": "The score associated with the bounding box. In the range [0, 1]. This value is typically set when the bounding box was produced by a detector and has an associated confidence score.",
             "title": "Score"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the detector found in the box.",
+            "title": "Label"
           }
         },
         "required": ["x_min", "x_max", "y_min", "y_max"],
@@ -35289,6 +35302,177 @@
           "$ref": "#/components/schemas/LatentsOutput"
         }
       },
+      "CropMasksInvocation": {
+        "category": "mask",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Cuts each tensor mask to its painted area and saves it as an image. Empty masks are left out.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "masks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TensorField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The masks to cut.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Masks"
+          },
+          "bounding_boxes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BoundingBoxField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The objects the masks belong to, in the same order. Their labels and scores are passed on.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Bounding Boxes"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image the masks were made from. Its transparent pixels are left out of the masks.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "type": {
+            "const": "crop_masks",
+            "default": "crop_masks",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["mask"],
+        "title": "Crop Masks",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/CropMasksOutput"
+        }
+      },
+      "CropMasksOutput": {
+        "class": "output",
+        "description": "Masks cut to their painted areas, and where each one sits.",
+        "properties": {
+          "collection": {
+            "description": "One image per mask, transparent outside the mask. White inside it, or as opaque and bright as the source image is there.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/ImageField"
+            },
+            "title": "Images",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "bounding_boxes": {
+            "description": "Where in its mask each image sits, in the same order.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/BoundingBoxField"
+            },
+            "title": "Bounding Boxes",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "crop_masks_output",
+            "default": "crop_masks_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "collection", "bounding_boxes", "type", "type"],
+        "title": "CropMasksOutput",
+        "type": "object"
+      },
       "CvInpaintInvocation": {
         "category": "inpaint",
         "class": "invocation",
@@ -36899,6 +37083,27 @@
             "title": "Detection Filter",
             "type": "string"
           },
+          "max_objects": {
+            "default": 0,
+            "description": "Keep at most this many objects, best score first. 0 keeps all.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 0,
+            "orig_default": 0,
+            "orig_required": false,
+            "title": "Max Objects",
+            "type": "integer"
+          },
+          "separate_masks": {
+            "default": false,
+            "description": "Also return one mask per object in 'masks'.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Separate Masks",
+            "type": "boolean"
+          },
           "type": {
             "const": "detect_objects",
             "default": "detect_objects",
@@ -36950,6 +37155,16 @@
             "type": "integer",
             "ui_hidden": false
           },
+          "masks": {
+            "description": "One mask per box, in the same order. Empty unless 'separate_masks' is on.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/TensorField"
+            },
+            "title": "Masks",
+            "type": "array",
+            "ui_hidden": false
+          },
           "type": {
             "const": "detect_objects_output",
             "default": "detect_objects_output",
@@ -36958,7 +37173,7 @@
             "type": "string"
           }
         },
-        "required": ["output_meta", "bounding_boxes", "mask", "width", "height", "type", "type"],
+        "required": ["output_meta", "bounding_boxes", "mask", "width", "height", "masks", "type", "type"],
         "title": "DetectObjectsOutput",
         "type": "object"
       },
@@ -50236,6 +50451,9 @@
                   "$ref": "#/components/schemas/CropLatentsCoreInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/CropMasksInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/CvInpaintInvocation"
                 },
                 {
@@ -51373,6 +51591,9 @@
                   "$ref": "#/components/schemas/ControlOutput"
                 },
                 {
+                  "$ref": "#/components/schemas/CropMasksOutput"
+                },
+                {
                   "$ref": "#/components/schemas/DenoiseMaskOutput"
                 },
                 {
@@ -51731,6 +51952,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SeamlessModeOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/SegmentAnythingOutput"
                 },
                 {
                   "$ref": "#/components/schemas/SenseNovaConditioningOutput"
@@ -61261,6 +61485,9 @@
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
               },
               {
+                "$ref": "#/components/schemas/CropMasksInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
               },
               {
@@ -62394,6 +62621,9 @@
                 "$ref": "#/components/schemas/ControlOutput"
               },
               {
+                "$ref": "#/components/schemas/CropMasksOutput"
+              },
+              {
                 "$ref": "#/components/schemas/DenoiseMaskOutput"
               },
               {
@@ -62754,6 +62984,9 @@
                 "$ref": "#/components/schemas/SeamlessModeOutput"
               },
               {
+                "$ref": "#/components/schemas/SegmentAnythingOutput"
+              },
+              {
                 "$ref": "#/components/schemas/SenseNovaConditioningOutput"
               },
               {
@@ -63078,6 +63311,9 @@
               },
               {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -64342,6 +64578,9 @@
           "crop_latents": {
             "$ref": "#/components/schemas/LatentsOutput"
           },
+          "crop_masks": {
+            "$ref": "#/components/schemas/CropMasksOutput"
+          },
           "cv_inpaint": {
             "$ref": "#/components/schemas/ImageOutput"
           },
@@ -65180,7 +65419,7 @@
             "$ref": "#/components/schemas/ImageCollectionOutput"
           },
           "segment_anything": {
-            "$ref": "#/components/schemas/MaskOutput"
+            "$ref": "#/components/schemas/SegmentAnythingOutput"
           },
           "sensenova_denoise": {
             "$ref": "#/components/schemas/LatentsMetaOutput"
@@ -65421,6 +65660,7 @@
           "create_gradient_mask",
           "crop_image_to_bounding_box",
           "crop_latents",
+          "crop_masks",
           "cv_inpaint",
           "decode_watermark",
           "denoise_latents",
@@ -65997,6 +66237,9 @@
               },
               {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -67374,6 +67617,9 @@
               },
               {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -124452,6 +124698,16 @@
             "title": "Mask Filter",
             "type": "string"
           },
+          "separate_masks": {
+            "default": false,
+            "description": "Also return one mask per object in 'masks'.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Separate Masks",
+            "type": "boolean"
+          },
           "type": {
             "const": "segment_anything",
             "default": "segment_anything",
@@ -124464,10 +124720,56 @@
         "tags": ["prompt", "segmentation", "sam", "sam2"],
         "title": "Segment Anything",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "output": {
-          "$ref": "#/components/schemas/MaskOutput"
+          "$ref": "#/components/schemas/SegmentAnythingOutput"
         }
+      },
+      "SegmentAnythingOutput": {
+        "class": "output",
+        "description": "The merged mask of the segmented objects, and optionally one mask for each.",
+        "properties": {
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The mask.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "width": {
+            "description": "The width of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Width",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "height": {
+            "description": "The height of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Height",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "segment_anything_output",
+            "default": "segment_anything_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          },
+          "masks": {
+            "description": "One mask per object kept by 'mask_filter', in input order, empty ones included. Empty unless 'separate_masks' is on.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/TensorField"
+            },
+            "title": "Masks",
+            "type": "array",
+            "ui_hidden": false
+          }
+        },
+        "required": ["output_meta", "mask", "width", "height", "type", "masks", "type"],
+        "title": "SegmentAnythingOutput",
+        "type": "object"
       },
       "SenseNovaConditioningField": {
         "description": "Tokenized SenseNova prompt and the model it was prepared for.",

@@ -45,6 +45,8 @@ export interface OperationStatus {
   busyText: string | null;
   /** The failure, shown after the groups; `detail` is the technical cause when it adds to `text`. */
   error: { text: string; detail: string | null } | null;
+  /** An outcome that is not a failure, shown calmly after the actions. */
+  notice?: string | null;
 }
 
 /** A guarded operation's pane form: named groups, its status, and the actions row that owns its verbs. */

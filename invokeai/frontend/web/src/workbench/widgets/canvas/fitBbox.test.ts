@@ -188,3 +188,24 @@ describe('computeFitBboxToMasks', () => {
     expect(computeFitBboxToMasks(docWith([inpaintMask('empty', 0, 0, null)]), 8, 16)).toBeNull();
   });
 });
+
+describe('computeFitBboxToMasks for named masks', () => {
+  const mask = (id: string, x: number, isEnabled = true) =>
+    ({ ...inpaintMask(id, x, 0, { height: 10, imageName: id, width: 10 }), isEnabled }) as CanvasLayerContract;
+
+  it('frames only the named masks, including one switched off or hidden', () => {
+    const off = { ...mask('off', 100, false), isHidden: true } as CanvasLayerContract;
+    const doc = docWith([mask('a', 0), off, mask('far', 400)]);
+
+    expect(computeFitBboxToMasks(doc, 1, 0, new Set(['off']))).toEqual({ height: 26, width: 26, x: 92, y: -8 });
+    expect(computeFitBboxToMasks(doc, 1, 0, new Set(['a', 'off']))).toEqual({ height: 26, width: 126, x: -8, y: -8 });
+    // The header's fit still leaves the switched-off mask out.
+    expect(computeFitBboxToMasks(doc, 1, 0)).toEqual({ height: 26, width: 426, x: -8, y: -8 });
+  });
+
+  it('is null for an empty mask or a layer that is no inpaint mask', () => {
+    const doc = docWith([inpaintMask('empty', 0, 0, null), imageLayer('a', 0, 0, 10, 10)]);
+
+    expect(computeFitBboxToMasks(doc, 1, 0, new Set(['empty', 'a']))).toBeNull();
+  });
+});

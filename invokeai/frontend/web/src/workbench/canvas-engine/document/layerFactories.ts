@@ -65,7 +65,8 @@ export const resetMaskFillColors = (): void => {
 };
 
 export const nextNumberedName = (prefix: string, existingNames: readonly string[]): string => {
-  const expression = new RegExp(`^${prefix} (\\d+)$`);
+  // A prefix may be a model's class name or typed text, so it is matched literally.
+  const expression = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`);
   const used = new Set(
     existingNames
       .map((name) => Number(expression.exec(name.trim())?.[1]))

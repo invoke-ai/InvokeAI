@@ -31,6 +31,9 @@ class DetectObjectsOutput(BaseInvocationOutput):
     mask: TensorField = OutputField(description="The found objects as one mask: outlines, or boxes if unavailable.")
     width: int = OutputField(description="The width of the mask in pixels.")
     height: int = OutputField(description="The height of the mask in pixels.")
+    masks: list[TensorField] = OutputField(
+        description="One mask per box, in the same order. Empty unless 'separate_masks' is on."
+    )
 
 
 @invocation(
@@ -56,6 +59,10 @@ class DetectObjectsInvocation(BaseInvocation):
     detection_filter: DetectionFilter = InputField(
         default="all", description="Which of the found objects to keep: all, the largest, or the highest scoring."
     )
+    max_objects: int = InputField(
+        default=0, ge=0, description="Keep at most this many objects, best score first. 0 keeps all."
+    )
+    separate_masks: bool = InputField(default=False, description="Also return one mask per object in 'masks'.")
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> DetectObjectsOutput:
@@ -75,6 +82,10 @@ class DetectObjectsInvocation(BaseInvocation):
                 detections = detector.detect(image, labels, self.score_threshold)
 
         detections = self._filter(detections)
+        # The detectors return the best score first.
+        if self.max_objects:
+            detections = detections[: self.max_objects]
+        masks: list[TensorField] = []
         mask = torch.zeros((image.height, image.width), dtype=torch.bool)
         for detection in detections:
             # Scaling an outline up takes a while on a large image, and a low threshold finds hundreds.
@@ -83,9 +94,14 @@ class DetectObjectsInvocation(BaseInvocation):
             outline = detection.mask(image.height, image.width)
             if outline is None:
                 x_min, y_min, x_max, y_max = detection.box
-                mask[y_min:y_max, x_min:x_max] = True
-            else:
-                mask |= outline
+                if not self.separate_masks:
+                    mask[y_min:y_max, x_min:x_max] = True
+                    continue
+                outline = torch.zeros_like(mask)
+                outline[y_min:y_max, x_min:x_max] = True
+            mask |= outline
+            if self.separate_masks:
+                masks.append(TensorField(tensor_name=context.tensors.save(outline.unsqueeze(0))))
         mask_name = context.tensors.save(mask.unsqueeze(0))
 
         return DetectObjectsOutput(
@@ -96,12 +112,14 @@ class DetectObjectsInvocation(BaseInvocation):
                     x_max=detection.box[2],
                     y_max=detection.box[3],
                     score=detection.score,
+                    label=detection.label,
                 )
                 for detection in detections
             ],
             mask=TensorField(tensor_name=mask_name),
             width=image.width,
             height=image.height,
+            masks=masks,
         )
 
     def _resolve_labels(self, config: ObjectDetector_Diffusers_Config) -> list[str] | None:

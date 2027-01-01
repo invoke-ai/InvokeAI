@@ -104,3 +104,72 @@ describe('Select Object image processing', () => {
     ).resolves.toMatchObject({ status: 'dimension-mismatch' });
   });
 });
+
+describe('Select Object detected objects', () => {
+  const source = { guard, height: 12, imageName: 'source.png', rect, width: 16 };
+  const input = {
+    detector: {
+      base: 'any',
+      hash: 'h',
+      key: 'k',
+      labels: ['face'],
+      name: 'Faces',
+      type: 'object_detector' as const,
+    },
+    labels: ['face'],
+    outline: false,
+    scoreThreshold: 0.4,
+    text: '',
+    type: 'detect' as const,
+  };
+  const box = { label: 'face', score: 0.9, x_max: 16, x_min: 2, y_max: 12, y_min: 3 };
+  const process = (objects: unknown) =>
+    processSelectObjectSource({
+      applyPolygonRefinement: false,
+      input,
+      invert: false,
+      model: 'segment-anything-2-large',
+      runGraph: ({ resultNodeIds }) =>
+        Promise.resolve({
+          height: 12,
+          imageName: 'union.png',
+          results: resultNodeIds?.includes('sam-objects') ? { 'sam-objects': objects } : {},
+          width: 16,
+        }),
+      source,
+    });
+
+  it('places each object in document space', async () => {
+    await expect(process({ bounding_boxes: [box], collection: [{ image_name: 'one.png' }] })).resolves.toMatchObject({
+      objects: [
+        {
+          image: { height: 9, imageName: 'one.png', width: 14 },
+          label: 'face',
+          rect: { height: 9, width: 14, x: -3, y: 10 },
+        },
+      ],
+      status: 'ready',
+    });
+  });
+
+  it('reports nothing found for empty lists', async () => {
+    await expect(process({ bounding_boxes: [], collection: [] })).resolves.toEqual({ status: 'nothing-found' });
+  });
+
+  const good = { image_name: 'one.png' };
+  it.each<[string, unknown]>([
+    ['no result', undefined],
+    ['no lists', {}],
+    ['unaligned lists', { bounding_boxes: [box, box], collection: [good] }],
+    ['a missing image name', { bounding_boxes: [box, box], collection: [good, {}] }],
+    ['a non-string label', { bounding_boxes: [{ ...box, label: 3 }], collection: [good] }],
+    ['a fractional box', { bounding_boxes: [{ ...box, x_min: 2.5 }], collection: [good] }],
+    ['an empty box', { bounding_boxes: [{ ...box, x_max: 2 }], collection: [good] }],
+    ['a box left of the source', { bounding_boxes: [{ ...box, x_min: -1 }], collection: [good] }],
+    ['a box right of the source', { bounding_boxes: [{ ...box, x_max: 17 }], collection: [good] }],
+    ['a box below the source', { bounding_boxes: [{ ...box, y_max: 13 }], collection: [good] }],
+    ['one bad box among good ones', { bounding_boxes: [box, null], collection: [good, good] }],
+  ])('fails on %s instead of returning some of the objects', async (_name, objects) => {
+    await expect(process(objects)).resolves.toMatchObject({ code: 'no-output', status: 'failed' });
+  });
+});
