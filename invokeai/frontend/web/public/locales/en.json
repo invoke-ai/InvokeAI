@@ -4538,6 +4538,7 @@
       },
       "itemNumber": "#{{id}}",
       "loadingModel": "Loading {{model}}…",
+      "locateFailedNode": "Show failed node",
       "viewError": "View error",
       "copyTraceback": "Copy traceback",
       "copyTracebackFailed": "Failed to copy traceback",

@@ -28,11 +28,11 @@ import {
 } from '@dnd-kit/core';
 import { isSeedInputField } from '@features/workflow/graph';
 import { useInvocationTemplatesSelector, type InvocationTemplatesSnapshot } from '@features/workflow/react';
-import { requestNodeSelection, workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
+import { revealWorkflowNode, workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
 import { getWorkflowNodeChromeProps } from '@features/workflow/ui/nodeChrome';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
-import { useWorkflowHostCommands, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
+import { useWorkflowProjectSelector, useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
 import {
   getFormChildren,
   isNamedAutoBoard,
@@ -372,7 +372,7 @@ const BuilderElementBase = ({
   const isHovered = workflowSelectionStore.useSelector(
     (snapshot) => fieldNodeId !== null && snapshot.hoveredNodeId === fieldNodeId
   );
-  const { widgets } = useWorkflowHostCommands();
+  const { project, widgets } = useWorkflowUi();
   const { editGraph } = useProjectGraphCommands();
   const title = t(getFormElementTitleKey(element));
 
@@ -429,8 +429,12 @@ const BuilderElementBase = ({
                   size="sm"
                   variant="ghost"
                   onClick={() => {
+                    const { id, activeWorkflowId } = project.getSnapshot();
                     widgets.open({ region: 'center', widgetId: 'workflow' });
-                    requestNodeSelection([element.data.fieldIdentifier.nodeId]);
+                    revealWorkflowNode(element.data.fieldIdentifier.nodeId, {
+                      projectId: id,
+                      workflowId: activeWorkflowId,
+                    });
                   }}
                 >
                   <Icon as={CrosshairIcon} boxSize="3" />

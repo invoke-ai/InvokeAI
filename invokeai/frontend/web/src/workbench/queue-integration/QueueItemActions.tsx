@@ -13,6 +13,7 @@ import { ChevronDownIcon, FileTextIcon, TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { LocateFailedNodeButton } from './LocateFailedNodeButton';
 import { readQueueItemRecallInput } from './queueRecall';
 import { QueueRecallMenuGroup } from './QueueRecallMenuGroup';
 import { useQueueItemRecall } from './useQueueItemRecall';
@@ -221,6 +222,8 @@ export const QueueItemActions = ({ item }: { item: QueueItemReadModel }) => {
           {isFailed ? t('widgets.queue.viewError') : t('common.viewJson')}
         </Button>
       </ButtonGroup>
+      {/* Keep the async action outside the group so it cannot wrap the other buttons onto a new line. */}
+      {isFailed && typeof item.parentItemId !== 'number' ? <LocateFailedNodeButton item={item} /> : null}
 
       <Dialog.Root open={jsonOpen} scrollBehavior="inside" size="lg" onOpenChange={closeJson}>
         <Portal>

@@ -1668,6 +1668,8 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       ) : null}
       {flowInstance ? (
         <WorkflowSelectionRequestRuntime
+          documentNodes={projectGraph.nodes}
+          region={runtime.region}
           fitOnMount={fitOnMount}
           flowInstance={flowInstance}
           frames={frames}

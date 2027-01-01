@@ -147,7 +147,11 @@ export const useInvokeIssueActions = (): ((issue: InvocationIssue) => InvokeIssu
                 // Without an editor to show it in, a selection request would wait for one that may never mount.
                 if (opened.ok) {
                   focus.focusRegion(opened.region, 'workflow');
-                  revealWorkflowNode(target.nodeId);
+                  const project = queries.getSnapshot().activeProject;
+                  revealWorkflowNode(target.nodeId, {
+                    projectId: project.id,
+                    workflowId: project.workflows.activeWorkflowId,
+                  });
                 }
               },
             },

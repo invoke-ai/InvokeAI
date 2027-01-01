@@ -152,7 +152,7 @@ export interface QueueItemDetailState {
   retrying: boolean;
 }
 
-/** One item's saved execution data, fetched only while `enabled` (a details dialog is open). */
+/** The details dialog and failed workflow rows share the saved execution data for an item. */
 export const useQueueItemDetail = (itemId: number, enabled: boolean): QueueItemDetailState => {
   const query = useQuery({ ...getQueueItemDetailOptions(itemId), enabled });
   const retry = query.refetch;

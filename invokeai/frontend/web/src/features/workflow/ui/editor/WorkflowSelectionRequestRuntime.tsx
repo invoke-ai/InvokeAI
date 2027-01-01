@@ -1,11 +1,12 @@
 import type { InvocationTemplates } from '@features/workflow/contracts';
+import type { WorkflowRegion } from '@features/workflow/ui/contracts';
 import type { InternalNode, Rect, Transform } from '@xyflow/react';
 
 import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/react';
 import { withWorkflowGroupBounds } from '@features/workflow/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useStoreApi } from '@xyflow/react';
-import { useEffectEvent, useRef } from 'react';
+import { useEffectEvent, useRef, type RefObject } from 'react';
 
 import type { WorkflowFlowEdge, WorkflowFlowNode } from './flowAdapters';
 
@@ -13,12 +14,16 @@ import { fitWorkflowBounds } from './fitWorkflowBounds';
 import {
   clearWorkflowFitViewRequest,
   workflowFitViewRequestStore,
-  WORKFLOW_FIT_PADDING,
   type WorkflowFitViewTarget,
   type WorkflowFlowInstance,
 } from './flowInstanceStore';
 import { UNMEASURED_WORKFLOW_NODE_SIZE } from './performanceConstants';
-import { clearNodeSelectionRequest, workflowSelectionStore } from './selectionStore';
+import { clearNodeSelectionRequest, workflowSelectionStore, type WorkflowSelectionSnapshot } from './selectionStore';
+
+const getSettledTemplates = (): InvocationTemplates | null => {
+  const { status, templates } = getInvocationTemplatesSnapshot();
+  return status === 'idle' || status === 'loading' ? null : templates;
+};
 
 /** A node whose template exists renders as a placeholder card until its rebuilt data carries that template. */
 const isAwaitingTemplate = (internal: InternalNode<WorkflowFlowNode>, templates: InvocationTemplates): boolean => {
@@ -81,7 +86,30 @@ const getWorkflowFitBounds = (
   return { height: maxY - minY, width: maxX - minX, x: minX, y: minY };
 };
 
+// Rebuilt cards retain their old measurements until the resize observer runs. Read their bounds again two frames later.
+const useScheduleFit = () => {
+  const frame = useRef<number | null>(null);
+  useMountEffect(() => () => {
+    if (frame.current !== null) {
+      cancelAnimationFrame(frame.current);
+      frame.current = null;
+    }
+  });
+  return (fit: () => void) => {
+    if (frame.current === null) {
+      frame.current = requestAnimationFrame(() => {
+        frame.current = requestAnimationFrame(() => {
+          frame.current = null;
+          fit();
+        });
+      });
+    }
+  };
+};
+
 interface WorkflowSelectionRequestRuntimeProps {
+  documentNodes: readonly { id: string }[];
+  region: WorkflowRegion;
   /** The document's nodes when this editor opened without a remembered viewport; fitted once they are shown. */
   fitOnMount: readonly WorkflowFitViewTarget[] | null;
   flowInstance: WorkflowFlowInstance;
@@ -95,6 +123,8 @@ interface WorkflowSelectionRequestRuntimeProps {
 
 /** Applies outside selection and fit-view requests while a workflow flow instance is mounted. */
 export const WorkflowSelectionRequestRuntime = ({
+  documentNodes,
+  region,
   fitOnMount,
   flowInstance,
   frames,
@@ -108,37 +138,21 @@ export const WorkflowSelectionRequestRuntime = ({
   const pendingMountFit = useRef(fitOnMount);
   // The viewport the editor opened at; a move away from it before the mount fit lands is the user's, and wins.
   const mountTransform = useRef<Transform | null>(null);
-  const settleFrame = useRef<number | null>(null);
-  const applyRequestedSelection = useEffectEvent(() => {
-    const selectionRequest = workflowSelectionStore.getSnapshot().selectionRequest;
-
-    if (!selectionRequest) {
-      return;
-    }
-
-    selectNodes(selectionRequest.nodeIds);
-    void flowInstance.fitView({
-      duration: reduceMotion ? 0 : 300,
-      maxZoom: 1.25,
-      nodes: selectionRequest.nodeIds.map((id) => ({ id })),
-      padding: WORKFLOW_FIT_PADDING,
-    });
-    clearNodeSelectionRequest();
-  });
+  const revealRequest = workflowSelectionStore.useSelector(({ selectionRequest }) =>
+    region === 'center' ? selectionRequest : null
+  );
   const getBounds = (targets: readonly WorkflowFitViewTarget[], groups?: readonly Rect[]): Rect | null => {
     if (!targets.length) {
       return withWorkflowGroupBounds(null, groups);
     }
-    const templatesSnapshot = getInvocationTemplatesSnapshot();
-
-    // Nodes rendered before templates load are placeholder cards that grow once their template arrives.
-    if (templatesSnapshot.status === 'idle' || templatesSnapshot.status === 'loading') {
+    const templates = getSettledTemplates();
+    if (!templates) {
       return null;
     }
 
     const bounds = getWorkflowFitBounds(store.getState().nodeLookup, targets, {
       allowUnmeasured: isLargeGraph,
-      templates: templatesSnapshot.templates,
+      templates,
     });
     return bounds && withWorkflowGroupBounds(bounds, groups);
   };
@@ -149,9 +163,8 @@ export const WorkflowSelectionRequestRuntime = ({
   };
   // Each target is released before fitting: a zero-duration fit updates the flow store synchronously, which re-enters
   // here.
+  const scheduleFit = useScheduleFit();
   const fitReadyTargets = useEffectEvent(() => {
-    settleFrame.current = null;
-
     const mountTargets = pendingMountFit.current;
     const mountBounds = mountTargets ? getBounds(mountTargets, frames) : null;
 
@@ -168,9 +181,6 @@ export const WorkflowSelectionRequestRuntime = ({
       void fitWorkflowBounds(flowInstance, requestBounds, store.getState(), reduceMotion ? 0 : 300);
     }
   });
-  // Targets are the document's nodes; the flow shows them only after React commits the rebuilt model (and, for a large
-  // graph, its full mount). Rebuilt nodes keep their previous measured size until the resize observer runs, so a ready
-  // target is fitted two frames later, from bounds read again then. Returns whether a fit is still pending.
   const applyRequestedFit = useEffectEvent((): boolean => {
     const { transform } = store.getState();
 
@@ -196,10 +206,8 @@ export const WorkflowSelectionRequestRuntime = ({
       (pendingMountFit.current !== null && getBounds(pendingMountFit.current, frames) !== null) ||
       (request !== null && getBounds(request.nodes, request.visualGroups) !== null);
 
-    if (isReady && settleFrame.current === null) {
-      settleFrame.current = requestAnimationFrame(() => {
-        settleFrame.current = requestAnimationFrame(fitReadyTargets);
-      });
+    if (isReady) {
+      scheduleFit(fitReadyTargets);
     }
 
     return pendingMountFit.current !== null || (request !== null && request.nodes.length > 0);
@@ -219,11 +227,7 @@ export const WorkflowSelectionRequestRuntime = ({
         unsubscribeFlow = null;
       }
     };
-    const pendingRequestTimer = window.setTimeout(() => {
-      applyRequestedSelection();
-      onFitInputChange();
-    }, 0);
-    const unsubscribeSelection = workflowSelectionStore.subscribe(applyRequestedSelection);
+    const pendingRequestTimer = window.setTimeout(onFitInputChange, 0);
     const unsubscribeFitRequests = workflowFitViewRequestStore.subscribe(onFitInputChange);
     const unsubscribeTemplates = subscribeInvocationTemplates(onFitInputChange);
 
@@ -234,11 +238,6 @@ export const WorkflowSelectionRequestRuntime = ({
     return () => {
       window.clearTimeout(pendingRequestTimer);
 
-      if (settleFrame.current !== null) {
-        cancelAnimationFrame(settleFrame.current);
-      }
-
-      unsubscribeSelection();
       unsubscribeFitRequests();
       unsubscribeTemplates();
       unsubscribeFlow?.();
@@ -246,5 +245,124 @@ export const WorkflowSelectionRequestRuntime = ({
   });
   /* eslint-enable react-hooks/rules-of-hooks */
 
+  if (!revealRequest) {
+    return null;
+  }
+
+  const { nodeId, scope } = revealRequest;
+  const hasTarget =
+    scope.projectId === projectId &&
+    scope.workflowId === workflowId &&
+    documentNodes.some((node) => node.id === nodeId);
+  // Recheck on deletion even if the flow never mounted the requested node.
+  return (
+    <PendingNodeReveal
+      key={`${revealRequest.token}:${hasTarget}`}
+      flowInstance={flowInstance}
+      isLargeGraph={isLargeGraph}
+      nodeId={hasTarget ? nodeId : null}
+      pendingMountFit={pendingMountFit}
+      reduceMotion={reduceMotion}
+      revealRequest={revealRequest}
+      selectNodes={selectNodes}
+    />
+  );
+};
+
+type PendingNodeRevealProps = Pick<
+  WorkflowSelectionRequestRuntimeProps,
+  'flowInstance' | 'isLargeGraph' | 'reduceMotion' | 'selectNodes'
+> & {
+  nodeId: string | null;
+  pendingMountFit: RefObject<WorkflowSelectionRequestRuntimeProps['fitOnMount']>;
+  revealRequest: NonNullable<WorkflowSelectionSnapshot['selectionRequest']>;
+};
+
+const PendingNodeReveal = ({
+  flowInstance,
+  isLargeGraph,
+  nodeId,
+  pendingMountFit,
+  reduceMotion,
+  revealRequest,
+  selectNodes,
+}: PendingNodeRevealProps) => {
+  const store = useStoreApi<WorkflowFlowNode, WorkflowFlowEdge>();
+  const scheduleFit = useScheduleFit();
+  const getReadyTarget = () => {
+    if (!nodeId || workflowSelectionStore.getSnapshot().selectionRequest !== revealRequest) {
+      return;
+    }
+    const templates = getSettledTemplates();
+    const target = store.getState().nodeLookup.get(nodeId);
+    if (
+      !templates ||
+      !target ||
+      isAwaitingTemplate(target, templates) ||
+      (!isLargeGraph && (!target.measured.width || !target.measured.height))
+    ) {
+      return;
+    }
+
+    return target;
+  };
+  const reveal = useEffectEvent(() => {
+    const target = getReadyTarget();
+    if (!target) {
+      return;
+    }
+    const flow = store.getState();
+    clearNodeSelectionRequest();
+    selectNodes([target.id]);
+    const { x, y } = target.internals.positionAbsolute;
+    void fitWorkflowBounds(
+      flowInstance,
+      {
+        height: target.measured.height || UNMEASURED_WORKFLOW_NODE_SIZE.height,
+        width: target.measured.width || UNMEASURED_WORKFLOW_NODE_SIZE.width,
+        x,
+        y,
+      },
+      { ...flow, maxZoom: Math.min(flow.maxZoom, 1.25) },
+      reduceMotion ? 0 : 300
+    );
+  });
+
+  const scheduleReveal = useEffectEvent(() => {
+    if (getReadyTarget()) {
+      scheduleFit(reveal);
+    }
+  });
+
+  /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
+  useMountEffect(() => {
+    if (workflowSelectionStore.getSnapshot().selectionRequest !== revealRequest) {
+      return;
+    }
+    // A different document or a deleted target invalidates the jump, even if the user returns later.
+    if (!nodeId) {
+      clearNodeSelectionRequest();
+      return;
+    }
+
+    pendingMountFit.current = null;
+    const fit = workflowFitViewRequestStore.getSnapshot().request;
+    if (
+      fit &&
+      fit.scope.projectId === revealRequest.scope.projectId &&
+      fit.scope.workflowId === revealRequest.scope.workflowId
+    ) {
+      clearWorkflowFitViewRequest();
+    }
+
+    scheduleReveal();
+    const unsubscribeFlow = store.subscribe(scheduleReveal);
+    const unsubscribeTemplates = subscribeInvocationTemplates(scheduleReveal);
+    return () => {
+      unsubscribeFlow();
+      unsubscribeTemplates();
+    };
+  });
+  /* eslint-enable react-hooks/rules-of-hooks */
   return null;
 };
