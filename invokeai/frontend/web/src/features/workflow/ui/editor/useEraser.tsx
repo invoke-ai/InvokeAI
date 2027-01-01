@@ -1,7 +1,7 @@
 import type { XYPosition } from '@features/workflow/contracts';
 
+import { useMountEffect } from '@platform/react/useMountEffect';
 import {
-  useEffect,
   useRef,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -153,13 +153,6 @@ export const useEraser = ({
   const flowPointsRef = useRef<XYPosition[]>([]);
   const suppressClickRef = useRef(false);
 
-  useEffect(
-    () => () => {
-      cleanupRef.current?.();
-    },
-    []
-  );
-
   const drawOverlay = () => {
     const points = screenPointsRef.current;
 
@@ -175,6 +168,16 @@ export const useEraser = ({
     screenPointsRef.current = points;
     drawOverlay();
   };
+
+  useMountEffect(() => {
+    // A kept editor can be hidden in the middle of a stroke; the overlay is attached again only when it returns.
+    setScreenPoints('');
+
+    return () => {
+      cleanupRef.current?.();
+      suppressClickRef.current = false;
+    };
+  });
 
   const eraseSegment = (container: HTMLElement, start: XYPosition, end: XYPosition) => {
     if (!flowInstance) {

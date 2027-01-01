@@ -1,7 +1,7 @@
 import type { XYPosition } from '@features/workflow/contracts';
 
+import { useMountEffect } from '@platform/react/useMountEffect';
 import {
-  useEffect,
   useRef,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -72,17 +72,6 @@ export const useLasso = ({
   const cleanupRef = useRef<(() => void) | null>(null);
   const suppressClickRef = useRef(false);
 
-  useEffect(
-    () => () => {
-      cleanupRef.current?.();
-
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-      }
-    },
-    []
-  );
-
   const drawOverlay = () => {
     const { count, points } = screenPointsRef.current;
 
@@ -104,6 +93,20 @@ export const useLasso = ({
     screenPointsRef.current = { count: 0, points: '' };
     drawOverlay();
   };
+
+  useMountEffect(() => {
+    // A kept editor can be hidden in the middle of a drag; the overlay is attached again only when it returns.
+    clearScreenPoints();
+
+    return () => {
+      cleanupRef.current?.();
+
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
+    };
+  });
 
   const applySelection = () => {
     const polygon = flowPointsRef.current;

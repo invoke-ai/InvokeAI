@@ -218,6 +218,8 @@ const useSpacePan = (
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      // A kept editor hidden while Space is held never hears its release.
+      setIsHeldState(false);
     };
   });
 
