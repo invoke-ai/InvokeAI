@@ -15,6 +15,7 @@ from invokeai.backend.util.devices import (
     TorchDevice,
     device_has_dedicated_vram,
     device_is_integrated_cuda,
+    windows_cuda_free_bytes,
 )
 
 _NVFP4_DISCRETE_DECODE_SLAB_ELEMENTS = 1 << 22
@@ -199,14 +200,63 @@ def conversion_driver_free(device: torch.device) -> tuple[int | None, bool]:
     return int(free_bytes), device_is_integrated_cuda(device)
 
 
-def integrated_cuda_conversion_free(device: torch.device) -> int | None:
-    """Live shared-pool room for encoding on integrated NVIDIA CUDA, None on every other device.
-
-    This is the plain driver sample. It deliberately leaves pending page registrations out, unlike the
-    pin-aware `MemoryManager.integrated_cuda_free` that `execution_capacity_bytes` reads, because the encoder
-    plans were measured against this figure. Host admission (`admit_construction`) still backstops the plan.
-    Do not "fix" or copy this into other budgets without measuring on integrated hardware.
-    """
-    if not device_is_integrated_cuda(device):
+def qualified_cuda_conversion_free(
+    device: torch.device, *, capability: tuple[int, int], name: str | None
+) -> int | None:
+    """Headroom on a known integrated NVIDIA CUDA device."""
+    if device.type != "cuda" or torch.version.hip is not None or not torch.cuda.is_available():
         return None
+    properties = torch.cuda.get_device_properties(device)
+    if (properties.major, properties.minor) != capability or (
+        name is not None and getattr(properties, "name", None) != name
+    ):
+        return None
+    if getattr(properties, "is_integrated", None) != 1:
+        return None
+    # Integrated encoder plans were measured against this limit before pending page registrations.
     return int(TorchDevice.integrated_cuda_memory_free(device))
+
+
+def discrete_cuda_supported(properties: object) -> bool:
+    """Whether the selected NVIDIA GPU has dedicated VRAM, native BF16 and PyTorch CUDA kernels."""
+    name = getattr(properties, "name", None)
+    integrated = getattr(properties, "is_integrated", None)
+    total_memory = getattr(properties, "total_memory", None)
+    major, minor = getattr(properties, "major", None), getattr(properties, "minor", None)
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or not name.isprintable()
+        or name.strip().casefold() in {"unknown", "n/a", "none"}
+        or type(integrated) not in (int, bool)
+        or integrated != 0
+        or type(total_memory) is not int
+        or total_memory < 2**20
+        or type(major) is not int
+        or major < 8
+        or type(minor) is not int
+        or not 0 <= minor <= 9
+    ):
+        return False
+    # A base cubin runs on higher minor SMs within its own major version.
+    arch_list = torch.cuda.get_arch_list()
+    return any(f"sm_{major}{compiled_minor}" in arch_list for compiled_minor in range(minor + 1))
+
+
+def discrete_cuda_conversion_free(device: torch.device) -> int | None:
+    """Sample live headroom on the selected qualified GPU before the conversion planner's safety margin."""
+    if device.type != "cuda" or torch.version.hip is not None or not torch.cuda.is_available():
+        return None
+    index = device.index
+    if index is None:
+        index = torch.cuda.current_device()
+        device = torch.device("cuda", index)
+    if not 0 <= index < torch.cuda.device_count() or not discrete_cuda_supported(
+        torch.cuda.get_device_properties(device)
+    ):
+        return None
+    free, total = torch.cuda.mem_get_info(device)
+    if not (type(free) is int and type(total) is int and total > 0 and 0 <= free <= total):
+        return None
+    nvml_free = windows_cuda_free_bytes(device)
+    return min(free, nvml_free) if nvml_free is not None else free
