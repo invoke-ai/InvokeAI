@@ -323,7 +323,7 @@ def _native_compute_available(key: _CapabilityKey) -> bool:
                 if nvfp4_driver_comparison(key.driver) == 1:
                     logger.info(
                         f"Native NVFP4 probe passed on driver {key.driver}, newer than the platform minimum "
-                        f"{nvfp4_driver_for_build()}. This driver version is unverified."
+                        f"{nvfp4_driver_for_build()}."
                     )
         _capability[key] = result
         if refusal is not None:

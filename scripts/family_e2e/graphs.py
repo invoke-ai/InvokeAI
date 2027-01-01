@@ -20,12 +20,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from scripts.family_e2e.client import UploadedImage
 from scripts.family_e2e.manifest import TOOL_CHECKOUT, ResolvedCase
 from scripts.family_e2e.server import TerminationError, spawn_in_job, terminate
 
 logger = logging.getLogger("family_e2e")
 
-EXPORT_VERSION = 1
+EXPORT_VERSION = 2
 WEB_DIR = TOOL_CHECKOUT / "invokeai" / "frontend" / "web"
 EXPORT_TIMEOUT_S = 600
 EXPORT_REQUEST_FILE = "export-request.json"
@@ -68,13 +69,13 @@ def build_export_request(
     cases: list[ResolvedCase],
     models: list[dict[str, Any]],
     capabilities: Any,
-    image_names: dict[str, dict[tuple[str, bool], str]],
+    uploads: dict[str, dict[tuple[str, bool], UploadedImage]],
 ) -> dict[str, Any]:
-    """`image_names` maps each case key's (manifest input path, used at the case size) to the uploaded image name."""
+    """`uploads` maps each case key's (manifest input path, used at the case size) to the uploaded image."""
     request_cases = []
     for case in cases:
         spec = case.spec
-        names = image_names[case.case_key]
+        images = uploads[case.case_key]
         request_cases.append(
             {
                 "id": case.case_key,
@@ -88,16 +89,19 @@ def build_export_request(
                 "positive_prompt": case.prompt,
                 "negative_prompt": case.negative_prompt,
                 "loras": [{"key": lora.key, "weight": lora.weight} for lora in spec.loras],
-                "reference_images": [names[(path, False)] for path in spec.reference_images],
+                "reference_images": [
+                    {"image_name": image.name, "width": image.width, "height": image.height}
+                    for image in (images[(path, False)] for path in spec.reference_images)
+                ],
                 "init_image": (
                     None
                     if spec.init_image is None
-                    else {"image_name": names[(spec.init_image.path, True)], "strength": spec.init_image.strength}
+                    else {"image_name": images[(spec.init_image.path, True)].name, "strength": spec.init_image.strength}
                 ),
                 "control": [
                     {
                         "model_key": c.model,
-                        "image_name": names[(c.image, True)],
+                        "image_name": images[(c.image, True)].name,
                         "weight": c.weight,
                         "begin": c.begin,
                         "end": c.end,
