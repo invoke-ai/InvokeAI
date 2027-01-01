@@ -42,7 +42,8 @@ class LoRAStackLayer(BaseLayerPatch):
         # Factors saved for a 1x1 convolution have two trailing dimensions, which are dropped here as in merging.
         matrices = [factor.reshape(factor.shape[0], -1) for factor in factors]
         # Joined where the LoRAs are and moved once: a copy of each LoRA on the way would leave holes in VRAM. Cast after
-        # the move, which is faster for 16-bit CPU tensors than one call (see `LayerPatcher`).
+        # the move, which is faster for 16-bit CPU tensors than one call (see `LayerPatcher`), but holds the uncast factor
+        # in VRAM until the cast is done.
         joined = matrices[0] if len(matrices) == 1 else torch.cat(matrices, dim=dim)
         return joined.to(device=device).to(dtype=dtype)
 

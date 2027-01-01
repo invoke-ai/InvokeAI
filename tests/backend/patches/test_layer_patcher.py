@@ -792,35 +792,34 @@ def test_lazy_patch_iterator_that_constructs_a_model_does_not_deadlock():
     assert result.get("done") is True
 
 
-def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(monkeypatch):
+def _blocking_lora(stacked: bool, started: threading.Event, release: threading.Event) -> LoRALayer:
+    """A LoRA that holds up its first transfer until `release`. The patcher moves one with a bias itself. It builds a
+    stack of a plain one, whose constructor asks for the scale; only an exact `LoRALayer` is stacked, so that method is
+    replaced on the instance."""
+    layer = _lora_layer(4, 4) if stacked else _lora_layer_with_bias(4, 4)
+    method = "scale" if stacked else "to"
+    proceed = getattr(layer, method)
+
+    def blocking(*args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(timeout=5), "sidecar transfer was not released"
+        return proceed(*args, **kwargs)
+
+    setattr(layer, method, blocking)
+    return layer
+
+
+@pytest.mark.parametrize("stacked", [False, True], ids=["moved-itself", "stacked"])
+def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(stacked: bool, monkeypatch):
     """A concurrent integrated-CUDA allocation must wait while a sidecar enters the execution device."""
-
-    class BlockingLoRA(LoRALayer):
-        def __init__(self, transfer_started: threading.Event, release_transfer: threading.Event):
-            super().__init__(
-                up=torch.ones(4, 2),
-                mid=None,
-                down=torch.ones(2, 4),
-                alpha=None,
-                bias=None,
-            )
-            self._transfer_started = transfer_started
-            self._release_transfer = release_transfer
-            self._transfer_calls = 0
-
-        def to(self, device=None, dtype=None):
-            if self._transfer_calls == 0:
-                self._transfer_started.set()
-                assert self._release_transfer.wait(timeout=5), "sidecar transfer was not released"
-            self._transfer_calls += 1
-            return super().to(device=device, dtype=dtype)
 
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)
     transfer_started = threading.Event()
     release_transfer = threading.Event()
     admission_acquired = threading.Event()
-    patch = ModelPatchRaw({"linear_layer_1": BlockingLoRA(transfer_started, release_transfer)})
+    patch = ModelPatchRaw({"linear_layer_1": _blocking_lora(stacked, transfer_started, release_transfer)})
     errors: list[BaseException] = []
 
     def apply_patch() -> None:
@@ -863,35 +862,16 @@ def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(m
     assert admission_acquired.is_set()
 
 
-def test_exclusive_sidecar_transfer_blocks_a_concurrent_model_move():
+@pytest.mark.parametrize("stacked", [False, True], ids=["moved-itself", "stacked"])
+def test_exclusive_sidecar_transfer_blocks_a_concurrent_model_move(stacked: bool):
     """A discrete-CUDA cache move must wait while a BnB sidecar allocates on the device."""
-
-    class BlockingLoRA(LoRALayer):
-        def __init__(self, transfer_started: threading.Event, release_transfer: threading.Event):
-            super().__init__(
-                up=torch.ones(4, 2),
-                mid=None,
-                down=torch.ones(2, 4),
-                alpha=None,
-                bias=None,
-            )
-            self._transfer_started = transfer_started
-            self._release_transfer = release_transfer
-            self._transfer_calls = 0
-
-        def to(self, device=None, dtype=None):
-            if self._transfer_calls == 0:
-                self._transfer_started.set()
-                assert self._release_transfer.wait(timeout=5), "sidecar transfer was not released"
-            self._transfer_calls += 1
-            return super().to(device=device, dtype=dtype)
 
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)
     transfer_started = threading.Event()
     release_transfer = threading.Event()
     move_acquired = threading.Event()
-    patch = ModelPatchRaw({"linear_layer_1": BlockingLoRA(transfer_started, release_transfer)})
+    patch = ModelPatchRaw({"linear_layer_1": _blocking_lora(stacked, transfer_started, release_transfer)})
     errors: list[BaseException] = []
 
     def apply_patch() -> None:

@@ -16,6 +16,9 @@ import torch.nn.functional as F
 from torch.utils._python_dispatch import TorchDispatchMode
 from torch.utils._pytree import tree_leaves
 
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_linear import (
+    add_lora_stack_,
+)
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     BNB_LINEAR_TYPE_MAPPING,
     apply_custom_layers_to_model,
@@ -153,8 +156,8 @@ def test_loras_that_share_a_scale_and_one_that_does_not_keep_their_own(weights: 
 
 @pytest.mark.parametrize("count", [1, 2])
 def test_a_scale_too_small_for_half_precision_keeps_its_own(count: int) -> None:
-    """Both scales lie halfway between two multiples of fp16's smallest number, 2.4% from either. Times a hidden state
-    fp16 holds them to 0.2%, but not by themselves, nor multiplied into a factor."""
+    """Both scales lie halfway between two multiples of fp16's smallest number, over 2% from either. Times a hidden
+    state fp16 holds them to 0.2%, but not by themselves, nor multiplied into a factor."""
     linear = torch.nn.Linear(IN, OUT, bias=False, dtype=torch.float16)
     linear.weight.zero_()
     model = _model(linear)
@@ -248,6 +251,31 @@ def test_an_output_of_another_dtype_than_the_input_gets_the_residual(count: int)
     torch.testing.assert_close(patched.float(), base + _residuals(loras, x), rtol=1e-2, atol=5e-2)
 
 
+@pytest.mark.parametrize(
+    ("output_dtype", "autocast"),
+    [
+        # The down matmul returns half precision, the output and the factors are fp32.
+        pytest.param(torch.float32, True, id="fp32-output-under-autocast"),
+        # Only the output is half precision.
+        pytest.param(torch.float16, False, id="fp16-output"),
+    ],
+)
+def test_the_residual_is_added_to_an_output_that_the_up_matmul_cannot_write_to(
+    output_dtype: torch.dtype, autocast: bool
+) -> None:
+    loras = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT]
+    stack = LoRAStackLayer([lora.spec() for lora in loras], torch.device("cpu"), torch.float32)
+    x = torch.randn(7, IN)
+    base = torch.randn(7, OUT)
+    output = base.to(output_dtype, copy=True)
+
+    with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+        add_lora_stack_(output, x, stack)
+
+    assert output.dtype == output_dtype
+    torch.testing.assert_close(output.float(), base + _residuals(loras, x), rtol=1e-2, atol=5e-2)
+
+
 # --- What the patcher stacks ----------------------------------------------------------------------------------------
 
 
@@ -289,6 +317,34 @@ def test_loras_on_a_module_elsewhere_get_one_stack() -> None:
             layer.assert_untouched()
 
     assert model.proj.get_num_patches() == 0
+
+
+class _MatricesOnMeta(TorchDispatchMode):
+    """Records the shape of every matrix that is given memory of its own on "meta"."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shapes: list[tuple[int, ...]] = []
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        out = func(*args, **(kwargs or {}))
+        # By the storage object: an address tells nothing on "meta", where every one is 0.
+        given = {t.untyped_storage()._cdata for t in tree_leaves((args, kwargs)) if isinstance(t, torch.Tensor)}
+        for tensor in (t for t in tree_leaves(out) if isinstance(t, torch.Tensor)):
+            if tensor.device.type == "meta" and tensor.ndim == 2 and tensor.untyped_storage()._cdata not in given:
+                self.shapes.append(tuple(tensor.shape))
+        return out
+
+
+def test_the_loras_of_one_stack_are_moved_in_one_piece() -> None:
+    """A copy of each LoRA on the way would leave holes in an accelerator's memory."""
+    model = _linear(torch.float32, device="meta")
+    specs = [_lora(*values, dtype=torch.float32).spec() for values in _DIFFERENT]
+
+    with _MatricesOnMeta() as created, _apply(model, specs, dtype=torch.float32):
+        pass
+
+    assert sorted(created.shapes) == [(10, IN), (OUT, 10)]
 
 
 # --- Beside patches that do not go into the stack -------------------------------------------------------------------
@@ -641,12 +697,13 @@ def test_a_stack_that_cannot_be_built_leaves_the_module_unpatched() -> None:
     lokr, _ = _lokr(0.5)
     lora = _lora(2, 0.7)
     # No values to copy: a stand-in for a device that runs out of memory.
-    without_values = lora._replace(up=lora.up.to("meta"))
-    cached = [_Cached(lokr[0]), _Cached(lora.layer())]
+    without_values = lora._replace(up=lora.up.to("meta")).spec()
+    specs = [lokr, lora.spec()]
+    cached = [_Cached(layer) for layer, _ in specs]
     x = torch.randn(7, IN, dtype=torch.float64)
     base = model.proj(x)
 
-    with pytest.raises(NotImplementedError), _apply(model, [lokr, lora.spec(), without_values.spec()]):
+    with pytest.raises(NotImplementedError), _apply(model, [*specs, without_values]):
         pytest.fail("a stack without values must not reach inference")
 
     for layer in cached:
