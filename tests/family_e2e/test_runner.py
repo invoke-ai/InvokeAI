@@ -280,6 +280,23 @@ def test_preflight_refuses_a_template_with_an_unfinished_model_install(
     preflight(manifest, gpu)
 
 
+def test_a_process_whose_create_time_moves_by_a_whole_second_is_the_same_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On macOS, psutil's create time of one process can move by a whole second between reads (#10624).
+    identity = runner.process_identity(os.getpid())
+    assert identity is not None
+    real_create_time = psutil.Process.create_time
+    monkeypatch.setattr(psutil.Process, "create_time", lambda process: real_create_time(process) + 1.0)
+
+    assert runner.is_alive(identity)
+    assert runner.same_process(runner.process_identity(os.getpid()), identity)
+    # A create time well apart is a later process that reuses the pid; another pid is another process.
+    assert not runner.same_process([identity[0], identity[1] + 100.0], identity)
+    assert not runner.same_process([identity[0] + 1, identity[1]], identity)
+    assert not runner.same_process(None, identity)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups; on Windows the job object holds the tree")
 def test_stop_kills_a_descendant_whose_parent_died(tmp_path: Path) -> None:
     # The launcher's child starts a grandchild and exits: the grandchild is in no tree any more, but in the group
@@ -578,7 +595,7 @@ def test_a_server_counts_as_stopped_only_once_its_serving_process_is_gone(
 
         assert f"pid {serving.pid} (" in survivors
         # The heartbeat goes on naming it.
-        assert session.server_identity() == runner.process_identity(serving.pid)
+        assert runner.same_process(session.server_identity(), runner.process_identity(serving.pid))
     finally:
         serving.kill()
         serving.wait()

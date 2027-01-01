@@ -34,6 +34,7 @@ const sessionStore = createExternalStore<AuthSession>({
   hasSingleUserWork: false,
   multiuserEnabled: true,
   phase: 'ready',
+  rememberMeDays: 7,
   sessionExpired: false,
   setupRequired: true,
   strictPasswordChecking: false,

@@ -1,0 +1,221 @@
+---
+title: Cómputo NVFP4
+description: Ejecuta capas NVFP4 compatibles con multiplicación matricial FP4 nativa cuando haya hardware cualificado.
+lastUpdated: 2026-12-31
+sidebar:
+  order: 8
+---
+
+`nvfp4_compute` controla cómo se ejecutan los pesos NVFP4 ya instalados. De forma predeterminada es `false` y se usa
+la ejecución decodificada BF16 o FP16. Cámbialo a `true` en [`invokeai.yaml`](/configuration/invokeai-yaml/) para
+solicitar multiplicación matricial NVFP4 nativa en dispositivos que superen la cualificación de ejecución. El ajuste
+no convierte pesos densos ni cambia la elección de Weight Storage.
+
+```yaml
+nvfp4_compute: true
+```
+
+Para mantener los pesos NVFP4 empaquetados y calcular en BF16, deja `nvfp4_compute: false` y usa entradas BF16.
+InvokeAI decodifica cada capa para esa llamada y después libera los pesos temporales. Las entradas FP16 y FP32
+conservan su precisión. Para volver a este comportamiento tras probar el cómputo nativo, cambia el ajuste a `false`
+y reinicia InvokeAI. El cómputo nativo puede cambiar las imágenes con la misma semilla. Con `nvfp4_compute: false`, el decodificador
+aplica cada escala de bloque en FP32 y convierte el peso decodificado al dtype de cómputo una sola vez. Las versiones
+anteriores convertían primero la cuadrícula de escalas, por lo que los resultados pueden diferir incluso con el cómputo
+nativo desactivado.
+
+## Para obtener los mejores resultados en Blackwell u otras GPU compatibles con NVFP4
+
+1. **Usa un checkpoint NVFP4 publicado cuando esté disponible.** En Model Manager, selecciona
+   **Weight Storage** → **Default**. Así se conservan los pesos publicados y se omite la conversión al volver a cargarlo.
+2. **Guarda tu propia copia para el uso habitual.** Si tienes un modelo BF16 compatible, abre
+   [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) y selecciona **NVFP4** en el
+   diálogo. Carga la nueva copia con **Weight Storage** → **Default** y conserva el archivo BF16 original para comparar.
+3. **Convierte al cargar para un uso ocasional.** Selecciona **Weight Storage** → **NVFP4** sin guardar una copia.
+   La conversión se repite al volver a cargar el modelo, no en cada generación.
+
+El cálculo nativo es una opción independiente y la capacidad Blackwell por sí sola no cualifica una GPU, así que
+consulta [Requisitos para la ejecución nativa](#native-eligibility) y [Primer uso y gestión de fallos](#first-use-and-fallback)
+para comprobar los requisitos del dispositivo y la ejecución nativa. Compara el tiempo y la salida de BF16 y NVFP4
+con el mismo prompt, semilla, resolución y adapters que sueles usar, y conserva BF16 si las diferencias importan.
+
+## Requisitos para la ejecución nativa
+
+InvokeAI intenta la multiplicación nativa solo con inferencia BF16 en el flujo CUDA predeterminado y una sola
+GPU visible. Se requiere Blackwell con capacidad de cómputo SM 12.x (actualmente SM 12.0 y 12.1).
+
+En WSL2, InvokeAI usa pesos NVFP4 decodificados para la inferencia. NVML informa del controlador del host de Windows,
+por lo que WSL2 requiere una validación específica para el cálculo nativo NVFP4.
+
+| Sistema operativo | Arquitectura de CPU | PyTorch | CUDA | Controlador NVIDIA mínimo |
+| --- | --- | --- | --- | --- |
+| Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
+| Linux | x86_64 | `2.14.1+cu130` | 13.0 | 620.70.06 |
+| Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
+| Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
+
+La tabla indica los requisitos de la ruta nativa protegida `scaled_mm` de PyTorch. En tiempo de ejecución,
+InvokeAI comprueba que el sistema operativo, la arquitectura de CPU, PyTorch y CUDA coincidan con la tabla y que el
+controlador alcance o supere la versión mínima indicada. InvokeAI usa pesos decodificados si la versión del
+controlador es anterior, falta o tiene un formato inválido.
+
+Invoke probó directamente sistemas Spark con Linux y Windows ARM64. En x86_64, la comunidad probó dos tarjetas con SM 12.0.
+La [prueba de la RTX 5080 en Linux](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) usó un perfil de calificación temporal.
+La [prueba de la RTX 5090 en Windows 11](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8128235894) se hizo sin modificaciones locales.
+En `531de1bb89` se superaron 52 pruebas de hardware y kernels. En `c96783c30f`, con el controlador 621.47,
+Z-Image Turbo usó NVFP4 nativo y empaquetado fusionado de activaciones.
+
+La compatibilidad con otras GPU que cumplen los requisitos se infiere de la [tabla de arquitecturas de NVIDIA](https://developer.nvidia.com/cuda/gpus)
+y las combinaciones de software probadas. No se han probado directamente todos los controladores más recientes. SM 10.x y 11.x, otras combinaciones de software, disposiciones no compatibles o capas que superen el límite de memoria de validación usan pesos decodificados. También se usan pesos decodificados cuando hay más de una GPU visible. La marca `full_precision_matrix_mult` mantiene esa capa en la ruta decodificada, incluso con `fp8_compute_full_precision_hints: false`.
+
+Con `nvfp4_compute: true`, InvokeAI usa automáticamente la multiplicación con Triton cuando las dimensiones de la
+proyección y la configuración completa del dispositivo y del software coinciden con un perfil incluido en la versión.
+Esto incluye la versión exacta del controlador, la compilación y el commit de PyTorch, la versión de CUDA y
+la distribución y versión de Triton. Si el controlador cumple el mínimo para NVFP4 nativo pero difiere del
+indicado en el perfil, las proyecciones aptas usan la ruta protegida `scaled_mm` de PyTorch.
+
+- **Linux aarch64 con NVIDIA GB10 (SM 12.1).** Controlador 580.178.04, PyTorch `2.14.1+cu130`, CUDA 13.0
+  y Triton 3.8.0. Los 44 perfiles cubren LTX-2.5 Dev, Krea-2 Turbo, Z-Image Turbo, tres firmas calibradas de
+  Qwen-Image y una proyección feed-forward cuyas dimensiones se midieron tanto en Qwen3 8B como en Qwen3-VL 8B.
+- **Windows ARM64 con NVIDIA RTX Spark N1X (SM 12.1).** Controlador 621.47, PyTorch `2.14.0+cu134`, CUDA 13.4
+  y `triton-windows==3.8.0.post29`. Los 26 perfiles incluyen proyecciones de imagen individuales y agrupadas,
+  además de proyecciones agrupadas, proyecciones de atención cruzada y una proyección feed-forward de vídeo
+  de LTX-2.5 Dev.
+- **NVIDIA GeForce RTX serie 50 de escritorio (SM 12.0).** RTX 5050, 5060, 5060 Ti, 5070, 5070 Ti, 5080,
+  5090, 5090 D y 5090 D v2. Los seis perfiles para proyecciones sin sesgo de Z-Image Turbo empaquetan las
+  activaciones por software. Usan PyTorch `2.14.1+cu130` y CUDA 13.0. Linux x86_64 requiere el controlador
+  `620.70.06` o `620.85.02` y `triton==3.8.0`. Windows x64 requiere el controlador `621.47` y
+  `triton-windows==3.8.0.post29`. Consulta las [compilaciones exactas y los resultados de las pruebas](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark).
+
+Al generar una sola imagen cuadrada en una RTX serie 50 de escritorio, los bloques conjuntos de Z-Image Turbo
+combinan los tokens de imagen y de texto. Cuenta los tokens de texto en la salida del codificador, incluidos los
+que aporte la plantilla del prompt. Esta cifra puede diferir del número de palabras. El transformador rellena
+la secuencia de texto hasta un múltiplo de 32.
+
+| Pesos NVFP4 | Tamaño de imagen | Tokens de texto antes del relleno | Filas de las proyecciones conjuntas |
+| --- | --- | ---: | ---: |
+| Calibrados | 1024×1024 | 97–128 | 4.224 |
+| Convertidos desde BF16, con escalas dinámicas | 1024×1024 | 481–512 | 4.608 |
+| Convertidos desde BF16, con escalas dinámicas | 2048×2048 | 481–512 | 16.896 |
+
+De los seis perfiles de escritorio, solo el grupo del módulo de refinamiento de imagen a 2048×2048 con
+escalas dinámicas usa únicamente filas de imagen (16.384) y puede coincidir con cualquier longitud de texto.
+Los lotes y otras resoluciones pueden cambiar las dimensiones de la proyección. Las proyecciones aptas sin
+una coincidencia exacta usan la ruta protegida `scaled_mm` de PyTorch.
+
+En ambos sistemas ARM64, InvokeAI agrupa las proyecciones K/V y gate/up de los bloques principales de Krea-2.
+En Z-Image, agrupa las proyecciones Q/K/V y las de entrada de las redes feed-forward en los bloques conjuntos
+y los módulos de refinamiento de imagen. Los módulos de refinamiento de contexto de Z-Image usan proyecciones
+separadas. En el N1X, también se ejecutan por separado las dos proyecciones feed-forward del módulo de
+refinamiento de imagen a 1024×1024.
+
+Las salidas de audio individuales de LTX-2.5 en el N1X y las demás proyecciones aptas que no coinciden con
+ningún perfil de Triton usan la ruta protegida `scaled_mm` de PyTorch. Esto incluye las GPU RTX serie 50
+para portátiles y otras configuraciones Blackwell aptas sin perfil. Las capas aptas que se transfieren
+desde la RAM o se modifican con adaptadores también usan esa ruta. Las GPU de AMD y otras configuraciones
+que no cumplen los requisitos de NVFP4 nativo usan pesos decodificados. Ambas rutas nativas conservan la
+validación del primer uso y de las escalas. Tras un fallo recuperable de Triton, InvokeAI reintenta el
+cálculo con la ruta protegida. Consulta [Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).
+
+Las proyecciones aptas que leen la misma entrada pueden compartir el empaquetado de las activaciones si los
+pesos residen en la GPU y tienen disposiciones compatibles. En los sistemas con perfiles, esto se aplica a los grupos
+calibrados de Z-Image Turbo que han superado la validación. En el GB10, también se aplica a una combinación de
+dimensiones validada para la atención de imagen en el procesador integrado de Qwen-Image con lotes de una sola
+muestra. La GPU comprueba que las escalas de activación actuales sean exactamente iguales. Si falta el perfil,
+se mezclan modos de calibración o las escalas difieren, las llamadas se mantienen separadas. Si se produce
+un fallo recuperable después de iniciar la ejecución agrupada con Triton, InvokeAI descarta los resultados
+provisionales y vuelve a calcular las proyecciones originales con la ruta protegida de PyTorch.
+
+El empaquetado protegido admite la conversión nativa a FP8 y FP4 cuando la etapa y los bloques de la
+multiplicación coinciden con un perfil de la versión publicada y la activación BF16 cumple los requisitos de
+alineación en memoria. En los demás casos, la conversión se realiza por software. Ambos métodos usan la misma
+disposición de los datos empaquetados y las mismas comprobaciones de escala.
+
+## Primer uso y gestión de fallos
+
+InvokeAI prueba una pequeña multiplicación en la GPU. Para cada combinación nueva de dimensiones, disposición y
+método de empaquetado, compara muestras del primer resultado real con un cálculo independiente. La validación y la
+compilación opcional de Triton pueden demorar la primera generación con un tamaño nuevo. El mensaje en tiempo de ejecución `Native NVFP4 scaled_mm is active on <device>.`, que se registra una vez por dispositivo tras la primera llamada nativa correcta, confirma que se ejecutó código nativo. El informe de cómputo al cargar, por ejemplo `nvfp4_compute is on and cuda:0 passes the static NVFP4 checks: 440 of 448 packed layer(s) are eligible for native execution with bfloat16 activations once the first-use validation succeeds; 8 decode per forward (6 marked full_precision_matrix_mult, 2 over the validation workspace).`, solo cuenta capas aptas. Ni ese recuento ni una prueba de GPU satisfactoria por sí solos confirman la ejecución nativa ni una mejora de velocidad. Consulta [Leer el registro de carga](/configuration/optimization/fp8-storage/#reading-the-load-log).
+
+- Si la prueba de GPU falla temporalmente, InvokeAI espera a la siguiente carga del modelo para repetirla.
+  Antes de una multiplicación nativa, comprueba toda la entrada y todos los factores de escala aplicables.
+  Si las dimensiones no admiten NVFP4 nativo o el producto FP32 de escalas válidas es cero, subnormal o
+  produce un desbordamiento, decodifica los pesos para la entrada afectada. La siguiente entrada válida puede usar
+  la multiplicación nativa.
+- La ruta eager de PyTorch para empaquetar activaciones es más lenta que la ruta Triton fusionada. Si el
+  empaquetador opcional de Triton falla una comprobación, InvokeAI descarta el resultado parcial y repite toda la
+  capa con el empaquetador estándar de PyTorch.
+- El empaquetado fusionado de activaciones requiere Triton 3.8.0 en sistemas Blackwell compatibles con Linux y
+  Windows. La versión de Windows también requiere `triton-windows==3.8.0.post29`; de lo contrario, InvokeAI usa
+  la ruta eager más lenta de PyTorch.
+- Si la multiplicación nativa protegida falla la validación o se produce un fallo recuperable conocido del backend, InvokeAI
+  avisa una vez (`Native NVFP4 scaled_mm disabled on <device> until restart.`), desactiva la multiplicación NVFP4 nativa en esa GPU hasta el reinicio y recalcula la capa con la
+  entrada original y los pesos decodificados. Los demás formatos siguen disponibles.
+- La falta de memoria, la cancelación, los datos no válidos, los fallos graves de GPU y los errores inesperados detienen la operación.
+
+## Resultados medidos
+
+**Z-Image Turbo en Windows 11 x64 con una RTX 5090.** La [comparación con BF16, FP8 escalado e INT8](/configuration/optimization/fp8-storage/#measured-configurations) recoge los tiempos, la similitud de imagen y los tamaños de los checkpoints para NVFP4 nativo.
+
+**Z-Image Turbo en Linux x86_64 con una RTX 5080.** Con pesos de checkpoints reales y condicionamiento
+sintético, los seis perfiles igualaron las salidas y el pico de memoria de GPU tras el calentamiento de la
+ruta protegida de PyTorch, sin recurrir a la ruta alternativa. La mediana de las reducciones de tiempo de
+denoising por par fue del 6,98 % con NVFP4 calibrado a 1024×1024, del 3,06 % al convertir de BF16 a NVFP4 a
+1024×1024 y del 1,87 % para los grupos convertidos a 2048×2048. La compatibilidad con otras combinaciones de
+GPU de escritorio y software se infiere de SM 12.0 y de las pruebas sintéticas de proyecciones con dos semillas
+en la RTX 5080 en Linux y la RTX 5090 en Linux y Windows. Los tiempos con checkpoints corresponden a las
+cargas probadas en la RTX 5080 en Linux.
+[Resultados de las pruebas de las RTX serie 50 de escritorio](/development/guides/qualify-nvfp4-triton/#rtx-50-series-z-image-checkpoint-benchmark)
+
+**LTX-2.5 Dev en sistemas Spark ARM64.** La tabla muestra los tiempos de denoising con semilla fija y 30 pasos. Los valores BF16 son controles anteriores en el mismo dispositivo. Los valores de NVFP4 nativo convertido son medias de dos ejecuciones en caliente. El clip de 9 fotogramas es 512x320 y el de 33 es 768x512. Se excluyen la carga, la conversión, la codificación y la decodificación.
+
+| Sistema | Fotogramas | Control BF16 anterior | Convertido desde BF16 al cargar, media de NVFP4 nativo | Memoria máxima asignada de NVFP4 |
+| --- | ---: | ---: | ---: | ---: |
+| Linux aarch64, NVIDIA GB10 | 9 | 46,53 s | 37,43 s | 10,68 GiB |
+| Linux aarch64, NVIDIA GB10 | 33 | 167,00 s | 125,08 s | 10,91 GiB |
+| Windows ARM64, NVIDIA RTX Spark N1X | 9 | 54,86 s | 61,27 s | 10,68 GiB |
+| Windows ARM64, NVIDIA RTX Spark N1X | 33 | 187,04 s | 143,62 s | 10,91 GiB |
+
+El clip corto de Windows sigue siendo más lento que BF16. El clip más largo es más rápido en ambos sistemas. Estos dos casos no demuestran una mejora general ni un punto de cruce. NVFP4 nativo puede cambiar detalles de la imagen con la misma semilla. Consulta las mediciones de Z-Image y Krea-2 en [Weight Storage](/configuration/optimization/fp8-storage/#measured-configurations).
+
+En comparaciones independientes de dos pasos en el GB10, el tiempo de denoising se redujo aproximadamente
+un 0,7 % con 33 fotogramas y un 0,5 % con 17 fotogramas al comparar cada ejecución con su par del selector
+anterior. Los latentes de vídeo y audio coincidieron bit a bit.
+
+**Z-Image Turbo y Krea-2 Turbo en sistemas Spark ARM64.** En cinco pruebas de denoising de ocho pasos con
+los pesos en la GPU y condicionamiento sintético, las proyecciones compartidas redujeron entre un 2,8 % y un
+9,3 % la mediana de los tiempos emparejados en caliente frente a la selección automática de proyecciones
+individuales. Los latentes coincidieron bit a bit en cada paso. El GB10 usó el selector de la versión publicada
+y el N1X usó los mismos perfiles de grupo mediante una tabla temporal. En otras pruebas de una sola pasada en
+el GB10, ambas variantes usaron los mismos perfiles de multiplicación. La conversión nativa de las activaciones
+redujo entre un 0,45 % y un 1,69 % la mediana de los tiempos emparejados en caliente. La salida y el consumo
+máximo de memoria de la GPU fueron idénticos. Consulta [Validar Triton NVFP4](/development/guides/qualify-nvfp4-triton/).
+
+**Versión calibrada publicada de Z-Image Turbo en GB10 y N1X.** Con condicionamiento sintético de 128 tokens,
+los perfiles calibrados redujeron el tiempo por pasada en caliente entre un 7,51 % y un 10,91 % a 1024×1024 y
+1024×768, según la mediana de las razones entre los tiempos de cada par. En ambos dispositivos, las salidas
+y el consumo máximo de memoria de la GPU coincidieron con los del selector anterior.
+Consulta [Pasadas de Z-Image Turbo con calibración](/development/guides/qualify-nvfp4-triton/#calibrated-z-image-turbo-forwards).
+
+**Qwen3 8B y Qwen3-VL 8B en el GB10 con Linux.** Con 512 tokens, el perfil de la proyección feed-forward
+individual redujo la mediana del tiempo de procesamiento inicial (prefill) de 241,479 ms a 231,609 ms en
+Qwen3 8B y de 114,871 ms a 87,752 ms en Qwen3-VL 8B. En Qwen3-VL, el tiempo hasta el primer token pasó de
+123,652 ms a 97,060 ms. En estas pruebas, las salidas y el consumo máximo de memoria de la GPU coincidieron
+con los del selector anterior.
+
+**Qwen-Image en el GB10 con Linux.** En la comparación anterior de proyecciones individuales a 1024×1024 con
+512 tokens de condicionamiento, dos perfiles calibrados redujeron la mediana del tiempo por pasada de 2,081 s
+a 1,996 s. La salida coincidió bit a bit. En otras comparaciones con la misma compilación y llamadas Q/K/V
+individuales para la imagen, el perfil de grupo redujo el tiempo por pasada en caliente un 2,45 % a 1024×1024
+y un 2,51 % a 1024×768 con una imagen de referencia de 512×512. Las salidas y el consumo máximo de memoria de
+la GPU coincidieron.
+
+## Escalas, adaptadores y lotes
+
+Para los pesos que convierte a NVFP4, InvokeAI calcula una escala de activación dinámica a partir del mayor valor
+absoluto de toda la entrada. Cambiar otra muestra del lote puede cambiar tu imagen. Los checkpoints compatibles
+pueden proporcionar una escala de calibración fija. Si falta o tiene el valor provisional `1.0`, se usa la escala dinámica.
+Los [metadatos del checkpoint](/users-guide/models/model-format-support/#main-models) no válidos o contradictorios impiden la carga.
+
+Una escala calibrada refleja las entradas de calibración del productor. Una LoRA u otro adaptador aplicado antes en el modelo puede cambiar las activaciones mientras la escala permanece fija. Esto puede aumentar el recorte y cambiar la calidad. La escala no se adapta al adaptador. Compara el mismo prompt y semilla con y sin cada adaptador, y evalúa el recorte de activaciones y la calidad de imagen. Los adaptadores se aplican con la precisión de cómputo y no se incluyen en los pesos empaquetados.
+
+Consulta [Weight Storage](/configuration/optimization/fp8-storage/) para ver las opciones de almacenamiento y los cargadores compatibles.

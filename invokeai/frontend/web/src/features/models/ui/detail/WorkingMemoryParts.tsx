@@ -1,4 +1,4 @@
-import type { SystemStyleObject } from '@chakra-ui/react';
+import type { SystemStyleObject, TextProps } from '@chakra-ui/react';
 import type {
   LineDisplayState,
   WorkingMemoryCase,
@@ -9,7 +9,14 @@ import type {
 
 import { Badge, chakra, HStack, Icon, Popover, Portal, Stack, Table, Text } from '@chakra-ui/react';
 import { getModelBaseLabel } from '@features/models/core/baseIdentity';
-import { describeFact, lineDisplayState, orderContributors, splitLine } from '@features/models/core/workingMemory';
+import {
+  describeFact,
+  isHistoricalLine,
+  lineDisplayState,
+  orderContributors,
+  splitLine,
+  uncoveredDecodeLines,
+} from '@features/models/core/workingMemory';
 import { formatBytes, formatCount } from '@platform/i18n/languages';
 import { IconButton } from '@platform/ui/Button';
 import { PopoverContent } from '@platform/ui/Popover';
@@ -129,23 +136,42 @@ const useFactLabel = () => {
 };
 
 /** The state help of a line: why it applies or not, naming the facts that changed or differ. */
-const LineStateHelp = ({ line }: { line: WorkingMemoryLine }) => {
+const LineStateHelp = ({
+  currentEnvId,
+  decodeLines,
+  decodesOnCpu,
+  line,
+}: {
+  currentEnvId: string | null;
+  decodeLines: readonly string[];
+  decodesOnCpu: boolean;
+  line: WorkingMemoryLine;
+}) => {
   const { t } = useTranslation();
   const factLabel = useFactLabel();
   const facts = line.changed_facts.map(factLabel).join(', ');
   // The server explains a line only stopped attempts measured in English; this says the same in the user's language.
+  // A decode on the CPU outranks the other reasons a line is unused: no new measurement would change it.
   const text =
-    lineDisplayState(line) === 'interrupted'
-      ? t('models.workingMemory.helpInterrupted')
-      : line.state === 'in_use'
-        ? t('models.workingMemory.helpInUse')
-        : line.state === 'stale'
-          ? t('models.workingMemory.helpStale', { facts })
-          : line.state === 'unusable'
-            ? facts
-              ? t('models.workingMemory.helpUnusable', { facts })
-              : t('models.workingMemory.helpUnusableNoFacts')
-            : (line.problem ?? t('models.workingMemory.helpInsufficient'));
+    decodesOnCpu && line.state === 'unusable'
+      ? t('models.workingMemory.helpUnusableCpu')
+      : lineDisplayState(line) === 'interrupted'
+        ? t('models.workingMemory.helpInterrupted')
+        : line.state === 'in_use'
+          ? t('models.workingMemory.helpInUse')
+          : line.state === 'stale'
+            ? t('models.workingMemory.helpStale', { facts })
+            : line.state === 'unusable'
+              ? facts
+                ? t('models.workingMemory.helpUnusable', { facts })
+                : line.env_id === currentEnvId
+                  ? t(
+                      isHistoricalLine(line, decodeLines)
+                        ? 'models.workingMemory.helpUnusableDtype'
+                        : 'models.workingMemory.helpUnusableEstimator'
+                    )
+                  : t('models.workingMemory.helpUnusableNoFacts')
+              : (line.problem ?? t('models.workingMemory.helpInsufficient'));
 
   return (
     <Text color="fg.muted" fontSize="xs">
@@ -233,7 +259,19 @@ const useNotCountedLabel = () => {
  * One estimator line: its state, the models whose measurements it pools (named when another model is among them, this
  * model first), the range the user line was fitted on, and every measured size.
  */
-export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; modelKey: string }) => {
+export const LineMeasurements = ({
+  currentEnvId,
+  decodeLines,
+  decodesOnCpu,
+  line,
+  modelKey,
+}: {
+  currentEnvId: string | null;
+  decodeLines: readonly string[];
+  decodesOnCpu: boolean;
+  line: WorkingMemoryLine;
+  modelKey: string;
+}) => {
   const { t } = useTranslation();
   const lineLabel = useLineLabel()(line.line);
   const notCountedLabel = useNotCountedLabel();
@@ -250,7 +288,7 @@ export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; 
         </Text>
         <LineStateBadge state={lineDisplayState(line)} />
       </HStack>
-      <LineStateHelp line={line} />
+      <LineStateHelp currentEnvId={currentEnvId} decodeLines={decodeLines} decodesOnCpu={decodesOnCpu} line={line} />
       {isShared ? (
         <Text color="fg.muted" fontSize="xs" overflowWrap="anywhere">
           {t('models.workingMemory.measuredBy', { models: contributors })}
@@ -331,6 +369,23 @@ export const LineMeasurements = ({ line, modelKey }: { line: WorkingMemoryLine; 
       ) : null}
     </Stack>
   );
+};
+
+/** Names the decode dtypes of the model a plan leaves unmeasured; nothing when it measures them all. */
+export const UncoveredDecodes = ({
+  color,
+  plan,
+}: {
+  color?: TextProps['color'];
+  plan: Pick<WorkingMemoryPlan, 'not_covered'>;
+}) => {
+  const { t } = useTranslation();
+  const lineLabel = useLineLabel();
+  const lines = uncoveredDecodeLines(plan);
+
+  return lines.length > 0 ? (
+    <Text color={color}>{t('models.workingMemory.decodeNotCovered', { lines: lines.map(lineLabel).join(', ') })}</Text>
+  ) : null;
 };
 
 /** Other installed models whose estimates the same lines price, so a calibration moves them too. */

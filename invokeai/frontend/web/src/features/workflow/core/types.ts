@@ -104,37 +104,77 @@ export interface WorkflowInvocationNodeData {
   callSavedWorkflowFieldsFrom?: string;
 }
 
-export interface WorkflowInvocationNode {
+export interface WorkflowRect extends XYPosition {
+  width: number;
+  height: number;
+}
+
+export interface WorkflowVisualGroup extends WorkflowRect {
+  id: string;
+  label: string;
+}
+
+interface WorkflowNodeLayout {
+  position: XYPosition;
+  /** Explicit editor membership, independent of execution edges and absolute node positions. */
+  visualGroup?: { id: string; label: string };
+}
+
+export interface WorkflowInvocationNode extends WorkflowNodeLayout {
   id: string;
   type: 'invocation';
-  position: XYPosition;
   data: WorkflowInvocationNodeData;
 }
 
-export interface WorkflowNotesNode {
+export interface WorkflowNotesNode extends WorkflowNodeLayout {
   id: string;
   type: 'notes';
-  position: XYPosition;
   data: {
     label: string;
     notes: string;
   };
 }
 
+export const CURRENT_IMAGE_DEFAULT_WIDTH = 320;
+export const CURRENT_IMAGE_DEFAULT_HEIGHT = 320;
+export const CURRENT_IMAGE_MIN_WIDTH = 200;
+export const CURRENT_IMAGE_MIN_HEIGHT = 160;
+export const CURRENT_IMAGE_MAX_SIZE = 1600;
+
+export const clampCurrentImageWidth = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.round(Math.min(CURRENT_IMAGE_MAX_SIZE, Math.max(CURRENT_IMAGE_MIN_WIDTH, value)))
+    : CURRENT_IMAGE_DEFAULT_WIDTH;
+
+export const clampCurrentImageHeight = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.round(Math.min(CURRENT_IMAGE_MAX_SIZE, Math.max(CURRENT_IMAGE_MIN_HEIGHT, value)))
+    : CURRENT_IMAGE_DEFAULT_HEIGHT;
+
+/** Clamps `current_image` dimensions and omits default values so unchanged nodes stay compact in JSON/state. */
+export const normalizeCurrentImageSize = (width: unknown, height: unknown): { height?: number; width?: number } => {
+  const clampedW = clampCurrentImageWidth(width);
+  const clampedH = clampCurrentImageHeight(height);
+  return {
+    ...(clampedH === CURRENT_IMAGE_DEFAULT_HEIGHT ? {} : { height: clampedH }),
+    ...(clampedW === CURRENT_IMAGE_DEFAULT_WIDTH ? {} : { width: clampedW }),
+  };
+};
+
 /** UI-only node mirroring the legacy `current_image` node: shows the latest run output / progress image. */
-export interface WorkflowCurrentImageNode {
+export interface WorkflowCurrentImageNode extends WorkflowNodeLayout {
   id: string;
   type: 'current_image';
-  position: XYPosition;
   data: {
     label: string;
+    width?: number;
+    height?: number;
   };
 }
 
-export interface WorkflowConnectorNode {
+export interface WorkflowConnectorNode extends WorkflowNodeLayout {
   id: string;
   type: 'connector';
-  position: XYPosition;
   data: {
     label: string;
   };
@@ -236,6 +276,8 @@ export interface ProjectGraphState extends WorkflowMetadata {
   id: string;
   version: 2;
   nodes: WorkflowNode[];
+  /** Fixed editor frames in creation order, including frames with no members. */
+  visualGroups?: WorkflowVisualGroup[];
   edges: WorkflowEdge[];
   form: WorkflowForm;
   updatedAt: string;

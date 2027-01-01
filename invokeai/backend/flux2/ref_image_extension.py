@@ -25,6 +25,9 @@ from invokeai.backend.flux2.sampling_utils import pack_flux2
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
 from invokeai.backend.model_manager.memory_capacity import execution_capacity_bytes
+from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.oom import is_oom_error
+from invokeai.backend.util.vae_strips import encode_image
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
     flux2_vae_attention_materializes,
@@ -36,12 +39,16 @@ from invokeai.backend.util.vae_working_memory import (
 MAX_PIXELS_SINGLE_REF = 2024**2  # ~4.1M pixels
 MAX_PIXELS_MULTI_REF = 1024**2  # ~1M pixels
 
-# Tile size (in pixels) forced on the VAE for reference-image encoding, see _prepare_ref_images().
+# Tile size (in pixels) forced on the VAE for reference-image encoding, see encode_reference_image().
 REF_ENCODE_TILE_SIZE = 512
 # An untiled reference encode is taken only while its estimated peak stays within this share of the device's
 # memory. The rest is for what the cache cannot evict for it: the VAE itself, models locked by the running
-# graph, the CUDA context and allocator slack. A 1 MP reference (estimated 2.2 GB, measured 2.1 on an RTX 4090)
-# stays untiled on an 8 GB card; a 4 MP one (8.6 GB, measured 8.3) is tiled there and untiled on a 24 GB card.
+# graph, the CUDA context and allocator slack. A whole-pass encode of a 1 MP reference (estimated 2.2 GB, measured 2.1
+# on an RTX 4090) stays untiled on an 8 GB card; a 4 MP one (8.6 GB, measured 8.3) is tiled there and untiled on a
+# 24 GB card. With the `vae_strips` setting on, a CUDA or ROCm GPU runs the untiled encode in strips
+# (`invokeai.backend.util.vae_strips`) and takes about a quarter of that, so little is tiled on CUDA. On ROCm the score
+# matrix is never zero, even in chunks (`flux2_vae_attention_materializes`), so every reference is tiled there.
+# On the CPU the budget is half of the live free host memory.
 UNTILED_REF_ENCODE_MAX_VRAM_FRACTION = 0.5
 
 
@@ -84,8 +91,9 @@ def reference_encode_tile_size(
     """The tile size a reference encode runs at, or None for an untiled encode.
 
     ``"if_attention_materializes"`` encodes untiled unless the mid-block attention would materialize its score
-    matrix (ROCm, MPS) or the untiled peak exceeds the available device memory budget (see
-    UNTILED_REF_ENCODE_MAX_VRAM_FRACTION).
+    matrix (ROCm, MPS) or the untiled peak exceeds the available memory budget (see
+    UNTILED_REF_ENCODE_MAX_VRAM_FRACTION). On the CPU that budget is the live free host memory, because the
+    model cache places nothing for a CPU VAE and so reserves no room for the estimate.
     """
     if tiling == "always" or flux2_vae_attention_materializes(image_tensor, vae, device):
         return REF_ENCODE_TILE_SIZE
@@ -113,14 +121,31 @@ def encode_reference_image(
     every token, not just the seams (measured on a 1024 px image: RMS error 0.21 against a token RMS of 0.97).
     ``"if_attention_materializes"`` encodes untiled where SDPA runs the attention fused (CUDA), as the
     reference pipelines do, and tiles where it would materialize the score matrix (ROCm, MPS) or where the
-    untiled peak would not fit the device (see `reference_encode_tile_size`).
+    untiled peak would not fit the device (see `reference_encode_tile_size`). An untiled encode that still runs
+    out of memory is retried once in tiles.
     """
     # Convert from [0, 1] to the [-1, 1] range the VAE expects, and add a batch dimension.
     image_tensor = T.ToTensor()(image) * 2.0 - 1.0
     image_tensor = image_tensor.unsqueeze(0)
 
+    tile_size = reference_encode_tile_size(image_tensor, vae_info.model, vae_info.compute_device, tiling)
+    try:
+        return _encode_reference_tensor(vae_info, image_tensor, tile_size)
+    except RuntimeError as e:
+        if tile_size is not None or not is_oom_error(e):
+            raise
+        InvokeAILogger.get_logger(__name__).warning(
+            "Reference image encode ran out of memory; retrying with tiling. The tiled result is not identical "
+            "to an untiled encode."
+        )
+        # The traceback pins the failed attempt's activations.
+        e.__traceback__ = None
+        MemoryManager.reclaim_unused_memory(collect_cycles=False)
+        return _encode_reference_tensor(vae_info, image_tensor, REF_ENCODE_TILE_SIZE)
+
+
+def _encode_reference_tensor(vae_info: LoadedModel, image_tensor: torch.Tensor, tile_size: int | None) -> torch.Tensor:
     device = vae_info.compute_device
-    tile_size = reference_encode_tile_size(image_tensor, vae_info.model, device, tiling)
 
     # A tiled encode peaks at one tile; tell the cache up front so it frees the room instead of hitting the
     # shortfall as an OOM.
@@ -136,31 +161,22 @@ def encode_reference_image(
         vae_dtype = vae_compute_dtype(vae)
         image_tensor = image_tensor.to(device=device, dtype=vae_dtype)
 
-        # Where SDPA materializes the encoder mid-block's attention matrix (ROCm, MPS), an untiled
-        # encode grows quadratically -- ~15GB at 1024px, hundreds of GB at the 2024px reference cap;
-        # on CUDA it stays linear but can still outgrow a small card (see reference_encode_tile_size).
+        # Where SDPA materializes the encoder mid-block's attention matrix whole (MPS, and ROCm builds without the
+        # chunking guard), an untiled encode grows with the square of the pixels -- an estimated 4 GiB at 1024px, 65
+        # GiB at the 2024px reference cap. With the ROCm guard the matrix is computed in chunks of at most 1 GiB, but
+        # such an encode is tiled all the same. On CUDA it stays linear but can still outgrow a small card (see
+        # reference_encode_tile_size).
         # A tiled encode is bounded by one tile. The VAE's default tile size equals its sample_size
         # (1024), which still OOMs per tile where the matrix materializes, so force a 512px tile.
-        # Save/restore the tiling config because this VAE is a shared, cached instance (e.g.
-        # the final image decode must not inherit these settings).
-        downsample = 2 ** (len(vae.config.block_out_channels) - 1)
-        prev_tiling = (vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size)
-        vae.use_tiling = tile_size is not None
-        if tile_size is not None:
-            vae.tile_sample_min_size = tile_size
-            vae.tile_latent_min_size = tile_size // downsample
-        try:
-            latent_dist = vae.encode(image_tensor, return_dict=False)[0]
+        latent_dist = encode_image(vae, image_tensor, tile_size)
 
-            # Use mode() for deterministic encoding (no sampling)
-            if hasattr(latent_dist, "mode"):
-                latents = latent_dist.mode()
-            elif hasattr(latent_dist, "sample"):
-                latents = latent_dist.sample()
-            else:
-                latents = latent_dist
-        finally:
-            vae.use_tiling, vae.tile_sample_min_size, vae.tile_latent_min_size = prev_tiling
+        # Use mode() for deterministic encoding (no sampling)
+        if hasattr(latent_dist, "mode"):
+            latents = latent_dist.mode()
+        elif hasattr(latent_dist, "sample"):
+            latents = latent_dist.sample()
+        else:
+            latents = latent_dist
 
         MemoryManager.reclaim_unused_memory(collect_cycles=False)
 
@@ -277,6 +293,8 @@ class Flux2RefImageExtension:
         canvas_w = 0
 
         vae_info = self._context.models.load(self._vae_field.vae)
+        # Forced tiling is a memory-saving choice the user made; it wins over the untiled preference.
+        tiling = "always" if self._context.config.get().force_tiled_decode else "if_attention_materializes"
 
         # Determine max pixels based on number of reference images (BFL FLUX.2 approach)
         num_refs = len(self.ref_image_conditioning)
@@ -289,7 +307,7 @@ class Flux2RefImageExtension:
             # Resize large images to max pixel count (matches BFL FLUX.2 sampling.py)
             image = resize_image_to_max_pixels(image, max_pixels)
 
-            ref_image_latents_unpacked = encode_reference_image(vae_info, image)
+            ref_image_latents_unpacked = encode_reference_image(vae_info, image, tiling=tiling)
 
             # Extract tensor dimensions (B, 32, H, W for FLUX.2)
             batch_size, _, latent_height, latent_width = ref_image_latents_unpacked.shape

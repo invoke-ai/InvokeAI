@@ -1,7 +1,7 @@
 ---
 title: Leitfaden zur Parameterwahl
 description: Wie Sie Schritte, CFG oder Guidance, Scheduler, Seeds, Größe und Denoising-Stärke für Ihr Modell wählen, mit einer historischen Studie zur Konvergenz von Samplern.
-lastUpdated: 2026-10-19
+lastUpdated: 2026-12-20
 sidebar:
   order: 5
 ---
@@ -12,7 +12,7 @@ Die richtigen Einstellungen hängen weit mehr vom Modell ab als von allgemeinen 
 
 ## Von den Standardwerten des Modells ausgehen
 
-Jedes Modell hat empfohlene Einstellungen, die als Markierungen an den Schiebereglern angezeigt werden und die Sie im Model Manager bearbeiten können. Wenn Sie das Modell wechseln, behält InvokeAI Ihre aktuellen Einstellungen bei, sofern sie kompatibel sind. Öffnen Sie daher nach einem Modellwechsel **Reset settings** (die Schaltfläche ↺ in der Titelleiste des Generate-Panels) und wählen Sie **Apply model defaults**, um die Werte zu übernehmen, die das neue Modell in seinen Standardeinstellungen festlegt, oder **Reset everything to defaults**, um mit den Standardwerten des Modells und seiner Familie neu zu beginnen. Die Seite jeder Modellfamilie unter [Lokale Modelle](/users-guide/models/model-families/#model-families) nennt ihre typischen Werte.
+Jedes Modell hat empfohlene Einstellungen, die als Markierungen an den Schiebereglern angezeigt werden und die Sie im Model Manager bearbeiten können. Wenn Sie das Modell wechseln, behält InvokeAI Ihre aktuellen Einstellungen bei, sofern sie kompatibel sind. Öffnen Sie daher nach einem Modellwechsel **Reset settings** (die Schaltfläche ↺ in der Titelleiste des Generate-Panels) und wählen Sie **Apply model defaults**, um die Werte zu übernehmen, die das neue Modell in seinen Standardeinstellungen festlegt, oder **Reset everything to defaults**, um mit den Standardwerten des Modells und seiner Familie neu zu beginnen. Soll stattdessen jeder Wechsel die Standardwerte des neuen Modells mit Ausnahme der Größe anwenden, schalten Sie **Apply model defaults when switching models** in den Einstellungen des Generate-Widgets ein (das Zahnrad in seiner Kopfzeile). Die Seite jeder Modellfamilie unter [Lokale Modelle](/users-guide/models/model-families/#model-families) nennt ihre typischen Werte.
 
 ## Schritte
 

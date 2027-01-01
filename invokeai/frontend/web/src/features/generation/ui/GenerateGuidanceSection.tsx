@@ -1,5 +1,10 @@
 import type { GenerationModelCatalogItem as ModelConfig } from '@features/generation/contracts';
-import type { GenerateModelConfig, GenerateSettings, LoraModelConfig } from '@features/generation/core/types';
+import type {
+  GenerateLora,
+  GenerateModelConfig,
+  GenerateSettings,
+  LoraModelConfig,
+} from '@features/generation/core/types';
 
 import { Flex, Icon, Stack, Text } from '@chakra-ui/react';
 import {
@@ -7,14 +12,17 @@ import {
   isReferenceImageSupported,
   needsEmptyCanvasFrameForReferenceBudget,
 } from '@features/generation/core/baseGenerationPolicies';
+import { setConceptsEnabled } from '@features/generation/core/conceptList';
+import { setReferenceImagesEnabled, syncGenerateLorasWithModels } from '@features/generation/core/settings';
 import {
   type GenerateDraft,
   type GenerateSettingsUpdate,
   pickGenerateSettings,
 } from '@features/generation/ui/generateDebounce';
 import { useExternalStoreSelector } from '@platform/state/selectors';
+import { MenuItem } from '@platform/ui/Menu';
 import { TriangleAlertIcon } from 'lucide-react';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { GenerateConceptsContent, isCompatibleLora, isConceptInstalled } from './GenerateConceptsSection';
@@ -61,10 +69,15 @@ export const GenerateGuidanceSection = ({
     : 0;
   const ui = useGenerationUi();
   const catalogStatus = ui.models.status;
-  const activeConcepts = settings.loras.filter(
-    (lora) =>
-      lora.isEnabled && isCompatibleLora(lora, selectedModel) && isConceptInstalled(lora, loraModels, catalogStatus)
-  ).length;
+  // A concept's own switch is disabled while it cannot load, so the bulk switch passes it by too.
+  const canToggleConcept = useCallback(
+    (lora: GenerateLora) =>
+      isCompatibleLora(lora, selectedModel) && isConceptInstalled(lora, loraModels, catalogStatus),
+    [catalogStatus, loraModels, selectedModel]
+  );
+  const toggleableConcepts = settings.loras.filter(canToggleConcept);
+  const activeConcepts = toggleableConcepts.filter((lora) => lora.isEnabled).length;
+  const toggleableCount = toggleableConcepts.length + (referenceImagesSupported ? referenceImageCount : 0);
   const hasIncompatible =
     (!referenceImagesSupported && referenceImageCount > 0) ||
     Boolean(selectedModel && settings.loras.some((lora) => !isCompatibleLora(lora, selectedModel)));
@@ -104,10 +117,52 @@ export const GenerateGuidanceSection = ({
     [activeCount, t, totalCount]
   );
 
+  const setAllEnabled = useCallback(
+    (isEnabled: boolean) =>
+      onConceptCommit((current) => {
+        const latestLoras = syncGenerateLorasWithModels(current.loras, loraModels);
+        const loras = setConceptsEnabled(latestLoras, isEnabled, canToggleConcept);
+        const referenceImages = isReferenceImageSupported(selectedModel, current)
+          ? setReferenceImagesEnabled(current.referenceImages, isEnabled)
+          : current.referenceImages;
+
+        return loras === latestLoras && referenceImages === current.referenceImages
+          ? current
+          : { ...current, loras, referenceImages };
+      }),
+    [canToggleConcept, loraModels, onConceptCommit, selectedModel]
+  );
+  const disableAll = useCallback(() => setAllEnabled(false), [setAllEnabled]);
+  const enableAll = useCallback(() => setAllEnabled(true), [setAllEnabled]);
+  const menuItems = useMemo(
+    () => (
+      <>
+        <MenuItem
+          unavailableReason={activeCount === 0 ? t('widgets.generate.sectionMenu.disableAllUnavailable') : undefined}
+          value="disable-all"
+          onSelect={disableAll}
+        >
+          {t('widgets.generate.sectionMenu.disableAll')}
+        </MenuItem>
+        <MenuItem
+          unavailableReason={
+            activeCount === toggleableCount ? t('widgets.generate.sectionMenu.enableAllUnavailable') : undefined
+          }
+          value="enable-all"
+          onSelect={enableAll}
+        >
+          {t('widgets.generate.sectionMenu.enableAll')}
+        </MenuItem>
+      </>
+    ),
+    [activeCount, disableAll, enableAll, t, toggleableCount]
+  );
+
   return (
     <GenerateCollapsibleSection
       label={t('widgets.generate.guidance')}
       defaultOpen
+      menuItems={menuItems}
       sectionId="guidance"
       status={status}
       summary={summary}

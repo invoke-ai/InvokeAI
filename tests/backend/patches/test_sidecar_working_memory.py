@@ -20,11 +20,12 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.patches.sidecar_working_memory import lora_sidecar_bytes
+from invokeai.backend.patches.sidecar_working_memory import lora_sidecar_bytes, sidecar_module_update_bytes
 
 PREFIX = "lora_transformer-"
 _W = 64  # A Linear wide enough that only weight-sized tensors count against half a copy of its weight.
@@ -105,13 +106,15 @@ def _merged_lokr(cuts: list[int]) -> ModelPatchRaw:
     return ModelPatchRaw(layers={PREFIX + "norm_out.linear": MergedLayerPatch(layers, ranges)})
 
 
-def _measure(patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch, seq_len: int = 2) -> tuple[int, int]:
+def _measure(
+    patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch, seq_len: int = 2, *, bias: bool = False
+) -> tuple[int, int]:
     """`(bytes reserved for the LoRAs, bytes their sidecar forward on an fp8 weight peaks at)`, the layers' own tensors
     -- which exist before the forward -- and the module's own forward left out of both."""
     torch.manual_seed(0)
     transformer = torch.nn.Module()
     transformer.norm_out = torch.nn.Module()
-    transformer.norm_out.linear = torch.nn.Linear(_W, _W, bias=False)
+    transformer.norm_out.linear = torch.nn.Linear(_W, _W, bias=bias)
     weight = torch.randn(_W, _W).to(torch.float8_e4m3fn)
     transformer.norm_out.linear.weight = torch.nn.Parameter(weight, requires_grad=False)
     apply_custom_layers_to_model(transformer)
@@ -208,3 +211,49 @@ def test_a_decomposed_lokr_holds_no_spare_copy_of_its_update() -> None:
         layer.get_parameters({"weight": weight}, 1.0)
 
     assert mode.peak < 2.5 * weight.numel() * weight.element_size()
+
+
+def _factorized_dora(kind: str, magnitude_is_out_dim: bool) -> FactorizedDoRALayer:
+    shape = (_W, 1) if magnitude_is_out_dim else (1, _W)
+    layer = any_lora_layer_from_state_dict({**_layer_values(kind), "dora_scale": torch.ones(shape)})
+    assert isinstance(layer, FactorizedDoRALayer)
+    return layer
+
+
+@pytest.mark.parametrize("kind", ["lokr", "loha"])
+@pytest.mark.parametrize(
+    ("out_dim", "count", "bias"), [(True, 1, False), (False, 3, True)], ids=["row", "column-stack"]
+)
+def test_factorized_dora_reserves_its_live_sidecar_workspace(
+    kind: str, out_dim: bool, count: int, bias: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patches = []
+    for _ in range(count):
+        layer = _factorized_dora(kind, out_dim)
+        if bias:
+            layer.layer.bias = torch.ones(_W)
+        patches.append(ModelPatchRaw(layers={PREFIX + "norm_out.linear": layer}))
+
+    reserved, peak = _measure(patches, monkeypatch, bias=bias)
+
+    weight_copy = _W * _W * torch.float32.itemsize
+    # The accelerator's column norm has scratch that the CPU forward does not allocate.
+    column_norm = 0 if out_dim else weight_copy
+    assert peak + column_norm <= reserved < peak + column_norm + weight_copy / 2, (reserved, peak)
+
+
+@pytest.mark.parametrize(("kind", "matrix_copies"), [("lokr", 3), ("loha", 4)])
+def test_factorized_dora_reserves_promoted_base_and_factors(kind: str, matrix_copies: int) -> None:
+    layer = _factorized_dora(kind, magnitude_is_out_dim=True)
+    module = torch.nn.Linear(_W, _W, bias=False, device="meta")
+    rows = 2
+    weight_elements = module.out_features * module.in_features
+    bf16_bytes = torch.bfloat16.itemsize
+    fp32_bytes = torch.float32.itemsize
+
+    reserved = sidecar_module_update_bytes(module, [layer], rows=rows, dtype=torch.bfloat16)
+
+    # BF16 weight and output, FP32 base and product workspace, promoted factors and one norm per output row.
+    factors = sum(tensor.numel() for tensor in _layer_values(kind).values())
+    matrices_and_factors = weight_elements * (bf16_bytes + matrix_copies * fp32_bytes) + factors * fp32_bytes
+    assert matrices_and_factors + rows * _W * bf16_bytes <= reserved < matrices_and_factors + weight_elements

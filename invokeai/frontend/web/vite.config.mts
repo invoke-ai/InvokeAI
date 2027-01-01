@@ -158,6 +158,8 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/queries.ts',
   '/features/generation/runtime.ts',
   '/features/generation/ui/promptFields/promptAttentionHotkeys.ts',
+  // Generate's sections and the on-demand model-defaults chunk share it.
+  '/features/generation/ui/shared/modelDefaultSettings.ts',
   '/platform/ui/ResizeHandle.tsx',
   '/platform/ui/SeedInput.tsx',
   '/platform/ui/ScrubberField.tsx',
@@ -168,6 +170,8 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/workbench/widgets/canvas/invoke/canvasStrength.ts',
   '/workbench/widgets/canvas/bboxGrid.ts',
   '/workbench/settings/aspectRatioPresets.ts',
+  '/workbench/widgets/preview/spanPlaybackRequest.ts',
+  '/platform/ui/video-player/videoFrameCopyKeys.ts',
   '/workbench/widgets/shared/AutoSwitchMenu.tsx',
   '/platform/ui/ProgressBadge.tsx',
   '/workbench/widgets/layers/layerPropertiesRequestStore.ts',
@@ -221,6 +225,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/models/architecturesStore.ts',
   '/features/models/data/architectureCapabilitiesApi.ts',
   '/features/models/data/architectureCapabilitiesStore.ts',
+  '/features/queue/core/activeSessions.ts',
   '/features/queue/core/deviceLabels.ts',
   '/features/queue/devices.ts',
   '/features/queue/core/graphInputMedia.ts',
@@ -493,6 +498,16 @@ const CANVAS_PROCESSING_SIZE_MODULES = [
   '/features/generation/core/canvas/canvasProcessingSize.ts',
 ];
 
+/** Lazy video surfaces share VideoPlayer and its frame/timeline/store utilities in one on-demand chunk. */
+const VIDEO_PLAYER_MODULES = [
+  '/platform/ui/video-player/VideoFailureOverlay.tsx',
+  '/platform/ui/video-player/VideoPlayer.tsx',
+  '/platform/ui/video-player/mediaElementStore.ts',
+  '/platform/ui/video-player/useVideoMediaHandlers.ts',
+  '/platform/ui/video-player/videoFrameUtils.ts',
+  '/platform/ui/video-player/videoTimeline.ts',
+] as const;
+
 const LAZY_CHAKRA_COMPONENT =
   /\/node_modules\/(?:@chakra-ui\/react\/dist\/[^/]+\/components\/(?:native-select|radio-group|table|tag|tags-input)|@ark-ui\/react\/dist\/components\/(?:radio-group|tags-input)|@zag-js\/tags-input\/dist)\//;
 
@@ -597,6 +612,12 @@ export default defineConfig({
               name: 'canvasProcessingSize',
               priority: 30,
               test: (id) => matchesAnySuffix(id, CANVAS_PROCESSING_SIZE_MODULES),
+            },
+            {
+              includeDependenciesRecursively: false,
+              name: 'video-player',
+              priority: 30,
+              test: (id) => matchesAnySuffix(id, VIDEO_PLAYER_MODULES),
             },
             {
               includeDependenciesRecursively: false,

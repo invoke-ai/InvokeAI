@@ -5,6 +5,7 @@ import type {
   CanvasEngine,
   DocumentRefusal,
   LayerUnreadable,
+  SelectLayerPixelsResult,
   ShapeToolKind,
 } from '@workbench/canvas-engine/api';
 import type { WidgetHotkeyContribution } from '@workbench/widgetContracts';
@@ -199,6 +200,49 @@ export const reportTransformRefusal = (
   }
 };
 
+export const reportSelectLayerPixels = (
+  result: SelectLayerPixelsResult,
+  layer: { id: string; name: string },
+  report: { error: (title: string, message: string) => void; notice: CanvasRefusalNotice },
+  t: TFunction
+): void => {
+  if (result.status === 'selected' || result.status === 'superseded') {
+    return;
+  }
+  if (result.status === 'failed') {
+    report.error(t('widgets.layers.actions.actionFailed'), result.message);
+    return;
+  }
+  if (result.status === 'empty' || result.status === 'no-selection') {
+    const empty = result.status === 'empty';
+    report.notice(
+      `select-pixels:${result.status}:${layer.id}`,
+      t(empty ? 'widgets.layers.actions.selectPixelsEmpty' : 'widgets.layers.actions.selectPixelsNoSelection', {
+        name: layer.name,
+      }),
+      t(
+        empty
+          ? 'widgets.layers.actions.selectPixelsEmptyMessage'
+          : 'widgets.layers.actions.selectPixelsNoSelectionMessage'
+      )
+    );
+    return;
+  }
+  if (result.status === 'too-detailed') {
+    report.notice(
+      `select-pixels:too-detailed:${layer.id}`,
+      t('widgets.layers.actions.selectPixelsTooDetailed'),
+      t('widgets.layers.actions.selectPixelsTooDetailedMessage', { name: layer.name })
+    );
+    return;
+  }
+  reportLayerOperation(
+    result.status === 'unreadable' || result.status === 'adjustment-refused' ? result : result.status,
+    report.error,
+    t
+  );
+};
+
 /** What the companion keys need; the Canvas and the Layers widget each build it from their own state. */
 export interface CanvasToolCommandContext {
   readonly engine: Pick<CanvasEngine, 'interaction' | 'layers' | 'tools'> | null;
@@ -262,9 +306,8 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
           ...lasso,
           shape: lasso.shape === 'freehand' ? 'polygon' : 'freehand',
         });
-      } else {
-        engine.tools.setTool('lasso');
       }
+      engine.tools.setTool('lasso');
       return;
     case 'canvas.tool.marquee':
       if (engine.interaction.get('activeTool') === 'marquee') {
@@ -273,9 +316,8 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
           ...marquee,
           kind: marquee.kind === 'rect' ? 'ellipse' : 'rect',
         });
-      } else {
-        engine.tools.setTool('marquee');
       }
+      engine.tools.setTool('marquee');
       return;
     case 'canvas.tool.shape':
       if (engine.interaction.get('activeTool') === 'shape') {
@@ -283,9 +325,8 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
         const shape = engine.interaction.get('shapeOptions');
         const next = SHAPE_KIND_ORDER[(SHAPE_KIND_ORDER.indexOf(shape.kind) + 1) % SHAPE_KIND_ORDER.length]!;
         engine.interaction.set('shapeOptions', { ...shape, kind: next });
-      } else {
-        engine.tools.setTool('shape');
       }
+      engine.tools.setTool('shape');
       return;
     case 'canvas.tool.text':
       engine.tools.setTool('text');
