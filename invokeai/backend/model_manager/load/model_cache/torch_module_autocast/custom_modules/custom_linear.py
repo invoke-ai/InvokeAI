@@ -8,6 +8,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
 from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_DTYPE,
@@ -68,6 +69,21 @@ def _aggregated_linear_residual(
     return torch.nn.functional.linear(input, residual_weight, residual_bias)
 
 
+def add_lora_stack_(output: torch.Tensor, input: torch.Tensor, stack: LoRAStackLayer) -> None:
+    """Add the residual of a stack of LoRAs onto the output of the linear layer they patch, in place."""
+    # One column per rank, small beside the output. The LoRAs are weighted here, each over its own ranks, and not by the
+    # `alpha` of `addmm_`: MPS, and CUDA with fp16 accumulation, round that to the compute dtype, by up to 0.4% in bf16.
+    hidden = torch.nn.functional.linear(input, stack.down)
+    hidden *= stack.rank_scales
+
+    if output.dtype == hidden.dtype == stack.up.dtype:
+        # The up matmul accumulates into the output, so no residual of its size is allocated, scaled or added.
+        output.view(-1, output.shape[-1]).addmm_(hidden.view(-1, hidden.shape[-1]), stack.up.T)
+    else:
+        # `addmm_` takes one dtype. Under autocast the output's is not the factors'.
+        output += torch.nn.functional.linear(hidden, stack.up)
+
+
 def autocast_linear_forward_sidecar_patches(
     orig_module: torch.nn.Linear, input: torch.Tensor, patches_and_weights: list[tuple[BaseLayerPatch, float]]
 ) -> torch.Tensor:
@@ -91,7 +107,7 @@ def autocast_linear_forward_sidecar_patches(
         patch = copy.copy(patch)
         patch.to(input.device)
 
-        if isinstance(patch, LoRALayer):
+        if isinstance(patch, (LoRALayer, LoRAStackLayer)):
             # The patcher casts patches to the model's compute dtype, but an fp32 module in a bf16 model (e.g. MiniMax
             # H3's patch projections) still receives fp32 input, and F.linear refuses mixed dtypes. Other patches are
             # aggregated in their own dtype below and cast afterwards.
@@ -106,6 +122,8 @@ def autocast_linear_forward_sidecar_patches(
             # The residual is a fresh tensor, and in place keeps it the only one beside the output.
             residual *= region_mask.for_output(residual)
             output += residual
+        elif isinstance(patch, LoRAStackLayer):
+            add_lora_stack_(output, input, patch)
         elif isinstance(patch, FluxControlLoRALayer):
             # Note that we use the original input here, not the sliced input.
             output += linear_lora_forward(orig_input, patch, patch_weight)
@@ -123,6 +141,7 @@ def autocast_linear_forward_sidecar_patches(
 
 class CustomLinear(torch.nn.Linear, CustomModuleMixin):
     supports_region_masked_patches = True
+    supports_lora_stack = True
 
     def _generated_fp8_weight_scale(self) -> torch.Tensor:
         scale = self._buffers.get("weight_scale")

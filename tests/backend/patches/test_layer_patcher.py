@@ -21,6 +21,7 @@ from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -191,6 +192,8 @@ def test_apply_smart_model_patches_undoes_direct_and_sidecar_patches_before_rele
     }
     patch = ModelPatchRaw(layers)
     sidecar = layers["lora_unet_0"]
+    # A LoRA with a bias is no part of a stack: the patcher moves and casts the cached layer itself, and restores it.
+    sidecar.bias = torch.zeros(4)
     original_up = sidecar.up
     at_release = []
 
@@ -341,8 +344,8 @@ def test_apply_smart_model_patches(
         force_sidecar_patching=force_sidecar_patching,
     ):
         if expect_sidecar_wrappers:
-            # There should be sidecar patches in the model.
-            assert model.linear_layer_1.get_num_patches() == num_loras
+            # There should be sidecar patches in the model: one per LoRA in RAM, elsewhere one for all of them.
+            assert model.linear_layer_1.get_num_patches() == (num_loras if device == "cpu" else 1)
         else:
             # There should be no sidecar patches in the model.
             assert model.linear_layer_1.get_num_patches() == 0
@@ -946,9 +949,7 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch
     move_acquired = threading.Event()
     admission_acquired = threading.Event()
     pin = _PinTracker()
-    patch = ModelPatchRaw(
-        {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
-    )
+    patch = ModelPatchRaw({"linear_layer_1": _lora_layer_with_bias(4, 4)})
     errors: list[BaseException] = []
 
     # Restoration rebinds each sidecar's tensors (`restore_tensors`); instrument that seam. Under
@@ -1024,9 +1025,7 @@ def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)
     pin = _PinTracker()
-    patch = ModelPatchRaw(
-        {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
-    )
+    patch = ModelPatchRaw({"linear_layer_1": _lora_layer_with_bias(4, 4)})
     monkeypatch.setattr(memory_manager, "device_is_integrated_cuda", lambda _device: True)
 
     real_restore = LayerPatcher.restore_tensors
@@ -1138,6 +1137,13 @@ def _lora_layer(in_features: int, out_features: int, rank: int = 4, dtype: torch
     )
 
 
+def _lora_layer_with_bias(in_features: int, out_features: int) -> LoRALayer:
+    """A LoRA that cannot be stacked, so a sidecar holds the cached layer itself, moved and cast."""
+    layer = _lora_layer(in_features, out_features)
+    layer.bias = torch.ones(out_features, dtype=torch.float16)
+    return layer
+
+
 def _merged_layer(in_features: int, out_features: int) -> MergedLayerPatch:
     half = out_features // 2
     return MergedLayerPatch(
@@ -1193,8 +1199,15 @@ def _placements(patch: ModelPatchRaw) -> list[tuple[torch.device, torch.dtype]]:
 
 @pytest.mark.parametrize(
     "make_layer",
-    [_lora_layer, _merged_layer, _mixed_dtype_merged_layer, _swapped_halves_layer, _factorized_dora_layer],
-    ids=["lora", "merged", "mixed_dtype_merged", "swapped_halves", "factorized_dora"],
+    [
+        _lora_layer,
+        _lora_layer_with_bias,
+        _merged_layer,
+        _mixed_dtype_merged_layer,
+        _swapped_halves_layer,
+        _factorized_dora_layer,
+    ],
+    ids=["lora", "lora_with_bias", "merged", "mixed_dtype_merged", "swapped_halves", "factorized_dora"],
 )
 @pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
 @pytest.mark.parametrize(
@@ -1235,9 +1248,16 @@ def test_patching_leaves_the_cached_patch_where_it_found_it(
         force_direct_patching=not force_sidecar,
         force_sidecar_patching=force_sidecar,
     ):
-        # The sidecar path has to keep every sub-layer on the compute device and dtype while the forward needs
-        # it. On CPU the cast is the only move, so this also keeps the restore check below from passing vacuously.
-        if force_sidecar:
+        if force_sidecar and make_layer is _lora_layer:
+            # The module's stack holds a plain LoRA's factors. The cached layer is not touched at all.
+            [(stack, _)] = model.linear_layer_1._patches_and_weights
+            assert isinstance(stack, LoRAStackLayer)
+            assert stack.up.device.type == stack.down.device.type == device
+            assert stack.up.dtype == stack.down.dtype == torch.bfloat16
+            assert all(now is original for now, original in zip(_tensors(patch), before_tensors, strict=True))
+        elif force_sidecar:
+            # The sidecar path has to keep every sub-layer on the compute device and dtype while the forward needs
+            # it. On CPU the cast is the only move, so this also keeps the restore check below from passing vacuously.
             assert {placement_device.type for placement_device, _ in _placements(patch)} == {device}
             # The magnitude of a weight-decomposed LoKr stays float32, like the norm it is divided by.
             magnitudes = {
@@ -1256,7 +1276,9 @@ def test_patching_leaves_the_cached_patch_where_it_found_it(
     ["meta", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires a GPU"))],
 )
 @pytest.mark.parametrize(
-    "make_layer", [_lora_layer, _merged_layer, _swapped_halves_layer], ids=["lora", "merged", "swapped_halves"]
+    "make_layer",
+    [_lora_layer, _lora_layer_with_bias, _merged_layer, _swapped_halves_layer],
+    ids=["lora", "lora_with_bias", "merged", "swapped_halves"],
 )
 @torch.no_grad()
 def test_sidecar_forward_leaves_the_cached_patch_in_place_during_the_scope(
@@ -1323,7 +1345,8 @@ def test_every_layer_of_a_multi_layer_patch_is_returned() -> None:
                 mid=None,
                 down=torch.ones(4, 8, dtype=torch.bfloat16),
                 alpha=None,
-                bias=None,
+                # A LoRA with a bias is moved itself; the factors of a plain one are only read into a stack.
+                bias=torch.ones(8, dtype=torch.bfloat16),
             )
             for name in ("linear_layer_1", "linear_layer_2")
         }

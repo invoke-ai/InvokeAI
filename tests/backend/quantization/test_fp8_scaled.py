@@ -1024,7 +1024,9 @@ class TestCustomLinearIntegration:
         """LoRAs on fp8 weights are force-routed to sidecar patching (layer_patcher), and the
         sidecar wrapper calls `_autocast_forward`. The fp8 branch must survive that route, and the
         LoRA residual must still be added on top."""
+        from invokeai.backend.patches.layer_patcher import LayerPatcher
         from invokeai.backend.patches.layers.lora_layer import LoRALayer
+        from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 
         dev = torch.device("cuda")
         model = self._module(dev)
@@ -1037,12 +1039,18 @@ class TestCustomLinearIntegration:
             alpha=float(rank),
             bias=None,
         )
-        custom.add_patch(lora, 1.0)
         x = torch.randn(32, 64, device=dev, dtype=torch.bfloat16)
 
         set_fp8_matmul_enabled(True)
         try:
-            patched = model(x)
+            with LayerPatcher.apply_smart_model_patches(
+                model=model,
+                patches=[(ModelPatchRaw(layers={"0": lora}), 1.0)],
+                prefix="",
+                dtype=torch.bfloat16,
+                force_sidecar_patching=True,
+            ):
+                patched = model(x)
         finally:
             set_fp8_matmul_enabled(False)
         unpatched_ref = torch.nn.functional.linear(

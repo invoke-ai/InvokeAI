@@ -103,8 +103,8 @@ in voller Präzision. Der SDNQ-Reader von InvokeAI verarbeitet außerdem die SDN
 
 ## LoRAs
 
-LoRAs laufen neben den quantisierten Gewichten: InvokeAI behält jede LoRA als separates Residuum, das neben der Schicht berechnet wird,
-statt sie in das Gewicht einzuschmelzen.
+LoRAs laufen neben den quantisierten Gewichten: InvokeAI berechnet das Residuum der LoRAs neben der Schicht,
+statt es in das Gewicht einzuschmelzen.
 
 - Standard-LoRA, LoKr, DoRA, FluxControl-LoRA und Full-Layer-Patches funktionieren alle.
 - Jeder Schritt ist etwas langsamer als bei einem nicht quantisierten Modell, weil jede gepatchte Schicht eine Matrixmultiplikation hinzufügt.

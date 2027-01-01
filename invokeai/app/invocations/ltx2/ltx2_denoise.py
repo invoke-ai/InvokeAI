@@ -294,7 +294,8 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             # `patch_bytes` is what the patches actually weigh, and is passed as zero unless they
             # will be sidecar-patched: the direct path returns each patch to the CPU as it goes, so
             # nothing of it stays resident. The extra gibibyte covers the transient a sidecar layer
-            # holds while it computes the low-rank residual -- a second copy of that layer's output,
+            # holds while it computes the low-rank residual -- at most a second copy of that layer's
+            # output, which plain LoRAs do without (their residual is added onto the output in place),
             # alongside the dequantized weight the term above already accounts for.
             estimated += patch_bytes + 1024**3
         return estimated

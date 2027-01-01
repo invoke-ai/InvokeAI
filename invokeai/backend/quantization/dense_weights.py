@@ -63,7 +63,7 @@ _CPU_ROW_CHUNK = 128
 _INT8_ROW_CHUNK = 256
 _INT8_CUDA_ROW_CHUNK_ELEMENTS = 4_194_304
 _INT8_CUDA_WIDTHS = frozenset({2048, 4096, 8192, 16384})
-_INT8_DISCRETE_ROW_CHUNKS = {
+_INT8_CUDA_ROW_CHUNKS = {
     (2560, 2560): 1280,
     (6912, 2560): 1152,
     (3840, 3840): 640,
@@ -1085,7 +1085,7 @@ def _plan_int8_cuda(
         if cols in _INT8_CUDA_WIDTHS:
             row_chunk = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
         else:
-            row_chunk = _INT8_DISCRETE_ROW_CHUNKS.get((rows, cols), 0) if dedicated else 0
+            row_chunk = _INT8_CUDA_ROW_CHUNKS.get((rows, cols), 0)
         source_bytes = view.end - view.start
         chunk_scratch = row_chunk * cols * _SCRATCH_BYTES_PER_ELEMENT
         if (

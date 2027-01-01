@@ -17,6 +17,7 @@ from scripts.benchmark_dense_weight_conversion import (
     require_checkpoint_plan,
     write_fixture,
 )
+from tests.backend.quantization.int8_cuda_cases import planned_int8_cuda_geometries
 
 
 def test_benchmark_parity_checks_fp8_codes_bit_for_bit(tmp_path: Path) -> None:
@@ -116,9 +117,7 @@ def cuda_matmul(monkeypatch):
 
 
 def test_default_benchmark_covers_all_discrete_cuda_int8_geometries(monkeypatch, tmp_path, discrete_card, cuda_matmul):
-    required = {
-        (dense_weights._INT8_CUDA_ROW_CHUNK_ELEMENTS // width, width) for width in dense_weights._INT8_CUDA_WIDTHS
-    } | {(row_chunk, width) for (_, width), row_chunk in dense_weights._INT8_DISCRETE_ROW_CHUNKS.items()}
+    required = planned_int8_cuda_geometries()
     covered = set()
 
     def record_geometry(_path, shape, storage, _family, _distribution, device, *_args):
@@ -157,7 +156,7 @@ def int8_case(monkeypatch, tmp_path, discrete_card, cuda_matmul):
     path = tmp_path / "input.safetensors"
     device = torch.device("cuda:1")
     write_fixture(path, shape, "normal")
-    monkeypatch.setattr(dense_weights, "_INT8_DISCRETE_ROW_CHUNKS", {shape: shape[0]})
+    monkeypatch.setattr(dense_weights, "_INT8_CUDA_ROW_CHUNKS", {shape: shape[0]})
     monkeypatch.setattr(dense_weights, "detect_int8_rotation", lambda: Int8Rotation.HALVES)
 
     encode = dense_weights._encode_int8_weight

@@ -23,7 +23,8 @@ from invokeai.backend.quantization.fp8_scaled import count_fp8_weights
 # its two products and theirs. DoRA holds its scaled delta, the updated weight and their difference, 4 in all; the
 # input-dim (LyCORIS) magnitude's column norm, over a transposed view, measured another third of a copy on CUDA
 # (gate_layer, bf16), so DoRA is priced at 5 before accounting for FP32 promotion. This is also the fallback for
-# a wrapped or otherwise unpriced LoKr/LoHa with magnitude. A low-rank layer forms no weight: it adds its output only.
+# a wrapped or otherwise unpriced LoKr/LoHa with magnitude. A low-rank layer forms no weight, and the plain ones of a
+# module, which run as one stack, not even a residual of the output's size (`sidecar_module_update_bytes`).
 _SIDECAR_WEIGHT_COPIES: dict[type[BaseLayerPatch], int] = {
     FullLayer: 2,
     LoKRLayer: 3,
@@ -133,6 +134,12 @@ def sidecar_module_update_bytes(
     Dense updates use the module's logical input and output widths, including for packed weights.
     The activation estimate pays for the linear's ordinary output.
 
+    The plain LoRAs of a module run as one stack (on a module in RAM one after the other, which needs no more): their
+    matmul into the ranks holds a column for every rank of every LoRA at once, and the one out of them accumulates into
+    the ordinary output. Every other layer, a low-rank one the stack does not take (a Control LoRA, one with a bias, a
+    Tucker core or unequal ranks) included, adds a residual of the output's size. One such residual is reserved
+    whatever the layers are.
+
     Unsupported layers raise KeyError by default. A caller that owns a model-specific dense patch may supply
     its legacy bound as `unsupported_workspace` (workspace bytes, residual bytes per element). Each such
     patch counts toward the shared live-residual limit, including a bias-only patch that returns a zero weight.
@@ -146,7 +153,7 @@ def sidecar_module_update_bytes(
     bias_elements = bias.numel() if bias is not None else 0
     for layer in layers:
         if isinstance(layer, LoRALayer):
-            rank = max(rank, layer.down.shape[0])
+            rank += layer.down.shape[0]
         else:
             weight_elements = module.out_features * module.in_features
             try:
@@ -184,7 +191,7 @@ def lora_sidecar_bytes(
     adds:
 
     - an update of the module's output, `rows` rows (those `per_sample_rows` names: its own count, for a Linear that
-      reads the timestep embedding), with a low-rank layer's `rank` columns beside it;
+      reads the timestep embedding), with as many columns beside it as its low-rank layers have ranks together;
     - for any layer but a low-rank one, the largest dense update workspace in bytes. For DoRA this includes
       the FP32 promotion of a half-precision base and factors. A running sum stays live from the second dense
       patch on the module, and the previous layer's residual can also stay live from the third.

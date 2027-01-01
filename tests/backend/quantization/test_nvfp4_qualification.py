@@ -190,8 +190,10 @@ def _check_residency(device):
     from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
         apply_custom_layers_to_model,
     )
+    from invokeai.backend.patches.layer_patcher import LayerPatcher
     from invokeai.backend.patches.layers.dora_layer import DoRALayer
     from invokeai.backend.patches.layers.lora_layer import LoRALayer
+    from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 
     model = torch.nn.Sequential(_published_layer())
     layer = model[0]
@@ -227,12 +229,23 @@ def _check_residency(device):
         (lora, torch.nn.functional.linear(torch.nn.functional.linear(x, down), up)),
         (dora, torch.nn.functional.linear(x, -layer._dequantized_weight(device, x.dtype))),
     ):
-        layer.add_patch(adapter, 0.5)
         expected = base + residual * 0.5
         assert not torch.equal(expected, base)
-        assert _same_bf16(_profile(layer.to(device), x, native_chunks=1), expected)
-        assert _same_bf16(_profile(layer.cpu(), x, native_chunks=1), expected)
-        layer.clear_patches()
+        with LayerPatcher.apply_smart_model_patches(
+            model=model,
+            patches=[(ModelPatchRaw(layers={"0": adapter}), 0.5)],
+            prefix="",
+            dtype=x.dtype,
+            force_sidecar_patching=True,
+        ):
+            patched = _profile(layer.to(device), x, native_chunks=1)
+            assert _same_bf16(_profile(layer.cpu(), x, native_chunks=1), patched)
+        if adapter is dora:
+            assert _same_bf16(patched, expected)
+        else:
+            # A LoRA's residual is accumulated into the output unrounded, and rounded before it is added in `expected`.
+            error = (patched.float() - expected.float()).norm()
+            assert error < 0.01 * (residual.float() * 0.5).norm()
     for name, t in layer.named_buffers():
         assert torch.equal(original[name], t)
     for m in (1, 31, 127, 128, 129, 255, 256):
