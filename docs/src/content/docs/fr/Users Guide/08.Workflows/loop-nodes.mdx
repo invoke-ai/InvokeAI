@@ -1,0 +1,297 @@
+---
+title: Nœuds de boucle
+description: Répétez des étapes de workflow sur une collection et, si vous le souhaitez, transmettez des valeurs d'une itération à la suivante.
+sidebar:
+  order: 4
+lastUpdated: 2026-11-07
+---
+
+Les nœuds de boucle permettent à un workflow de répéter le même groupe d'étapes pour chaque élément d'une collection.
+Par exemple, un workflow peut traiter chaque image trouvée par un détecteur, essayer plusieurs graines, ou construire
+une collection de résultats élément par élément.
+
+La boucle principale utilise deux nœuds :
+
+- **For** démarre la boucle et fournit un élément de la collection à la fois.
+- **ForReturn** marque la fin du corps de la boucle et renvoie le résultat à la boucle.
+
+## Le schéma de base
+
+Connectez les nœuds dans cet ordre :
+
+```text
+Collection producer -> For.collection
+For.loop_linkage - - - - - - - - - - - - - - - - - > ForReturn.loop_linkage
+For.item -> work nodes -> ForReturn.output
+For.output_collection -> nodes after the loop
+```
+
+Le nœud `For` effectue une itération pour chaque élément de sa `collection`. Pendant une itération, ses sorties `item`,
+`index`, `total` et `state` contiennent les valeurs de cette itération. Les nœuds de travail s'exécutent, puis
+`ForReturn` clôt l'itération.
+
+Le nœud `For` n'envoie pas directement sa sortie `item`, propre à chaque élément, aux nœuds situés après la boucle. Pour
+exécuter un nœud une seule fois après la fin de toutes les itérations, connectez-le à `For.output_collection` ou à
+`For.final_state`.
+
+Vous pouvez connecter `For.output_collection` directement à une entrée de branche d'un nœud `If`. Si cette branche est
+sélectionnée, son consommateur s'exécute dans le cadre parent une fois la boucle terminée ; vous n'avez pas besoin d'une
+connexion `For.final_state` rien que pour le faire s'exécuter.
+
+L'éditeur dessine une limite verte en pointillés autour du corps de la boucle. C'est un repère visuel qui montre quels
+nœuds se répètent ; la limite ne transporte aucune donnée. Le trait vert en pointillés entre `For.loop_linkage` et
+`ForReturn.loop_linkage` est une association obligatoire, pas une valeur de données. Les autres valeurs circulent par
+les ports et les connexions que vous établissez.
+
+La boucle n'est pas exécutable tant que ses deux nœuds de limite ne sont pas appariés. Connectez `For.loop_linkage`
+directement au `ForReturn.loop_linkage` correspondant. Lorsque vous ajoutez `ForReturn` depuis une connexion de sortie
+d'itération dans le sélecteur de nœuds, l'éditeur peut créer cette association pour vous. Remplacer l'un ou l'autre des
+nœuds de limite exige d'apparier à nouveau le remplaçant.
+
+Supprimer un connecteur préserve ses connexions traversantes : la source en amont est reconnectée aux cibles en aval
+qui subsistent. Supprimer un alias complet de loop-linkage le réduit à une connexion `loop_linkage` directe ; les
+chemins de connecteur ordinaires restent des connexions de données ordinaires.
+
+### Un exemple simple
+
+Pour traiter chaque image d'une collection :
+
+```text
+Image collection -> For.collection
+For.item -> Image Processor.image
+Image Processor.image -> ForReturn.output
+For.output_collection -> Save or display node
+```
+
+Le processeur s'exécute une fois par image. La `output_collection` finale contient les images traitées dans le même
+ordre que la collection d'entrée.
+
+`ForReturn.output` peut rester déconnectée lorsque le résultat est transmis par l'état de la boucle. Un corps de boucle
+a quand même besoin d'une dépendance vers `ForReturn`, comme une mise à jour d'état ou une `continue_condition`
+scalaire ; il n'existe pas de port d'achèvement distinct pour les corps qui n'ont que des effets.
+
+## Ce que signifient les sorties de For
+
+| Output              | Signification                                     | À utiliser pour                             |
+| ------------------- | ------------------------------------------------- | ------------------------------------------- |
+| `loop_linkage`      | Le port d'association avec le `ForReturn` correspondant | Apparier les limites de la boucle ; ce n'est pas une donnée |
+| `item`              | L'élément courant de la collection                | Le travail effectué pendant cette itération |
+| `index`             | La position de l'élément courant, à partir de zéro | Des étiquettes, des compteurs ou une logique fondée sur la position |
+| `total`             | La longueur de la collection                      | La progression ou une logique fondée sur la position |
+| `state`             | L'état courant de la boucle                       | Les valeurs transmises par les itérations précédentes |
+| `output_collection` | Toutes les valeurs renvoyées par `ForReturn.output` | Le travail à effectuer après la boucle    |
+| `final_state`       | L'état de la dernière itération terminée          | Lire les valeurs accumulées après la boucle |
+
+Les sorties `item`, `index`, `total` et `state` appartiennent au corps de la boucle. Les sorties `output_collection` et
+`final_state` deviennent disponibles une fois la boucle terminée. `loop_linkage` sert uniquement à apparier les deux
+nœuds de limite.
+
+Les produits cartésiens de collections sont limités à 100 000 paires d'éléments. Un produit de plus de 100 000 paires
+échoue avec une erreur au lieu de s'étendre sans limite.
+
+## Renvoyer des résultats
+
+`ForReturn` clôt le corps de la boucle. Il a quatre entrées utiles :
+
+- **Output** ajoute une valeur à `For.output_collection` pour l'itération courante. Les valeurs nulles (`None`) sont
+  conservées : les positions dans la collection continuent donc de correspondre à l'ordre des itérations.
+- **State** fournit l'état de l'itération suivante.
+- **Continue Condition** détermine s'il faut traiter un autre élément. La boucle continue par défaut ; connecter `False`
+  l'arrête après l'itération courante.
+- **Loop Linkage** apparie ce nœud avec le `For` auquel il appartient. Elle doit être connectée directement à
+  `For.loop_linkage` ; elle ne fournit aucune valeur au corps de la boucle.
+
+La connexion `Loop Linkage` est distincte des connexions de données du corps. Elle indique au moteur quel `ForReturn`
+clôt quel `For`, ce qui compte lorsque les boucles sont imbriquées ou que plusieurs limites de boucle coexistent dans un
+même workflow.
+
+## Transmettre des valeurs avec l'état
+
+L'état est un ensemble facultatif de valeurs nommées qui voyage d'une itération à la suivante. Il est utile pour une
+somme cumulée, un paramètre qui change, ou plusieurs valeurs qui doivent être mises à jour ensemble.
+
+Les nœuds d'aide à l'état simplifient la tâche :
+
+- **Empty Loop State** crée un état vide.
+- **Get Loop State Value** lit une valeur par son nom. Son entrée `default` est utilisée lorsque ce nom n'a pas encore
+  été défini.
+- **Set Loop State Value** renvoie une copie de l'état dans laquelle une valeur nommée est modifiée.
+- **Merge Loop State Values** renvoie une copie dans laquelle plusieurs valeurs nommées sont modifiées.
+
+Une valeur cumulée ressemble généralement à ceci :
+
+```text
+For.state -> Get Loop State Value.state
+For.item -> Add or other calculation
+Get.value + For.item -> calculation
+calculation -> Set Loop State Value.value
+Set Loop State Value.state -> ForReturn.state
+For.final_state -> Get Loop State Value.state (after the loop)
+```
+
+Réglez `default` sur `Get Loop State Value` lorsque la valeur n'existe pas pendant la première itération. Par exemple,
+utilisez `0` comme valeur initiale d'une somme cumulée.
+
+L'état est distinct de `output_collection` :
+
+- Utilisez `output` lorsque chaque itération produit un résultat qui doit être collecté automatiquement.
+- Utilisez l'état lorsque la boucle doit mémoriser ou mettre à jour une valeur pendant son exécution.
+- Utilisez les deux lorsque la boucle a besoin de résultats par élément et d'un accumulateur.
+
+## Fabriquer des collections pour une boucle
+
+`For` accepte une seule entrée de collection. Placez avant lui des nœuds producteurs de collections lorsque les valeurs
+doivent être calculées.
+
+### Nœuds de plage
+
+- **Integer Range** crée des valeurs de `start` jusqu'à `stop` exclu.
+- **Integer Range of Size** crée un nombre demandé de valeurs.
+- **Random Range** crée une collection d'entiers aléatoires à partir de sa graine et de ses bornes.
+
+Par exemple :
+
+```text
+Integer Range of Size -> For.collection
+For.item -> work nodes
+```
+
+C'est utile lorsque la boucle doit s'exécuter un nombre de fois connu. L'entier lui-même peut servir de graine, d'index
+ou d'entrée numérique ordinaire.
+
+### Combiner des collections
+
+Ces nœuds rendent explicite la relation entre les collections avant la boucle :
+
+- **Concatenate Collections** place tous les éléments de la première collection avant tous ceux de la seconde. Les deux
+  collections peuvent avoir des longueurs différentes.
+- **Zip Collections** apparie les éléments par position. Les deux collections doivent avoir la même longueur ; une
+  différence est une erreur.
+- **Cartesian Product of Collections** crée toutes les paires possibles, un élément de chaque collection. Les
+  collections peuvent avoir des longueurs différentes. Les produits de plus de 100 000 paires échouent avec une erreur.
+
+Choisissez selon la relation entre les éléments :
+
+```text
+Concatenate: first phase, then second phase
+Zip:         first[0] with second[0], first[1] with second[1], ...
+Cartesian:   every item in first with every item in second
+```
+
+Une entrée vide pour `Concatenate` est sans conséquence. Une entrée vide pour `Zip` est valide lorsque les deux
+entrées sont vides. Une entrée vide pour `Cartesian Product` ne produit aucune paire.
+
+## For et Iterate
+
+`For` et `Iterate` répètent tous deux un travail sur une collection, mais ils répondent à des besoins différents :
+
+- Utilisez **Iterate** lorsqu'un workflow normal doit transformer une collection en exécutions séparées, et **Collect**
+  lorsque ces exécutions doivent être rassemblées de nouveau.
+- Utilisez **For** lorsque le travail répété a un début et une fin clairs, a besoin d'un état de boucle, peut s'arrêter
+  tôt, ou doit exposer une collection finale et un état final.
+
+Un `Iterate` peut aussi servir à l'intérieur d'un `For` pour une passe interne bornée. Les valeurs internes doivent être
+rassemblées par un seul `Collect` avant le `ForReturn` externe :
+
+```text
+For.item -> preparation -> Iterate.collection
+Iterate.item -> inner work -> Collect.item
+Collect.collection -> ForReturn.output
+```
+
+La boucle externe attend que le `Iterate` et le `Collect` internes aient terminé, puis renvoie une collection pour cet
+élément externe. Un corps précis à deux `Iterate` en série est également pris en charge : `For.item` alimente un nœud de
+préparation et le premier `Iterate` ; son élément alimente un second nœud de préparation et `Iterate`, suivis d'un nœud
+de travail, d'un `Collect` et de `ForReturn`. Pour ce schéma borné, utilisez une collection externe littérale non vide
+et un seul consommateur de `For.output_collection`. Les autres agencements, comme des nœuds `Iterate` internes frères ou
+un `Iterate` externe indépendant qui alimente un corps de `For`, ne sont pas pris en charge.
+
+## Boucles For imbriquées
+
+Un `For` peut en contenir un autre `For`. La boucle interne doit se terminer avant que la boucle externe ne renvoie son
+élément courant :
+
+```text
+OuterFor.item -> InnerFor.collection
+InnerFor.item -> inner work -> InnerForReturn.output
+InnerFor.output_collection -> OuterForReturn.output
+```
+
+Chaque `For` doit avoir son propre `ForReturn` correspondant. L'éditeur et le workflow enregistré gardent ces
+appariements séparés : l'état d'une boucle interne ne devient donc pas automatiquement l'état de la boucle externe.
+Connectez explicitement les valeurs qui doivent franchir une limite de boucle.
+
+Plusieurs boucles internes peuvent être utilisées côte à côte lorsque leurs collections finales alimentent un nœud
+ordinaire de combinaison de collections. Ce nœud définit si ces collections sont concaténées, zippées ou combinées en
+produit cartésien. Le workflow ne choisit pas automatiquement l'un de ces sens.
+
+## Collections vides et arrêt anticipé
+
+Une collection vide est une boucle réussie avec zéro itération du corps :
+
+- `output_collection` est vide.
+- `final_state` est l'état initial fourni, ou un état vide.
+- Aucun nœud du corps ne s'exécute.
+
+Réglez `ForReturn.continue_condition` sur `False` lorsque la boucle doit s'arrêter après l'élément courant. Les résultats
+et l'état des itérations terminées restent disponibles par les sorties finales habituelles.
+
+## Exécution des branches de If
+
+Un `If` renvoie la valeur de sa branche sélectionnée. Dans la plupart des workflows, une fois sa condition résolue, le
+moteur d'exécution admet les deux chemins de branche mais n'attache au `If` que la valeur de la branche sélectionnée. Le
+travail de l'autre chemin peut être inutilisé, mais ses nœuds peuvent quand même s'exécuter.
+
+Cela a plusieurs conséquences :
+
+- Un échec dans une branche non sélectionnée peut faire échouer le workflow.
+- Dans des graphes de `If` imbriqués, une entrée issue d'un chemin amont non sélectionné peut valoir `None` ; un nœud en
+  aval peut échouer lorsqu'il utilise cette valeur.
+- Un `Collect` placé sur une branche par élément peut inclure des valeurs d'éléments pour lesquels cette branche n'a pas
+  été sélectionnée ; il ne filtre pas les éléments selon la condition du `If`.
+- Ajouter un contrôle de flux sans rapport peut changer le fait qu'un `If` corresponde ou non à l'une des formes
+  paresseuses étroites décrites plus bas.
+- Les chemins non sélectionnés peuvent effectuer du travail ou des effets de bord, comme enregistrer un fichier ou
+  appeler un fournisseur, avant la fin de l'exécution.
+
+En dehors de l'exception à axe unique décrite plus bas, un `If` peut ignorer la branche non sélectionnée lorsque les deux
+chemins de branche sont privés, qu'aucun chemin connecté de If à If n'influe sur la condition d'un `If` ou sur l'entrée
+de sa branche sélectionnée, qu'aucun nœud `For`, `ForReturn` ou de workflow enregistré n'existe où que ce soit dans le
+graphe, et qu'aucun `Iterate`/`Collect` ne se trouve en amont ou en aval dans son contexte de flux de contrôle. Des
+sous-graphes `Iterate`/`Collect` déconnectés ne rendent pas à eux seuls un `If` impatient. Un `If` imbriqué et le travail
+privé accessible uniquement par une branche littérale écartée sont eux aussi ignorés. Des entrées partagées, une
+diffusion en éventail ou un nœud qui alimente un consommateur extérieur maintiennent le travail concerné actif.
+
+L'élagage s'applique aussi à un graphe `Iterate -> If -> Collect` à axe unique de six nœuds et sept connexions exactement.
+Une source de collection sans entrée alimente un `Iterate` ; son `item` alimente directement `If.condition` ainsi qu'un
+producteur pour chaque branche ; chaque producteur consomme ce même élément et n'alimente que l'entrée de sa branche
+correspondante ; et `If.value` est la seule entrée d'un `Collect.item` terminal. Des nœuds ou des connexions en plus
+rendent le `If` impatient. Les erreurs ou une annulation peuvent aussi arrêter un workflow plus tôt : l'exécution
+impatiente ne garantit donc pas que chaque nœud se termine.
+
+## Vérifications de type des collections
+
+Avant l'exécution d'un workflow, InvokeAI vérifie les types d'éléments qui circulent par `Collect`, `Iterate` et les
+nœuds `If` connectés. Un `int` et un `float` collectés ensemble ont `float` pour type d'élément commun : un consommateur
+d'itérateur doit donc accepter un float. Si les deux branches résolues d'un `If` alimentent une même
+`Collect.collection`, leurs types d'éléments possibles doivent partager une racine compatible. Par exemple,
+`If(Collect[int], StringCollection) -> Collect.collection` est rejeté même si seule la valeur de la branche sélectionnée
+est renvoyée ; la collection résultante ne peut pas avoir un type d'élément connu statiquement. Complétez les deux
+branches du `If` avant de vous appuyer sur la validation stricte des types ou de mettre le workflow en file d'attente.
+
+Un workflow enregistré avant ces vérifications de collection plus strictes peut maintenant échouer à la validation
+lorsqu'il est mis en file d'attente. Suivez l'erreur de validation jusqu'à la connexion du collecteur ou de l'itérateur,
+puis mettez à jour le workflow pour que les types d'éléments de ses collections et ses consommateurs concordent.
+
+## Erreurs de câblage courantes
+
+- Connectez la collection à `For.collection`, pas à `For.item`.
+- Connectez `For.loop_linkage` directement au `ForReturn.loop_linkage` correspondant.
+- Connectez le travail du corps à `ForReturn.output` lorsque ses résultats doivent être collectés.
+- Connectez le travail d'après la boucle à `For.output_collection` ou à `For.final_state`, pas à `For.item` ni à `For.state`.
+- Donnez à chaque `For` imbriqué son propre `ForReturn`.
+- N'utilisez `Zip Collections` que si les longueurs des entrées doivent être identiques.
+- Utilisez `Cartesian Product of Collections` avec précaution : de grandes entrées peuvent produire beaucoup de paires.
+
+Pour les règles d'exécution et de validation qui sous-tendent ces connexions, consultez la référence destinée aux contributeurs :
+[`Loop Nodes Architecture`](/contributing/loop-nodes/).

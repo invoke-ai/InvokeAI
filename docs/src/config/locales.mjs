@@ -8,6 +8,7 @@ export const locales = {
   de: { label: 'Deutsch', lang: 'de' },
   es: { label: 'Español', lang: 'es' },
   hi: { label: 'हिन्दी', lang: 'hi' },
+  fr: { label: 'Français', lang: 'fr' },
 };
 
 export const translatedLocales = Object.keys(locales).filter((locale) => locale !== 'root');

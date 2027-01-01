@@ -1,0 +1,149 @@
+---
+title: De quelle option mémoire ai-je besoin ?
+description: Choisissez votre GPU, votre VRAM et le format de votre modèle pour voir quelles options mémoire d'Invoke s'appliquent, et comparez GGUF, int8, nvfp4, SDNQ, NF4 et FP8 dans un seul tableau.
+lastUpdated: 2026-11-13
+sidebar:
+  label: De quelle option ai-je besoin ?
+  order: 1
+---
+
+import MemoryOption from '@components/memory/MemoryOption.astro';
+import MemoryPicker from '@components/memory/MemoryPicker.astro';
+
+Invoke dispose de plusieurs moyens d'exécuter des modèles plus grands que la mémoire de votre GPU. La plupart sont
+automatiques ; quelques-uns méritent d'être activés selon votre GPU et les fichiers de modèles que vous utilisez.
+Choisissez votre configuration pour voir lesquels s'appliquent, dans l'ordre où il faut les lire. Votre choix de système
+d'exploitation et de GPU est partagé avec les guides d'installation.
+
+<MemoryPicker>
+<MemoryOption id="system-memory" title="Apple silicon et CPU : réduisez le modèle, pas la VRAM">
+Sur Apple silicon et sur le CPU, les modèles se chargent entièrement en mémoire système. Le chargement partiel, les
+réglages de VRAM, FP8 Storage et les réglages de calcul ne s'appliquent pas. Ce qui économise de la mémoire, c'est un
+build plus petit du modèle, comme int8, GGUF, SDNQ ou nvfp4 : voir le [comparatif des formats](#format-comparison).
+</MemoryOption>
+<MemoryOption id="nf4-support" title="NF4 : utilisez un autre format sur Apple silicon, les GPU Intel et le CPU">
+Les modèles NF4 ont besoin de bitsandbytes. L'installation macOS l'omet : NF4 ne se charge donc pas sur Apple silicon ;
+sur les GPU Intel et sur le CPU, NF4 n'est pas testé et n'est pas pris en charge. Choisissez plutôt un build GGUF, int8 ou
+SDNQ du modèle.
+</MemoryOption>
+<MemoryOption id="sysmem-fallback" title="Windows avec un GPU NVIDIA dédié : désactivez le repli sur la mémoire système">
+Le pilote Windows déplace vers la RAM système la mémoire qui ne tient pas en VRAM, ce qui ralentit énormément la
+génération. Définissez **CUDA - Sysmem Fallback Policy** sur **Prefer No Sysmem Fallback** : [marche à suivre](/configuration/optimization/low-vram-mode/#platform-notes).
+</MemoryOption>
+<MemoryOption id="rocm-windows" title="Windows avec AMD : gardez les autres programmes hors du GPU">
+Avec ROCm sous Windows, une allocation qui ne tient pas passe dans la mémoire partagée, lente, au lieu d'échouer. Invoke
+s'en accommode ; fermez les jeux et les autres programmes qui utilisent le GPU pendant la génération, et lisez les
+[notes AMD](/configuration/optimization/low-vram-mode/#platform-notes) si le journal signale de la mémoire partagée.
+</MemoryOption>
+<MemoryOption id="low-vram-mode" title="Le mode Low-VRAM est déjà activé">
+Sur les GPU NVIDIA, AMD et Intel, Invoke diffuse en flux depuis la RAM, au fur et à mesure des besoins, les couches d'un
+modèle trop grand pour votre VRAM. Sur un NVIDIA CUDA intégré comme Spark, Invoke utilise le pool de mémoire partagée
+indiqué par CUDA comme plafond du cache et vérifie la pression mémoire en direct lorsqu'un chargement de modèle a besoin
+de capacité. Il n'y a rien à activer ; le [mode Low-VRAM](/configuration/optimization/low-vram-mode/) énumère les
+réglages qui l'ajustent.
+Sur un GPU NVIDIA ou AMD (ROCm), [Async Weight Streaming](/configuration/optimization/async-weight-streaming/) accélère
+les étapes diffusées en flux, avec des images identiques.
+</MemoryOption>
+<MemoryOption id="fp8-storage" title="Activez FP8 Storage pour les modèles en pleine précision qui ne tiennent pas">
+Sur les GPU NVIDIA, AMD et Intel (pas sur Apple silicon ni sur le CPU), avec un modèle en pleine précision : un réglage
+par modèle dans le Model Manager qui divise par deux la VRAM du modèle, avec des images quasi identiques. Il vaut le coup
+pour les gros modèles comme FLUX, les gros checkpoints SDXL et ControlNet-XL ; pas pour les petits modèles SD1 et SD2.
+[FP8 Storage](/configuration/optimization/fp8-storage/).
+</MemoryOption>
+<MemoryOption id="fp8-storage-installed" title="FP8 Storage est déjà activé pour les checkpoints fp8">
+Sur les GPU NVIDIA, AMD et Intel : l'installation d'un checkpoint qui stocke des poids fp8 active FP8 Storage, qui reste
+ainsi à la taille fp8 au lieu d'être décompressé au double. Laissez-le activé. (Sur Apple silicon et sur le CPU, ces
+checkpoints sont décompressés en BF16.) [Checkpoints déjà en FP8](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8).
+</MemoryOption>
+<MemoryOption id="fp8-compute" title="Essayez FP8 Compute pour gagner en vitesse">
+Avec un checkpoint fp8, `fp8_compute: true` l'exécute sur les cœurs tensoriels FP8 du GPU : NVIDIA série RTX 40 et plus
+récente, ou un GPU AMD qui réussit le test FP8 d'Invoke (sinon il revient de lui-même au chemin normal). Les images
+changent, et ne se répètent avec la même graine que tant que le modèle est entièrement en VRAM.
+[FP8 Compute](/configuration/optimization/fp8-compute/).
+</MemoryOption>
+<MemoryOption id="mxfp8-off" title="Laissez FP8 Storage désactivé pour les checkpoints MXFP8">
+Avec un checkpoint MXFP8 sur un GPU NVIDIA, AMD ou Intel, lorsque chaque poids fp8 qu'il contient est du MXFP8 (les couches
+fp8 avec ou sans mise à l'échelle placées à côté gardent le réglage par défaut activé) : l'installation laisse FP8 Storage
+désactivé, car pour le MXFP8 il ré-encode les poids sans leurs échelles et dégrade la qualité. Si une installation
+antérieure l'a laissé activé, désactivez-le sous **Default Settings** dans le Model Manager.
+[Par format de fichier](/configuration/optimization/fp8-storage/#by-file-format).
+</MemoryOption>
+<MemoryOption id="int8-compute" title="Activez int8 Compute pour gagner en vitesse">
+Avec un build int8 sur un GPU NVIDIA de la série RTX 30 ou plus récente, `int8_compute: true` l'exécute sur les cœurs
+tensoriels int8 : jusqu'à deux fois plus vite entièrement en VRAM, près de quatre fois plus vite lorsqu'il est diffusé en
+flux depuis la RAM. Les images changent légèrement mais restent répétables.
+[int8 Compute](/configuration/optimization/int8-compute/).
+</MemoryOption>
+<MemoryOption id="int8-unpacked" title="Builds int8 : plus petits, pas plus rapides, sur ce GPU">
+Les builds int8 restent en int8 en mémoire sur tous les appareils, ils occupent donc environ la moitié de la mémoire de la
+pleine précision. L'accélération d'[int8 Compute](/configuration/optimization/int8-compute/) exige un GPU NVIDIA de la
+série RTX 30 ou plus récente avec Triton ; sur les GPU NVIDIA plus anciens, AMD, Intel, Apple silicon, le CPU et Windows
+sur ARM64, chaque couche est décompressée avant de s'exécuter, à 0,75–0,97× la vitesse de la pleine précision. Il n'y a
+rien à activer.
+</MemoryOption>
+<MemoryOption id="already-quantized" title="Votre modèle est déjà quantifié">
+Les fichiers GGUF, SDNQ et nvfp4 sur tous les appareils, et NF4 sur les GPU NVIDIA et AMD, restent compressés en mémoire
+et sont décompressés couche par couche : il n'y a donc rien de plus à activer, et FP8 Storage ne s'applique pas à eux. Sur
+un GPU, le mode Low-VRAM les diffuse quand même en flux s'ils ne tiennent pas.
+</MemoryOption>
+<MemoryOption id="quantized-build" title="Envisagez un build plus petit du modèle">
+Avec un modèle en pleine précision sur un GPU de 12 Go ou moins, ou sur Apple silicon ou le CPU : un modèle de classe
+FLUX demande bien plus de mémoire que cela. Un build int8, GGUF, SDNQ ou nvfp4 en demande de la moitié à environ le
+quart, au prix d'une légère perte de qualité ; la page de chaque famille énumère les builds qu'Invoke charge. Comparez-les
+dans le [comparatif des formats](#format-comparison).
+</MemoryOption>
+<MemoryOption id="tiled-decode" title="Grandes images : décodage en mosaïque">
+Sur un GPU de 16 Go ou moins, Invoke décode en mosaïque, de lui-même, les décodages FLUX, MOSS-Image, Z-Image,
+Qwen-Image, Krea-2, Anima et Wan lorsqu'ils ne tiendraient pas. Les décodages SD 1.5 et SDXL ne sont jamais découpés
+automatiquement : pour les grandes images SD 1.5 ou SDXL, définissez `force_tiled_decode: true`, ou activez **Tiled** dans
+le nœud.
+[Décodage et encodage VAE en mosaïque](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode).
+</MemoryOption>
+<MemoryOption id="fits-in-vram" title="Beaucoup de VRAM : gardez les modèles chargés">
+Avec 24 Go ou plus : si vous alternez entre des architectures qui tiennent ensemble en VRAM,
+`offload_on_architecture_switch: false` économise quelques secondes à chaque changement. Si tous les modèles que vous
+utilisez tiennent, `enable_partial_loading: false` les charge entièrement.
+[Réglages](/configuration/optimization/low-vram-mode/#settings).
+</MemoryOption>
+<MemoryOption id="still-oom" title="Toujours à court de mémoire ?">
+Sur un GPU, passez `device_working_mem_gb` à 4, ou définissez `clear_vram_after_session: true` si seules les générations
+répétées échouent.
+[Dépannage par symptôme](/configuration/optimization/low-vram-mode/#troubleshooting).
+</MemoryOption>
+<MemoryOption id="page-file" title="Windows : laissez le fichier de pagination géré par le système">
+Invoke a besoin de beaucoup de mémoire virtuelle. Si Invoke se termine avec l'erreur `3221225477`, le fichier de
+pagination est saturé :
+[fichier de pagination de Windows](/configuration/optimization/low-vram-mode/#windows-page-file).
+</MemoryOption>
+</MemoryPicker>
+
+## Comparatif des formats
+
+Un même modèle existe souvent dans plusieurs formats. Moins il y a de bits par poids, moins ses poids occupent de mémoire,
+en VRAM comme en RAM.
+
+| Format | Bits par poids | En mémoire | LoRA | Vitesse | Fonctionne sur | Même graine, même image |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pleine précision (FP16, BF16) | 16 | Taille complète | Oui | Référence | Tous les appareils | Oui |
+| [FP8 Storage](/configuration/optimization/fp8-storage/), sur un modèle en pleine précision | 8 sur le GPU | Environ la moitié | Oui | Identique ou légèrement plus lent | GPU NVIDIA, AMD et Intel | Oui |
+| fp8, fp8 avec mise à l'échelle | 8 | Environ la moitié, avec FP8 Storage (activé après l'installation) | Oui | Décompressé couche par couche ; plus rapide avec [FP8 Compute](/configuration/optimization/fp8-compute/) sur RTX 40 et plus récent | Tous les appareils ; décompressé en BF16 sur le CPU et Apple silicon | Oui ; avec FP8 Compute, seulement tant que le modèle est entièrement en VRAM |
+| MXFP8 | 8,25 | Taille complète : décompressé au chargement | Oui | Référence | Tous les appareils | Oui |
+| int8 (`int8_convrot`) | 8 | Environ la moitié | Oui | 0,75–0,97× ; 1,3–2× avec [int8 Compute](/configuration/optimization/int8-compute/) sur RTX 30 et plus récent | Tous les appareils | Oui |
+| nvfp4 | 4,5 | Environ 28 % | Oui | Décompressé couche par couche ; pas de calcul FP4 | Tous les appareils | Oui |
+| GGUF | 4,5 (Q4_K) à 8,5 (Q8_0) | Environ 28–53 % | Oui | Décompressé couche par couche | Tous les appareils | Oui |
+| [SDNQ](/configuration/optimization/sdnq-quantization/) | 4–5, plus la correction SVD | Environ un tiers | Oui | Décompressé couche par couche | Tous les appareils | Oui |
+| NF4 (bitsandbytes) | 4, plus les échelles de bloc | Environ 28 % | Oui, sauf DoRA | Décompressé couche par couche | GPU NVIDIA et AMD ; pas macOS ; non testé sur les GPU Intel et le CPU | Oui |
+
+- **Même graine, même image** signifie qu'un format reproduit ses propres images. Tout format quantifié donne une image
+  légèrement différente de la pleine précision avec la même graine.
+- **Les modèles disponibles dans chaque format** sont énumérés dans [Model Format Support](/users-guide/models/model-format-support/).
+  Les tailles, les modèles de démarrage et les vitesses mesurées figurent sur la page de chaque famille de modèles.
+- **Les LoRA** s'exécutent à côté des couches quantifiées au lieu d'être fusionnés dedans : un LoRA fonctionne donc sur tous
+  les formats ; les patchs DoRA fonctionnent partout où le poids peut être déquantifié (GGUF, SDNQ, int8, nvfp4, fp8) et
+  échouent sur bitsandbytes NF4 et LLM.int8. Les couches LoKr et LoHa avec une magnitude DoRA se déquantifient de la même
+  façon ; sur NF4 et LLM.int8, elles s'appliquent sans la magnitude, comme de simples LoKr ou LoHa. Les couches DoRA sur un
+  transformateur quantifié déquantifient leur poids à chaque étape, elles sont donc plus lentes que les couches LoRA
+  simples : avec un LoRA DoRA de 400 couches, Anima-2.9B int8 débruite du 1024² en 30 étapes en environ 30 s, contre 18 s
+  avec le même LoRA en LoRA simple.
+- Sur un GPU, tous les formats fonctionnent avec le mode Low-VRAM, qui diffuse en flux depuis la RAM tout ce qui ne tient
+  pas en VRAM.

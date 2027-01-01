@@ -1,0 +1,110 @@
+---
+title: Diffusion asynchrone des poids
+description: Copiez les couches d'un modèle partiellement chargé de la RAM vers le GPU pendant que les couches précédentes calculent, avec des images identiques.
+lastUpdated: 2026-11-23
+sidebar:
+  order: 8
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+Quand un modèle ne tient pas dans la VRAM, le [mode Low-VRAM](/configuration/optimization/low-vram-mode/) garde une partie de ses couches
+en RAM et copie chacune d'elles vers le GPU chaque fois qu'une étape en a besoin. Par défaut, chacune de ces copies est bloquante : le GPU
+termine son travail en file, la couche est copiée, puis le calcul reprend. Le GPU attend chaque copie, et la
+copie attend le GPU.
+
+`async_weight_streaming` est un réglage global qui fait se chevaucher les deux. Les couches en RAM sont verrouillées en mémoire (page-locked), de sorte que le GPU peut
+les lire directement, et chaque copie s'exécute sur un flux séparé pendant que le GPU calcule encore les couches qui la précèdent.
+Une étape dure alors presque autant qu'avec un modèle entièrement chargé.
+
+Il ne change quelque chose que lorsqu'un modèle est **partiellement chargé**. La ligne de journal d'un chargement de modèle indique la part qui se trouve en
+VRAM, par exemple `VRAM: 12000.00MB (50.0%)` ; à 100 %, rien n'est copié à chaque étape, et le réglage n'a aucun effet.
+
+Les images sont **identiques bit à bit** à celles du chemin par défaut : les mêmes poids arrivent aux mêmes calculs, simplement plus tôt.
+
+Mesuré de bout en bout avec le cache VRAM plafonné à 8 Go (`max_cache_vram_gb: 8`), de sorte que le transformateur ne se charge que partiellement,
+et avec un cache RAM assez grand pour garder l'encodeur de texte et le transformateur entre deux images (`max_cache_ram_gb: 40`, voir
+[plus bas](#requirements)) : 1024², 8 étapes, médiane d'exécutions à chaud issues de paires entrelacées, images identiques au pixel près. Le
+gain dépend de la part du modèle diffusée, du lien PCIe du GPU et de la vitesse à laquelle le système copie depuis la RAM
+ordinaire ; un modèle entièrement en VRAM ne voit aucun changement. Le pic de VRAM du processus avec le réglage est resté à moins de 50 Mo du pic
+sans lui dans ces exécutions.
+
+<BenchmarkChart title="Temps par image sur une RTX 4090 (PCIe 4.0 x16, Windows), BF16, transformateur en partie dans la VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, environ 18 % dans la VRAM" before={20.3} after={8.7} />
+  <BenchmarkRow label="Z-Image Turbo, environ 24 % dans la VRAM" before={15.1} after={6.7} />
+</BenchmarkChart>
+
+<BenchmarkChart title="Temps par image sur une RTX PRO 6000 Blackwell (Linux), BF16, transformateur en partie dans la VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="ERNIE-Image Turbo, environ 31 % dans la VRAM" before={6.05} after={3.71} />
+  <BenchmarkRow label="Z-Image Turbo, environ 40 % dans la VRAM" before={4.56} after={3.09} />
+</BenchmarkChart>
+
+<BenchmarkChart title="Temps par image sur une RX 9060 XT (PCIe 4.0 x4, Windows, ROCm 10), transformateur en partie dans la VRAM" setting="async_weight_streaming">
+  <BenchmarkRow label="Krea-2 Turbo, FP8 avec échelle, environ 38 % dans la VRAM" before={61.9} after={33.7} />
+</BenchmarkChart>
+
+## Prérequis
+
+- **Un GPU NVIDIA, ou un GPU AMD avec ROCm.** Sur Apple silicon et sur CPU, les modèles se chargent entièrement ; il n'y a donc rien à
+  diffuser. Les GPU Intel gardent la copie bloquante, et le journal l'indique une fois : `async_weight_streaming is enabled, but not used
+  on <device>: it needs an NVIDIA or AMD (ROCm) GPU.`
+- **`keep_ram_copy_of_weights: true`**, la valeur par défaut automatique sur les GPU à mémoire séparée. Le CUDA intégré, y compris la RTX
+  Spark, utilise `false` par défaut ; définissez-le explicitement sur `true` pour y utiliser la diffusion asynchrone. Sans la copie en RAM, les
+  couches en RAM sont de nouvelles allocations après chaque déchargement et ne sont pas verrouillées en mémoire ; elles gardent donc la copie bloquante. Le journal
+  l'indique une fois.
+- **`enable_partial_loading: true`**, la valeur par défaut.
+- **De la place dans le cache RAM pour les modèles d'une génération.** Le premier verrouillage des couches d'un modèle coûte du temps
+  (voir [Mémoire](#memory)) ; elles restent ensuite verrouillées tant que le modèle est dans le cache RAM. Quand le cache RAM ne peut pas contenir,
+  par exemple, l'encodeur de texte et le transformateur en même temps, Invoke les recharge pour chaque image, et chaque image paie de nouveau
+  le premier verrouillage. Sous Linux avec un cache RAM de 8 Go, ERNIE-Image Turbo a pris 9,4 secondes par image avec le réglage
+  contre 8,5 sans. Le journal de démarrage indique la taille (`Calculated model RAM cache size`) ; sans
+  `max_cache_ram_gb`, elle vaut au plus votre VRAM, ou `max_cache_vram_gb` quand il est défini. Augmentez
+  [`max_cache_ram_gb`](/configuration/optimization/memory-options/) pour que les modèles que vous utilisez ensemble tiennent. Quand un modèle
+  dont des couches sont verrouillées quitte le cache RAM, le journal l'indique une fois.
+
+Les couches dont les poids utilisent un format de tenseur spécial, comme GGUF et SDNQ, gardent la copie bloquante ; le réglage
+n'accélère donc pas ces modèles ; il ne libère de la VRAM que pour leurs quelques couches ordinaires. Les couches en pleine précision, FP8 et int8
+sont diffusées.
+
+## L'activer
+
+Définissez-le dans votre fichier [`invokeai.yaml`](/configuration/invokeai-yaml/) et redémarrez InvokeAI :
+
+```yaml
+async_weight_streaming: true
+```
+
+La première couche diffusée consigne, une fois par GPU :
+
+```
+async_weight_streaming: weights in RAM stream to cuda:0 asynchronously.
+```
+
+## Mémoire
+
+- **VRAM.** Les copies que le GPU n'a pas encore atteintes occupent jusqu'à environ 384 Mo de VRAM. Invoke garde cette quantité libre pour un
+  modèle qu'il charge partiellement avec ce réglage activé (moins pour un modèle ayant moins de couches à diffuser) ; une part légèrement plus petite
+  du modèle reste donc dans la VRAM. Un modèle qui tient dans la VRAM est chargé entièrement comme avant. Quand le modèle est libéré, Invoke
+  rend cette mémoire au pilote ; sur un système à plusieurs GPU, cela attend qu'un autre GPU ait fini sa génération en cours,
+  et la mémoire reste donc réservée un peu plus longtemps.
+  Les nœuds qui gardent un second modèle dans une limite de VRAM (les experts de Wan 2.2, la seconde branche d'Ideogram 4) comptent cette
+  mémoire dans la limite : ce qu'ils déplacent vers la RAM est diffusé dès lors, de sorte que les poids résidents restent d'autant sous
+  la limite, y compris quand le modèle était déjà chargé partiellement au départ. Rien n'est gardé libre quand la limite de RAM verrouillée (voir
+  ci-dessous) ne laisse rien à diffuser : un tel modèle garde alors la copie bloquante jusqu'à son prochain chargement.
+- **RAM.** Le verrouillage en mémoire ne crée aucune seconde copie : la copie en RAM existante des couches est verrouillée sur place. Il change
+  en revanche la nature de cette mémoire. Les poids encore mappés depuis leur fichier (voir Chargement ci-dessous) sont du cache de pages, que le
+  système peut récupérer ; une fois verrouillés, le pilote a fait une copie privée des pages. Cette copie reste privée après
+  le déverrouillage de la couche (elle peut alors être échangée sur disque, mais ce n'est plus du cache de pages récupérable) jusqu'à ce que son modèle
+  quitte le cache RAM. Une couche reste verrouillée
+  tant que son modèle est dans le cache RAM, y compris quand un chargement ultérieur la garde dans la VRAM et entre deux générations ; les modèles
+  qui se relaient dans la VRAM ne verrouillent donc leurs couches qu'une seule fois. La mémoire verrouillée ne peut pas être déplacée vers le fichier d'échange ni vers le swap ; au
+  plus 40 % de votre RAM physique est donc verrouillée. Quand un modèle en demande plus, Invoke déverrouille les couches qu'aucun modèle en cours d'exécution
+  ne diffuse à cet instant, les plus anciennement inutilisées d'abord, et seulement autant qu'il en faut ; les couches qui ne tiennent toujours pas
+  gardent la copie bloquante. Un modèle retiré du cache RAM est déverrouillé.
+- **Chargement.** La plupart des modèles sont lus paresseusement depuis leurs fichiers. Verrouiller une couche la lit la première fois, et le pilote
+  fait une copie privée des pages du fichier en les verrouillant : environ 0,3 seconde par Gio sous Linux et 0,5 seconde par
+  Gio sous Windows quand le fichier est déjà dans le cache de fichiers du système, jusqu'à environ 2,5 secondes par Gio quand il est lu
+  depuis un SSD NVMe. Seule la lecture est un coût que la première étape paierait de toute façon. Les autres modèles continuent de se charger entre-temps.
+  Verrouiller de nouveau une couche après qu'un autre modèle l'a récupérée coûte bien moins : environ 0,03 seconde par Gio a été mesurée pour de la
+  mémoire déjà en RAM.

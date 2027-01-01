@@ -1,0 +1,144 @@
+---
+title: Intermédiaires
+description: Récupérez de l'espace disque en supprimant les images et vidéos temporaires laissées par la génération, projet par projet et compte par compte.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
+
+La génération laisse derrière elle des images et des vidéos temporaires : compositions de canevas, aperçus de filtres, candidats de préparation et autres fichiers qui n'ont jamais atteint la galerie. Ces **intermediates** occupent de l'espace disque. **Settings › Intermediates** indique l'espace que chaque projet peut récupérer et ne supprime que ce dont plus rien n'a besoin.
+
+Ouvrez-la depuis Settings, ou depuis :
+
+- le menu d'actions d'un projet : **Delete intermediates…** ouvre la section filtrée sur ce projet. Retirez l'étiquette de projet (**Show all projects**) pour voir les autres ;
+- **Data & workspace** dans Settings : **Manage intermediates…** ;
+- la page Users (administrateurs) : le bouton en forme de pinceau sur la ligne d'un compte ouvre la section sur ce compte.
+
+## La section Intermediates
+
+<IntermediatesSettingsSketch label="Croquis de Settings, section Intermediates : un en-tête avec un bouton Refresh, un champ de recherche et un filtre de compte, une barre de sélection globale avec un bouton Delete, et une ligne par projet avec des compteurs Used et Unused. Des repères numérotés signalent les contrôles décrits ci-dessous.">
+  <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Recharge les comptages et récupère une suppression en cours mais non affichée, par exemple une suppression lancée dans un autre onglet.</Callout>
+  <Callout x={68.75} y={20} labelSide="left" label="Search">Filtre les lignes par nom de projet. Les administrateurs peuvent aussi rechercher des noms de compte et des adresses e-mail.</Callout>
+  <Callout x={82.8} y={19} labelSide="top" label="Filtre de compte">Administrateurs uniquement. La section s'ouvre sur votre propre compte ; retirez le filtre (**Show everyone**) pour lister tous les comptes, et **My account** revient au vôtre.</Callout>
+  <Callout x={39.4} y={33.25} labelSide="right" label="Select all">Sélectionne toutes les lignes correspondant à la recherche et aux filtres de compte et de projet, y compris les lignes des autres pages ; décochez une ligne pour l'exclure. Le texte à côté estime l'espace qu'une suppression récupère.</Callout>
+  <Callout x={96.56} y={33.25} labelSide="top" label="Delete">Ouvre la confirmation pour les lignes sélectionnées. Il attend tant qu'une suppression est en cours.</Callout>
+  <Callout x={60} y={44} labelSide="right" label="Ligne de projet">Une ligne par projet, avec sa couverture, son nom et la taille récupérable ; lorsque tous les comptes sont affichés, le propriétaire apparaît en premier. Les fichiers dont la taille est encore en cours de mesure sont comptés à part, jamais comme vides.</Callout>
+  <Callout x={77.5} y={42.5} labelSide="left" label="Used">Intermédiaires qu'une suppression normale conserve : référencés par un document enregistré, utilisés par un travail en file d'attente ou en cours, retenus par un éditeur ouvert, ou créés récemment.</Callout>
+  <Callout x={87.2} y={42.5} labelSide="bottom" label="Unused">Intermédiaires dont plus rien n'a besoin : ce qu'une suppression normale retire.</Callout>
+  <Callout x={60.3} y={82.5} labelSide="right" label="Unassigned">Intermédiaires sans projet connu, marqués **No project**. Les restes de projets supprimés apparaissent ici.</Callout>
+</IntermediatesSettingsSketch>
+
+Les lignes sont triées par taille récupérable, 50 par page. Les tailles sont mesurées en arrière-plan, par exemple après une mise à niveau ; pendant cette opération, un indicateur de chargement s'affiche à côté de **Delete** et les chiffres augmentent à mesure que la mesure se termine.
+
+## Nettoyer
+
+<Steps>
+
+1. Ouvrez **Settings › Intermediates**.
+
+2. Cochez les projets à nettoyer, ou utilisez **Select all**.
+
+3. Appuyez sur **Delete**. La confirmation lance une nouvelle vérification sur le serveur et indique combien d'images et de vidéos elle va supprimer, l'espace que cela libère environ, et combien d'éléments en cours d'utilisation elle conserve et pourquoi.
+
+4. Appuyez sur **Delete** dans la confirmation. La suppression s'exécute sur le serveur, vous pouvez donc quitter la section ; sa progression s'affiche au-dessus de la liste et reprend lorsque vous revenez ou que vous rechargez la page.
+
+5. Lisez le résultat : **Deleted**, **Kept** (éléments devenus nécessaires après la vérification), **Failed** et **Reclaimed**. Les fichiers dont l'enregistrement a disparu mais dont les octets n'ont pas encore pu être supprimés apparaissent en **Awaiting removal from disk** ; ils sont supprimés au prochain démarrage du serveur et ne sont pas comptés comme récupérés.
+
+6. Si la suppression s'est arrêtée avant la fin ou si certains éléments ont échoué, appuyez sur **Delete again**. Le bouton ouvre la confirmation pour la même sélection et le même mode, avec une nouvelle vérification, de sorte qu'elle reprend exactement ce qui reste.
+
+</Steps>
+
+## Ce qu'une suppression normale conserve toujours
+
+| Conservé | Raison |
+| --- | --- |
+| Médias produits ou utilisés par un travail en attente de démarrage, en file d'attente ou en cours | Y compris les images et vidéos mises en cache qu'un travail réutilise depuis un travail antérieur, et les résultats des étapes terminées d'un workflow encore en cours, jusqu'à ce que le workflow entier se termine. |
+| Tout ce qui a été créé au cours des 30 dernières minutes | Un envoi que le navigateur s'apprête à référencer ou à mettre en file d'attente ne doit pas disparaître avant. Les médias mis en cache restent protégés pendant 30 minutes après la fin du travail qui les a réutilisés. |
+| Médias qu'un éditeur ouvert utilise encore | Modifications non enregistrées et historique d'annulation dans un onglet ouvert. L'onglet les maintient tant qu'il est ouvert ; voir [Limites et cas limites](#limits-and-edge-cases). |
+| Médias nommés par un document enregistré | Projets et leurs espaces de travail, workflows de la bibliothèque (candidats de préparation du canevas, images de référence recadrées), canevas et images de référence enregistrés de l'éditeur historique, et projets récupérés mis de côté pour réparation lors de l'introduction des tableaux de projets. Seule une suppression forcée les retire. |
+| Tout ce qui n'est plus un intermediate | Il a été enregistré dans la galerie entre-temps. |
+
+La confirmation en fait la synthèse, par exemple « 12 éléments en cours d'utilisation seront conservés. 9 éléments référencés par des documents enregistrés et 3 éléments créés récemment. »
+
+:::danger[La suppression forcée casse les documents enregistrés]
+Dans la confirmation, **Also delete items that saved documents still reference (advanced)** transforme la suppression en suppression forcée. Elle retire aussi les intermediates que des projets enregistrés, des workflows, l'état de l'éditeur historique et des projets récupérés nomment encore : ces documents affichent des images manquantes et l'annulation peut ne plus les restaurer. L'opération est irréversible.
+
+- La confirmation liste les documents qui perdront des références (les 200 premiers, et un décompte des autres). Pour confirmer, cochez la case d'acceptation et tapez `DELETE`.
+- Elle conserve malgré tout les travaux en file d'attente, en cours, retenus par le navigateur et récents.
+- La suppression forcée d'un utilisateur ordinaire conserve tout ce que nomme le document d'un autre compte, par exemple un workflow partagé.
+:::
+
+## Autorisations
+
+| Action | Utilisateur ordinaire | Administrateur |
+| --- | --- | --- |
+| Supprimer les intermediates d'un projet | Ses propres projets | Tout projet |
+| Supprimer les intermediates d'un compte | Son propre compte | Tout compte |
+| Supprimer les intermediates de tous | Non | Oui |
+| Supprimer de force des intermediates référencés | Ses propres fichiers, que seuls ses documents nomment | Tout périmètre autorisé |
+
+## Limites et cas limites
+
+<details>
+<summary>Limites</summary>
+
+| Limite | Valeur |
+| --- | --- |
+| Éléments créés récemment, toujours conservés | 30 minutes |
+| Validité de la vérification d'une confirmation | 10 minutes ; au-delà, relancez la vérification |
+| Confirmations ouvertes simultanément, par compte | 4 ; en ouvrir une autre fait expirer la plus ancienne |
+| Lignes dans une suppression | Jusqu'à 1 000 lignes cochées, ou **Select all** avec jusqu'à 1 000 lignes exclues |
+| Lignes que **Select all** peut couvrir | 10 000 ; affinez la recherche |
+| Documents qu'une suppression forcée peut casser | 10 000 ; réduisez la sélection |
+| Rafraîchissement du maintien d'un éditeur ouvert | Toutes les 5 minutes, et lorsque son onglet revient au premier plan après avoir manqué un rafraîchissement |
+| Maintien après le plantage de son onglet | Expire 15 minutes après son dernier rafraîchissement |
+| Éditeurs ouverts (onglets) détenant des médias, par compte | 8 ; au-delà, celui dont le rafraîchissement est le plus ancien cesse de protéger ses médias jusqu'à son prochain rafraîchissement |
+| Médias détenus par un éditeur | 50 000 images et 50 000 vidéos |
+| Suppressions en cours | 1 par compte, 8 sur le serveur |
+| Suppressions terminées dont le serveur se souvient | Les 5 dernières de chaque compte, jusqu'au redémarrage |
+
+</details>
+
+<details>
+<summary>Ce que fixe la vérification, et ce que chaque lot revérifie</summary>
+
+La vérification de la confirmation fixe le moment auquel la notion de « récent » est appréciée : les fichiers créés après ne sont jamais inclus. Chaque lot revérifie ensuite ses éléments au moment de la suppression : un intermediate enregistré dans la galerie, référencé ou pris en charge par un travail entre-temps est donc conservé. Les éléments devenus inutilisés après la vérification sont supprimés aussi, si bien que le nombre de suppressions peut dépasser l'estimation.
+
+Une suppression forcée ne prend en compte que les documents listés dans sa confirmation. Un document enregistré après la vérification conserve ses médias ; un document figurant sur la liste peut perdre d'autres références s'il nomme davantage d'éléments pendant que la suppression s'exécute.
+
+</details>
+
+<details>
+<summary>Éditeurs ouverts et brouillons propres au navigateur</summary>
+
+Un éditeur ouvert maintient les médias qu'utilisent son contenu non enregistré et son historique d'annulation. Il libère les noms qui quittent les projets courants et l'historique d'annulation, et libère tout son maintien lorsque l'onglet se ferme ou que vous vous déconnectez. Un brouillon non enregistré qui n'existe que dans un onglet fermé n'est donc pas protégé : rouvrez-le avant de supprimer d'anciens intermediates.
+
+</details>
+
+<details>
+<summary>Quand une suppression s'arrête</summary>
+
+- Une suppression en cours s'arrête au lot suivant si le serveur s'éteint, si la [maintenance du stockage des images](/users-guide/gallery/image-storage-maintenance/) démarre, ou si le compte qui a confirmé est désactivé. Le nettoyage est refusé tant que cette maintenance est active.
+- Un administrateur qui perd ses droits d'administration pendant une suppression des intermediates d'autres comptes s'arrête au lot suivant. Pendant une suppression forcée des siens, il cesse de casser les documents des autres comptes.
+- Les suppressions en cours vivent dans la mémoire du serveur. Après un redémarrage, la section signale que le serveur ne connaît plus la suppression ou, après un rechargement, ne l'affiche plus. Rafraîchissez la liste et supprimez de nouveau s'il reste quelque chose.
+- Un compte exécute une suppression à la fois, et le serveur huit. Si une limite est atteinte, attendez la fin d'une suppression avant d'en confirmer une autre.
+
+</details>
+
+<details>
+<summary>Point de terminaison historique</summary>
+
+L'ancienne route `DELETE /api/v1/images/intermediates` reste disponible pour les administrateurs. Elle applique les mêmes règles qu'une suppression normale sur tous les comptes : elle conserve donc les images référencées, actives et récentes, et renvoie le nombre d'images supprimées. Elle ne touche pas aux vidéos. `GET /api/v1/images/intermediates` compte les images que cette route supprimerait, si bien que le bouton historique retombe à zéro après son exécution ; pour un utilisateur ordinaire, il ne compte que les siennes.
+
+</details>
+
+<details>
+<summary>Limites connues</summary>
+
+- Les envois de canevas effectués avant que le serveur n'accepte le projet auquel ils appartiennent sont stockés sans projet et ne sont jamais réassociés. Les références enregistrées et les maintiens d'éditeur les protègent encore, mais ils apparaissent sous **Unassigned**.
+
+</details>

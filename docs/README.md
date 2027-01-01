@@ -12,7 +12,7 @@ Toolchain: Node 22.23.4 or newer (`engines` in `package.json`; Astro needs it) a
 
 English is the source of truth. The translations live in this repository, and contributors or coding agents maintain them in pull requests like any other docs change.
 
-The site builds the locales in `src/config/locales.mjs`: English at the root, and `de`, `es` and `hi` under `/<locale>/`. `TRANSLATED_DOCS` in the same file lists what every locale translates: the home page (`src/content/docs/index.mdx`), `start-here/`, `Users Guide/`, `configuration/` and `troubleshooting/`. `development/` and `contributing/` stay English and show as fallbacks in every locale, with Starlight's "not translated yet" notice. Releases, download and showcase pages exist only at the root, in English.
+The site builds the locales in `src/config/locales.mjs`: English at the root, and `de`, `es`, `hi` and `fr` under `/<locale>/`. `TRANSLATED_DOCS` in the same file lists what every locale translates: the home page (`src/content/docs/index.mdx`), `start-here/`, `Users Guide/`, `configuration/` and `troubleshooting/`. `development/` and `contributing/` stay English and show as fallbacks in every locale, with Starlight's "not translated yet" notice. Releases, download and showcase pages exist only at the root, in English.
 
 - `src/content/docs/<locale>/`: each translated page, at its English page's path.
 - `src/content/i18n/<locale>.json`: the translated UI strings of `src/content/i18n/en.json`.
@@ -32,7 +32,7 @@ A translated page's headings keep the English page's heading ids, by position: `
 
 `pnpm test` runs `src/lib/translation-checks.mjs`, which parses each translated page as the build does (Astro's frontmatter parser, then MDX or Markdown with the build's GitHub Flavored Markdown and Starlight directive plugins) and compares it with the English page at the same path. A translation may change prose, comments and code samples; anything else fails with the file and the offending key, element or value:
 
-- an English page in `TRANSLATED_DOCS` without a translation in every locale, a missing `<locale>.json`, or a key of `en.json` that `<locale>.json` lacks. A message that is plural in English (`key_one`, `key_other`) needs every plural form the locale's language uses (`Intl.PluralRules`: Spanish has `_many`), and may add any of `_zero`, `_one`, `_two`, `_few`, `_many`, `_other`;
+- an English page in `TRANSLATED_DOCS` without a translation in every locale, a missing `<locale>.json`, or a key of `en.json` that `<locale>.json` lacks. A message that is plural in English (`key_one`, `key_other`) needs every plural form the locale's language uses (`Intl.PluralRules`: Spanish and French have `_many`), and may add any of `_zero`, `_one`, `_two`, `_few`, `_many`, `_other`;
 - a directory in `src/content/docs/` or a file in `src/content/i18n/` for a locale `locales.mjs` doesn't configure;
 - a file in a locale directory that isn't a page, a page with no English page at the same path, or a translation of a page outside `TRANSLATED_DOCS`;
 - a page that doesn't parse;

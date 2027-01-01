@@ -1,0 +1,100 @@
+---
+title: MiniMax-H3-Image
+description: Générez et retouchez des images avec MiniMax-H3-Image, un modèle d'image de 33 milliards de paramètres distillé en 6 étapes, à partir d'un transformateur int8 en fichier unique ou du dossier Diffusers, avec jusqu'à 16 images de référence.
+lastUpdated: 2026-12-10
+sidebar:
+  order: 8
+---
+
+MiniMax-H3-Image est un transformateur de diffusion d'image de 33 milliards de paramètres de la famille H3 de MiniMax (`MiniMaxAI/MiniMax-H3-Image`).
+Il est distillé en **6 étapes fixes**, avec le guidage intégré : il n'y a ni CFG ni prompt négatif, si bien que
+les commandes **Steps** et **Guidance** sont masquées pour lui. Il génère des images à partir de texte et retouche des images avec jusqu'à
+**16 images de référence**.
+
+Il fonctionne dans l'onglet Generate (texte vers image et retouche) et sur le Canvas (image vers image, inpainting et
+outpainting). Il lit les prompts avec le même encodeur de texte Qwen3-VL 32B que le modèle vidéo [MiniMax H3](/users-guide/video-generation/minimax-h3/).
+
+## Licence
+
+MiniMax-H3-Image est publié sous la **MiniMax-H3-Image Community License**, qui n'est pas une licence libre :
+
+- Il **n'est pas autorisé à l'usage dans l'UE, au Royaume-Uni, en République de Corée et aux États-Unis**.
+- Au-delà de 1 M USD de revenus annualisés, ou pour des services hébergés, vous avez besoin d'une autorisation écrite de MiniMax.
+- Un produit commercial doit afficher « MiniMax-H3-Image ».
+
+Il s'agit d'un résumé, pas d'un avis juridique. Lisez la [licence complète](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE) avant d'utiliser le modèle.
+
+## Installation
+
+Le chemin le plus simple est le bundle **MiniMax-H3-Image** du Model Manager. Il installe trois modèles de démarrage, pour environ **50 Go** au total :
+
+| Modèle de démarrage | Taille | Notes |
+| ------- | ---- | ----- |
+| MiniMax-H3-Image Transformer (int8, pruned) | ~21 Go | Fichier unique de `Comfy-Org/MiniMax-H3-Image`. La version recommandée pour les cartes de 24 Go. |
+| MiniMax-H3-Image Components | ~2,4 Go | Le VAE, le tokenizer et le processeur, de `MiniMaxAI/MiniMax-H3-Image`. |
+| MiniMax H3 Text Encoder (int8) | ~27 Go | L'encodeur Qwen3-VL 32B, partagé avec la vidéo MiniMax H3. Il est classé sous la base MiniMax H3 et aussi proposé pour MiniMax-H3-Image. |
+
+Pour les systèmes qui disposent de beaucoup de mémoire, **MiniMax-H3-Image (Diffusers, bf16)** est le modèle en pleine précision : environ 69 Go sans l'encodeur de
+texte et environ 96 Go avec l'encodeur int8.
+
+Installer tout le dépôt Hugging Face par son identifiant ne télécharge que les dossiers que l'index modulaire du dépôt
+nomme (`transformer_diffusers`, `vae_diffusers`, `text_encoder`, `tokenizer`, `processor` et `scheduler`), et non les
+anciennes copies `transformer/` et `vae/`.
+
+## Chargeur de modèle
+
+Choisissez le **modèle principal** : le transformateur en fichier unique ou une installation Diffusers. Un transformateur en fichier unique a aussi besoin de :
+
+- une **source de composants** : un dossier MiniMax-H3-Image Diffusers installé, comme le modèle de démarrage Components, qui fournit le VAE, le tokenizer et le processeur ;
+- l'**encodeur de texte Qwen3-VL**, sauf si le modèle principal ou la source de composants en fournit un.
+
+Une installation de Components seul ne contient aucun transformateur et ne peut pas être choisie comme modèle principal.
+
+## Génération
+
+- **Étapes et guidage** : fixés à 6 étapes sans CFG. Il n'y a pas de prompt négatif et pas de scheduler à choisir.
+- **Résolution** : le modèle donne ses meilleurs résultats autour de **16 MP** et gère nativement **de 4 à 20 MP**. La valeur par défaut est 2048×2048. Les tailles sont alignées sur des
+  multiples de 32, et le plus grand côté peut atteindre **6272 px**, au-delà de la limite de 4096 px de la plupart des autres modèles.
+- **Les petites tailles coûtent autant qu'environ 4 MP** : une demande inférieure à 2048×2048 est rendue sur un canevas plus grand, avec le même rapport d'aspect, puis ramenée à la
+  taille demandée, comme le fait le pipeline officiel.
+
+### Images de référence
+
+Ajoutez jusqu'à 16 images de référence dans l'onglet Generate pour retoucher ou combiner des images. Dans le prompt, désignez-les par
+**Picture 1**, **Picture 2** et ainsi de suite, dans l'ordre où elles sont listées : l'encodeur de texte fait précéder chaque image de
+« Picture N: ».
+
+## Canvas
+
+L'image vers image, l'inpainting et l'outpainting fonctionnent tous. Les 6 étapes étant fixes, la **Strength** du Canvas s'y rapporte :
+le débruitage démarre à l'étape `round((1 − strength) × 6)`, il exécute donc les `round(strength × 6)` dernières étapes (au moins une), et la force modifie le résultat par paliers grossiers. Chaque
+point d'entrée a produit des images propres lors des tests. Les faibles forces donnent de légères retouches.
+
+## LoRA
+
+Les LoRA de MiniMax-H3-Image utilisent la disposition H3 native (ComfyUI). Les LoRA H3-Image et les LoRA vidéo H3 partagent une même disposition : InvokeAI les
+distingue donc :
+
+1. d'après le fichier lui-même : d'abord ses couches (la forme de la couche de sortie, les couches audio), puis ses métadonnées (`ss_base_model_version`), ou
+2. d'après le nom du fichier ou du dossier, quand il contient « h3 image », « h3-image » ou « h3_image ». « H3 image to video » désigne le modèle vidéo.
+
+Un LoRA qui ne dit rien est supposé destiné à la vidéo MiniMax H3. Si InvokeAI a choisi la mauvaise base, changez-la dans le Model Manager.
+
+Les LoRA qui entraînent les couches de modulation AdaLN ne peuvent pas être utilisés avec le transformateur int8 élagué et échouent avec une erreur claire. Ils fonctionnent avec le
+transformateur Diffusers.
+
+Quelques LoRA de la communauté pour ce modèle :
+
+- [Outpaint LoRA](https://huggingface.co/ausboss/MiniMax-H3-Image-Outpaint-LoRA) prolonge une image de n'importe quel côté. Sa page dit de remplir l'image avec du gris uni `#808080`, de la donner comme Picture 1 et de commencer le prompt par `Outpaint <Picture 1>`.
+- [Character Swap LoRA](https://huggingface.co/akatz-ai/MiniMax-H3-Image-Character-Swap-LoRA) remplace une personne d'une image par un personnage d'une planche de référence, avec les deux images comme Picture 1 et Picture 2.
+- [Undistill LoRA](https://huggingface.co/circlestone-labs/MiniMax-H3-Image-Undistill-Lora) rapproche le comportement du modèle de celui d'un modèle de base, surtout comme point de départ pour l'entraînement. InvokeAI échantillonne toujours avec les 6 étapes fixes du modèle et sans CFG : il n'est donc pas destiné à générer ici.
+
+Suivez la page de chaque LoRA pour sa force et son prompt recommandés.
+
+## Matériel
+
+Consultez le tableau de la [configuration requise](/start-here/system-requirements/). Mesuré sur une RTX 4090 (24 Go) avec le transformateur int8 :
+
+- Une génération texte vers image en 2048×2048 prend environ 4 s par étape une fois les modèles chargés, soit environ 25 s pour les 6 étapes. Le transformateur s'exécute en déchargement partiel, avec environ 75 % résident en VRAM.
+- La retouche avec deux images de référence prend environ 8 s par étape.
+- Le transformateur (~21 Go) et l'encodeur de texte (~27 Go) occupent tous deux beaucoup de RAM. Avec un cache RAM inférieur à environ 48 Go, InvokeAI recharge l'un des deux à chaque génération. C'est plus lent, pas une erreur.

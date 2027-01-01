@@ -1,0 +1,333 @@
+---
+title: Guide de rédaction de prompts
+description: Rédigez des prompts efficaces, puis allez plus loin avec les gabarits de prompts, les prompts dynamiques et les wildcards.
+lastUpdated: 2026-10-28
+sidebar:
+  order: 2
+---
+import { Image } from 'astro:assets';
+import templatesPopover from '../assets/prompt-templates-popover.webp';
+import templateMerged from '../assets/prompt-template-merged.webp';
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+Le prompt est votre principal moyen d'indiquer à un modèle quoi créer. Ce guide commence par la rédaction de bons prompts, ce qui suffit à la plupart des images. Il présente ensuite les outils qui évitent de retaper et apportent de la variété : les gabarits de prompts, les prompts dynamiques et les wildcards. [Syntaxe avancée des prompts](/users-guide/image-generation/advanced-prompt-syntax/) décrit la syntaxe qui permet un contrôle fin.
+
+Pour les outils qui rédigent ou réécrivent un prompt à votre place, **Expand prompt** et **Image to prompt**, et pour insérer des phrases déclencheuses, voir [Outils de prompt](/users-guide/image-generation/prompt-tools/).
+
+## Rédiger un prompt
+
+La rédaction de prompts donne les meilleurs résultats lorsque vous décrivez clairement l'image, puis n'affinez que les parties qui comptent. La plupart des bons prompts couvrent quelques-uns de ces points :
+
+<CardGrid>
+  <Card title="Sujet" icon="seti:image">
+    Commencez par l'élément principal que vous voulez voir : un personnage, un objet, une scène ou une action.
+  </Card>
+  <Card title="Style ou médium" icon="pencil">
+    Ajoutez le langage visuel : photographie, aquarelle, peinture à l'huile, rendu 3D, illustration anime, etc.
+  </Card>
+  <Card title="Éclairage et composition" icon="setting">
+    Décrivez l'angle de caméra, le cadrage, l'éclairage, l'environnement, la palette de couleurs ou l'ambiance qui façonneront l'image.
+  </Card>
+  <Card title="Détail et finition" icon="star">
+    Ajoutez quelques détails à forte valeur, comme la texture d'un tissu, une faible profondeur de champ, une texture de peau naturelle ou une touche de pinceau picturale.
+  </Card>
+</CardGrid>
+
+Un schéma simple qui fonctionne bien est le suivant :
+
+`subject, style or medium, lighting or composition, a few important details`
+
+Tous les prompts n'ont pas besoin de toutes les catégories. Commencez simplement, puis ajoutez des détails seulement lorsque le modèle a besoin de plus de direction.
+
+### Prompts positifs et négatifs
+
+Le **prompt positif** décrit ce que vous voulez que le modèle crée. Placez l'idée la plus importante au début et gardez une formulation concrète.
+
+Le **prompt négatif** énumère ce que vous ne voulez pas. Utilisez-le pour écarter des problèmes récurrents ou des traits indésirables, et gardez-le court et ciblé plutôt que de coller une liste géante dans chaque génération. Les bons prompts négatifs nomment des défauts précis : `blurry`, `distorted hands`, `low detail`, `extra limbs`.
+
+Tous les modèles n'utilisent pas de prompt négatif. Voir [Prompt négatif](/users-guide/image-generation/generate-panel/#negative-prompt) dans le guide du panneau Generate pour savoir lesquels en utilisent.
+
+:::tip[Les prompts négatifs sont puissants]
+  Un terme négatif peut aussi supprimer des concepts voisins. Si vous niez quelque chose de large comme `green` ou `moss`, vous risquez d'affaiblir aussi l'herbe, le feuillage ou d'autres idées liées.
+:::
+
+### Une méthode pratique
+
+<Steps>
+  1. **Partez de l'image centrale.** Rédigez la version la plus claire de l'image voulue avant d'ajouter des extras stylistiques.
+
+  2. **Ajoutez le style et la composition.** Une fois le sujet correct, ajoutez le médium, l'objectif, l'éclairage, l'ambiance, l'arrière-plan ou le cadrage.
+
+  3. **Testez avec une graine fixe.** Pendant que vous apprenez l'effet d'une modification de prompt, réglez le mode de graine sur **Fixed** pour comparer directement les résultats.
+
+  4. **Ne changez qu'une chose à la fois.** Si vous ajoutez cinq termes d'un coup, vous ne saurez pas lequel a aidé.
+
+  5. **Montez en puissance seulement si nécessaire.** Si le résultat est proche mais qu'un élément est trop faible ou trop fort, utilisez la [pondération de l'attention](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting). Si vous voulez beaucoup de variations, utilisez les [prompts dynamiques](#dynamic-prompts).
+</Steps>
+
+Voici la même idée affinée par étapes :
+
+```text
+portrait of a woman
+
+portrait of a woman, studio photograph, soft key light
+
+portrait of a woman, studio photograph, soft key light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+### Écrivez pour le modèle que vous utilisez
+
+Un même prompt peut se comporter très différemment d'un modèle à l'autre.
+
+- Les modèles récents dotés de grands encodeurs de texte de type modèle de langage, comme FLUX, Qwen Image, Z-Image et Krea-2, comprennent les phrases complètes et les descriptions longues et détaillées. Décrivez la scène comme vous le feriez pour une personne, en précisant les relations entre les éléments et tout texte qui doit apparaître dans l'image.
+- Les modèles plus anciens comme SD 1.5 et SDXL utilisent des encodeurs de texte CLIP entraînés sur des légendes courtes et réagissent mieux aux phrases brèves séparées par des virgules.
+- Les modèles orientés photo réagissent bien au vocabulaire de la caméra, de l'objectif, de l'éclairage et de la texture. Les modèles d'illustration réagissent souvent mieux au médium, à la direction artistique et au vocabulaire des formes.
+- Les modèles et concepts spécialisés peuvent attendre des [phrases déclencheuses](/users-guide/image-generation/prompt-tools/#prompt-triggers) précises indiquées dans leur fiche de modèle.
+- Si un prompt fonctionne à merveille sur un modèle et mal sur un autre, cela ne signifie pas toujours que le prompt est mauvais. Le modèle parle peut-être simplement un autre langage visuel.
+
+### Erreurs courantes
+
+- Entasser trop d'idées sans rapport dans un seul prompt.
+- Utiliser de longues listes génériques de mots de qualité avant de savoir si le prompt de base fonctionne.
+- Traiter le prompt négatif comme une poubelle pour tous les mauvais résultats.
+- Attendre un comportement identique d'un modèle, d'un planificateur et d'un workflow à l'autre.
+- Changer en même temps le prompt, le modèle, la graine et les réglages pendant le diagnostic.
+
+### Exemples de prompts
+
+**Portrait photographique**
+
+```text
+editorial portrait of a woman in a charcoal coat, studio photograph, soft key light, subtle rim light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+Négatif : `blurry, low detail, waxy skin, extra fingers`
+
+**Concept art d'environnement**
+
+```text
+ancient stone temple built into a cliffside, fantasy concept art, misty sunrise, towering scale, moss-covered stairs, cinematic atmosphere
+```
+
+Négatif : `flat lighting, low contrast, muddy details`
+
+**Rendu de type produit**
+
+```text
+sleek ceramic teapot on a matte stone surface, product photography, clean studio lighting, soft shadow, high detail, minimal background
+```
+
+Négatif : `cluttered background, distortion, duplicate objects`
+
+**Illustration stylisée**
+
+```text
+fox courier crossing a rainy city street, storybook illustration, bold shapes, glowing shop signs, reflective pavement, warm and cool color contrast
+```
+
+Négatif : `photorealistic, dull colors, low detail`
+
+## Gabarits de prompts
+
+Un gabarit de prompt est un fragment de texte de prompt réutilisable, par exemple un style photographique ou artistique, qui enveloppe ce que vous saisissez. Appliquez **Photography (General)** une fois, et chaque prompt que vous écrivez est envoyé comme une photographie sans que vous retapiez les mots de style. Les gabarits sont disponibles dans le panneau **Generate** et dans **Detail guidance** du panneau [**Upscale**](/users-guide/image-generation/upscale/), qui partagent le prompt du projet et son gabarit : un gabarit appliqué dans l'un s'applique dans l'autre.
+
+### Appliquer un gabarit
+
+Cliquez sur **Templates** dans la barre d'outils du prompt positif. La fenêtre contextuelle liste les gabarits dont vous disposez en trois groupes :
+
+* **Your templates** — les gabarits que vous avez créés. Eux seuls peuvent être modifiés ou supprimés.
+* **Shared templates** — les gabarits que d'autres utilisateurs ont partagés (installations multi-utilisateurs uniquement).
+* **Built-in templates** — les gabarits fournis avec InvokeAI.
+
+<Image src={templatesPopover} alt="La fenêtre contextuelle Prompt templates listant les gabarits Photography fournis, chacun avec une image d'aperçu et son texte de prompt." width={420} />
+
+Chaque ligne affiche l'image d'aperçu du gabarit, son nom et son texte de prompt. Saisissez du texte dans **Search templates** pour filtrer par nom ou par texte de prompt, puis cliquez sur un gabarit pour l'appliquer.
+
+Tant qu'un gabarit est appliqué, le bouton **Templates** affiche son nom ; survolez-le pour voir le nom complet. Le haut de la fenêtre contextuelle nomme alors le gabarit appliqué et regroupe ses actions : **Preview**, **Merge into prompt** et **Stop using**.
+
+Appliquer un gabarit ne modifie jamais le texte de votre zone de prompt. Le gabarit est combiné à votre prompt lorsque vous appuyez sur **Invoke**, vous pouvez donc changer de gabarit, ou en retirer un, sans perdre ce que vous avez écrit.
+
+### Comment le gabarit et votre prompt se combinent
+
+Le texte d'un gabarit contient généralement l'espace réservé `{prompt}`, qui marque l'emplacement de votre propre prompt. Avec le gabarit
+
+```text
+{prompt}. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+le prompt `a red fox in the snow` est envoyé sous la forme
+
+```text
+a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+* Seul le premier `{prompt}` est remplacé. Les copies suivantes restent dans le texte telles quelles.
+* Un gabarit sans `{prompt}` est ajouté à la fin de votre prompt, après un espace.
+* Les gabarits peuvent aussi porter du texte négatif. Il est combiné à votre prompt négatif selon les mêmes règles, pour les modèles qui utilisent un prompt négatif.
+* Un prompt positif au format JSON, comme une [disposition MOSS-Image](/users-guide/models/local-models/moss-image/#json-layouts), est envoyé tel quel : le texte positif du gabarit n'est pas ajouté autour. Son texte négatif est tout de même combiné à votre prompt négatif.
+
+Tant qu'un gabarit est appliqué, **Preview** dans la fenêtre contextuelle **Templates** affiche le prompt exactement tel qu'il sera envoyé, les mots du gabarit étant distingués des vôtres. Les zones de prompt sont en lecture seule dans cette vue, et le bouton **Templates** affiche un œil. Faites glisser sur le texte pour le sélectionner et le copier. Cliquez sur le texte, ou sur **Back to editing** dans la fenêtre contextuelle, pour revenir à l'édition.
+
+<Image src={templateMerged} alt="Vue du prompt fusionné : le prompt &quot;a red fox in the snow&quot; suivi des mots du gabarit Photography (General), avec le prompt négatif du gabarit en dessous." width={480} />
+
+### Fusionner un gabarit dans votre prompt
+
+Pour modifier les mots d'un gabarit pour un seul prompt, ou pour utiliser plusieurs gabarits à la fois, ouvrez **Templates** et cliquez sur **Merge into prompt**. Le texte fusionné est écrit dans votre prompt, et dans votre prompt négatif si le gabarit contient du texte négatif, puis le gabarit cesse d'être utilisé. Les mots vous appartiennent désormais et vous pouvez les modifier, puis appliquer un autre gabarit par-dessus. **Undo** dans la notification rétablit votre prompt et le gabarit.
+
+### Gabarits fournis
+
+InvokeAI est livré avec 18 gabarits couvrant les styles courants :
+
+* **Photography** — General, Studio Lighting, Landscape, Portrait et Black and White
+* **Concept Art** — Fantasy, Sci-Fi, Character et Painterly
+* **Architectural Visualization**, **Environment Art**, **Interior Design (Visualization)**, **Product Rendering** et **Vehicles**
+* **Sketch**, **Line Art**, **Anime** et **Illustration**
+
+Les gabarits fournis peuvent être appliqués mais pas modifiés. Pour en adapter un, créez votre propre gabarit à partir de son texte.
+
+### Créer et modifier des gabarits
+
+Cliquez sur **New template** en haut de la fenêtre contextuelle. L'éditeur comporte quatre champs :
+
+* **Name** — jusqu'à 128 caractères. Les gabarits que vous créez sont enregistrés dans votre compte.
+* **Prompt** — le texte positif du gabarit. Le bouton **`{prompt}`** à côté du champ insère l'espace réservé.
+* **Negative** — texte négatif facultatif, qui peut aussi contenir `{prompt}`.
+* **Preview image** — vignette facultative pour la liste. Choisissez une image dans la galerie, importez un fichier ou glissez-en un.
+
+Cliquez sur **Save** pour enregistrer le gabarit. Pour modifier ou supprimer l'un de vos gabarits plus tard, utilisez les boutons crayon et corbeille sur sa ligne. La suppression d'un gabarit est irréversible. Si vous supprimez, ou si quelqu'un d'autre supprime, un gabarit que vous utilisez, il continue de façonner votre prompt jusqu'à ce que vous cessiez de l'utiliser. Le bouton **Templates** grise son nom et la fenêtre contextuelle signale qu'il a été supprimé.
+
+Pour réutiliser le prompt d'une image qui vous plaît, faites un clic droit dessus dans la Gallery ou dans Preview et choisissez **Use as Prompt Template**. L'éditeur New template s'ouvre avec les prompts positif et négatif de l'image renseignés. Remplacez la partie qui décrit le sujet par `{prompt}`, nommez le gabarit et enregistrez-le.
+
+### Importer et exporter des gabarits
+
+Les boutons **Import** et **Export** de la fenêtre contextuelle font entrer et sortir les gabarits sous forme de fichiers. Dans une installation multi-utilisateurs, ils ne sont disponibles que pour les administrateurs.
+
+* **Import** lit un fichier `.csv` ou `.json`. Un fichier CSV doit contenir les colonnes `name`, `prompt` et `negative_prompt` ; un fichier JSON est une liste d'objets avec les mêmes clés. Chaque gabarit doit avoir un nom. Les gabarits importés deviennent vos propres gabarits.
+* **Export** télécharge tous les gabarits créés par les utilisateurs dans `prompt_templates.csv`, avec les trois mêmes colonnes. Les gabarits fournis ne sont pas inclus.
+
+Les images d'aperçu ne font partie d'aucun des deux fichiers.
+
+Dans une installation multi-utilisateurs, les gabarits que vous créez sont privés et liés à votre compte. Les gabarits partagés par d'autres utilisateurs apparaissent sous **Shared templates**, où vous pouvez les appliquer sans pouvoir les modifier.
+
+### Gabarits et métadonnées d'image
+
+Les métadonnées d'une image enregistrent le prompt réellement utilisé, le gabarit y étant déjà combiné. Elles n'indiquent pas quel gabarit a été appliqué. Lorsque vous rappelez les prompts d'une image, vous obtenez ce texte combiné, et tout gabarit actuellement appliqué est retiré pour que le style ne soit pas appliqué deux fois.
+
+## Prompts dynamiques
+
+Les prompts dynamiques déploient un seul prompt en de nombreuses variations. Écrivez les parties que vous voulez faire varier sous forme de liste d'alternatives, et un appui sur **Invoke** génère une image pour chaque variation. Ils sont utiles pour le brainstorming, pour explorer des styles et des sujets, et pour tester un modèle sans réécrire le même prompt à la main.
+
+Les prompts dynamiques fonctionnent dans le panneau **Generate**, sur le Canvas, dans le mode Refine du panneau [**Upscale**](/users-guide/image-generation/upscale/), qui partage le prompt et les réglages de prompts dynamiques de Generate, et dans le [panneau **Video**](/users-guide/video-generation/introduction/#prompt). Seul le prompt positif est déployé ; le prompt négatif est utilisé tel quel pour chaque variation.
+
+Dans le panneau **Video**, chaque variation met en file d'attente une vidéo complète, c'est pourquoi **Max prompts** y démarre à 10 au lieu de 100. Les projets enregistrés avant que Video ne prenne en charge les prompts dynamiques s'ouvrent avec la fonction désactivée, leurs prompts continuent donc de s'exécuter tels que saisis ; activez **Use dynamic prompts** pour les déployer.
+
+### Syntaxe de base
+
+Placez les alternatives entre accolades et séparez-les par `|` :
+
+```text
+a {red|green|blue} balloon
+```
+
+Ce prompt se déploie en trois prompts : `a red balloon`, `a green balloon` et `a blue balloon`. Plusieurs groupes dans un même prompt se multiplient :
+
+```text
+a {red|green} {balloon|kite}
+```
+
+donnent `a red balloon`, `a red kite`, `a green balloon` et `a green kite`. Les groupes peuvent aussi être imbriqués : `a {cat|{small|large} dog}` donne `a cat`, `a small dog` et `a large dog`. D'autres syntaxes sont décrites dans la section [Syntaxe avancée des prompts dynamiques](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax).
+
+### Prévisualiser et générer
+
+Cliquez sur **Dynamic** dans la barre d'outils du prompt pour ouvrir la fenêtre contextuelle Dynamic prompts. Lorsque le prompt contient de la syntaxe dynamique, le bouton indique en combien de prompts il se déploie. **Use dynamic prompts** en haut de la fenêtre contextuelle désactive le déploiement pour le projet, le prompt est alors utilisé exactement tel que saisi ; **Dynamic** affiche alors **Off**.
+
+L'onglet **Preview** liste les prompts déployés, numérotés et mis en évidence, et affiche le total sous la forme *prompts × iterations → generations*. L'infobulle du bouton Invoke affiche le même décompte. Seuls les 200 premiers prompts sont listés ; les autres sont résumés par *and N more*.
+
+Cliquez sur un prompt de la liste pour remplacer votre prompt par cette variation, par exemple pour l'affiner seul. Si un gabarit est appliqué, il est intégré au prompt choisi et le gabarit lui-même est retiré, ses mots faisant désormais partie de votre prompt.
+
+Si le prompt ne peut pas être déployé, par exemple parce qu'une accolade n'est pas fermée ou qu'une wildcard n'a aucune valeur, l'onglet Preview et une note sous le prompt affichent l'erreur, et Invoke est bloqué jusqu'à ce que vous corrigiez le problème ou désactiviez les prompts dynamiques. Lorsque le serveur n'a pas pu être joint, la note propose **Retry**.
+
+<Steps>
+
+1. **Rédigez le prompt** avec les parties à faire varier entre accolades.
+
+2. **Ouvrez Dynamic** et vérifiez la liste Preview. Assurez-vous que les combinaisons ont du sens avant de générer un gros lot.
+
+3. **Réglez le mode et le nombre de prompts** (voir ci-dessous).
+
+4. **Appuyez sur Invoke.** Chaque prompt déployé est généré une fois par itération, donc 6 prompts avec **Iterations** réglé sur 2 donnent 12 images.
+
+</Steps>
+
+### Toutes les combinaisons ou un échantillon aléatoire
+
+Le menu **Mode** de l'onglet Preview détermine la façon dont les prompts sont choisis :
+
+<CardGrid>
+  <Card title="All combinations" icon="list-format">
+    Liste toutes les combinaisons dans l'ordre, jusqu'à **Max prompts**. C'est le mode par défaut et le meilleur choix lorsque vous voulez comparer toutes les options.
+  </Card>
+  <Card title="Random sample" icon="random">
+    Tire **Number of prompts** variations au hasard, en respectant les éventuelles pondérations. Un même prompt peut être tiré plusieurs fois. Cliquez sur **Shuffle the sample** pour tirer un nouvel échantillon.
+  </Card>
+</CardGrid>
+
+Le nombre de prompts peut être réglé de 1 à 10 000 et vaut 100 par défaut. Les combinaisons augmentent vite, cette limite évite donc qu'un prompt d'apparence anodine mette des milliers d'images en file d'attente : `a {red|green|blue} balloon in {morning mist|golden hour|rain}` compte déjà neuf combinaisons.
+
+:::tip[Commencez petit]
+  Prévisualisez d'abord une poignée de variations. Une fois qu'elles semblent utiles, augmentez la limite ou le nombre d'itérations pour un lot plus important.
+:::
+
+### Graines
+
+Par défaut, toutes les variations d'une même itération partagent la même graine. Comme seul le prompt change d'une image à l'autre, il est facile de voir l'effet de chaque option.
+
+Activez **New seed for every generation** pour donner à chaque image sa propre graine et obtenir la plus grande variété. Lorsque le **Seed mode** du panneau est réglé sur **Fixed**, toutes les images utilisent la même graine et cette bascule n'est pas disponible.
+
+### Prompts dynamiques et autres fonctionnalités
+
+* **Gabarits de prompts.** Le déploiement s'applique à votre prompt après application du [gabarit](#prompt-templates), un gabarit peut donc contenir lui aussi de la syntaxe dynamique.
+* **Prompts JSON.** Un prompt qui est un objet ou un tableau JSON, y compris dans un bloc de code Markdown comme ```` ```json ````, est envoyé tel quel pour tous les modèles. La syntaxe dynamique et les [wildcards](#wildcards) qu'il contient ne sont pas déployées, et le badge **Dynamic** reste éteint.
+* **Métadonnées d'image.** Chaque image enregistre le prompt déployé qui l'a produite et sa propre graine. Le prompt dynamique d'origine et les réglages de prompts dynamiques ne sont pas enregistrés.
+* **Workflows.** L'éditeur de workflow dispose d'un nœud **Dynamic Prompt**, ainsi que de générateurs de lots pour l'expansion aléatoire et combinatoire.
+
+## Wildcards
+
+Une wildcard est une liste nommée de valeurs que vous pouvez utiliser dans n'importe quel prompt. Écrivez le nom entre doubles tirets bas, et elle se comporte comme un groupe de [prompts dynamiques](#dynamic-prompts) contenant toutes ses valeurs :
+
+```text
+a __colors__ balloon
+```
+
+Avec une wildcard `colors` contenant `red`, `green` et `blue`, cela équivaut à `a {red|green|blue} balloon`. Les wildcards évitent de retaper de longues listes et les gardent cohérentes d'un prompt à l'autre.
+
+Les valeurs peuvent contenir de la syntaxe dynamique, y compris d'autres wildcards. Les noms peuvent être imbriqués avec `/`, par exemple `animals/dogs`, et `__animals/*__` combine toutes les wildcards sous `animals`.
+
+### Gérer les wildcards
+
+Les wildcards se gèrent dans l'onglet **Wildcards** de la fenêtre contextuelle **Dynamic**.
+
+* **New wildcard** ouvre l'éditeur. Donnez à la wildcard un **Name** (lettres, chiffres, tirets bas et traits d'union, jusqu'à 128 caractères) et ses **Values**, une par ligne. Les lignes vides sont ignorées et `#` commence un commentaire.
+* Cliquez sur une wildcard pour l'insérer à la position du curseur (**Insert into the prompt**). Vous pouvez aussi taper `__` dans le prompt, ou utiliser le menu **+** des [déclencheurs de prompt](/users-guide/image-generation/prompt-tools/#prompt-triggers).
+* Utilisez les boutons crayon et corbeille d'une wildcard pour la modifier ou la supprimer.
+* **Search wildcards** recherche les wildcards par nom ou par valeur.
+* Pour supprimer plusieurs wildcards à la fois, cochez la case à côté de chacune, ou utilisez **Select all** au-dessus de la liste pour sélectionner toutes les wildcards affichées par la recherche (les sélections des recherches précédentes sont conservées). Choisissez ensuite **Delete** et confirmez une seule fois. Le bouton **×** vide la sélection.
+
+Les wildcards appartiennent à votre compte. Dans une installation multi-utilisateurs, chaque utilisateur dispose du sien.
+
+### Importer et exporter des wildcards
+
+**Import** lit les wildcards de fichiers que vous possédez déjà, comme des collections téléchargées pour d'autres outils :
+
+* **From files…** importe un ou plusieurs fichiers. Un fichier `.txt` (ou un fichier sans extension) devient une wildcard portant le nom du fichier, avec une valeur par ligne.
+* **From a folder…** importe tous les fichiers de wildcards d'un dossier. Les sous-dossiers font partie du nom, ainsi `animals/dogs.txt` devient `animals/dogs`.
+* Un fichier `.yaml`, `.yml` ou `.json` peut contenir de nombreuses wildcards. Les clés imbriquées forment le nom, jointes par `/`, et chaque liste devient les valeurs d'une wildcard.
+
+Si certaines wildcards existent déjà dans votre bibliothèque, ou ne peuvent pas être importées, la boîte de dialogue **Import wildcards** les liste. Pour chaque nom existant, vous pouvez choisir **Skip** pour l'ignorer, **Replace** pour le remplacer, ou **Keep both** pour importer la nouvelle sous un nom numéroté.
+
+**Export** télécharge toutes vos wildcards dans `wildcards.yaml` (**As YAML**) ou `wildcards.json` (**As JSON**), au même format imbriqué.
+
+## Syntaxe avancée
+
+Pour un contrôle plus fin, [Syntaxe avancée des prompts](/users-guide/image-generation/advanced-prompt-syntax/) aborde la [pondération de l'attention](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) — faire compter davantage ou moins certaines parties d'un prompt, et mélanger des prompts, sur SD 1.5, SD 2.x et SDXL — ainsi que la [syntaxe avancée des prompts dynamiques](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) pour choisir plusieurs options, pondérer des options, utiliser des variables et des commentaires.

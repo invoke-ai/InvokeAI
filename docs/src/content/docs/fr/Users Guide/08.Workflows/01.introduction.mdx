@@ -1,0 +1,171 @@
+---
+title: Automatiser avec les workflows
+description: Pourquoi et quand utiliser les workflows, comment fonctionnent les nœuds et les connexions, une visite de l'éditeur de workflows, et un pas à pas qui génère un sujet avec SDXL, le compose sur un arrière-plan et lui construit un formulaire simple.
+lastUpdated: 2026-09-30
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import EditorTour from './assets/workflow-editor-tour.svg';
+import compositorNodes from './assets/workflow-compositor-nodes.webp';
+import formView from './assets/workflow-form-view.webp';
+import formEdit from './assets/workflow-form-edit.webp';
+import compositorResult from './assets/workflow-compositor-result.webp';
+
+Le panneau Generate, le Canvas et le panneau Video couvrent chacun très bien une tâche courante. Les **workflows** servent à tout le reste. Un workflow est une recette d'étapes de traitement que vous assemblez vous-même : générer une image, puis l'agrandir, détourer son sujet, le placer sur un arrière-plan, le faire passer dans un second modèle, répéter le tout pour une liste de prompts, et ainsi de suite. Une fois construit, un workflow s'exécute d'une simple pression sur **Invoke**, et vous pouvez le réutiliser, l'ajuster et le partager.
+
+Utilisez un workflow lorsque vous voulez :
+
+* **Enchaîner des étapes** qui demanderaient sinon plusieurs allers-retours entre différents panneaux, par exemple générer une image puis la composer sur une autre.
+* **Utiliser des fonctions que les panneaux n'exposent pas**, y compris des nœuds fournis par la communauté.
+* **Répéter un processus** à l'identique, sur de nouveaux prompts ou de nouvelles images, sans le refaire à la main.
+* **Partager un processus** avec d'autres sous la forme d'un seul fichier.
+
+## Nœuds et connexions
+
+Un workflow est composé de **nœuds** reliés en un graphe. Chaque nœud effectue une seule opération, comme charger un modèle, encoder un prompt, débruiter, décoder une image ou la redimensionner. Tout ce que fait InvokeAI repose sur des nœuds, y compris ce que fait le panneau Generate en coulisses.
+
+Un nœud comporte :
+
+* Des **sorties**, listées en haut du nœud, avec des points de connexion sur son bord droit.
+* Des **entrées**, listées sous les sorties, avec des points de connexion sur son bord gauche. La plupart des entrées ont aussi un contrôle pour saisir directement une valeur, comme une zone de texte, un nombre ou un sélecteur de modèle.
+
+Vous construisez un workflow en glissant depuis la sortie d'un nœud vers l'entrée d'un autre. La connexion transmet la valeur de la sortie, et le contrôle propre de l'entrée est remplacé par *Provided by connection*. Les points et les lignes de connexion sont colorés selon le type de valeur qu'ils portent, comme des images, des latents, du conditionnement, des nombres ou du texte, et seuls des points compatibles peuvent être reliés. Une entrée marquée d'un **\*** rouge est obligatoire : le workflow ne peut pas s'exécuter tant qu'elle n'a ni valeur ni connexion.
+
+Lorsque vous appuyez sur **Invoke**, InvokeAI détermine l'ordre d'exécution des nœuds à partir de leurs connexions, les exécute, puis enregistre dans la galerie les images des nœuds que vous avez choisis.
+
+:::tip[Nouveau dans la diffusion ?]
+Les workflows exposent les étapes individuelles de la génération d'images. La [vue d'ensemble de la diffusion](/users-guide/image-generation/advanced-topics/diffusion/) explique ce que font ces étapes, ce qui facilite beaucoup la construction de vos propres workflows.
+:::
+
+## Visite de l'éditeur de workflows
+
+Les workflows se construisent et s'exécutent dans la disposition **Workflow** (**Alt+4**). L'éditeur occupe le centre, le formulaire du workflow se trouve à gauche, et la galerie et la file d'attente sont à droite.
+
+<EditorTour
+  role="group"
+  aria-label="La disposition Workflow : le panneau de formulaire Workflow à gauche, l'éditeur de workflows avec un graphe de nœuds au centre, et la galerie à droite. Des repères numérotés signalent les parties décrites ci-dessous."
+  style="width: 100%; height: auto;"
+/>
+
+Survolez un cercle numéroté, ou touchez-le sur un écran tactile, pour obtenir une courte description.
+
+| | Partie | Ce qu'elle fait |
+|---|---|---|
+| 1 | **Workflow panel** | Le **formulaire** du workflow : ses réglages les plus importants sous forme de contrôles simples, comme un panneau Generate propre à ce workflow. |
+| 2 | **View** / **Edit** | **View** utilise le formulaire. **Edit** vous permet de concevoir le formulaire, de modifier les détails du workflow (nom, description, auteur, tags, notes) et d'inspecter le nœud sélectionné. |
+| 3 | **Editor toolbar** | Des outils pour déplacer la vue, sélectionner à la boîte ou au lasso, et effacer des nœuds ou des connexions ; **Zoom in**, **Zoom out** et **Fit view** ; **Arrange nodes**, qui range tout le graphe, ou seulement les nœuds sélectionnés sur place, en une seule étape annulable ; **Download workflow as PNG** ; et **Node opacity**. |
+| 4 | **Workflow name** | Le workflow actif. Cliquez dessus pour passer à un autre workflow du projet, démarrer un **New workflow**, ou choisir **Workflow library…** pour ouvrir la bibliothèque **Workflows**. |
+| 5 | **Workflow actions** | **Add node** (**+**), **Undo** et **Redo** (dans le menu **⋯** lorsque l'en-tête est étroit), **Save to library…**, l'état d'enregistrement, les réglages, et le menu **⋯** avec **Rename…**, **Details…** et **Save to library…** pour ce workflow, **Import from JSON…** et **Export** (**Export JSON**, **Copy JSON**, **Download as PNG**). |
+| 6 | **The graph** | Les nœuds et les connexions du workflow. Glissez les nœuds par leur barre de titre ; faites défiler pour zoomer ; glissez dans l'espace vide pour déplacer la vue. |
+| 7 | **Minimap** | Une vue d'ensemble du graphe entier pour s'orienter dans les grands workflows. |
+| 8 | **Gallery and Queue** | L'endroit où apparaissent les résultats, avec **Queue**, Preview et Image Map sur le rail de droite. |
+| 9 | **Workflow** | La disposition prédéfinie pour les workflows. |
+| 10 | **Invoke** | Exécute le workflow actif. Sa carte, affichée au survol, nomme la source (**Workflow**) et la destination (**Gallery**). |
+
+### L'essentiel
+
+* **Ajoutez un nœud** en appuyant sur **Shift+A** ou **Space** dans l'éditeur, ou avec le bouton **+** de son en-tête, puis cherchez-le par son nom.
+* **Reliez des nœuds** en glissant depuis une sortie, à droite d'un nœud, vers une entrée, à gauche d'un autre.
+* **Choisissez les images conservées.** Seuls les nœuds dont la case **Save to Gallery**, en bas des nœuds d'image, est cochée envoient leurs images dans la galerie.
+* **Changez de workflow** depuis le nom du workflow dans l'en-tête de l'éditeur : son menu liste les workflows du projet. **New workflow**, en bas de ce menu, ajoute un workflow vierge, et **Workflow library…** ouvre la bibliothèque **Workflows** pour les gérer.
+
+La [référence de l'éditeur de workflows](/users-guide/workflows/editor-reference/) détaille tout cela, ainsi que les connecteurs, la bibliothèque, les schémas de nœuds courants, les nœuds de la communauté et les raccourcis clavier.
+
+## Pas à pas : placer un sujet généré sur un arrière-plan
+
+Le panneau Generate peut produire l'image d'un renard, mais il ne peut pas ensuite détourer ce renard et le placer sur la photo de votre choix. Ce pas à pas construit un workflow qui fait les deux : il génère un sujet avec SDXL sur un fond blanc uni, puis utilise le nœud **Image Compositor** pour retirer le blanc et composer le sujet sur une image d'arrière-plan. Enfin, il donne un formulaire simple au workflow.
+
+Il vous faut un modèle SDXL et un VAE SDXL, comme le modèle de démarrage *sdxl-vae-fp16-fix*, installés depuis le Model Manager, ainsi qu'une image d'arrière-plan dans la galerie.
+
+### 1. Partir du workflow SDXL texte vers image
+
+<Steps>
+
+1. Appuyez sur **Alt+4** pour la disposition Workflow.
+
+2. Cliquez sur le nom du workflow en haut de l'éditeur et choisissez **Workflow library…** pour ouvrir la bibliothèque **Workflows**, allez dans **Templates**, puis ouvrez **Text to Image - SDXL**. Une copie est ajoutée à votre projet et devient le workflow actif.
+
+3. Dans le nœud **Main Model - SDXL**, choisissez votre modèle SDXL dans **Model**, et dans le nœud **VAE Model**, choisissez un VAE SDXL.
+
+4. Dans le nœud **Positive Prompt**, décrivez le sujet sur un fond uni, par exemple *a red fox sitting, full body, on a plain white background*. Un fond uni et éclairé de façon régulière permet au Compositor de détourer proprement le sujet.
+
+</Steps>
+
+Ce workflow contient déjà la chaîne SDXL texte vers image : le chargeur de modèle, les prompts positif et négatif, la graine aléatoire et le bruit, **Denoise - SD1.5, SDXL**, et **Latents to Image - SD1.5, SDXL**, qui transforme le résultat en image.
+
+### 2. Ajouter l'Image Compositor
+
+<Steps>
+
+1. Appuyez sur **Space** et tapez *compositor*, puis cliquez sur **Image Compositor** pour l'ajouter. Glissez-le à droite de **Latents to Image**.
+
+2. Reliez la sortie **Image** de **Latents to Image** à l'entrée **Image Subject** de **Image Compositor**.
+
+3. Dans **Image Background**, cliquez sur **Choose image** et choisissez un arrière-plan dans la galerie, glissez-en un dessus depuis la galerie, ou importez un fichier avec **Upload**.
+
+4. Cochez **Save to Gallery** en bas de **Image Compositor**, afin que la composition terminée soit enregistrée. Décochez-la sur **Latents to Image**, sauf si vous voulez aussi conserver le sujet sur fond uni.
+
+</Steps>
+
+<Image src={compositorNodes} alt="Le nœud Latents to Image relié au nœud Image Compositor, dont l'Image Background est un paysage de montagne. Save to Gallery est décochée sur Latents to Image et cochée sur Image Compositor." width={560} />
+
+### 3. L'exécuter
+
+Appuyez sur **Invoke**. Les nœuds s'allument tour à tour pendant leur exécution, et l'image composée apparaît dans la galerie. Appuyez de nouveau sur Invoke pour obtenir une nouvelle variation : le nœud **Random Seed** du workflow choisit une nouvelle graine à chaque fois.
+
+Les réglages par défaut donnent rarement un détourage propre du premier coup. Les modèles SDXL ajoutent généralement une ombre douce sous le sujet, même avec *shadow* dans le prompt négatif. Le remplissage par diffusion du Compositor, appliqué par défaut, part des coins de l'image du sujet vers l'intérieur et s'arrête là où le blanc vire au gris clair de l'ombre ; l'ombre, et parfois un halo pâle, sont donc collés sur l'arrière-plan. Pour les nettoyer, réglez **Chroma Key** sur `white` et montez **Threshold** à environ 80, comme dans l'exemple ci-dessous, puis relancez. Chaque pixel proche du blanc devient alors transparent, y compris l'ombre légère.
+
+:::caution[Surveillez les parties claires du sujet]
+Une clé chromatique retire aussi les zones proches du blanc *à l'intérieur* du sujet, comme le poitrail blanc d'un renard ou les reflets de ses yeux. Si des trous apparaissent, baissez **Threshold** jusqu'à ce qu'ils se referment, en acceptant un peu d'ombre, ou décrivez un sujet sans parties blanches.
+:::
+
+<Image src={compositorResult} alt="Après une exécution : la dernière sortie du nœud Latents to Image montre le renard sur un fond blanc uni, et le nœud Current Image montre le renard composé sur le paysage de montagne. L'Image Compositor utilise Chroma Key white et Threshold 80." width={420} />
+
+En résumé, voici les réglages de l'**Image Compositor** :
+
+* **Threshold** (50 par défaut) définit de combien un pixel doit différer de la couleur de fond pour compter comme faisant partie du sujet. Montez-le si un halo blanc ou une ombre subsiste autour du sujet ; baissez-le si des parties du sujet disparaissent.
+* **Chroma Key** retire une couleur précise partout, au lieu de remplir par diffusion depuis les coins. Saisissez une couleur comme `white` ou `#00ff00`. Cela retire aussi les ombres légères et l'arrière-plan visible à travers les trous du sujet. Laissez-le vide pour utiliser le remplissage par diffusion.
+* **Fill Y** (activé par défaut) met le sujet à la hauteur de l'arrière-plan ; **Fill X** le met à sa largeur. Gardez-en au moins un activé, sauf si les deux images ont exactement la même taille. Avec les deux activés, le sujet est étiré à la forme de l'arrière-plan.
+* **X Offset** et **Y Offset** déplacent le sujet, en pixels. Les valeurs positives le déplacent vers la droite et vers le **haut**. Un sujet déplacé au-delà d'un bord réapparaît du côté opposé.
+
+### 4. Construire un formulaire pour le workflow
+
+Un workflow d'une douzaine de nœuds n'est pas ce qu'il y a de plus pratique au quotidien. Le **formulaire** du panneau Workflow, à gauche, rassemble les réglages que vous modifiez réellement dans un seul panneau simple, comme le panneau Generate.
+
+Pour ajouter un réglage au formulaire, pointez sa ligne dans le nœud (ou placez-y le focus clavier) et cliquez sur le bouton **+** à l'extrémité droite de la ligne (**Add to form**). Seuls les réglages dotés de leur propre contrôle peuvent entrer dans le formulaire ; les entrées connectées, non.
+
+<Steps>
+
+1. Le workflow SDXL place déjà son **Positive Prompt**, son **Negative Prompt**, son **Model**, son VAE et ses réglages de board dans le formulaire.
+
+2. Dans **Image Compositor**, ajoutez **Image Background**, **Threshold**, **X Offset** et **Y Offset** au formulaire. Leurs noms passent en bleu avec un symbole de lien, et les réglages apparaissent à la fin du formulaire.
+
+3. Dans le panneau Workflow, cliquez sur **Edit**, puis sur **Form**. Chaque réglage est une carte :
+   * Glissez la barre de titre d'une carte pour la déplacer.
+   * Saisissez dans **Field label** pour lui donner un nom plus clair, comme *Background* pour Image Background.
+   * Cliquez sur **✕** (**Remove from form**) pour retirer les réglages inutiles, comme le VAE et le board.
+   * **Add form element** ajoute un **Heading**, un **Text**, un **Divider**, ou un conteneur en ligne ou en colonne pour regrouper des réglages.
+
+4. Cliquez sur **View** pour utiliser le formulaire.
+
+</Steps>
+
+<Image src={formEdit} alt="Le panneau Workflow en mode Edit, avec l'onglet Form qui liste sous forme de cartes les réglages ajoutés au formulaire, et le Node Inspector en dessous." width={380} />
+
+En **View**, le formulaire fonctionne comme n'importe quel panneau de génération : changez le prompt ou l'arrière-plan et appuyez sur **Invoke**. Le formulaire fait partie du workflow ; il est donc enregistré avec lui, exporté avec lui, et montré à quiconque ouvre votre workflow.
+
+<Image src={formView} alt="Le formulaire terminé en mode View : Positive Prompt, Negative Prompt, Model, l'Image Background avec un paysage de montagne, Threshold, X Offset et Y Offset." width={380} />
+
+### 5. L'enregistrer et le partager
+
+Utilisez **Details** dans le mode Edit du panneau Workflow pour donner un nom et une description au workflow, puis cliquez sur **Save to library…** dans l'en-tête de l'éditeur pour le conserver dans votre bibliothèque et l'utiliser dans d'autres projets. Pour le partager, choisissez **Export** → **Export JSON** dans le menu **⋯**.
+
+## En savoir plus
+
+* [Référence de l'éditeur de workflows](/users-guide/workflows/editor-reference/) — les nœuds, les connexions, la bibliothèque, les schémas de nœuds courants et les raccourcis en détail.
+* [Nœuds de boucle](/users-guide/workflows/loop-nodes/) — répétez des étapes sur des listes de prompts, d'images ou de valeurs.
+* [Nœuds d'outils pour visages](/users-guide/workflows/face-tools/) — trouvez, masquez et modifiez des visages dans un workflow.
+* [Nœuds de la communauté](/users-guide/workflows/community-nodes/) et [gestionnaire de nœuds personnalisés](/users-guide/workflows/custom-node-manager/) — ajoutez des nœuds écrits par la communauté.
+* Utilisez [Invoke Transfer](/users-guide/workflows/invoke-transfer/) pour copier des workflows, les workflows enregistrés qu'ils appellent et leurs modèles vers une autre installation.
+* [Migrer depuis ComfyUI](/users-guide/workflows/comfyui-migration/) — comment les nœuds ComfyUI familiers correspondent à ceux d'InvokeAI.

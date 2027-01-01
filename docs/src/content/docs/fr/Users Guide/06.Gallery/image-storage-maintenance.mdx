@@ -1,0 +1,60 @@
+---
+title: Maintenance du stockage des images
+description: Déplacez les images existantes vers la disposition de dossiers actuelle, et nettoyez les enregistrements de la galerie et les fichiers d'image qui ne correspondent plus.
+lastUpdated: 2026-10-26
+---
+
+InvokeAI peut déplacer les images existantes vers la disposition de dossiers choisie par [`image_subfolder_strategy`](/configuration/invokeai-yaml/#image-subfolder-strategy). C'est utile après avoir changé la stratégie de sous-dossiers de `flat` vers `date`, `type` ou `hash`, ou pour réorganiser une ancienne bibliothèque d'images.
+
+Cette opération change l'endroit où les fichiers d'image et les vignettes sont stockés sur le disque. Elle ne change ni les noms des images, ni les tableaux, ni les métadonnées de génération, ni les enregistrements de la galerie.
+
+## Accès
+
+Ouvrez **Settings → Server → Image storage**. La liste **Folder layout for new images** modifie `image_subfolder_strategy` immédiatement, pour les images enregistrées à partir de ce moment. En dessous, **Move existing images** indique combien d'images sont stockées hors de la disposition actuelle, l'état de la dernière tâche de déplacement, ainsi que les boutons **Start Move** et **Recover** ; chacun demande une confirmation avant de démarrer.
+
+- **Start Move** est disponible lorsque des images sont stockées hors de la disposition actuelle et qu'aucune tâche interrompue n'attend de reprise. Le serveur le refuse quand même tant qu'un élément de la file d'attente est en attente ou en cours.
+- **Recover** n'est disponible que lorsqu'un déplacement a été interrompu et doit encore être terminé.
+- Les deux boutons sont indisponibles pendant qu'une tâche s'exécute ou qu'un changement de disposition est en cours d'enregistrement. La ligne d'état ou une note sous les boutons indique pourquoi un bouton est indisponible.
+
+Tant qu'une tâche s'exécute et que le réglage Image storage est ouvert, l'état se rafraîchit toutes les quelques secondes et la disposition des dossiers ne peut pas être modifiée. Fermer Settings arrête le rafraîchissement ; rouvrez-le pour voir l'état actuel.
+
+Les administrateurs peuvent lancer des déplacements d'images, forcer la reprise et consulter l'état du déplacement en cours. Si le mode multi-utilisateur est désactivé, l'utilisateur local unique a le même accès. Les utilisateurs non administrateurs en mode multi-utilisateur ne voient pas la section Server et ne peuvent ni lancer ni consulter l'état d'un déplacement d'images.
+
+## Mode maintenance
+
+Les déplacements d'images s'exécutent comme une opération de maintenance. Avant le début d'un déplacement, InvokeAI vérifie qu'aucun travail n'est actif dans la file d'attente. Pendant le déplacement, ou tant qu'un déplacement interrompu attend sa reprise, InvokeAI empêche les lectures d'images, les imports, les suppressions, les tâches de génération et les modifications de la galerie d'entrer en concurrence avec le déplacement sur le système de fichiers.
+
+L'interface affiche l'état du déplacement ou de la reprise jusqu'à ce que la tâche soit terminée ou exige une intervention manuelle. Les images et les vignettes de la galerie peuvent être indisponibles pendant la maintenance ; une galerie ouverte continue de vérifier périodiquement tant que son onglet est visible et les recharge d'elle-même peu après la fin de la maintenance : vous n'avez donc pas besoin d'actualiser la page.
+
+## Reprise après un plantage
+
+Le processus de déplacement résiste aux plantages. InvokeAI enregistre chaque tâche de déplacement dans sa base de données avant de déplacer des fichiers, déplace sur le disque les images en taille réelle et les vignettes, et ne met à jour `images.image_subfolder` qu'une fois le déplacement sur le système de fichiers réussi.
+
+Si InvokeAI s'arrête pendant un déplacement, la reprise relance les tâches incomplètes. Si la reprise rencontre un état ambigu du système de fichiers, par exemple si l'ancien et le nouveau fichier d'image en taille réelle existent tous les deux, ou si aucun n'existe, elle suspend cet élément pour une réparation manuelle au lieu de mettre aveuglément la base de données à jour. Les autres éléments de la même tâche sont quand même finalisés, et le verrou de maintenance est libéré lorsque la tâche est enregistrée comme échouée.
+
+La reprise finalise les tâches déjà enregistrées avant l'arrêt. Les images qui n'avaient pas encore été planifiées dans une tâche de déplacement ne sont pas déplacées par la reprise elle-même. Le réglage Image storage indique combien d'images restent à déplacer ; relancez **Start Move** pour continuer. Tant qu'une tâche est interrompue, **Start Move** reste indisponible et l'état vous demande de lancer **Recover** d'abord.
+
+Les fichiers d'images intermédiaires manquants sont considérés comme déjà nettoyés et n'interrompent pas le déplacement. Les fichiers d'images non intermédiaires manquants, les images illisibles et les images tronquées sont enregistrés comme éléments en échec. Lorsque le fichier en taille réelle se trouve encore à son chemin d'origine, la reprise l'y laisse afin qu'il puisse être réparé ou supprimé sans risque. Si un déplacement précédent sur le système de fichiers a déjà placé le fichier en taille réelle à sa destination, la reprise conserve cette destination et réconcilie la base de données avant d'enregistrer l'élément comme échoué. Une fois le verrou libéré par la reprise, sauvegardez le fichier en échec, puis remplacez-le par une image valide ou supprimez son enregistrement d'image dans la galerie, et relancez **Start Move** si des images restent à déplacer. Ne supprimez pas une ligne active du journal et ne modifiez pas `images.image_subfolder` tant que la maintenance est active.
+
+Avec la stratégie `date`, les images existantes sont déplacées selon leur date de création d'origine, stockée dans la base de données, et non selon le moment où la tâche de maintenance est exécutée.
+
+Les répertoires sources vides laissés par des déplacements réussis sont supprimés lorsque c'est sans risque.
+
+## Maintenance de la galerie
+
+La maintenance de la galerie répare les écarts entre les enregistrements de la galerie et les fichiers d'image sur le disque, par exemple après la suppression manuelle de fichiers, ou lorsque des images ont été laissées par un [utilisateur supprimé](/configuration/multi-user-mode/admin-guide/#deleting-a-user). Les administrateurs l'ouvrent sous **Settings → Data & workspace → Gallery maintenance**.
+
+| Action | Ce qu'elle fait |
+| --- | --- |
+| **Remove records for missing images** | Supprime les enregistrements de la galerie dont le fichier d'image est manquant, avec leurs entrées de recherche d'images (index sémantique). Les vignettes laissées derrière vont dans l'archive. |
+| **Archive untracked files** | Déplace dans l'archive les fichiers d'image qui n'ont aucun enregistrement dans la galerie, et les vignettes sans image. |
+| **Regenerate missing thumbnails** | Crée les vignettes manquantes. Les images originales ne changent pas. |
+
+Chaque action commence par une analyse et montre ce qu'elle modifierait ; rien ne change tant que vous n'avez pas confirmé, et la boîte de dialogue attend la fin de l'action. Si la galerie a changé depuis l'analyse, InvokeAI vous demande de relancer l'analyse. Les actions couvrent les images de tous les comptes, y compris les images des tableaux archivés et les intermédiaires. Elles ne couvrent pas les vidéos.
+
+Avant qu'une action ne change quoi que ce soit, elle sauvegarde la base de données, et les deux actions d'archivage créent un dossier d'archive. Le résultat indique les deux chemins :
+
+- **Database backup :** `databases/backup/backup-<timestamp>-gallery-maintenance-<id>.db`. Avec une [base de données MySQL ou MariaDB](/configuration/external-database/), aucune sauvegarde n'est faite ; sauvegardez-la d'abord avec les outils du serveur.
+- **Archive** (**Remove records for missing images** et **Archive untracked files** uniquement) : un nouveau dossier par exécution, `outputs/images-archive/gallery-maintenance/<action>-<id>/`.
+
+Conservez les deux jusqu'à ce que vous soyez certain de ne plus avoir besoin des enregistrements supprimés ni des fichiers archivés. La maintenance ne réimporte pas les fichiers archivés dans la galerie.

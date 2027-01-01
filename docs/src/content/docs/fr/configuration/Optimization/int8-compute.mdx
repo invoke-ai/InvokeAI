@@ -1,0 +1,137 @@
+---
+title: int8 Compute
+description: Exécutez les builds int8 de ComfyUI sur les cœurs tensoriels int8 des GPU NVIDIA de la série RTX 30 et plus récents, jusqu'à deux fois plus vite.
+lastUpdated: 2026-11-19
+sidebar:
+  order: 6
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+Les builds **int8** de ComfyUI (`int8_tensorwise`, voir [Model Format Support](/users-guide/models/model-format-support/))
+stockent chaque grosse couche sous forme d'entiers de 8 bits. Par défaut, InvokeAI conserve ces poids en int8 et
+décompresse chaque couche en BF16 ou en FP16 juste avant de l'exécuter : vous gagnez de la mémoire, mais chaque couche
+tourne à 0,75–0,97× la vitesse d'une couche en pleine précision.
+
+`int8_compute` est un réglage global qui effectue aussi le **calcul** en int8, sur les cœurs tensoriels int8 du GPU, pour
+les builds int8 **quantifiés avec convrot** : le marqueur `comfy_quant` de chaque couche indique `"convrot": true`, comme
+dans les builds publiés. Chaque couche applique alors une rotation à son entrée, la quantifie en int8 par token, puis
+multiplie int8 par int8.
+
+<BenchmarkChart title="Temps de débruitage sur une RTX 4090, BF16, builds int8 convrot entièrement en VRAM" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 étapes, 1024²" before={5.04} after={2.93} />
+  <BenchmarkRow label="Z-Image Turbo, 8 étapes, 1536²" before={12.78} after={8.95} />
+  <BenchmarkRow label="Z-Image Turbo, 8 étapes, 2048²" before={26.62} after={20.71} />
+  <BenchmarkRow label="FLUX.1 dev, 20 étapes, 1024²" before={15.25} after={7.85} />
+  <BenchmarkRow label="FLUX.1 dev, 20 étapes, 1536²" before={36.2} after={23.88} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 étapes, 1024²" before={9.22} after={4.51} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 étapes, 1536²" before={21.64} after={12.32} />
+  <BenchmarkRow label="FLUX.3 Klein, 16 étapes, 1024²" before={7.01} after={4.07} />
+</BenchmarkChart>
+
+Le gain diminue à mesure que la résolution augmente, car l'attention, que `int8_compute` ne touche pas, occupe une part plus
+grande de chaque étape.
+
+**Les modèles partiellement chargés gagnent le plus.** Une couche encore en mémoire système est copiée vers le GPU en int8
+à chaque étape, soit la moitié des octets du poids décompressé, puis calculée exactement comme une couche résidente. Avec
+tout le transformateur diffusé en flux (`max_cache_vram_gb: 3`, 0 % en VRAM), l'image était identique au bit près à celle
+obtenue avec le modèle entièrement résident :
+
+<BenchmarkChart title="Temps de débruitage sur une RTX 4090, BF16, transformateur diffusé en flux depuis la RAM" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 étapes, 1024²" before={34.43} after={9.04} />
+</BenchmarkChart>
+
+Les autres familles int8 utilisent les mêmes couches, mais n'ont pas été mesurées. Un encodeur de texte int8 convrot
+(`qwen_3_8b_int8_convrot` avec FLUX.2 Klein 9B) fonctionne lui aussi avec ce réglage ; sa vitesse n'a pas été mesurée.
+
+Il est **optionnel**, car la quantification des entrées modifie les valeurs : les images produites avec `int8_compute` ne
+sont pas identiques au pixel près à celles du chemin par défaut avec la même graine. Dans les mesures ci-dessus pour
+Z-Image, FLUX.1 et Krea-2, elles étaient visuellement équivalentes (PSNR de 30–46 dB par rapport au chemin par défaut).
+FLUX.3 Klein a été comparé à bf16 à la place : un PSNR moyen de 34,5 dB avec `int8_compute` et de 33,2 dB sans. Chaque
+chemin est identique au bit près d'une exécution à l'autre, et la part du modèle présente en VRAM ne change pas l'image.
+
+## Prérequis
+
+- **Un GPU NVIDIA de capacité de calcul 8.0 ou supérieure** : série RTX 30, série RTX 40, série RTX 50, A100, H100.
+  Mesuré sur une RTX 4090.
+- **Triton.** L'extra CUDA d'InvokeAI sur Windows x64, Windows ARM64 et Linux l'inclut (sur Windows, le paquet
+  `triton-windows`). Une [installation manuelle](/start-here/manual/) sans l'extra `cuda` doit installer la version qui
+  correspond au PyTorch d'InvokeAI, comme décrit sous [SageAttention](/configuration/optimization/sage-attention/#windows).
+- **Un build int8 quantifié avec convrot**, comme tous les builds publiés.
+
+Tout le reste retombe automatiquement sur le chemin par défaut : AMD (ROCm), Apple silicon (MPS), Intel (XPU), le CPU, les
+anciens GPU NVIDIA et les installations manuelles sous Windows ARM64 sans l'extra `cuda`.
+
+## Activation
+
+Définissez-le dans votre [`invokeai.yaml`](/configuration/invokeai-yaml/) et redémarrez InvokeAI :
+
+```yaml
+int8_compute: true
+```
+
+La première génération qui l'utilise écrit dans le journal, une fois par GPU :
+
+```
+int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor cores.
+```
+
+Si un appareil ne peut pas l'utiliser, le journal en donne la raison une seule fois (par exemple, Triton est absent :
+`int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), et cet appareil conserve le
+chemin par défaut. Lorsqu'un modèle se charge avec des couches que ce réglage ne couvre pas, le journal les compte, par
+exemple
+`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+
+:::note[La première image marque une pause]
+Les noyaux sont ajustés une fois par forme de couche et par tranche de nombre de tokens. La première image après
+l'activation prend environ **35 secondes** de plus ; une taille ultérieure qui tombe dans une nouvelle tranche de nombre
+de tokens ajoute environ 1–5 secondes. Triton met les résultats en cache sur le disque (`~/.triton/cache`, ou
+`TRITON_CACHE_DIR`) : après un redémarrage, l'ajustement vient donc du cache, et les autres tailles de la même tranche ne
+le paient plus.
+:::
+
+## Ce qui reste sur le chemin par défaut
+
+`int8_compute` ne change que la façon dont les couches int8 avec rotation effectuent leurs multiplications. Les couches
+suivantes continuent de décompresser leurs poids :
+
+| Couche | Raison |
+| --- | --- |
+| Quantifiée sans convrot | Sans la rotation, un seul canal aberrant fixe l'échelle de tout un token, là où la quantification par token perd le plus. Aucun build de ce type n'a été mesuré. |
+| Marquée pleine précision par le checkpoint (`full_precision_matrix_mult`) | L'auteur du modèle l'a signalée comme sensible. |
+| Rotation par groupes d'une autre taille que 256 | Les noyaux sont conçus pour 256, valeur que tous les builds publiés utilisent. |
+| Exécutée en FP32 | Les noyaux ne fonctionnent qu'en BF16 et en FP16. |
+
+Les LoRA fonctionnent comme d'habitude : ils s'appliquent à côté de la couche int8 dans la précision de calcul, ne sont
+jamais quantifiés et ne changent pas le chemin que la couche emprunte. Les patchs DoRA, ainsi que les couches LoKr et LoHa
+avec une magnitude DoRA, fonctionnent eux aussi, avec ou sans `int8_compute` : ils reçoivent le poids déquantifié. Les
+couches DoRA sur un transformateur quantifié déquantifient leur poids à chaque étape, elles sont donc plus lentes que les
+couches LoRA simples : avec un LoRA DoRA de 400 couches, Anima-2.9B int8 débruite du 1024² en 30 étapes en environ 30 s,
+contre 18 s avec le même LoRA en LoRA simple.
+
+<details>
+<summary>Mémoire</summary>
+
+Une fois ajustés, les noyaux n'exigent jamais plus de mémoire de travail que le chemin par défaut n'en réserve déjà pour
+décompresser une couche : ils quantifient l'entrée par tranches d'au plus deux fois la largeur de sortie de la couche, et
+copient vers le GPU, en int8, une couche encore en mémoire système, à la moitié de la taille du poids décompressé. Le
+premier appel pour chaque forme de couche et chaque tranche de nombre de tokens peut brièvement demander un peu plus :
+l'ajustement utilise un tampon de la taille du cache L2 du GPU (72 Mo sur une RTX 4090), et la vérification par rapport au
+chemin par défaut qui suit conserve 256 lignes de la sortie de la couche pour chaque chemin.
+
+</details>
+
+<details>
+<summary>En cas de problème</summary>
+
+InvokeAI compare le premier résultat de chaque forme de couche et de chaque tranche de nombre de tokens au chemin par
+défaut. S'il ne correspond pas, ou si un noyau échoue, le journal affiche un avertissement et ce GPU utilise le chemin par
+défaut jusqu'au redémarrage. En général, la génération continue ; une panne qui rend le GPU inutilisable (comme un accès
+mémoire illégal) la fait échouer, et le chemin par défaut ne peut pas s'en remettre non plus.
+
+Le manque de mémoire n'est pas intercepté : une fois les noyaux ajustés, le chemin par défaut n'y tiendrait pas non plus.
+Si une erreur de mémoire insuffisante apparaît uniquement sur la première image d'une nouvelle taille, définissez
+`int8_compute: false` pour écarter l'ajustement.
+
+</details>

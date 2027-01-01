@@ -1,0 +1,139 @@
+---
+title: FAQ
+lastUpdated: 2026-12-14
+---
+
+import { LinkCard } from '@astrojs/starlight/components';
+
+Si les étapes de dépannage de cette page ne vous permettent pas de démarrer, [créez un ticket][create an issue] ou rejoignez [Discord][discord] pour obtenir de l'aide.
+
+## Comment installer
+
+<LinkCard
+  title="Guide d'installation"
+  description="Instructions pas à pas pour installer et lancer Invoke."
+  href="../../start-here/installation"
+/>
+
+## Pourquoi Invoke vous demande de vous connecter
+
+Depuis Invoke 7, Invoke vous demande de créer un compte la première fois que vous l'ouvrez. C'est un compte local : Invoke le conserve sur l'ordinateur où il s'exécute et n'envoie rien à son sujet. La [FAQ de connexion](/configuration/multi-user-mode/sign-in-faq/) répond aux questions courantes à ce sujet.
+
+## Télécharger des modèles et utiliser des modèles existants
+
+L'onglet Model Manager de l'interface propose plusieurs façons d'installer des modèles, y compris à partir de modèles que vous avez déjà téléchargés. Une fenêtre vous y renvoie au premier démarrage. Pour en savoir plus, consultez la [documentation d'installation des modèles][model install docs].
+
+## Modèles manquants après la mise à jour depuis la v3
+
+Si certains modèles manquent après la mise à jour depuis la v3, c'est probablement qu'ils n'étaient pas correctement enregistrés avant la mise à jour et que la migration ne les a pas repris.
+
+Vous pouvez corriger cela avec l'onglet `Scan Folder` du Model Manager. Les modèles se trouvent soit dans l'ancien dossier `autoimport`, désormais inutilisé, soit dans votre dossier `models`.
+
+- Repérez et copiez le chemin de l'ancien dossier `autoimport` de votre installation, à l'intérieur du dossier principal d'installation.
+- Ouvrez le Model Manager et cliquez sur `Scan Folder`.
+- Collez le chemin et lancez l'analyse.
+- IMPORTANT : décochez `Inplace install`.
+- Cliquez sur `Install All` pour installer tous les modèles trouvés, ou installez seulement ceux que vous voulez.
+
+Ensuite, repérez et copiez le chemin du dossier `models` de votre installation (il peut s'agir de votre dossier de modèles personnalisé ou du dossier `models` à l'intérieur du dossier principal d'installation).
+
+Suivez les mêmes étapes pour analyser et importer les modèles manquants.
+
+## La v6 ne démarre plus après un essai de la v7
+
+Dès que la v7 a tourné sur une installation, elle a mis à jour la base de données, et les versions plus anciennes ne peuvent plus l'utiliser. À partir de la v6.14, elles s'arrêtent au démarrage avec `Database contains unknown applied migration IDs`. La v6.13 et les versions antérieures peuvent démarrer, mais sur une base de données pour laquelle elles n'ont pas été conçues : elles risquent de mal se comporter ou de l'endommager, arrêtez-les. Continuez à utiliser la v7, ou restaurez la sauvegarde que la v7 a faite de votre base de données v6 avant de lancer une version plus ancienne. [Passer à la v7](/start-here/upgrading/) explique quelle sauvegarde restaurer et comment.
+
+## Génération lente
+
+- Consultez la [configuration requise][system requirements] pour vérifier que votre système peut générer des images.
+- Suivez le [guide du mode VRAM réduite][Low VRAM mode guide] pour optimiser les performances.
+- Vérifiez que vos générations s'exécutent sur votre GPU (si vous en avez un). Invoke indique au démarrage ce qu'il utilise pour la génération. Si votre GPU n'est pas utilisé, réinstallez et veillez à choisir l'option GPU adaptée.
+- Si vous êtes sous Windows avec un GPU Nvidia dédié, vous avez peut-être dépassé la capacité de VRAM de votre GPU et déclenché le « sysmem fallback » de Nvidia. Le [guide du mode VRAM réduite][Low VRAM mode guide] explique comment désactiver ce comportement.
+
+## Erreur Triton au démarrage
+
+Invoke utilise Triton pour [SageAttention](/configuration/optimization/sage-attention/) et pour le calcul int8 facultatif. Les installations sans Triton peuvent ignorer l'erreur : CPU, macOS, AMD sous Windows et installations manuelles sous Windows sans l'extra `cuda`. L'extra CUDA inclut `triton-windows` sous Windows ARM64 ; une installation manuelle ARM64 sans l'extra a besoin de Triton 3.8 pour PyTorch 2.14. Les autres installations NVIDIA incluent Triton (sous Windows, le paquet `triton-windows`) ; l'erreur y signifie donc que Triton est cassé ou ne correspond pas à PyTorch. Réparez l'installation depuis le lanceur, ou relancez la commande d'installation manuelle.
+
+## Exécutable ffmpeg introuvable (Windows sur ARM64)
+
+Les nœuds vidéo et les vignettes de vidéo utilisent `ffmpeg`. Sur toutes les autres plateformes, le paquet `imageio-ffmpeg` embarque le binaire ; il n'existe pas de build pour Windows ARM64, donc sur ARM64 Invoke utilise le `ffmpeg` de votre `PATH`. Installez-en un (un build x64 fonctionne sous l'émulation de Windows) ou faites pointer la variable d'environnement `IMAGEIO_FFMPEG_EXE` vers un `ffmpeg.exe`, puis redémarrez Invoke.
+
+## La mise à jour échoue sous Windows sur ARM64 avec une erreur torch ou `win_amd64`
+
+Votre installation utilise un Python x86_64 exécuté sous l'émulation de Windows, ce que l'Invoke Launcher et `uv` mettent en place sur Windows ARM64 si vous ne demandez pas l'interpréteur natif. Python 3.12 signale le processeur ARM64 physique même sous émulation ; le programme d'installation sélectionne donc les paquets ARM64, qu'un Python x86_64 ne peut pas installer : le seul build de torch pour Windows ARM64 est le build natif de NVIDIA. Réinstallez avec un Python ARM64 natif, comme l'explique le guide d'[installation manuelle](../../start-here/manual) (demandez `cpython-3.12-windows-aarch64-none`) ; vos modèles, vos images et votre base de données restent là où ils sont.
+
+## Copie impossible sous Firefox
+
+Par défaut, Firefox n'autorise pas Invoke à accéder directement au presse-papiers. Certaines fonctions de copie peuvent donc ne pas fonctionner. Vous pouvez corriger cela en configurant Firefox pour autoriser l'écriture dans le presse-papiers :
+
+- Ouvrez `about:config` et cliquez sur le bouton Accept
+- Recherchez `dom.events.asyncClipboard.clipboardItem`
+- Réglez-le sur `true` en cliquant sur la bascule
+- Redémarrez Firefox
+
+## Reproduire une image trouvée en ligne
+
+La plupart des images d'exemple accompagnées de prompts que vous trouverez sur Internet ont été générées avec d'autres logiciels ; vous ne pouvez donc pas vous attendre à des résultats identiques. Pour reproduire une image, vous devez reproduire exactement les réglages et les étapes de traitement, notamment (sans s'y limiter) le modèle, les prompts positif et négatif, la graine, l'échantillonneur, la taille exacte de l'image, les éventuelles étapes d'agrandissement, etc.
+
+## Même graine, image différente après une mise à jour
+
+Invoke tire désormais son bruit à graine en `float32`, car PyTorch 2.13 a modifié ses nombres aléatoires en demi-précision. Pour SD1.5, SDXL, SD3, FLUX.1, FLUX.2, CogView4 et l'amélioration de variance de graine de Z-Image, une même graine donne donc une image différente de celle d'avant cette mise à jour. Sous Windows et Linux, les anciennes images ne peuvent pas être reproduites à l'identique. Sous macOS, réglez `noise_dtype: float16` dans le [fichier de configuration][configuration docs] pour conserver les images que vos graines donnaient auparavant.
+
+## Fichier de configuration invalide
+
+Tout semble s'installer correctement, mais vous obtenez une `ValidationError` au démarrage de l'application.
+
+Elle vient d'un réglage invalide dans le fichier de configuration `invokeai.yaml`. Le message d'erreur doit vous indiquer ce qui ne va pas.
+
+Consultez la [documentation de configuration][configuration docs] pour en savoir plus sur les réglages et la manière de les définir.
+
+## Erreurs de mémoire insuffisante
+
+Les modèles sont volumineux, la VRAM coûte cher, et vous pouvez rencontrer des erreurs de mémoire insuffisante en générant des images. Suivez notre [guide du mode VRAM réduite][Low VRAM mode guide] pour configurer Invoke et les éviter.
+
+Si les générations continuent d'échouer avec des erreurs de GPU après une erreur de mémoire insuffisante, videz le cache des modèles : ouvrez **Cache** dans l'en-tête du panneau **Queue** et cliquez sur **Clear** dans la ligne **Models**. Sur un serveur partagé par plusieurs personnes, seuls les administrateurs voient **Cache**. Si Invoke signale ensuite que la mémoire du GPU n'a pas été libérée, redémarrez Invoke.
+
+## Fuite de mémoire (Linux)
+
+Si vous constatez une fuite de mémoire, elle peut venir de la fragmentation de la mémoire lorsque des modèles sont chargés ou déplacés du CPU vers le GPU.
+
+Pour la contourner, vous pouvez régler l'allocation de mémoire avec une variable d'environnement :
+
+```bash
+# Force blocks >1MB to be allocated with `mmap` so that they are released to the system immediately when they are freed.
+MALLOC_MMAP_THRESHOLD_=1048576
+```
+
+:::caution[Compromis entre vitesse et mémoire]
+  Vos générations peuvent être globalement plus lentes lorsque vous définissez cette variable d'environnement.
+:::
+
+:::note[Peut dépendre de l'implémentation de `libc`]
+  On ne sait pas si ce problème se produit avec d'autres implémentations de `libc`, comme `musl`.
+
+  Si vous rencontrez ce problème et que votre système utilise une autre implémentation, essayez cette variable d'environnement et dites-nous si elle le résout.
+:::
+
+<h3>Discussion détaillée</h3>
+
+Python (et PyTorch) s'appuie sur l'allocateur de mémoire de la bibliothèque C standard (`libc`). Sous Linux, avec l'implémentation GNU de la bibliothèque C standard (`glibc`), nous avons observé que nos schémas d'accès à la mémoire provoquent une fragmentation sévère.
+
+Cette fragmentation laisse de grandes quantités de mémoire libérée qui ne peut pas être rendue au système d'exploitation. Le chargement des modèles depuis le disque et leur déplacement entre CPU et CUDA semblent être les opérations qui contribuent le plus à la fragmentation.
+
+Ce problème de fragmentation peut provoquer des plantages par manque de mémoire lors de changements fréquents de modèle, même si `max_cache_ram_gb` (la taille maximale du cache en RAM) est réglé sur une valeur raisonnable (par exemple un plantage avec `max_cache_ram_gb: 16` sur un système doté de 32 Go de RAM).
+
+Ce problème existe peut-être aussi sur d'autres systèmes d'exploitation et avec d'autres implémentations de `libc`. Mais, au moment de la rédaction, il n'a été étudié que sous Linux avec `glibc`.
+
+Pour mieux comprendre le fonctionnement de l'allocateur de mémoire de `glibc`, consultez ces références :
+
+- Notions de base : [The GNU Allocator](https://www.gnu.org/software/libc/manual/html_node/The-GNU-Allocator.html)
+- Détails : [Malloc Internals](https://sourceware.org/glibc/wiki/MallocInternals)
+
+Notez la différence entre la mémoire allouée sous forme de blocs dans une arène et celle allouée avec `mmap`. Avec la configuration par défaut de `glibc`, la plupart des tenseurs de modèle sont alloués sous forme de blocs dans une arène, ce qui les expose au problème de fragmentation.
+
+[model install docs]: /users-guide/models/introduction/
+[system requirements]: ../../start-here/system-requirements
+[Low VRAM mode guide]: /configuration/optimization/low-vram-mode/
+[create an issue]: https://github.com/invoke-ai/InvokeAI/issues
+[discord]: https://discord.gg/ZmtBAhwWhy
+[configuration docs]: ../../configuration/invokeai-yaml
