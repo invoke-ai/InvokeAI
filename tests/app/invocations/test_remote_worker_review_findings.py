@@ -135,6 +135,43 @@ def test_two_free_host_slots_follow_the_queue_policy(
     assert poll() == [second]
 
 
+@pytest.mark.parametrize("first_to_refresh", ["alice", "bob"])
+def test_a_contested_slot_waits_until_every_rival_has_chosen_again(lanes, first_to_refresh):
+    slots = pool._RemoteHostSlots()
+    slots.set_capacity(2)
+    bob, bob_second, alice = lanes
+    wait_in_line(slots, bob, "bob", 3, False)
+    wait_in_line(slots, bob_second, "bob", 3, False)
+    assert bob(slots.acquire)
+    wait_in_line(slots, alice, "alice", 2, False)
+    bob(slots.record_claim, "bob")
+
+    # Bob's next job is now his retried job 1, older than Alice's job 2.
+    refreshes = [(alice, "alice", 2), (bob_second, "bob", 1)]
+    if first_to_refresh == "bob":
+        refreshes.reverse()
+    wait_in_line(slots, *refreshes[0], False)
+    assert not alice(slots.acquire)
+    assert not bob_second(slots.acquire)
+    wait_in_line(slots, *refreshes[1], False)
+    assert not alice(slots.acquire)
+    assert bob_second(slots.acquire)
+
+
+def test_a_rival_that_leaves_instead_of_choosing_again_does_not_hold_the_slot(lanes):
+    slots = pool._RemoteHostSlots()
+    slots.set_capacity(2)
+    bob, bob_second, alice = lanes
+    wait_in_line(slots, bob, "bob", 1, False)
+    wait_in_line(slots, bob_second, "bob", 1, False)
+    assert bob(slots.acquire)
+    bob(slots.record_claim, "bob")
+    wait_in_line(slots, alice, "alice", 2, False)
+    assert not alice(slots.acquire)
+    bob_second(slots.leave_line)
+    assert alice(slots.acquire)
+
+
 def test_a_lease_released_without_a_claim_costs_no_turn(lanes, monkeypatch):
     monkeypatch.setattr(pool, "_LAST_SERVED", {})
     slots = pool._RemoteHostSlots()
@@ -345,6 +382,151 @@ def test_local_preference_still_expires_while_another_account_holds_the_host(cla
     assert pool.ensure_remote_worker_pool(services, 1)
     assert finished.wait(15), f"stranded after {order}"
     assert order.index(1) < len(order) - 1, order
+
+
+@pytest.fixture
+def contested_host(claims, monkeypatch):
+    """One slot shared by Alice and Bob, with an idle Local worker that never claims anything."""
+    services, items, workers = claims
+    enable_accounts(services, "FIFO")
+    workers["bob"] = workers["alice"]
+    monkeypatch.setattr(pool, "_configured_global_capacity", lambda: 16)
+    monkeypatch.setattr(pool, "_local_worker_reservation", LOCAL_WORKER_RESERVATION)
+
+    def roots(_services, *, queue_id, user_id, statuses):
+        """Order roots as the queue does; the shared environment ignores priority."""
+        found = {
+            item_id: getattr(item, "priority", 0)
+            for item_id, item in tuple(items.items())
+            if item.user_id == user_id and item.status in statuses
+        }
+        return dict(sorted(found.items(), key=lambda root: (-root[1], root[0])))
+
+    monkeypatch.setattr(pool, "_queue_root_priorities", roots)
+    idle = [1]
+    services.session_processor = SimpleNamespace(get_available_local_worker_count=lambda: idle[0])
+    started: dict[int, float] = {}
+
+    def run(_services, item, *_args):
+        started[item.item_id] = time.monotonic()
+        time.sleep(0.05)
+        item.status = "completed"
+        return "completed"
+
+    monkeypatch.setattr(pool, "_run_remote_job", run)
+
+    def finish():
+        deadline = time.monotonic() + 20
+        while any(item.status != "completed" for item in items.values()):
+            assert time.monotonic() < deadline, f"stranded after {list(started)}"
+            time.sleep(0.01)
+        return list(started)
+
+    return services, items, idle, started, finish
+
+
+def distributed(item_id, user_id, **fields):
+    item = queued(item_id, user_id, mode="Distributed", **fields)
+    item.status = "pending"
+    return item
+
+
+def test_local_preference_expires_while_the_account_loses_with_other_work(contested_host, monkeypatch):
+    services, items, _, _, finish = contested_host
+    monkeypatch.setattr(pool, "_LOCAL_PREFERENCE_GRACE_SECONDS", 0.2)
+    items[1] = distributed(1, "alice", priority=10)
+    items.update({item_id: queued(item_id, "bob", priority=5) for item_id in range(2, 22)})
+    items[100] = queued(100, "alice", priority=0)
+    assert pool.ensure_remote_worker_pool(services, 2)
+    assert pool.ensure_remote_worker_pool(services, 1)
+    order = finish()
+    # Job 1 outranks Bob's work once an idle Local worker has had its chance to take it.
+    assert order.index(1) < 15, order
+    assert order[-1] == 100
+
+
+def test_waiting_with_remote_only_work_does_not_use_up_local_preference(contested_host, monkeypatch):
+    services, items, _, started, finish = contested_host
+    monkeypatch.setattr(pool, "_LOCAL_PREFERENCE_GRACE_SECONDS", 0.5)
+    items.update({item_id: queued(item_id, "bob", priority=5) for item_id in range(2, 32)})
+    items[100] = queued(100, "alice", priority=0)
+    assert pool.ensure_remote_worker_pool(services, 2)
+    assert pool.ensure_remote_worker_pool(services, 100)
+    time.sleep(0.8)
+    assert 100 not in started
+    arrived = time.monotonic()
+    items[101] = distributed(101, "alice", priority=10)
+    finish()
+    assert started[101] - arrived >= 0.45
+
+
+def test_a_lease_taken_without_a_job_is_given_back_when_a_rival_arrives(contested_host, monkeypatch):
+    services, items, idle, _, finish = contested_host
+    monkeypatch.setattr(pool, "_LOCAL_PREFERENCE_GRACE_SECONDS", 30)
+    probing, bob_waiting, release = (threading.Event() for _ in range(3))
+
+    def probe():
+        probing.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_: SimpleNamespace(get_current_item=probe))
+    join = pool._RemoteHostSlots.wait_in_line
+
+    def observed_wait(self, waiter):
+        join(self, waiter)
+        if waiter.user_id == "bob":
+            bob_waiting.set()
+
+    monkeypatch.setattr(pool._RemoteHostSlots, "wait_in_line", observed_wait)
+    try:
+        # Alice's only job is reserved for the Local worker, so she waits without a job to rank.
+        items[2] = distributed(2, "alice")
+        assert pool.ensure_remote_worker_pool(services, 2)
+        assert probing.wait(5)
+        items[1] = queued(1, "bob")
+        assert pool.ensure_remote_worker_pool(services, 1)
+        assert bob_waiting.wait(5)
+        idle[0] = 0
+        release.set()
+        assert finish() == [1, 2]
+    finally:
+        release.set()
+
+
+def test_a_claim_during_job_selection_makes_the_choice_stale(claims, monkeypatch):
+    services, items, workers = claims
+    enable_accounts(services, "FIFO")
+    worker = workers["bob"]
+    items.update({1: queued(1, "bob"), 3: queued(3, "bob")})
+    bob = pool._RemoteWorkerPool(services, "default", "bob")
+    bob._retry_turns[1] = 3
+    slots = pool._slot_lock(worker)
+    exclusions = pool._admission_retry_exclusions
+    claimed: list[bool] = []
+
+    def claim_and_requeue(*args):
+        # Bob's other lane claims job 3, which is then safely requeued behind job 1.
+        if not claimed:
+            claimed.append(True)
+            with bob._claim_guard:
+                bob._retry_turns[3] = 3
+                slots.record_claim("bob")
+        return exclusions(*args)
+
+    monkeypatch.setattr(pool, "_admission_retry_exclusions", claim_and_requeue)
+    waiters = []
+
+    def observed_wait(waiter):
+        waiters.append(waiter)
+        if len(waiters) == 2:
+            bob._stop_event.set()
+
+    monkeypatch.setattr(slots, "wait_in_line", observed_wait)
+    monkeypatch.setattr(slots, "acquire", lambda blocking=False: False)
+    bob._run_lane(worker)
+    first, second = waiters
+    assert first.item_id == 3 and first.claims != slots.claim_count()
+    assert second.item_id == 1 and second.claims == slots.claim_count()
 
 
 @pytest.mark.parametrize("capacity_wait", [False, True])
