@@ -1,4 +1,3 @@
-import type { CanvasLayerContract } from '@workbench/canvas-engine/contracts';
 import type { StubRasterSurface } from '@workbench/canvas-engine/render/raster.testStub';
 import type { WarpRasterExecutor, WarpRenderRequest } from '@workbench/canvas-engine/render/warp/warpRasterService';
 import type { LayerWarp } from '@workbench/canvas-engine/transform/warp/warpContracts';
@@ -15,8 +14,6 @@ import { createWarp } from '@workbench/canvas-engine/transform/warp/warpMap';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createWarpPreviewController, WARP_PREVIEW_DRAFT_PIXELS } from './warpPreview';
-
-const layer = { id: 'a', type: 'raster' } as unknown as CanvasLayerContract;
 
 /** The top edge pulled in by a tenth on each side: a perspective trapezoid inside the domain. */
 const trapezoid = (domain: Rect): LayerWarp => {
@@ -84,8 +81,7 @@ const setup = (domain: Rect, budgetBytes = 1024 * 1024 * 1024) => {
     backend,
     derivedSurfaces: createDerivedSurfaceCache(),
     displayedVersion: () => undefined,
-    getAdjustedSurface: () => null,
-    getLayer: (layerId) => (layerId === 'a' ? layer : null),
+    getDisplay: (layerId) => (layerId === 'a' ? { adjusted: null, adjustmentsKey: '', kind: 'raster' } : null),
     getSession: () => state.session,
     getWarp: () => state.warp,
     invalidate,

@@ -5,7 +5,6 @@
  * next lands. A processing session (the bake) keeps showing it without the worker source.
  */
 
-import type { CanvasLayerContract } from '@workbench/canvas-engine/contracts';
 import type {
   RasterMemoryBudgetController,
   RasterMemoryLease,
@@ -18,10 +17,8 @@ import type { WarpRasterService, WarpRenderResult } from '@workbench/canvas-engi
 import type { LayerWarp } from '@workbench/canvas-engine/transform/warp/warpContracts';
 import type { Mat2d, Rect, Vec2 } from '@workbench/canvas-engine/types';
 
-import { isMaskLayer } from '@workbench/canvas-engine/document/sources';
 import { invert } from '@workbench/canvas-engine/math/mat2d';
 import { intersect, isEmpty, roundOut, transformBounds, union } from '@workbench/canvas-engine/math/rect';
-import { adjustmentsKey } from '@workbench/canvas-engine/render/adjustments';
 import { renderControlTransparency } from '@workbench/canvas-engine/render/controlTransparency';
 import { imageDataOf } from '@workbench/canvas-engine/render/exactAdjustments';
 import { MAX_WARP_SIDE } from '@workbench/canvas-engine/transform/warp/warpLimits';
@@ -58,17 +55,23 @@ export interface WarpPreviewResult {
   readonly preview: LayerPreviewComposite;
 }
 
+/** How the compositor displays a layer's committed pixels; `adjusted` is null when a raster layer draws them raw. */
+export type WarpPreviewDisplay =
+  | { readonly kind: 'raster'; readonly adjusted: RasterSurface | null; readonly adjustmentsKey: string }
+  | { readonly kind: 'control-transparency' }
+  | { readonly kind: 'mask' }
+  | { readonly kind: 'pixels' };
+
 export interface WarpPreviewDeps {
   readonly backend: RasterBackend;
   readonly service: Pick<WarpRasterService, 'load' | 'render' | 'reserve' | 'unload'>;
   readonly memory: Pick<RasterMemoryBudgetController, 'trackDetached'>;
   readonly layerCache: Pick<LayerCacheStore, 'peek'>;
   readonly derivedSurfaces: DerivedSurfaceCache;
-  /** The compositor's provider: the display's adjusted copy of a raster layer, null for raw pixels. */
-  readonly getAdjustedSurface: (layer: CanvasLayerContract, entry: LayerCacheEntry) => RasterSurface | null;
+  /** Null when the document has no such layer. */
+  readonly getDisplay: (layerId: string, entry: LayerCacheEntry) => WarpPreviewDisplay | null;
   readonly getSession: () => { readonly layerId: string; readonly processing?: boolean } | null;
   readonly getWarp: () => LayerWarp | null;
-  readonly getLayer: (layerId: string) => CanvasLayerContract | null;
   /** Changes when a layer's displayed pixels change without a cache version (a spatial result landing). */
   readonly displayedVersion: (layerId: string) => number | undefined;
   readonly isGestureActive: () => boolean;
@@ -198,19 +201,22 @@ export const createWarpPreviewController = (deps: WarpPreviewDeps): WarpPreviewC
   };
 
   const describeSource = (layerId: string, domain: Rect): DisplayedSource | null => {
-    const layer = deps.getLayer(layerId);
     const entry = deps.layerCache.peek(layerId);
-    if (!layer || !entry || entry.stale || isEmpty(entry.rect) || entry.surface.width <= 0) {
+    if (!entry || entry.stale || isEmpty(entry.rect) || entry.surface.width <= 0) {
+      return null;
+    }
+    const display = deps.getDisplay(layerId, entry);
+    if (!display) {
       return null;
     }
     const rect = { ...entry.rect };
     const base = `${entry.version}@${rect.x},${rect.y},${rect.width},${rect.height}>${domain.x},${domain.y},${domain.width},${domain.height}`;
-    if (layer.type === 'raster') {
-      const adjusted = deps.getAdjustedSurface(layer, entry) ?? entry.surface;
-      const extra = `${adjustmentsKey(layer.adjustments)}:${deps.displayedVersion(layerId) ?? '-'}`;
+    if (display.kind === 'raster') {
+      const adjusted = display.adjusted ?? entry.surface;
+      const extra = `${display.adjustmentsKey}:${deps.displayedVersion(layerId) ?? '-'}`;
       return { displayed: true, domain, rect, surface: adjusted, token: `r${objectId(adjusted)}:${base}:${extra}` };
     }
-    if (layer.type === 'control' && layer.withTransparencyEffect) {
+    if (display.kind === 'control-transparency') {
       // The compositor's own slot, so the preview adds no derived surface of its own.
       const effect = deps.derivedSurfaces.get({
         create: (target) =>
@@ -224,11 +230,11 @@ export const createWarpPreviewController = (deps: WarpPreviewDeps): WarpPreviewC
       return { displayed: true, domain, rect, surface: effect, token: `c${objectId(effect)}:${base}` };
     }
     return {
-      displayed: !isMaskLayer(layer),
+      displayed: display.kind !== 'mask',
       domain,
       rect,
       surface: entry.surface,
-      token: `${layer.type}${objectId(entry.surface)}:${base}`,
+      token: `${display.kind}${objectId(entry.surface)}:${base}`,
     };
   };
 

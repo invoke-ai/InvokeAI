@@ -170,7 +170,7 @@ import {
 import { createPointerPipeline, type PointerPipeline } from '@workbench/canvas-engine/input/pointerPipeline';
 import { createWheelInput } from '@workbench/canvas-engine/input/wheel';
 import { containsPoint, intersect, isEmpty, union } from '@workbench/canvas-engine/math/rect';
-import { hasSpatialAdjustments } from '@workbench/canvas-engine/render/adjustments';
+import { adjustmentsKey, hasSpatialAdjustments } from '@workbench/canvas-engine/render/adjustments';
 import { createColorSampler } from '@workbench/canvas-engine/render/colorSample';
 import {
   compositeDocument,
@@ -220,7 +220,13 @@ import type { LayerTransformOverride, StrokeCommittedEvent, Tool, ToolContext } 
 import { createBitmapStore, type BitmapStore } from './document/bitmapStore';
 import { createDocumentMirror, type DocumentMirror } from './document/documentMirror';
 import { decideLayerChange, nextThumbnailDisplayToken } from './document/layerChangeDecision';
-import { getSourceBounds, getSourceContentRect, isRenderableLayer, renderableSourceOf } from './document/sources';
+import {
+  getSourceBounds,
+  getSourceContentRect,
+  isMaskLayer,
+  isRenderableLayer,
+  renderableSourceOf,
+} from './document/sources';
 import { collectCanvasFontReferences, replaceCanvasFontReferences } from './fontReferences';
 import { createLayerExportGuards, isSupportedExportSource, layerUnreadable } from './layerExportGuards';
 import { createLayerRasterizer } from './layerRasterizer';
@@ -1611,8 +1617,23 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     backend,
     derivedSurfaces: derivedSurfaceCache,
     displayedVersion: (layerId) => stores.thumbnailVersion.get(layerId),
-    getAdjustedSurface,
-    getLayer: (layerId) => getDocumentLayer(mirror.getDocument(), layerId) ?? null,
+    getDisplay: (layerId, entry) => {
+      const layer = getDocumentLayer(mirror.getDocument(), layerId);
+      if (!layer) {
+        return null;
+      }
+      if (layer.type === 'raster') {
+        return {
+          adjusted: getAdjustedSurface(layer, entry),
+          adjustmentsKey: adjustmentsKey(layer.adjustments),
+          kind: 'raster',
+        };
+      }
+      if (layer.type === 'control' && layer.withTransparencyEffect) {
+        return { kind: 'control-transparency' };
+      }
+      return { kind: isMaskLayer(layer) ? 'mask' : 'pixels' };
+    },
     getSession: () => stores.transformSession.get(),
     getWarp: () => stores.transformWarp.get(),
     invalidate: (layerId, rect) => scheduler.invalidate({ damage: { layerId, rect }, layers: [layerId] }),
