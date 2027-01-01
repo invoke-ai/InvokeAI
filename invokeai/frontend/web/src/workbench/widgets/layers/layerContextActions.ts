@@ -6,7 +6,6 @@ import type {
   CanvasLayerContract,
   InpaintMaskMergeEligibility,
   LayerStackMoveKind,
-  TransformMode,
 } from '@workbench/canvas-engine/api';
 import type { LucideIcon } from 'lucide-react';
 
@@ -46,7 +45,6 @@ import {
   EyeOffIcon,
   FolderPlusIcon,
   GaugeIcon,
-  Grid3x3Icon,
   HazeIcon,
   ImageIcon,
   ImagePlusIcon,
@@ -102,7 +100,6 @@ export type LayerContextActionId =
   | 'open-properties'
   | 'rename'
   | 'transform'
-  | 'warp'
   | 'fit-to-bbox'
   | 'flip-horizontal'
   | 'flip-vertical'
@@ -191,8 +188,7 @@ export interface LayerContextActionEffects {
   startSelectObject(layerId: string): void;
   selectPixels(): Promise<void>;
   startFilter(layerId: string): void;
-  /** Free unless `mode` asks otherwise. */
-  transform(mode?: TransformMode): void;
+  transform(): void;
   fitToBbox(): void;
   flip(direction: 'horizontal' | 'vertical'): void;
   openProperties(): void;
@@ -663,18 +659,6 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     order: 10,
     section: 'primary',
     supportedLayerTypes: ['raster', 'control', 'vector', 'inpaint_mask', 'regional_guidance'],
-  },
-  {
-    defaultLabel: 'Warp',
-    handler: ({ effects }) => effects.transform('warp'),
-    icon: Grid3x3Icon,
-    id: 'warp',
-    isEnabled: hasTransformablePixels,
-    isVisible: alwaysVisible,
-    labelKey: 'widgets.layers.actions.warp',
-    order: 11,
-    section: 'primary',
-    supportedLayerTypes: ['raster', 'control', 'inpaint_mask', 'regional_guidance'],
   },
   {
     defaultLabel: 'Rename',

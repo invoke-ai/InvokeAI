@@ -4,7 +4,7 @@ import type {
   CanvasRasterLayerContractV2,
 } from '@workbench/canvas-engine/contracts';
 
-import { createControlLayer, createVectorLayer } from '@workbench/canvas-engine/api';
+import { createControlLayer } from '@workbench/canvas-engine/api';
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { describe, expect, it } from 'vitest';
 
@@ -86,7 +86,6 @@ describe('getLayerContextMenuLayout', () => {
         items: [
           'open-properties',
           'transform',
-          'warp',
           'rename',
           'fit-to-bbox',
           'flip(flip-horizontal,flip-vertical)',
@@ -133,7 +132,6 @@ describe('getLayerContextMenuLayout', () => {
       items: [
         'open-properties',
         'transform',
-        'warp',
         'rename',
         'fit-to-bbox',
         'flip(flip-horizontal,flip-vertical)',
@@ -149,7 +147,6 @@ describe('getLayerContextMenuLayout', () => {
       items: [
         'open-properties',
         'transform',
-        'warp',
         'rename',
         'fit-to-bbox',
         'flip(flip-horizontal,flip-vertical)',
@@ -159,13 +156,6 @@ describe('getLayerContextMenuLayout', () => {
       ],
       presentation: 'list',
     });
-  });
-
-  it('leaves Warp out of a vector layer menu, which keeps Transform', () => {
-    const primary = summarize(createVectorLayer({ id: 'vector', name: 'Vector' }))[1]!.items;
-
-    expect(primary).toContain('transform');
-    expect(primary).not.toContain('warp');
   });
 
   it('places control transparency before conversion operations, with no Filter', () => {
@@ -179,7 +169,6 @@ describe('getLayerContextMenuLayout', () => {
       items: [
         'open-properties',
         'transform',
-        'warp',
         'rename',
         'fit-to-bbox',
         'flip(flip-horizontal,flip-vertical)',

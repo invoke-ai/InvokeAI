@@ -5565,7 +5565,6 @@
         "transformIneligible": "Transform works on enabled layers with content.",
         "transformUnavailable": "Can’t transform “{{name}}”",
         "transformFreeOnly": "“{{name}}” opened in Free",
-        "warp": "Warp",
         "hideSelected": "Hide selected",
         "showSelected": "Show selected",
         "hideOnCanvas": "Hide on canvas",

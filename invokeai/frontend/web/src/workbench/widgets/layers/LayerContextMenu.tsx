@@ -11,7 +11,6 @@ import type {
   LayerStackMoveKind,
   LayerUnreadable,
   RegionalGuidanceReferenceImage,
-  TransformMode,
 } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import type { LucideIcon } from 'lucide-react';
@@ -47,7 +46,6 @@ import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { useLayerPanelState } from '@workbench/layerPanelState';
 import { useNotify } from '@workbench/useNotify';
 import {
-  beginLayerTransform,
   reportSelectLayerPixels,
   reportTransformRefusal,
   showCanvasRefusalNotice,
@@ -603,23 +601,20 @@ const LayerMenu = ({
     [patchBase, t]
   );
 
-  const handleTransform = useCallback(
-    (mode?: TransformMode) => {
-      if (!engine) {
-        throw makeStatusError('not-ready');
-      }
-      const result = beginLayerTransform(engine, layer.id, mode);
-      if (result !== 'started') {
-        reportTransformRefusal(
-          result,
-          { id: layer.id, name: layer.name },
-          { error: notify.error, notice: showCanvasRefusalNotice },
-          t
-        );
-      }
-    },
-    [engine, layer.id, layer.name, makeStatusError, notify, t]
-  );
+  const handleTransform = useCallback(() => {
+    if (!engine) {
+      throw makeStatusError('not-ready');
+    }
+    const result = engine.layers.beginTransform(layer.id);
+    if (result !== 'started') {
+      reportTransformRefusal(
+        result,
+        { id: layer.id, name: layer.name },
+        { error: notify.error, notice: showCanvasRefusalNotice },
+        t
+      );
+    }
+  }, [engine, layer.id, layer.name, makeStatusError, notify, t]);
 
   const handleFitToBbox = useCallback(() => {
     const transform = fitLayerTransformToBbox(getSourceContentRect(layer, document), bbox);

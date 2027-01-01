@@ -196,12 +196,12 @@ const TRANSFORM_COMMAND_MODES: Partial<Record<CanvasToolCommandId, Exclude<Trans
 export type TransformRefusal = Exclude<BeginTransformResult, 'started'> | 'free-only';
 
 /** Opens Transform on `layerId` in `mode` (Free when omitted). */
-export const beginLayerTransform = (
+const beginLayerTransform = (
   engine: Pick<CanvasEngine, 'interaction' | 'layers'>,
   layerId: string,
-  mode?: TransformMode
+  mode?: Exclude<TransformMode, 'free'>
 ): BeginTransformResult | 'free-only' => {
-  if (!mode || mode === 'free') {
+  if (!mode) {
     return engine.layers.beginTransform(layerId);
   }
   const result = engine.layers.beginTransform(layerId, { mode });
