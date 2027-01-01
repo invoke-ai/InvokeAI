@@ -15,10 +15,7 @@ import { maskLassoForm } from './selectionForm';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('highlights the effective Mask Lasso mode while its modifier is held', async () => {
-  const translation = await fetch('/locales/en.json').then((response) => response.json());
-  const i18n = createInstance();
-  await i18n.use(initReactI18next).init({ initAsync: false, lng: 'en', resources: { en: { translation } } });
+const createEngine = () => {
   const { maskLassoOptions } = createEngineStores();
   const engine = {
     interaction: {
@@ -27,6 +24,14 @@ it('highlights the effective Mask Lasso mode while its modifier is held', async 
       subscribe: (_key: 'maskLassoOptions', listener: () => void) => maskLassoOptions.subscribe(listener),
     },
   } as unknown as ToolFormProps['engine'];
+  return { engine, maskLassoOptions };
+};
+
+it('highlights the effective Mask Lasso mode while its modifier is held', async () => {
+  const translation = await fetch('/locales/en.json').then((response) => response.json());
+  const i18n = createInstance();
+  await i18n.use(initReactI18next).init({ initAsync: false, lng: 'en', resources: { en: { translation } } });
+  const { engine, maskLassoOptions } = createEngine();
   const Settings = maskLassoForm.groups[0]!.body;
   const host = document.createElement('div');
   document.body.append(host);
