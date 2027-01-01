@@ -173,6 +173,9 @@ FLUX.1 LoRAs in the Diffusers/PEFT layout that train only attention (the DreamBo
 in the first double block (`to_q` or `add_q_proj`) and in the first single block (`to_q`): a LoRA that trains only
 `to_k` and `to_v` is not identified.
 
+In the workflow editor, **Apply Regional LoRA - FLUX** applies a LoRA inside a mask only. Give the region a prompt
+with the same mask, or the LoRA hardly acts. Regional LoRAs cannot be combined with Kontext reference images.
+
 ## PiD super-resolution decode
 
 FLUX.1 latents can be decoded with a PiD decoder, which produces a 4× super-resolved image. Install *PiD

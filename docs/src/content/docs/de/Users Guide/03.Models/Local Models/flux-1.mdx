@@ -173,6 +173,10 @@ trainiert (etwa `to_q` und `to_v`), wird angewendet; die nicht trainierten bleib
 im ersten Double-Block (`to_q` oder `add_q_proj`) und im ersten Single-Block (`to_q`) trainieren: Eine LoRA, die nur
 `to_k` und `to_v` trainiert, wird nicht identifiziert.
 
+Im Workflow-Editor wendet **Apply Regional LoRA - FLUX** eine LoRA nur innerhalb einer Maske an. Geben Sie der
+Region einen Prompt mit derselben Maske, sonst wirkt die LoRA kaum. Regionale LoRAs lassen sich nicht mit
+Kontext-Referenzbildern kombinieren.
+
 ## PiD-Super-Resolution-Decode
 
 FLUX.1-Latents lassen sich mit einem PiD-Decoder dekodieren, der ein 4-fach hochaufgelöstes Bild erzeugt. Installieren Sie *PiD

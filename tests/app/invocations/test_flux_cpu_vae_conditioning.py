@@ -113,7 +113,7 @@ def test_cpu_vae_conditioning_reaches_the_session_transformer(route, session_dev
         logger=Mock(),
     )
     invocation = FluxDenoiseInvocation.model_construct(
-        transformer=SimpleNamespace(transformer="transformer", loras=[]),
+        transformer=SimpleNamespace(transformer="transformer", loras=[], regional_loras=[]),
         controlnet_vae=SimpleNamespace(vae="vae"),
         positive_text_conditioning=FluxConditioningField(conditioning_name="positive", mask=None),
         control_lora=SimpleNamespace(img=SimpleNamespace(image_name="control"), lora="lora", weight=1.0)
