@@ -42,9 +42,6 @@ resolution and adapters you normally use, and keep BF16 if the differences matte
 InvokeAI tries native multiplication only for BF16 inference on the default CUDA stream with one visible GPU.
 Eligible devices have Blackwell compute capability SM 12.x (currently SM 12.0 and 12.1).
 
-On WSL2, InvokeAI uses decoded NVFP4 weights for inference. NVML reports the Windows host driver, so WSL2
-requires separate qualification for native NVFP4.
-
 | OS | CPU architecture | PyTorch | CUDA | Minimum NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
@@ -52,9 +49,17 @@ requires separate qualification for native NVFP4.
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-The table lists the requirements for protected native PyTorch `scaled_mm`. InvokeAI checks at runtime that
+The table lists the requirements for protected native PyTorch `scaled_mm` on native Linux and Windows. InvokeAI checks at runtime that
 the OS, CPU architecture, PyTorch and CUDA match the table and that the driver meets or exceeds the listed
 minimum. InvokeAI uses decoded weights if the driver version is older, missing or malformed.
+
+**WSL2.** With `nvfp4_compute: true`, the NVIDIA RTX Spark N1X (SM 12.1) can use protected PyTorch
+`scaled_mm` in an aarch64 Linux guest with the standard Microsoft WSL2 kernel, PyTorch `2.14.1+cu130`,
+CUDA 13.0 and no HIP runtime. NVML must report the exact qualified Windows host driver `621.47`.
+Other WSL2 configurations, including desktop RTX 50-series and other driver versions, use decoded
+weights. Tuned Triton multiplication profiles are unavailable in WSL2.
+See [Desktop RTX 50-series on WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2)
+for the qualification procedure.
 
 Invoke tested Linux and Windows ARM64 Spark systems directly. On x86_64, the community tested two SM 12.0 cards.
 The [Linux RTX 5080 test](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) used a temporary qualification profile.
@@ -62,7 +67,7 @@ The [Windows 11 RTX 5090 test](https://github.com/invoke-ai/InvokeAI/pull/10670#
 It passed 52 hardware and kernel tests at `531de1bb89`. At `c96783c30f`, Z-Image Turbo ran with native NVFP4
 and fused activation packing on driver 621.47.
 
-Support for other matching GPUs is inferred from [NVIDIA's GPU architecture table](https://developer.nvidia.com/cuda/gpus)
+On native Linux and Windows, support for other matching GPUs is inferred from [NVIDIA's GPU architecture table](https://developer.nvidia.com/cuda/gpus)
 and the tested software combinations. Newer drivers have not all been tested directly. SM 10.x and 11.x, other software tuples,
 unsupported layouts and layers that exceed the validation memory budget use decoded weights. Systems with more than one visible GPU use decoded weights. A checkpoint's `full_precision_matrix_mult` hint always keeps that layer on the decoded
 path, even with `fp8_compute_full_precision_hints: false`.
@@ -98,7 +103,7 @@ Of the six desktop profiles, only the dynamic 2048×2048 image refiner group use
 and can match at any caption length. Batches and other resolutions can change the projection shape.
 Eligible projections without an exact profile use protected PyTorch `scaled_mm`.
 
-On both ARM64 stacks, the image groups cover Krea-2 K/V and gate/up in the main blocks, and Z-Image Q/K/V and
+On the profiled Linux and Windows ARM64 stacks, the image groups cover Krea-2 K/V and gate/up in the main blocks, and Z-Image Q/K/V and
 feed-forward input projections in joint blocks and image refiners. Z-Image context refiners use separate
 projections, as does the 1024×1024 image refiner feed-forward pair on N1X.
 

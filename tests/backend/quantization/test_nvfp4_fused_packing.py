@@ -17,6 +17,7 @@ import pytest
 import torch
 
 import invokeai.backend.quantization.nvfp4_matmul as nvfp4_matmul
+from invokeai.backend.quantization import torch_builds
 from invokeai.backend.quantization.nvfp4_matmul import _pack_activation
 from invokeai.backend.util.triton_kernels import MAX_CACHE_FAILURES, TritonKernelHealth
 
@@ -977,6 +978,8 @@ def test_cached_profile_gate_admits_supported_platform_drivers(
 ):
     monkeypatch.setattr(platform, "system", lambda: system)
     monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(platform, "release", lambda: "6.8.0-52-generic")
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: False)
     monkeypatch.setattr(torch, "__version__", torch_build)
     monkeypatch.setattr(torch.version, "cuda", cuda_version)
     monkeypatch.setattr(torch.version, "hip", None)

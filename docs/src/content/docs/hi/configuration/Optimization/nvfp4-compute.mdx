@@ -43,9 +43,6 @@ Native compute अलग setting है और केवल Blackwell capability
 InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है।
 इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) चाहिए।
 
-WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्तेमाल करता है। NVML Windows host का driver बताता है,
-इसलिए native NVFP4 के लिए WSL2 पर अलग से जाँच ज़रूरी है।
-
 | OS | CPU architecture | PyTorch | CUDA | न्यूनतम NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
@@ -53,10 +50,18 @@ WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्�
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-तालिका में PyTorch के सुरक्षित native `scaled_mm` पथ की शर्तें दी गई हैं। InvokeAI रनटाइम पर जाँचता है कि OS,
+तालिका में native Linux और Windows पर PyTorch के सुरक्षित `scaled_mm` पथ की शर्तें दी गई हैं। InvokeAI रनटाइम पर जाँचता है कि OS,
 CPU architecture, PyTorch और CUDA तालिका से मेल खाते हैं और ड्राइवर का वर्शन दिए गए न्यूनतम वर्शन के बराबर
 या उससे नया है। ड्राइवर का वर्शन पुराना हो, उपलब्ध न हो या उसका फ़ॉर्मैट अमान्य हो, तो InvokeAI decoded weights
 इस्तेमाल करता है।
+
+**WSL2.** `nvfp4_compute: true` होने पर NVIDIA RTX Spark N1X (SM 12.1) aarch64 Linux guest में PyTorch का
+सुरक्षित `scaled_mm` पथ इस्तेमाल कर सकता है। इसके लिए Microsoft का standard WSL2 kernel, PyTorch
+`2.14.1+cu130` और CUDA 13.0 चाहिए। HIP runtime नहीं होना चाहिए। NVML में Windows host के driver का वही
+जाँचा गया वर्शन `621.47` दिखना चाहिए। दूसरे WSL2 कॉन्फ़िगरेशन, जिनमें desktop RTX 50 सीरीज़ और दूसरे
+driver वर्शन शामिल हैं, decoded weights इस्तेमाल करते हैं। WSL2 में Triton multiplication की ट्यून की गई
+प्रोफ़ाइल उपलब्ध नहीं हैं। जाँच की प्रक्रिया के लिए
+[WSL2 पर desktop RTX 50 सीरीज़](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2) देखें।
 
 Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम पर सीधे परीक्षण किए। x86_64 पर समुदाय ने SM 12.0 वाले दो कार्ड जाँचे।
 [Linux पर RTX 5080 के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) में अस्थायी qualification profile इस्तेमाल हुई।
@@ -64,7 +69,7 @@ Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम �
 `531de1bb89` पर हार्डवेयर और कर्नेल के 52 परीक्षण पास हुए। `c96783c30f` पर ड्राइवर 621.47 के साथ
 Z-Image Turbo ने native NVFP4 और fused activation packing का इस्तेमाल किया।
 
-इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
+Native Linux और Windows में इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
 और जाँचे गए सॉफ़्टवेयर संयोजनों से लगाया गया है। सभी नए ड्राइवरों को सीधे नहीं जाँचा गया है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
 
 `nvfp4_compute: true` होने पर InvokeAI अपने-आप Triton multiplication चुनता है, यदि प्रोजेक्शन का आकार और डिवाइस
@@ -100,7 +105,7 @@ PyTorch बिल्ड और कमिट, CUDA वर्शन और Triton 
 प्रोजेक्शन का आकार बदल सकता है। ठीक मेल खाने वाली प्रोफ़ाइल के बिना योग्य प्रोजेक्शन PyTorch का सुरक्षित
 `scaled_mm` पथ इस्तेमाल करते हैं।
 
-दोनों ARM64 सिस्टम पर InvokeAI Krea-2 के मुख्य ब्लॉक में K/V और gate/up प्रोजेक्शन को समूह में चलाता है। Z-Image के
+प्रोफ़ाइल वाले native Linux और Windows ARM64 सिस्टम पर InvokeAI Krea-2 के मुख्य ब्लॉक में K/V और gate/up प्रोजेक्शन को समूह में चलाता है। Z-Image के
 joint blocks और image refiners में यह Q/K/V और feed-forward इनपुट प्रोजेक्शन को समूह में चलाता है। Z-Image के
 context refiners में प्रोजेक्शन अलग-अलग चलते हैं। N1X पर 1024×1024 के लिए image refiner के दोनों feed-forward
 प्रोजेक्शन भी अलग-अलग चलते हैं।

@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization import torch_builds
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from invokeai.backend.quantization.nvfp4_tuning import ProjectionShape, StackFingerprint
 from scripts import benchmark_nvfp4_z_image as benchmark
@@ -155,6 +156,7 @@ def test_dense_2048_cli_uses_release_dispatch(monkeypatch, tmp_path, request, fa
     monkeypatch.setattr(platform, "system", lambda: stack.system)
     monkeypatch.setattr(platform, "machine", lambda: stack.machine)
     monkeypatch.setattr(platform, "release", lambda: "6.8.0-generic")
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: False)
     monkeypatch.setattr(torch, "__version__", stack.torch_build)
     monkeypatch.setattr(torch.version, "cuda", stack.cuda)
     monkeypatch.setattr(torch.version, "git_version", stack.torch_commit)

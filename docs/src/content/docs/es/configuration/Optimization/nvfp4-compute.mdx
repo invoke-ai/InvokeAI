@@ -43,9 +43,6 @@ con el mismo prompt, semilla, resolución y adapters que sueles usar, y conserva
 InvokeAI intenta la multiplicación nativa solo con inferencia BF16 en el flujo CUDA predeterminado y una sola
 GPU visible. Se requiere Blackwell con capacidad de cómputo SM 12.x (actualmente SM 12.0 y 12.1).
 
-En WSL2, InvokeAI usa pesos NVFP4 decodificados para la inferencia. NVML informa del controlador del host de Windows,
-por lo que WSL2 requiere una validación específica para el cálculo nativo NVFP4.
-
 | Sistema operativo | Arquitectura de CPU | PyTorch | CUDA | Controlador NVIDIA mínimo |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
@@ -53,10 +50,18 @@ por lo que WSL2 requiere una validación específica para el cálculo nativo NVF
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-La tabla indica los requisitos de la ruta nativa protegida `scaled_mm` de PyTorch. En tiempo de ejecución,
+La tabla indica los requisitos de la ruta protegida `scaled_mm` de PyTorch en instalaciones nativas de Linux y Windows. En tiempo de ejecución,
 InvokeAI comprueba que el sistema operativo, la arquitectura de CPU, PyTorch y CUDA coincidan con la tabla y que el
 controlador alcance o supere la versión mínima indicada. InvokeAI usa pesos decodificados si la versión del
 controlador es anterior, falta o tiene un formato inválido.
+
+**WSL2.** Con `nvfp4_compute: true`, la NVIDIA RTX Spark N1X (SM 12.1) puede usar la ruta protegida
+`scaled_mm` de PyTorch en un sistema invitado Linux aarch64 con el kernel estándar de Microsoft para
+WSL2, PyTorch `2.14.1+cu130`, CUDA 13.0 y sin entorno de ejecución HIP. NVML debe informar de la versión
+exacta validada del controlador del host de Windows, `621.47`. Las demás configuraciones de WSL2, incluidas
+las GPU de escritorio RTX 50 y otras versiones del controlador, usan pesos decodificados. Los perfiles
+optimizados de multiplicación con Triton no están disponibles en WSL2. Consulta el procedimiento en
+[RTX 50 de escritorio en WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2).
 
 Invoke probó directamente sistemas Spark con Linux y Windows ARM64. En x86_64, la comunidad probó dos tarjetas con SM 12.0.
 La [prueba de la RTX 5080 en Linux](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) usó un perfil de calificación temporal.
@@ -64,7 +69,7 @@ La [prueba de la RTX 5090 en Windows 11](https://github.com/invoke-ai/InvokeAI/p
 En `531de1bb89` se superaron 52 pruebas de hardware y kernels. En `c96783c30f`, con el controlador 621.47,
 Z-Image Turbo usó NVFP4 nativo y empaquetado fusionado de activaciones.
 
-La compatibilidad con otras GPU que cumplen los requisitos se infiere de la [tabla de arquitecturas de NVIDIA](https://developer.nvidia.com/cuda/gpus)
+En instalaciones nativas de Linux y Windows, la compatibilidad con otras GPU que cumplen los requisitos se infiere de la [tabla de arquitecturas de NVIDIA](https://developer.nvidia.com/cuda/gpus)
 y las combinaciones de software probadas. No se han probado directamente todos los controladores más recientes. SM 10.x y 11.x, otras combinaciones de software, disposiciones no compatibles o capas que superen el límite de memoria de validación usan pesos decodificados. También se usan pesos decodificados cuando hay más de una GPU visible. La marca `full_precision_matrix_mult` mantiene esa capa en la ruta decodificada, incluso con `fp8_compute_full_precision_hints: false`.
 
 Con `nvfp4_compute: true`, InvokeAI usa automáticamente la multiplicación con Triton cuando las dimensiones de la
@@ -102,7 +107,7 @@ escalas dinámicas usa únicamente filas de imagen (16.384) y puede coincidir co
 Los lotes y otras resoluciones pueden cambiar las dimensiones de la proyección. Las proyecciones aptas sin
 una coincidencia exacta usan la ruta protegida `scaled_mm` de PyTorch.
 
-En ambos sistemas ARM64, InvokeAI agrupa las proyecciones K/V y gate/up de los bloques principales de Krea-2.
+En los sistemas ARM64 con perfiles para Linux y Windows nativos, InvokeAI agrupa las proyecciones K/V y gate/up de los bloques principales de Krea-2.
 En Z-Image, agrupa las proyecciones Q/K/V y las de entrada de las redes feed-forward en los bloques conjuntos
 y los módulos de refinamiento de imagen. Los módulos de refinamiento de contexto de Z-Image usan proyecciones
 separadas. En el N1X, también se ejecutan por separado las dos proyecciones feed-forward del módulo de

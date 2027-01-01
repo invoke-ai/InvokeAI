@@ -144,7 +144,7 @@ Unterschiede zu Windows x64, alle darin begründet, dass das zugrunde liegende P
 
 GPU-Generierung wurde auf Linux- und Windows-ARM64-Spark-Systemen getestet; Installation und CPU-Codepfade werden außerdem in der CI auf Windows-ARM64-Runnern geprüft.
 
-Die Community hat natives NVFP4 auf einer RTX 5080 unter Linux mit einem vorläufigen Qualifizierungsprofil und auf einer RTX 5090 unter Windows 11 mit unveränderten Builds getestet. Die Unterstützung für weitere GPUs, die dieselben Anforderungen an Architektur und Software erfüllen, ist daraus abgeleitet. Unter WSL2 verwendet InvokeAI für die Inferenz dekodierte NVFP4-Gewichte. Natives NVFP4 erfordert eine eigene Qualifizierung des Host-Treibers für WSL2. Siehe [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
+Die Community hat natives NVFP4 auf einer RTX 5080 unter Linux mit einem vorläufigen Qualifizierungsprofil und auf einer RTX 5090 unter Windows 11 mit unveränderten Builds getestet. Unter nativem Linux und Windows ist die Unterstützung weiterer GPUs mit denselben Architektur- und Softwarevoraussetzungen daraus abgeleitet. In WSL2 kann natives NVFP4 für die qualifizierte ARM64-Konfiguration mit RTX Spark N1X aktiviert werden. Andere WSL2-Konfigurationen verwenden dekodierte Gewichte. Siehe [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
 
 #### Windows - Nvidia-cuDNN-DLLs
 

@@ -120,7 +120,7 @@ Partial loading में FP8 का गणना-पथ इस पर निर
 
 ## मापी गई configurations
 
-ये दिए गए hardware पर माप हैं, अन्य systems, models या settings की गारंटी नहीं। Native NVFP4 केवल [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility) में दिए platform और software stacks, उनके minimum driver versions समेत, तक सीमित है। अन्य configurations में decoded weights इस्तेमाल होते हैं।
+ये दिए गए hardware पर माप हैं, अन्य systems, models या settings की गारंटी नहीं। Native NVFP4 केवल [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility) में दिए platform और software stacks और वहाँ दी गई driver की शर्तों तक सीमित है। अन्य configurations में decoded weights इस्तेमाल होते हैं।
 
 **Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** परीक्षण में सहेजी गई quantized कॉपियाँ, ड्राइवर 621.47, PyTorch 2.14.1+cu130 और हर छवि के लिए Euler के नौ चरण इस्तेमाल हुए। तालिका में शुरुआती रन के बाद दोनों रिज़ॉल्यूशन पर कुत्ते वाले प्रॉम्प्ट के ग्राफ़ का रन टाइम दिया गया है। PSNR बताता है कि उसी सीड से बनी BF16 छवि के पिक्सेल से परिणाम कितने मिलते हैं। केतली वाले प्रॉम्प्ट का परीक्षण 1024×1024 पर एक दूसरे तय सीड के साथ हुआ। [समुदाय का बेंचमार्क](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
 

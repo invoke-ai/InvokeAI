@@ -11,6 +11,7 @@ from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_health as health
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization import torch_builds
 from scripts import nvfp4_rtx50_profiles
 
 _DESKTOP_MODELS = ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
@@ -48,6 +49,7 @@ def hardware(monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: stack.system)
     monkeypatch.setattr(platform, "machine", lambda: stack.machine)
     monkeypatch.setattr(platform, "release", lambda: stack.release)
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: False)
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)

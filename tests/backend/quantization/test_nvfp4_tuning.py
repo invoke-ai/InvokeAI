@@ -9,6 +9,7 @@ from torch._subclasses.fake_tensor import FakeTensorMode
 from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization import torch_builds
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from scripts import benchmark_nvfp4 as bench
 
@@ -71,6 +72,8 @@ _QWEN_SINGLE_PROFILES = (
 def profiled_stack(monkeypatch):
     monkeypatch.setattr(tuning.platform, "system", lambda: "Linux")
     monkeypatch.setattr(tuning.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(tuning.platform, "release", lambda: "6.8.0-52-generic")
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: False)
     monkeypatch.setattr(torch.version, "git_version", "torch-commit")
     monkeypatch.setattr(tuning, "version", lambda name: {"triton": "3.8.0"}[name])
     tuning.stack_fingerprint.cache_clear()
@@ -162,6 +165,14 @@ def gb10_build(monkeypatch, profiled_stack):
     monkeypatch.setattr(torch.version, "git_version", tuning._GB10_STACK.torch_commit)
     tuning.stack_fingerprint.cache_clear()
     return replace(context, identity=("NVIDIA GB10", "uuid"))
+
+
+def test_wsl2_does_not_inherit_linux_arm64_release_profiles(monkeypatch, gb10_build):
+    assert tuning._release_profiles()
+    monkeypatch.setattr(tuning.platform, "release", lambda: "6.18.58.1-microsoft-standard-WSL2")
+    monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
+    assert not tuning.has_calibrated_qwen_group()
+    assert not any(tuning.has_triton_profiles(stage) for stage in ("single", "group", "cross"))
 
 
 def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, gb10_build):

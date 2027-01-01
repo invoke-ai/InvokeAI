@@ -122,7 +122,7 @@ Beim partiellen Laden hängt der FP8-Rechenpfad davon ab, welche Gewichte auf di
 
 ## Gemessene Konfigurationen
 
-Dies sind Messungen auf der genannten Hardware und keine Zusagen für andere Systeme, Modelle oder Einstellungen. Natives NVFP4 ist auf die Plattform- und Software-Stacks unter [Voraussetzungen für native Ausführung](/configuration/optimization/nvfp4-compute/#native-eligibility) einschließlich ihrer Mindestversionen für Treiber beschränkt. Andere Konfigurationen verwenden dekodierte Gewichte.
+Dies sind Messungen auf der genannten Hardware und keine Zusagen für andere Systeme, Modelle oder Einstellungen. Natives NVFP4 ist auf die Plattform- und Software-Stacks unter [Voraussetzungen für native Ausführung](/configuration/optimization/nvfp4-compute/#native-eligibility) einschließlich der dort genannten Treibervoraussetzungen beschränkt. Andere Konfigurationen verwenden dekodierte Gewichte.
 
 **Z-Image Turbo unter Windows 11 x64 mit einer RTX 5090.** Der Test lief mit gespeicherten quantisierten Kopien, Treiber 621.47, PyTorch 2.14.1+cu130 und neun Euler-Schritten pro Bild. Die Tabelle vergleicht die Ausführungszeiten des Graphen nach dem Aufwärmen für den Hunde-Prompt bei beiden Auflösungen. Der PSNR-Wert misst die Pixelähnlichkeit zum BF16-Bild mit demselben Seed. Für den Teekannen-Prompt kam ein anderer fester Seed zum Einsatz. Er wurde bei 1024×1024 getestet. [Community-Benchmark](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
 

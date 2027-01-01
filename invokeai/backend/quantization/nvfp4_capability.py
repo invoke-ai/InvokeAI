@@ -12,13 +12,19 @@ import torch
 from invokeai.backend.quantization import nvfp4_health
 from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
-from invokeai.backend.quantization.torch_builds import nvfp4_driver_comparison, nvfp4_driver_for_build
+from invokeai.backend.quantization.torch_builds import (
+    is_wsl,
+    is_wsl2_nvfp4_build,
+    nvfp4_driver_comparison,
+    nvfp4_driver_for_build,
+)
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
 
 logger = InvokeAILogger.get_logger(__name__)
 _SERIAL = "single-device default stream"
+_WSL2_N1X_DEVICE = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
 
 
 @functools.cache
@@ -112,22 +118,21 @@ def _scaled_mm_v2_recipe() -> tuple[list[int], list[int]] | None:
     return _scaled_mm_v2_recipe_values()
 
 
-def _is_wsl2() -> bool:
-    return platform.system() == "Linux" and "microsoft" in platform.release().lower()
-
-
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return nvfp4_driver_for_build() is not None and not _is_wsl2()
+    return nvfp4_driver_for_build() is not None or is_wsl2_nvfp4_build()
 
 
 def _build_gate_reason() -> str | None:
     if safe_nvfp4_execution_context():
         return None
-    if torch.__version__.startswith("2.13."):
+    if str(torch.__version__).startswith("2.13."):
         return f"torch {torch.__version__} uses a shared device allocation for the FP4/FP8 scale product"
-    if _is_wsl2():
-        return "WSL2 is unqualified for native NVFP4 (NVML reports the Windows host driver)"
+    if is_wsl():
+        return (
+            f"the WSL2 guest on {platform.machine()} with torch {torch.__version__} (CUDA {torch.version.cuda}) "
+            "is unqualified for native NVFP4 (NVML reports the Windows host driver)"
+        )
     return (
         f"torch {torch.__version__} (CUDA {torch.version.cuda}) is not a validated native NVFP4 build on this platform"
     )
@@ -150,13 +155,21 @@ class _CapabilityKey:
 def _device_identity(device: torch.device) -> tuple[tuple[str, str], tuple[int, int] | None, str | None]:
     # A CUDA process cannot swap its driver or remap an initialized ordinal between forwards.
     properties = torch.cuda.get_device_properties(device)
-    identity = properties.name, str(getattr(properties, "uuid", ""))
+    name = getattr(properties, "name", None)
+    identity = name if isinstance(name, str) else "", str(getattr(properties, "uuid", ""))
     major, minor = getattr(properties, "major", None), getattr(properties, "minor", None)
-    capability = (major, minor) if isinstance(major, int) and isinstance(minor, int) else None
+    capability = (major, minor) if type(major) is int and type(minor) is int else None
     return identity, capability, nvml.driver_version() if capability is not None and capability[0] == 12 else None
 
 
-def _device_stack_refusal(capability: tuple[int, int], driver: str | None) -> str | None:
+def _device_stack_refusal(name: str, capability: tuple[int, int], driver: str | None) -> str | None:
+    if is_wsl():
+        if (name, capability, driver) != _WSL2_N1X_DEVICE:
+            return (
+                f"WSL2 requires an RTX Spark N1X with SM 12.1 and Windows host driver {_WSL2_N1X_DEVICE[2]} "
+                f"(reported {driver})"
+            )
+        return None
     if capability[0] != 12:
         major, minor = capability
         return f"it needs compute capability 12.x (Blackwell), this GPU has {major}.{minor}"
@@ -208,7 +221,7 @@ def _unavailable_reason(key: _CapabilityKey) -> tuple[str, int] | None:
         return key.concurrency_mode, logging.INFO
     if key.capability is None or key.identity is None:
         return "unknown CUDA device", logging.INFO
-    if stack_refusal := _device_stack_refusal(key.capability, key.driver):
+    if stack_refusal := _device_stack_refusal(key.identity[0], key.capability, key.driver):
         return (
             f"{key.identity[0]} with capability {key.capability}: {stack_refusal}",
             logging.INFO,
