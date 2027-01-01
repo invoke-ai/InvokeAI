@@ -17,7 +17,6 @@ from sqlalchemy import (
     func,
     insert,
     literal,
-    or_,
     select,
     true,
     update,
@@ -25,14 +24,12 @@ from sqlalchemy import (
 
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.shared.database.dialect import (
-    CaseInsensitiveLike,
     JsonString,
-    LikePattern,
     fixed_limit,
     insert_ignore,
-    like_contains,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, mapped, read, write
+from invokeai.app.services.shared.database.queries.media_search import MediaSearch, media_search
 from invokeai.app.services.shared.database.schema.boards import board_videos
 from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.video_records.video_records_common import (
@@ -137,8 +134,7 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to what one account may see; else everything, as for an administrator.
     scoped: bool
-    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
-    search: Optional[int]
+    search: Optional[MediaSearch]
 
 
 def _shape(
@@ -147,7 +143,7 @@ def _shape(
     categories: Optional[Sequence[ImageCategory]],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
-    pattern: Optional[LikePattern],
+    search: Optional[MediaSearch],
     user_id: Optional[str],
     is_admin: bool,
 ) -> _Shape:
@@ -157,24 +153,23 @@ def _shape(
         intermediate=is_intermediate is not None,
         board="any" if board_id is None else "none" if board_id == "none" else "one",
         scoped=user_id is not None and not is_admin,
-        search=pattern.globs if pattern is not None else None,
+        search=search,
     )
 
 
 def _parameters(
     *,
-    shape: _Shape,
     video_origin: Optional[ResourceOrigin],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
-    pattern: Optional[LikePattern],
+    search_parameters: dict[str, Optional[str]],
     user_id: Optional[str],
 ) -> dict[str, Any]:
     return {
         "video_origin": video_origin.value if video_origin is not None else None,
         "is_intermediate": is_intermediate,
         "board_id": board_id,
-        **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
+        **search_parameters,
         "user_id": user_id,
     }
 
@@ -199,12 +194,7 @@ def _conditions(shape: _Shape) -> list[ColumnElement[bool]]:
         # Without a board, still only the account's own videos, so that it cannot list every account's.
         conditions.append(own)
     if shape.search is not None:
-        conditions.append(
-            or_(
-                CaseInsensitiveLike(_V.metadata, "pattern", shape.search),
-                CaseInsensitiveLike(_V.created_at, "pattern", shape.search),
-            )
-        )
+        conditions.append(shape.search.condition(_V.metadata, _V.created_at))
     return conditions
 
 
@@ -318,22 +308,21 @@ class VideoQueries(QueryModule):
         is_admin: bool,
     ) -> tuple[Sequence[Row[Any]], int]:
         """A page of the records that match, and how many match in all."""
-        pattern = like_contains(search_term, conn.dialect.name) if search_term else None
+        search, search_parameters = media_search(search_term, conn.dialect.name)
         shape = _shape(
             video_origin=video_origin,
             categories=categories,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            pattern=pattern,
+            search=search,
             user_id=user_id,
             is_admin=is_admin,
         )
         parameters = _parameters(
-            shape=shape,
             video_origin=video_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            pattern=pattern,
+            search_parameters=search_parameters,
             user_id=user_id,
         )
         rows = conn.execute(
@@ -358,22 +347,21 @@ class VideoQueries(QueryModule):
     ) -> tuple[list[str], int]:
         """The names of the videos that match, in order, and how many of them are starred (with `starred_first`;
         else 0)."""
-        pattern = like_contains(search_term, conn.dialect.name) if search_term else None
+        search, search_parameters = media_search(search_term, conn.dialect.name)
         shape = _shape(
             video_origin=video_origin,
             categories=categories,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            pattern=pattern,
+            search=search,
             user_id=user_id,
             is_admin=is_admin,
         )
         parameters = _parameters(
-            shape=shape,
             video_origin=video_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            pattern=pattern,
+            search_parameters=search_parameters,
             user_id=user_id,
         )
         starred = conn.execute(_starred_count(shape), parameters).scalar_one() if starred_first else 0
