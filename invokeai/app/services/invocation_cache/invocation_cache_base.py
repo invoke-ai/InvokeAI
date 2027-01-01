@@ -1,8 +1,13 @@
 from abc import ABC, abstractmethod
-from typing import Optional, Union
+from contextlib import AbstractContextManager, contextmanager
+from typing import Iterator, Optional
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput
-from invokeai.app.services.invocation_cache.invocation_cache_common import InvocationCacheStatus
+from invokeai.app.services.invocation_cache.invocation_cache_common import (
+    InvocationCacheKey,
+    InvocationCacheRevision,
+    InvocationCacheStatus,
+)
 
 
 class InvocationCacheBase(ABC):
@@ -22,17 +27,36 @@ class InvocationCacheBase(ABC):
     """
 
     @abstractmethod
-    def get(self, key: Union[int, str]) -> Optional[BaseInvocationOutput]:
+    def get(self, key: InvocationCacheKey) -> Optional[BaseInvocationOutput]:
         """Retrieves an invocation output from the cache"""
         pass
 
     @abstractmethod
-    def save(self, key: Union[int, str], invocation_output: BaseInvocationOutput) -> None:
+    def stable_revision(self) -> AbstractContextManager[int]:
+        """Hold output lookup/save stable against record edits."""
+        pass
+
+    @contextmanager
+    def try_stable_revision(self, model_key: str | None = None) -> Iterator[InvocationCacheRevision | None]:
+        """Try to hold output lookup/save stable, scoped to one model when supported."""
+        with self.stable_revision() as revision:
+            yield revision
+
+    @abstractmethod
+    def begin_update(self, model_key: str | None = None) -> None:
+        pass
+
+    @abstractmethod
+    def end_update(self, changed: bool, model_key: str | None = None) -> None:
+        pass
+
+    @abstractmethod
+    def save(self, key: InvocationCacheKey, invocation_output: BaseInvocationOutput) -> None:
         """Stores an invocation output in the cache"""
         pass
 
     @abstractmethod
-    def delete(self, key: Union[int, str]) -> None:
+    def delete(self, key: InvocationCacheKey) -> None:
         """Deletes an invocation output from the cache"""
         pass
 

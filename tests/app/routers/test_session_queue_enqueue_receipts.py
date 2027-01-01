@@ -8,6 +8,7 @@ from invokeai.app.api_app import app
 from invokeai.app.services.session_queue.session_queue_common import (
     Batch,
     EnqueueBatchReceipt,
+    EnqueueIdempotencyConflictError,
     EnqueueProjectNotFoundError,
     EnqueueReceiptLimitError,
 )
@@ -80,6 +81,19 @@ def test_enqueue_receipt_capacity_is_a_retryable_http_error(mock_queue_invoker: 
     )
 
     assert response.status_code == 429
+
+
+def test_enqueue_idempotency_conflict_is_http_409(mock_queue_invoker: MagicMock) -> None:
+    mock_queue_invoker.services.session_queue.enqueue_batch = AsyncMock(
+        side_effect=EnqueueIdempotencyConflictError("Idempotency key is already used by another submission")
+    )
+
+    response = TestClient(app).post(
+        ENQUEUE_ROUTE,
+        json={"batch": Batch(graph=Graph()).model_dump(mode="json"), "prepend": False},
+    )
+
+    assert response.status_code == 409
 
 
 def test_project_scoped_enqueue_missing_project_is_404(mock_queue_invoker: MagicMock) -> None:

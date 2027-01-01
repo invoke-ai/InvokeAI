@@ -842,7 +842,7 @@ def upload_ready(monkeypatch: Any, invoker: Invoker) -> MagicMock:
     monkeypatch.setattr(
         videos, "probe_media_streams", lambda path: SimpleNamespace(video_codec="h264", audio_codec="aac")
     )
-    monkeypatch.setattr(videos, "_probe_decodable_video", lambda path: ((832, 480, 5.0, 16.0), None))
+    monkeypatch.setattr(videos, "_probe_decodable_video", lambda path, *, direct: ((832, 480, 5.0, 16.0), None))
     create = invoker.services.videos.create  # type: ignore[attr-defined]
     create.return_value = _video_dto("uploaded.mp4")
     return create

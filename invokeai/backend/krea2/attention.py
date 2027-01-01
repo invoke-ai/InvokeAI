@@ -35,6 +35,7 @@ import torch.nn.functional as F
 from diffusers.models.embeddings import apply_rotary_emb
 from torch.nn.attention import SDPBackend
 
+from invokeai.backend.krea2.nvfp4_projections import kv_projections
 from invokeai.backend.krea2.reference_edit import Krea2ReferenceKVCache, Krea2ReferenceKVMode
 from invokeai.backend.krea2.style_reference import (
     Krea2StyleReferenceMode,
@@ -143,8 +144,17 @@ class Krea2MemoryEfficientAttnProcessor:
             )
 
         query = attn.to_q(hidden_states).unflatten(-1, (attn.num_heads, attn.head_dim))
-        key = attn.to_k(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
-        value = attn.to_v(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
+        projections = attn
+        if (
+            type(self) is Krea2MemoryEfficientAttnProcessor
+            and type(self).__call__ is _MEMORY_EFFICIENT_PROCESSOR_CALL
+            and "__call__" not in self.__dict__
+            and getattr(attn, "processor", None) is self
+        ):
+            projections = kv_projections(attn, hidden_states)
+        key = projections.to_k(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
+        value = projections.to_v(hidden_states).unflatten(-1, (attn.num_kv_heads, attn.head_dim))
+        del projections
         gate = attn.to_gate(hidden_states)
 
         query = attn.norm_q(query)
@@ -288,6 +298,9 @@ class Krea2MemoryEfficientAttnProcessor:
         if order is None:
             return False
         return grouped == order[0] or _grouped_ranks_first(grouped, _expanded_call_choice(query, attention_mask), order)
+
+
+_MEMORY_EFFICIENT_PROCESSOR_CALL = Krea2MemoryEfficientAttnProcessor.__call__
 
 
 def _grouped_ranks_first(grouped: SDPBackend, expanded: SDPBackend | None, order: Sequence[SDPBackend]) -> bool:
