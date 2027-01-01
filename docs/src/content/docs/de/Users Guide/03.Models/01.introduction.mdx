@@ -26,14 +26,14 @@ Invoke generiert mit Modellen: lokalen Modellen, die auf Ihrer eigenen Hardware 
     **ControlNets**, **T2I Adapters** und **Control LoRAs** steuern, wo Dinge platziert werden, zum Beispiel durch Übernahme einer Pose. **IP Adapters** und **FLUX Redux** nehmen ein Referenzbild.
   </Card>
   <Card title="Upscaler" icon="up-arrow">
-    Vergrößern Bilder. Der Model Manager führt sie als **Image-to-Image**-Modelle auf.
+    Vergrößern Bilder. Der Model Manager führt Spandrel-Upscaler wie Real-ESRGAN als **Image-to-Image**-Modelle auf. Kandinsky ImageSR, ein Diffusions-Upscaler mit einem einzigen Schritt, der Bilder auch in ihrer Originalgröße verbessert, läuft im Workflow-Knoten **Kandinsky ImageSR Upscale**.
   </Card>
   <Card title="Hilfsmodelle" icon="setting">
     **VAEs** und Text-Encoder, meist zusammen mit dem Hauptmodell installiert, das sie benötigt. **LLaVA OneVision** beschreibt Bilder, und **Text LLMs** erweitern kurze Prompts.
   </Card>
 </CardGrid>
 
-Segmentierungsmodelle (Segment Anything) werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet.
+**SAM 3** (Segmentierung per Textprompt) wird hier wie jedes andere Modell installiert. Der Node **Segment Anything 3** im Workflow-Editor verwendet es. Segment Anything 1 und 2 sowie Grounding DINO werden nicht hier installiert: Sie werden heruntergeladen, wenn ein Werkzeug sie zum ersten Mal verwendet. SAM 3 steht unter Metas [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) und ist zugangsbeschränkt: Beantragen Sie den Zugang auf der Hugging-Face-Seite des Modells, warten Sie die Freigabe durch Meta ab und fügen Sie dann im Model Manager unter **API Keys** Ihr HuggingFace-Token hinzu.
 
 ## Lokal oder extern
 

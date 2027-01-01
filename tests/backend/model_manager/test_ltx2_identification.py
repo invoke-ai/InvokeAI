@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.fp8_capability import weight_storage_options_for_config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import BaseModelType, LTX2VariantType, ModelFormat, ModelType
+from tests.fixtures.nested_json import JSON_NESTED_TOO_DEEP
 from tests.fixtures.quantized_payloads import q8_cr_marker, write_gguf
 
 T = "model.diffusion_model."
@@ -124,6 +125,12 @@ def test_the_header_flags_decide_an_upsampler_when_present() -> None:
     spatial_keys = COMPONENT_TENSORS["ltx-2.5-spatial-upscaler-x2-1.0_bf16.safetensors"]
     header = {"config": json.dumps({"_class_name": "LatentUpsampler", "temporal_upsample": True})}
     assert layout.classify_roles(spatial_keys, header) == {layout.ROLE_TEMPORAL_UPSAMPLER}
+
+
+@pytest.mark.parametrize("raw", ["{not json", JSON_NESTED_TOO_DEEP], ids=["text", "nested-too-deep"])
+def test_an_unreadable_header_config_leaves_an_upsampler_to_its_keys(raw: str) -> None:
+    spatial_keys = COMPONENT_TENSORS["ltx-2.5-spatial-upscaler-x2-1.0_bf16.safetensors"]
+    assert layout.classify_roles(spatial_keys, {"config": raw}) == {layout.ROLE_SPATIAL_UPSAMPLER}
 
 
 def test_a_transformer_is_recognised_with_or_without_its_prefix_and_a_bundle_carries_every_role() -> None:
@@ -483,6 +490,7 @@ def _write_gemma4_gguf(
     architecture: str = "ltxv",
     config_key: str | None = "config",
     config_is_json: bool = True,
+    config_text: str | None = None,
     assets: bool = True,
     asset_type: gguf.GGMLQuantizationType = gguf.GGMLQuantizationType.I8,
     layer_scalars: bool = True,
@@ -526,6 +534,8 @@ def _write_gemma4_gguf(
             writer.add_tensor(f"blk.{layer}.post_attention_norm.weight", np.ones(hidden_size, dtype=np.float32))
     if config_key is not None and not config_is_json:
         writer.add_uint32(config_key, 1)
+    elif config_text is not None:
+        writer.add_string(config_key, config_text)
     elif config_key is not None:
         text_config = {"model_type": "gemma4_text", "hidden_size": hidden_size, "num_hidden_layers": num_layers}
         writer.add_string(
@@ -592,8 +602,10 @@ def test_a_gemma3_12b_gguf_is_left_unclaimed(tmp_path: Path, naming: str) -> Non
         ({"config_key": None}, "no model config"),
         # GGUF metadata keeps a field's type: a number under the config's key is no config either.
         ({"config_is_json": False}, "no model config"),
+        ({"config_text": "{not json"}, "no model config"),
+        ({"config_text": JSON_NESTED_TOO_DEEP}, "no model config"),
     ],
-    ids=["tokenizer", "config", "config_not_a_string"],
+    ids=["tokenizer", "config", "config_not_a_string", "config_not_json", "config_nested_too_deep"],
 )
 def test_an_ltx_gemma4_gguf_without_what_it_needs_besides_the_weights_is_refused(
     tmp_path: Path, missing: dict, named: str
