@@ -107,6 +107,12 @@ describe('dependency policy rules', () => {
     );
   });
 
+  it('permits the light entry for the detector class toggles', () => {
+    expect(checkDependency('features/generation/ui/AutoInpaintRuleCard.tsx', '@features/models/classToggles')).toEqual(
+      []
+    );
+  });
+
   it('permits same-module implementation imports', () => {
     expect(checkDependency('features/queue/ui/View.tsx', '../data/queries')).toEqual([]);
     expect(checkDependency('workbench/canvas-engine/controllers/a.ts', '../engine')).toEqual([]);
@@ -170,6 +176,7 @@ describe('dependency policy rules', () => {
 
   it('keeps a pure feature entry to its own Core, so the cores importing it stay pure', () => {
     expect(checkDependency('features/models/architectures.ts', './core/architectureCapabilities')).toEqual([]);
+    expect(checkDependency('features/models/objectDetectors.ts', './core/objectDetectors')).toEqual([]);
     for (const leak of ['./data/architectureCapabilitiesStore', './architecturesStore', './ui/components', 'react']) {
       expect(checkDependency('features/models/architectures.ts', leak)).toContainEqual(
         expect.objectContaining({ rule: 'feature-core-purity' })

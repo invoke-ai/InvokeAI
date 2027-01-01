@@ -109,6 +109,18 @@ describe('resolveGenerateWidgetValues', () => {
     expect(result?.systemPatch).toBeNull();
   });
 
+  it('leaves a project saved before Auto inpaint as it is', () => {
+    const model = createModel('current');
+    const {
+      autoInpaintEnabled: _enabled,
+      autoInpaintRules: _rules,
+      autoInpaintSaveOriginal: _saveOriginal,
+      ...storedValues
+    } = createValues(model);
+
+    expect(resolveGenerateWidgetValues({ models: [model], storedValues })?.systemPatch).toBeNull();
+  });
+
   it('keeps dynamic prompts off once the user turned them off', () => {
     const model = createModel('current');
     const storedValues = createValues(model, { dynamicPromptsEnabled: false });

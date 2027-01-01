@@ -118,6 +118,8 @@ export const ISSUE_FIELD_RENDERERS: Record<
 const FIX_BUTTON_SELECTOR = '[data-issue-fix]';
 
 interface IssueTarget {
+  /** Only the issues about this Auto inpaint rule; without it, a rule's issues are left to the rule. */
+  autoInpaintRuleId?: string;
   /** Only the issues about this concept, for its row. */
   conceptKey?: string;
   field?: GenerationIssueField;
@@ -128,9 +130,10 @@ interface IssueTarget {
 
 const matchesIssueTarget = (
   issue: GenerationIssue,
-  { conceptKey, field, referenceImageId, section }: IssueTarget
+  { autoInpaintRuleId, conceptKey, field, referenceImageId, section }: IssueTarget
 ): boolean =>
   issue.target.section === section &&
+  issue.target.autoInpaintRuleId === autoInpaintRuleId &&
   issue.target.field === field &&
   (conceptKey === undefined || (issue.fix?.kind === 'removeConcept' && issue.fix.modelKey === conceptKey)) &&
   (referenceImageId === undefined || issue.target.referenceImageId === referenceImageId);
@@ -163,12 +166,18 @@ const moveFocusAfterFix = (button: HTMLElement) => {
  * issues. `fixesOnly` is for a control that already shows the message (the guidance scrubber): only the fix is added.
  */
 export const GenerateIssueNotes = ({
+  autoInpaintRuleId,
   conceptKey,
   field,
   fixesOnly = false,
+  messageKeys,
   referenceImageId,
   section,
 }: {
+  /** Only the issues about this Auto inpaint rule, for notes at its controls. */
+  autoInpaintRuleId?: string;
+  /** Only the issues with one of these `widgets.generate.issues` keys, for notes under one control. */
+  messageKeys?: readonly string[];
   /** Only the issues about this concept, for notes under its row. */
   conceptKey?: string;
   field?: GenerationIssueField;
@@ -181,7 +190,8 @@ export const GenerateIssueNotes = ({
   const context = use(GenerateIssuesContext);
   const issues = (context?.issues ?? NO_ISSUES).filter(
     (issue) =>
-      matchesIssueTarget(issue, { conceptKey, field, referenceImageId, section }) &&
+      matchesIssueTarget(issue, { autoInpaintRuleId, conceptKey, field, referenceImageId, section }) &&
+      (messageKeys === undefined || messageKeys.includes(issue.messageKey?.split('.').pop() ?? '')) &&
       (!fixesOnly || issue.fix !== undefined)
   );
 
@@ -294,13 +304,13 @@ export const GenerateIssueButton = ({
   const ids = useTooltipTriggerIds();
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const { conceptKey, field, referenceImageId, section } = target;
+  const { autoInpaintRuleId, conceptKey, field, referenceImageId, section } = target;
   const issues = useMemo(
     () =>
       (context?.issues ?? NO_ISSUES).filter((issue) =>
-        matchesIssueTarget(issue, { conceptKey, field, referenceImageId, section })
+        matchesIssueTarget(issue, { autoInpaintRuleId, conceptKey, field, referenceImageId, section })
       ),
-    [conceptKey, context?.issues, field, referenceImageId, section]
+    [autoInpaintRuleId, conceptKey, context?.issues, field, referenceImageId, section]
   );
   const handleOpenChange = useCallback(({ open }: { open: boolean }) => setIsOpen(open), []);
   const close = useCallback(() => setIsOpen(false), []);

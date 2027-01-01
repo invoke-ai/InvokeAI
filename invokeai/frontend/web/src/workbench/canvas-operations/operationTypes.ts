@@ -1,3 +1,4 @@
+import type { ObjectDetectorRef } from '@features/models/objectDetectors';
 import type { LayerExportGuard } from '@workbench/canvas-engine/api';
 import type { GuardedMutationRefusal } from '@workbench/canvas-engine/capabilities';
 import type { CanvasImageRef, ControlType } from '@workbench/canvas-engine/contracts';
@@ -37,16 +38,6 @@ export type SamSessionErrorCode =
 export interface SamSessionError {
   code: SamSessionErrorCode;
   detail?: string;
-}
-/** An installed object detector, as graphs name it, with the classes it knows. */
-export interface ObjectDetectorRef {
-  key: string;
-  hash: string;
-  name: string;
-  base: string;
-  type: 'object_detector' | 'sam3';
-  /** Null when the detector finds what a text describes instead of fixed classes. */
-  labels: readonly string[] | null;
 }
 export interface SamDetectInput {
   type: 'detect';

@@ -9,7 +9,8 @@ import type {
 import type { SamSessionError, SamSessionErrorCode } from '@workbench/canvas-operations/operationTypes';
 import type { SamInput, SamModel } from '@workbench/canvas-operations/samGraph';
 
-import { carryDetectLabels, isSamDocumentInputValid, usesExactOutline } from '@workbench/canvas-operations/samGraph';
+import { carryDetectLabels } from '@features/models/objectDetectors';
+import { isSamDocumentInputValid, usesExactOutline } from '@workbench/canvas-operations/samGraph';
 
 import type { SelectedObject, SelectObjectPreparedSource, SelectObjectReadyResult } from './layerImageResult';
 

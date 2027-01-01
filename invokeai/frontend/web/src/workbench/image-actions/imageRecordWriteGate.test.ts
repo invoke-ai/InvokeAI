@@ -21,6 +21,7 @@ import type { ComponentSlotPolicy, SupportedGenerateBase } from '@features/gener
 import type { CompileCanvasGraphInput } from '@features/generation/core/canvas/types';
 import type { GenerateComponentValueKey } from '@features/generation/core/componentSlots';
 
+import { getAutoInpaintIssues } from '@features/generation/core/autoInpaint';
 import {
   getComponentPolicyContext,
   getComponentSectionPolicy,
@@ -31,6 +32,7 @@ import { resolveCanvasProcessingSize } from '@features/generation/core/canvas/ca
 import { getCanvasValidationReasons } from '@features/generation/core/canvas/compileCanvasGraph';
 import { canvasModesFor } from '@features/generation/core/canvas/compileCanvasGraph.testing';
 import {
+  autoInpaintRules,
   candidatesForSlot,
   generateGraphCases,
   satisfiedSettingsFor,
@@ -92,6 +94,12 @@ type GateBase = SupportedGenerateBase | 'external';
  */
 const PHANTOM_RECORD_SETTINGS: readonly Setting[] = ['vaePrecision'];
 
+/**
+ * Settings that change the graph but leave the record alone on purpose. `autoInpaintSaveOriginal` says whether the
+ * image from before the redraws is kept, not what is generated, and recall leaves the switch as the user has it.
+ */
+const UNRECORDED_SETTINGS: readonly Setting[] = ['autoInpaintSaveOriginal'];
+
 /** A compile that validation accepted but the builder still threw on: policy and builder disagree. */
 interface Drift {
   drift: string;
@@ -111,6 +119,10 @@ const compileCase = (
   // The Canvas compile refuses on the shared reasons and on its own; the first is the one it throws.
   const refused = (): boolean => {
     if (getGenerationValidationReasons(model, effective).length > 0) {
+      return true;
+    }
+
+    if (!canvas && getAutoInpaintIssues(model, effective).length > 0) {
       return true;
     }
 
@@ -424,6 +436,20 @@ const VARIATIONS = {
   refinerStart: ({ settings }) => stepped(0.1, 0, 1)(settings.refinerStart),
   refinerSteps: ({ settings }) => stepped(4, 1)(settings.refinerSteps),
 
+  // Auto inpaint.
+  autoInpaintEnabled: ({ settings }) => flip(settings.autoInpaintEnabled),
+  autoInpaintRules: ({ settings }) => {
+    const [first, ...rest] = settings.autoInpaintRules;
+
+    return first
+      ? [
+          [{ ...first, strength: 0.6 }, ...rest],
+          [{ ...first, prompt: 'another face' }, ...rest],
+        ]
+      : [autoInpaintRules()];
+  },
+  autoInpaintSaveOriginal: ({ settings }) => flip(settings.autoInpaintSaveOriginal),
+
   // Hosted providers.
   externalImageSize: ({ model, settings }) => {
     const sizes =
@@ -636,6 +662,7 @@ describe('image record write gate', () => {
       }
 
       if (
+        UNRECORDED_SETTINGS.includes(setting) ||
         areJsonValuesStructurallyEqual(base.graph, varied.graph) ||
         !areJsonValuesStructurallyEqual(base.record, varied.record)
       ) {

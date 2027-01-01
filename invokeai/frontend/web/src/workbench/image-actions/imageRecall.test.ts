@@ -16,6 +16,8 @@ import {
 } from '@features/generation/core/baseGenerationPolicies';
 import { isVaeCompatibleWithGenerateModel } from '@features/generation/core/componentCompatibility';
 import {
+  AUTO_INPAINT_DETECTORS,
+  autoInpaintRules,
   candidatesForSlot,
   flux2DevSourceRecallCase,
   fullyFilledSettingsFor,
@@ -86,6 +88,9 @@ const recordedLora = (lora: LoraModelConfig, weight: number) => ({
 });
 
 const createValues = (overrides: Partial<GenerateWidgetValues> = {}): GenerateWidgetValues => ({
+  autoInpaintEnabled: false,
+  autoInpaintRules: [],
+  autoInpaintSaveOriginal: false,
   aspectRatioId: '1:1',
   aspectRatioIsLocked: false,
   aspectRatioValue: 1,
@@ -3345,5 +3350,62 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(upscaled).toMatchObject({ generation_mode: source.generation_mode, model: { key: model.key } });
       expect(componentsOf(recallOnto(model, panel, upscaled))).toEqual(componentsOf(panel));
     });
+  });
+});
+
+describe('auto inpaint recall', () => {
+  const [faces, sam3] = AUTO_INPAINT_DETECTORS as unknown as ComponentModelConfig[];
+  const [classRule, textRule] = autoInpaintRules();
+  const recordedRule = (detector: ComponentModelConfig) => ({
+    detector: { base: detector.base, key: detector.key, name: detector.name, type: detector.type },
+    max_objects: 2,
+    outline: false,
+    prompt: '',
+    score_threshold: 0.45,
+    strength: 0.5,
+    text: 'button',
+    use_main_prompt: true,
+  });
+  const recall = (recorded: Record<string, unknown>, detectors: ComponentModelConfig[]) =>
+    buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({
+        autoInpaintEnabled: true,
+        autoInpaintRules: [classRule!],
+        autoInpaintSaveOriginal: true,
+        model: sd1Model,
+      }),
+      image,
+      kind: 'all',
+      metadata: { ...metadata, generation_mode: 'sd1_txt2img', metadata_version: '1.7.0', ...recorded },
+      models: [sd1Model, vaeModel, ...detectors],
+      supportedModels: [sd1Model],
+      vaeModels: [vaeModel],
+    });
+
+  it('drops the rule whose detector is not installed and says so, leaving the save switch alone', () => {
+    const result = recall({ auto_inpaint: [recordedRule(faces!), recordedRule(sam3!)] }, [sam3!]);
+
+    expect(result?.values.autoInpaintRules).toEqual([
+      expect.objectContaining({ detector: textRule!.detector, strength: 0.5, text: 'button' }),
+    ]);
+    expect(result?.values).toMatchObject({ autoInpaintEnabled: true, autoInpaintSaveOriginal: true });
+    expect(result?.skipped).toContainEqual({ name: faces!.name, reason: 'unresolved', subject: 'detector' });
+  });
+
+  it.each([
+    ['no rule can be restored', { auto_inpaint: [recordedRule(faces!)] }],
+    ['the record names no rules', {}],
+  ])('turns it off, keeping the panel rules, when %s', (_name, recorded) => {
+    const result = recall(recorded, []);
+
+    expect(result?.values).toMatchObject({ autoInpaintEnabled: false, autoInpaintRules: [classRule] });
+  });
+
+  it("takes the detector's spelling for recorded classes", () => {
+    const recorded = { ...recordedRule(faces!), labels: ['Face', 'dog'], text: undefined };
+    const result = recall({ auto_inpaint: [recorded] }, [faces!]);
+
+    expect(result?.values.autoInpaintRules[0]?.labels).toEqual(['face', 'dog']);
   });
 });

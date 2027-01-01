@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { normalizeReferenceImageName } from '@features/generation/settings';
+import { MAX_AUTO_INPAINT_RULES, normalizeReferenceImageName } from '@features/generation/settings';
 import { readRecordedModelRef } from '@workbench/image-actions';
 import { getLegacyCanvasReferenceEntries } from '@workbench/image-actions/imageRecall';
 
@@ -290,6 +290,34 @@ export const parsePreviewMetadata = (
         start !== null && end !== null ? t('widgets.preview.metadataFrameRange', { end, start }) : null,
       ];
       push(`minimax_h3_references-${index}`, metadataLabel('minimax_h3_references'), parts.filter(Boolean).join(' · '));
+    });
+  }
+  if (Array.isArray(metadata.auto_inpaint)) {
+    metadata.auto_inpaint.slice(0, MAX_AUTO_INPAINT_RULES).forEach((rule, index) => {
+      if (!isRecord(rule)) {
+        return;
+      }
+      const row = (key: string, values?: Record<string, unknown>) =>
+        t(`widgets.preview.autoInpaintRow.${key}`, { ...values });
+      const strength = getFiniteNumber(rule, 'strength');
+      const score = getFiniteNumber(rule, 'score_threshold');
+      const maxObjects = getFiniteNumber(rule, 'max_objects');
+      const prompt = getString(rule, 'prompt');
+      const detector = readRecordedModelRef(rule.detector);
+      const parts = [
+        Array.isArray(rule.labels)
+          ? rule.labels.filter((label) => typeof label === 'string').join(', ')
+          : getString(rule, 'text'),
+        detector?.name || detector?.key,
+        strength === null ? null : row('strength', { value: strength }),
+        score === null ? null : row('score', { value: score }),
+        maxObjects === null ? null : row('maxObjects', { value: maxObjects }),
+        rule.outline === true ? row('outline') : null,
+        prompt ? row('prompt', { prompt }) : rule.use_main_prompt === true ? row('mainPrompt') : null,
+      ];
+      const lookup = 'widgets.preview.metadataLabels.auto_inpaint';
+      const label = t(lookup, { number: index + 1 });
+      push(`auto_inpaint-${index}`, label === lookup ? null : label, parts.filter(Boolean).join(' · '), true);
     });
   }
   if (Array.isArray(metadata.ideogram4_color_palette)) {

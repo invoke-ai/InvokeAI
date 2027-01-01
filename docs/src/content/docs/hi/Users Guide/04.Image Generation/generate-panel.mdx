@@ -1,7 +1,7 @@
 ---
 title: Generate पैनल संदर्भ
 description: Generate पैनल का हर सेक्शन विस्तार से — size, render सेटिंग्स, negative prompts, advanced विकल्प, डिफ़ॉल्ट पर रीसेट करना, concepts, reference इमेज और prompt टूल्स।
-lastUpdated: 2026-12-20
+lastUpdated: 2027-01-01
 sidebar:
   order: 1
 ---
@@ -88,7 +88,66 @@ Negative prompt उन चीज़ों की सूची देता ह�
 
 ### Refiner
 
-**Refiner** सेक्शन SDXL models के लिए दिखता है। Denoising schedule का आखिरी हिस्सा पूरा करवाने के लिए एक **SDXL Refiner** model चुनें; base model **Refiner start** पर रुकता है (डिफ़ॉल्ट रूप से 0.8, इसलिए refiner आखिरी 20% संभालता है) और refiner वहाँ से अपने **Refiner steps**, **Refiner CFG** और **Refiner scheduler** के साथ आगे बढ़ता है। **Positive** और **Negative aesthetic score**, refiner को उस aesthetic rating पर condition करते हैं जिसके साथ उसे train किया गया था। 1 का **Refiner start**, refiner को **Off** कर देता है और उसके tuning controls को disable कर देता है। चुने गए refiner को फिर से सक्रिय करने के लिए **Refiner start** कम करें; बंद होने पर भी start control और model picker उपलब्ध रहते हैं। जब तक कोई refiner चुना न जाए, controls disabled रहते हैं, और refiner models सिर्फ़ यहीं दिए जाते हैं, main model के रूप में कभी नहीं। Refiner, Canvas से होने वाले SDXL जनरेशनों के लिए भी चलता है। इसे **PiD Decode** के साथ नहीं जोड़ा जा सकता। देखें [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner)।
+**Refiner** सेक्शन में SDXL models के लिए SDXL refiner, और वहाँ बताई गई model families के लिए [Auto inpaint](#auto-inpaint) होता है। SDXL models में, denoising schedule का आखिरी हिस्सा पूरा करवाने के लिए एक **SDXL Refiner** model चुनें; base model **Refiner start** पर रुकता है (डिफ़ॉल्ट रूप से 0.8, इसलिए refiner आखिरी 20% संभालता है) और refiner वहाँ से अपने **Refiner steps**, **Refiner CFG** और **Refiner scheduler** के साथ आगे बढ़ता है। **Positive** और **Negative aesthetic score**, refiner को उस aesthetic rating पर condition करते हैं जिसके साथ उसे train किया गया था। 1 का **Refiner start**, refiner को **Off** कर देता है और उसके tuning controls को disable कर देता है। चुने गए refiner को फिर से सक्रिय करने के लिए **Refiner start** कम करें; बंद होने पर भी start control और model picker उपलब्ध रहते हैं। जब तक कोई refiner चुना न जाए, controls disabled रहते हैं, और refiner models सिर्फ़ यहीं दिए जाते हैं, main model के रूप में कभी नहीं। Refiner, Canvas से होने वाले SDXL जनरेशनों के लिए भी चलता है। इसे **PiD Decode** के साथ नहीं जोड़ा जा सकता। देखें [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner)।
+
+#### Auto inpaint
+
+तैयार इमेज में छोटी चीज़ों, जैसे भीड़ के चेहरों या हाथों, में अक्सर बारीकी की कमी रहती है। **Auto inpaint** उन्हें ढूँढता है, हर एक को पूरे resolution पर दोबारा बनाता है और वापस उसकी जगह रखता है, और यह सब Invoke को एक बार दबाने से होता है:
+
+<Steps>
+
+1. इमेज हमेशा की तरह generate होती है।
+
+2. एक rule, किसी [object detector](/users-guide/models/model-format-support/#object-detection) से उसमें अपने objects, जैसे चेहरे, ढूँढता है।
+
+3. हर object को उसके आस-पास के कुछ हिस्से के साथ काटा जाता है।
+
+4. कटे हुए हिस्से को model के working size तक बड़ा किया जाता है।
+
+5. वही model object को दोबारा बनाता है। आस-पास का हिस्सा जैसा था वैसा रहता है।
+
+6. कटे हुए हिस्से को फिर छोटा करके मुलायम किनारे के साथ वापस रखा जाता है।
+
+7. अगला object, और फिर अगला rule, उसी इमेज से आगे बढ़ते हैं।
+
+</Steps>
+
+पहला rule पाने के लिए **Auto inpaint** चालू करें; **Add rule** से और rules जुड़ते हैं, कुल चार तक। पैनल में **How it works** इन चरणों का सार देता है। आपको एक इंस्टॉल किया हुआ object detector चाहिए; अगर कोई नहीं है, तो **Detector** picker उसे इंस्टॉल करने का विकल्प देता है। `tinylens/face-hand-person-detector-base` चेहरे, हाथ और लोग ढूँढता है, और SAM 3 वह ढूँढता है जिसका आप वर्णन करें।
+
+| फ़ील्ड | यह क्या करता है | डिफ़ॉल्ट |
+|---|---|---|
+| **Detector** | वह model जो objects ढूँढता है। | तय classes वाला पहला इंस्टॉल detector (नाम के क्रम से), वरना SAM 3 या कोई दूसरा text detector |
+| Classes, या **Find** | क्या ढूँढना है। तय classes वाला detector उनकी सूची दिखाता है; text detector में एक या ज़्यादा वर्णनों के लिए **Find** फ़ील्ड होता है, जिन्हें commas से अलग करते हैं। | `face`, अगर detector उसे जानता है, वरना उसकी पहली class; **Find** शुरू में खाली |
+| **Prompt** | objects किससे दोबारा बनाए जाते हैं (नीचे देखें)। | खाली |
+| **Use the main prompt** | class के नाम की जगह पैनल के prompt से दोबारा बनाता है। rule का अपना **Prompt** पहले आता है। | बंद |
+| **Strength** | object का कितना हिस्सा दोबारा बनता है, 0.05 से 1 तक। | 0.4 |
+| **Minimum score** | detector को कितना पक्का होना चाहिए, 0.05 से 0.95 तक। objects छूट रहे हों तो इसे घटाएँ, दूसरी चीज़ें पकड़ी जा रही हों तो बढ़ाएँ। | 0.4 |
+| **Max objects** | rule ज़्यादा से ज़्यादा कितने objects दोबारा बनाता है, सबसे ऊँचे detection score वाले पहले, 1 से 32 तक। | 8 |
+| **Exact outline** | box की जगह object की रूपरेखा के साथ दोबारा बनाता है। रूपरेखा Segment Anything 2 बनाता है, जो पहली बार उपयोग पर डाउनलोड होता है। SAM 3 के साथ नहीं दिखता, क्योंकि वह खुद रूपरेखा देता है। | बंद |
+
+##### Prompt में क्या लिखें
+
+**Prompt** खाली हो और **Use the main prompt** बंद हो, तो हर object सिर्फ़ अपनी class के नाम से दोबारा बनता है, जैसे `face` या `hand` (text detector के साथ, वह वर्णन जिससे object मिला)। इससे झाइयाँ, आँखों का रंग या दाढ़ी जैसी बारीकियाँ खो सकती हैं, और SDXL में चेहरे पहले से भी खराब बन सकते हैं। **वहाँ क्या होना चाहिए, इसका छोटा वर्णन बेहतर नतीजे देता है**, खासकर SDXL में चेहरों के लिए, उदाहरण के लिए `face of an old man with a grey beard and freckles`। "close-up" न माँगें: कटा हुआ हिस्सा पहले से ही close-up है। rule का prompt उसके मिले हर object पर लागू होता है, इसलिए जिन चीज़ों के लिए अलग वर्णन चाहिए उनके लिए अलग rules रखें।
+
+**Use the main prompt** तब मदद करता है जब उसमें कोई style, व्यक्ति या LoRA trigger words हों जिनकी objects को ज़रूरत है। यह पूरा दृश्य किसी छोटे object में भी बना सकता है, खासकर 0.5 या उससे ज़्यादा Strength पर हाथों में, और कई लोगों को एक जैसा दिखा सकता है।
+
+##### Strength
+
+0.3 से 0.5 उपयोगी range है, और 0.4 डिफ़ॉल्ट है। लगभग 0.6 से ऊपर model किसी व्यक्ति को बदल सकता है या कुछ और बना सकता है।
+
+##### क्या उम्मीद करें
+
+- हर object एक pass जोड़ता है, जिसमें लगने वाला समय model पर निर्भर है: SD 1.5, Qwen Image और Krea-2 में इमेज के अपने समय का लगभग एक तिहाई, और MOSS-Image में लगभग इमेज जितना ही समय तक। **Max objects** सीमित करता है कि एक rule कितने pass जोड़े।
+- कुछ न मिले तो इमेज बिना किसी error के वैसी ही रहती है। जो object पहले से ही model के लगभग working size जितना बड़ा है (1024-pixel model में एक भुजा पर लगभग 900 pixel से ज़्यादा), वह भी वैसा ही छोड़ दिया जाता है।
+- model के concepts (LoRAs) दोबारा बनाने पर भी लागू होते हैं। इसके लिए reference images, ControlNet और SDXL refiner का उपयोग नहीं होता।
+- SD 1.5, SDXL, FLUX.1 (FLUX Fill नहीं), FLUX.2, Z-Image, Qwen Image, Anima, Krea-2 और MOSS-Image models के लिए उपलब्ध।
+- यह Generate पैनल के runs में चलता है, चाहे नतीजे Gallery में जाएँ या Canvas पर। Canvas से होने वाले जनरेशन इसका उपयोग नहीं करते।
+
+##### मूल इमेज
+
+तैयार इमेज, Auto inpaint से पहले की इमेज का link रखती है। Preview के **Details** tab में **History** उसे **Open** और **Compare** के साथ दिखाती है।
+
+**Save original image** बंद हो (डिफ़ॉल्ट), तो मूल इमेज एक [intermediate](/users-guide/image-generation/intermediates/) होती है: वह Gallery में नहीं दिखती, और link तब तक चलता है जब तक intermediates साफ़ न किए जाएँ। चालू हो, तो मूल इमेज भी उसी board में सेव होती है, इसलिए हर run दो इमेज जोड़ता है; चुनी हुई इमेज तैयार वाली होती है। destination Canvas हो, तो सिर्फ़ तैयार इमेज candidate बनती है; मूल इमेज intermediate ही रहती है, जिसे **History** से खोला जा सकता है।
 
 ### Advanced सेटिंग्स
 
@@ -119,9 +178,9 @@ Model के अपने VAE पर सेट किया गया डिफ�
 
 हर बार model बदलने पर उसके डिफ़ॉल्ट लागू करने के लिए, Generate widget की सेटिंग्स (उसके header में cog, या **Settings** › **Generate**) में **Apply model defaults when switching models** चालू करें। यह डिफ़ॉल्ट रूप से बंद है। Output filters की तरह, किसी खुले project में किया गया बदलाव सिर्फ़ उसी project पर लागू होता है, और **Use as my default** इसे आपका डिफ़ॉल्ट बना देता है। इसके चालू रहते, Generate पैनल या command palette में कोई दूसरा model चुनने पर उस model के डिफ़ॉल्ट भी लागू होते हैं, जैसे **Apply model defaults** करता है, सिवाय size के, जो जैसा है वैसा रहता है; **Switched to …** notification बताता है कि उन्होंने क्या बदला, और उसका **Undo** पिछला model और आपके पहले के मान वापस लाता है। इमेज recall करना, preset लागू करना, project खोलना और undo इन्हें कभी लागू नहीं करते।
 
-इसके बजाय किसी पिछली इमेज की सेटिंग्स पर लौटने के लिए, Preview के header में **Use** खोलें, या Gallery या Preview में इमेज पर राइट-क्लिक करके **Reuse from image** खोलें। **All settings** उसका model, concepts, prompts, seed, size, render और refiner सेटिंग्स वापस लाता है; **Remix image** यही काम एक नए seed के साथ करता है; और **Use prompt**, **Use seed** और **Use size** एक बार में एक चीज़ वापस लाते हैं। Recall किए गए concepts, पैनल के concepts की जगह उन weights पर ले लेते हैं जिनका उपयोग इमेज ने किया था; जो इंस्टॉल नहीं हैं या model में फ़िट नहीं होते, वे एक सूचना में दिए जाते हैं। अगर इमेज का model इंस्टॉल नहीं है, या इमेज canvas से सेव की गई थी, तो आपके मौजूदा concepts बने रहते हैं।
+इसके बजाय किसी पिछली इमेज की सेटिंग्स पर लौटने के लिए, Preview के header में **Use** खोलें, या Gallery या Preview में इमेज पर राइट-क्लिक करके **Reuse from image** खोलें। **All settings** उसका model, concepts, prompts, seed, size, render, refiner और Auto inpaint सेटिंग्स वापस लाता है (जिस rule का detector इंस्टॉल नहीं है, वह एक सूचना के साथ छोड़ दिया जाता है); **Remix image** यही काम एक नए seed के साथ करता है; और **Use prompt**, **Use seed** और **Use size** एक बार में एक चीज़ वापस लाते हैं। Recall किए गए concepts, पैनल के concepts की जगह उन weights पर ले लेते हैं जिनका उपयोग इमेज ने किया था; जो इंस्टॉल नहीं हैं या model में फ़िट नहीं होते, वे एक सूचना में दिए जाते हैं। अगर इमेज का model इंस्टॉल नहीं है, या इमेज canvas से सेव की गई थी, तो आपके मौजूदा concepts बने रहते हैं।
 
-सेटिंग्स के किसी combination को बाद के लिए रखने के लिए, पैनल के title bar में **Presets** का उपयोग करके मौजूदा सेटिंग्स को एक नाम से सेव करें और उन्हें फिर से लागू करें। सेव करते समय, **Include prompts** तय करता है कि preset आपके prompts भी रखे या नहीं; पैनल आपकी पसंद याद रखता है। बिना prompts के सेव किया गया preset लागू करने पर आपके मौजूदा prompts बने रहते हैं। Preset लागू करने पर **Undo** वाला एक notification दिखता है, जो पहले की सेटिंग्स वापस लाता है। किसी preset को लागू या सेव करने के बाद सेटिंग्स बदलने पर, **Save preset** के बगल वाला floppy-disk बटन उस preset को मौजूदा सेटिंग्स से overwrite करता है, prompts के बारे में उसका चुनाव बनाए रखते हुए; **Undo** वाला एक notification पुरानी सेटिंग्स वापस लाता है। किसी preset, या सेव किए गए Krea-2 conditioning rebalance curve, को डिलीट करना तुरंत लागू होता है; **Undo** वाला एक notification उसे वापस लाता है।
+सेटिंग्स के किसी combination को बाद के लिए रखने के लिए, पैनल के title bar में **Presets** का उपयोग करके मौजूदा सेटिंग्स को एक नाम से सेव करें और उन्हें फिर से लागू करें। सेव करते समय, **Include prompts** तय करता है कि preset आपके prompts भी रखे या नहीं; पैनल आपकी पसंद याद रखता है। बिना prompts के सेव किया गया preset लागू करने पर आपके मौजूदा prompts बने रहते हैं, और Auto inpaint के आने से पहले सेव किया गया preset आपके मौजूदा rules बनाए रखता है। Preset लागू करने पर **Undo** वाला एक notification दिखता है, जो पहले की सेटिंग्स वापस लाता है। किसी preset को लागू या सेव करने के बाद सेटिंग्स बदलने पर, **Save preset** के बगल वाला floppy-disk बटन उस preset को मौजूदा सेटिंग्स से overwrite करता है, prompts के बारे में उसका चुनाव बनाए रखते हुए; **Undo** वाला एक notification पुरानी सेटिंग्स वापस लाता है। किसी preset, या सेव किए गए Krea-2 conditioning rebalance curve, को डिलीट करना तुरंत लागू होता है; **Undo** वाला एक notification उसे वापस लाता है।
 
 ## Concepts जोड़ना
 

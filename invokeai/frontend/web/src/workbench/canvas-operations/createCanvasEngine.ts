@@ -8,6 +8,7 @@ import type { BackendGraphContract } from '@workbench/graphContracts';
 
 import { galleryDurability } from '@features/gallery';
 import { getModelsSnapshot, subscribeModels } from '@features/models';
+import { pickDefaultObjectDetector, resolveObjectDetector } from '@features/models/objectDetectors';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -20,7 +21,6 @@ import { isUploadProjectNotFound } from '@workbench/canvas-operations/backend/ca
 import { createBoundedCompositeDedupeCache } from '@workbench/canvas-operations/compositeForGeneration';
 import { createControlDetectionCoordinator } from '@workbench/canvas-operations/ControlDetectionCoordinator';
 import { composeForGeneration } from '@workbench/canvas-operations/generationComposite';
-import { pickDefaultObjectDetector, resolveObjectDetector } from '@workbench/canvas-operations/samGraph';
 import { controlTypeForDetector } from '@workbench/controlTypes';
 
 import type { CanvasOperationCapability, CanvasOperationImplementation, CanvasUtilityGraphResult } from './contracts';

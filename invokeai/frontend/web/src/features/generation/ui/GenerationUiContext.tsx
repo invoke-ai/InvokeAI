@@ -15,6 +15,8 @@ export interface GenerationModelSelectProps {
   excludeKeys?: ReadonlySet<string>;
   filter?: (model: GenerationModelCatalogItem) => boolean;
   id?: string;
+  /** Offers to install a model of the scope when none is there. */
+  installAction?: boolean;
   invalid?: boolean;
   isClearable?: boolean;
   modelTypes: string[];

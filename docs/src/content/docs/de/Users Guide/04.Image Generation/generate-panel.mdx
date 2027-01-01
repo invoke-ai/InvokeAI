@@ -1,7 +1,7 @@
 ---
 title: Referenz zum Panel Generate
 description: Jeder Abschnitt des Panels Generate im Detail — Größe, Render-Einstellungen, negative Prompts, erweiterte Optionen, Zurücksetzen auf Standardwerte, Konzepte, Referenzbilder und die Prompt-Werkzeuge.
-lastUpdated: 2026-12-20
+lastUpdated: 2027-01-01
 sidebar:
   order: 1
 ---
@@ -88,7 +88,66 @@ Nicht jedes Modell verwendet einen negativen Prompt. SD 1.5, SDXL, SD 3.5 und Co
 
 ### Refiner
 
-Der Abschnitt **Refiner** erscheint bei SDXL-Modellen. Wählen Sie ein **SDXL Refiner**-Modell, damit es den letzten Teil des Denoising-Ablaufs übernimmt; das Basismodell stoppt bei **Refiner start** (standardmäßig 0.8, sodass der Refiner die letzten 20 % übernimmt), und der Refiner fährt von dort mit eigenen Werten für **Refiner steps**, **Refiner CFG** und **Refiner scheduler** fort. **Positive** und **Negative aesthetic score** konditionieren den Refiner auf die ästhetische Bewertung, mit der er trainiert wurde. Ein **Refiner start** von 1 schaltet den Refiner aus (**Off**) und deaktiviert seine Abstimmungs-Bedienelemente. Senken Sie **Refiner start**, um den ausgewählten Refiner wieder zu aktivieren; das Start-Bedienelement und die Modellauswahl bleiben verfügbar, während er ausgeschaltet ist. Die Bedienelemente sind deaktiviert, bis ein Refiner ausgewählt ist, und Refiner-Modelle werden nur hier angeboten, nie als Hauptmodell. Der Refiner läuft auch bei SDXL-Generierungen vom Canvas aus. Er lässt sich nicht mit **PiD Decode** kombinieren. Siehe [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+Der Abschnitt **Refiner** enthält den SDXL-Refiner für SDXL-Modelle und [Auto inpaint](#auto-inpaint) für die dort genannten Modellfamilien. Wählen Sie bei SDXL-Modellen ein **SDXL Refiner**-Modell, damit es den letzten Teil des Denoising-Ablaufs übernimmt; das Basismodell stoppt bei **Refiner start** (standardmäßig 0.8, sodass der Refiner die letzten 20 % übernimmt), und der Refiner fährt von dort mit eigenen Werten für **Refiner steps**, **Refiner CFG** und **Refiner scheduler** fort. **Positive** und **Negative aesthetic score** konditionieren den Refiner auf die ästhetische Bewertung, mit der er trainiert wurde. Ein **Refiner start** von 1 schaltet den Refiner aus (**Off**) und deaktiviert seine Abstimmungs-Bedienelemente. Senken Sie **Refiner start**, um den ausgewählten Refiner wieder zu aktivieren; das Start-Bedienelement und die Modellauswahl bleiben verfügbar, während er ausgeschaltet ist. Die Bedienelemente sind deaktiviert, bis ein Refiner ausgewählt ist, und Refiner-Modelle werden nur hier angeboten, nie als Hauptmodell. Der Refiner läuft auch bei SDXL-Generierungen vom Canvas aus. Er lässt sich nicht mit **PiD Decode** kombinieren. Siehe [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+
+#### Auto inpaint
+
+Kleinen Objekten in einem fertigen Bild, etwa Gesichtern in einer Menschenmenge oder Händen, fehlen oft Details. **Auto inpaint** findet sie, zeichnet jedes in voller Auflösung neu und setzt es wieder ein, alles mit einem einzigen Druck auf Invoke:
+
+<Steps>
+
+1. Das Bild wird wie gewohnt erzeugt.
+
+2. Eine Regel sucht darin ihre Objekte, zum Beispiel Gesichter, mit einem [Objektdetektor](/users-guide/models/model-format-support/#object-detection).
+
+3. Jedes Objekt wird zusammen mit etwas Umgebung ausgeschnitten.
+
+4. Der Ausschnitt wird auf die Arbeitsgröße des Modells vergrößert.
+
+5. Dasselbe Modell zeichnet das Objekt neu. Die Umgebung bleibt, wie sie ist.
+
+6. Der Ausschnitt wird wieder verkleinert und mit weichem Rand eingesetzt.
+
+7. Das nächste Objekt und danach die nächste Regel arbeiten mit diesem Bild weiter.
+
+</Steps>
+
+Schalten Sie **Auto inpaint** ein, um eine erste Regel zu erhalten; **Add rule** fügt weitere hinzu, bis zu vier. **How it works** im Panel fasst die Schritte zusammen. Sie brauchen einen installierten Objektdetektor; ist keiner vorhanden, bietet die Auswahl **Detector** an, einen zu installieren. `tinylens/face-hand-person-detector-base` findet Gesichter, Hände und Personen, und SAM 3 findet, was Sie beschreiben.
+
+| Feld | Was es tut | Standard |
+|---|---|---|
+| **Detector** | Das Modell, das die Objekte findet. | Der nach Namen erste installierte Detektor mit festen Klassen, sonst SAM 3 oder ein anderer Textdetektor |
+| Klassen oder **Find** | Wonach gesucht wird. Ein Detektor mit festen Klassen listet sie auf; ein Textdetektor hat das Feld **Find** für eine oder mehrere Beschreibungen, durch Kommas getrennt. | `face`, wenn der Detektor es kennt, sonst seine erste Klasse; **Find** ist zunächst leer |
+| **Prompt** | Womit die Objekte neu gezeichnet werden (siehe unten). | Leer |
+| **Use the main prompt** | Zeichnet mit dem Prompt des Panels statt mit dem Klassennamen neu. Der eigene **Prompt** einer Regel hat Vorrang. | Aus |
+| **Strength** | Wie viel von einem Objekt neu gezeichnet wird, von 0.05 bis 1. | 0.4 |
+| **Minimum score** | Wie sicher der Detektor sein muss, von 0.05 bis 0.95. Senken Sie den Wert, wenn Objekte übersehen werden, und erhöhen Sie ihn, wenn anderes mit erfasst wird. | 0.4 |
+| **Max objects** | Wie viele Objekte die Regel höchstens neu zeichnet, die mit der höchsten Erkennungswertung zuerst, von 1 bis 32. | 8 |
+| **Exact outline** | Zeichnet entlang der Kontur des Objekts statt in seinem Rahmen neu. Die Kontur ermittelt Segment Anything 2, das bei der ersten Verwendung heruntergeladen wird. Bei SAM 3 nicht vorhanden, da es selbst Konturen liefert. | Aus |
+
+##### Was in den Prompt gehört
+
+Bei leerem **Prompt** und ausgeschaltetem **Use the main prompt** wird jedes Objekt nur mit seinem Klassennamen neu gezeichnet, etwa `face` oder `hand` (bei einem Textdetektor mit der Beschreibung, die es gefunden hat). Dabei können Details wie Sommersprossen, Augenfarbe oder ein Bart verloren gehen, und Gesichter können mit SDXL schlechter werden als vorher. **Eine kurze Beschreibung dessen, was dort sein soll, liefert bessere Ergebnisse**, vor allem bei Gesichtern mit SDXL, zum Beispiel `face of an old man with a grey beard and freckles`. Verlangen Sie kein „close-up“: Der Ausschnitt ist bereits eines. Der Prompt einer Regel gilt für jedes Objekt, das sie findet. Verwenden Sie daher getrennte Regeln für Dinge, die verschiedene Beschreibungen brauchen.
+
+**Use the main prompt** hilft, wenn er einen Stil, eine Person oder LoRA-Triggerwörter enthält, die die Objekte brauchen. Er kann aber auch die ganze Szene in ein kleines Objekt malen, besonders in Hände bei einer Strength ab 0.5, und mehrere Personen einander ähnlich machen.
+
+##### Strength
+
+Sinnvoll sind 0.3 bis 0.5, der Standard ist 0.4. Ab etwa 0.6 kann das Modell eine Person ersetzen oder etwas anderes malen.
+
+##### Was Sie erwarten können
+
+- Jedes Objekt fügt einen Durchlauf hinzu, dessen Dauer vom Modell abhängt: bei SD 1.5, Qwen Image und Krea-2 etwa ein Drittel der Zeit für das Bild selbst, bei MOSS-Image bis zu etwa so lange wie für das Bild. **Max objects** begrenzt, wie viele Durchläufe eine Regel hinzufügt.
+- Wird nichts gefunden, bleibt das Bild ohne Fehlermeldung, wie es ist. Auch ein Objekt, das schon ungefähr die Arbeitsgröße des Modells ausfüllt (bei einem 1024-Pixel-Modell mehr als etwa 900 Pixel Seitenlänge), bleibt unverändert.
+- Die Konzepte (LoRAs) des Modells wirken auch beim Neuzeichnen. Referenzbilder, ControlNet und der SDXL-Refiner werden dafür nicht verwendet.
+- Verfügbar für Modelle der Familien SD 1.5, SDXL, FLUX.1 (nicht FLUX Fill), FLUX.2, Z-Image, Qwen Image, Anima, Krea-2 und MOSS-Image.
+- Es läuft bei Generierungen aus dem Generate-Panel, egal ob die Ergebnisse in die Galerie oder auf den Canvas gehen. Generierungen vom Canvas aus verwenden es nicht.
+
+##### Das Originalbild
+
+Das fertige Bild behält eine Verknüpfung zum Bild vor Auto inpaint. Im Tab **Details** der Preview zeigt **History** es mit **Open** und **Compare**.
+
+Ist **Save original image** ausgeschaltet (Standard), ist das Original ein [Zwischenbild](/users-guide/image-generation/intermediates/): Es erscheint nicht in der Galerie, und die Verknüpfung funktioniert, bis die Zwischenbilder gelöscht werden. Ist der Schalter an, wird das Original zusätzlich im selben Board gespeichert, sodass jeder Lauf zwei Bilder hinzufügt; ausgewählt ist das fertige. Ist der Canvas das Ziel, wird nur das fertige Bild zum Kandidaten; das Original bleibt ein Zwischenbild, das sich über **History** öffnen lässt.
 
 ### Erweiterte Einstellungen
 
@@ -119,9 +178,9 @@ In beiden Fällen bleiben Ihre Prompts und Konzepte unverändert, und eine Benac
 
 Um die Standardwerte eines Modells bei jedem Modellwechsel anzuwenden, schalten Sie **Apply model defaults when switching models** in den Einstellungen des Generate-Widgets ein (das Zahnrad in seiner Kopfzeile oder **Settings** › **Generate**). Die Option ist standardmäßig ausgeschaltet. Wie bei den Ausgabefiltern gilt eine Änderung in einem geöffneten Projekt nur für dieses Projekt, und **Use as my default** macht sie zu Ihrem Standard. Solange sie eingeschaltet ist, wendet die Auswahl eines anderen Modells im Panel Generate oder in der Befehlspalette auch dessen Standardwerte an, wie **Apply model defaults** es tut, mit Ausnahme der Größe, die unverändert bleibt; die Benachrichtigung **Switched to …** listet auf, was sie geändert haben, und ihr **Undo** stellt das vorherige Modell und Ihre früheren Werte wieder her. Das Abrufen eines Bildes, das Anwenden eines Presets, das Öffnen eines Projekts und Undo wenden sie nie an.
 
-Um stattdessen zu den Einstellungen eines früheren Bildes zurückzukehren, öffnen Sie **Use** in der Kopfzeile der Preview oder klicken Sie mit der rechten Maustaste auf das Bild in der Galerie oder Preview und öffnen Sie **Reuse from image**. **All settings** stellt Modell, Konzepte, Prompts, Seed, Größe, Render- und Refiner-Einstellungen wieder her; **Remix image** tut dasselbe mit einem neuen Seed; und **Use prompt**, **Use seed** und **Use size** übernehmen jeweils eine Sache. Übernommene Konzepte ersetzen die im Panel mit den Gewichten, die das Bild verwendet hat; alle, die nicht installiert sind oder nicht zum Modell passen, werden in einem Hinweis aufgeführt. Wenn das Modell des Bildes nicht installiert ist oder das Bild vom Canvas gespeichert wurde, bleiben Ihre aktuellen Konzepte erhalten.
+Um stattdessen zu den Einstellungen eines früheren Bildes zurückzukehren, öffnen Sie **Use** in der Kopfzeile der Preview oder klicken Sie mit der rechten Maustaste auf das Bild in der Galerie oder Preview und öffnen Sie **Reuse from image**. **All settings** stellt Modell, Konzepte, Prompts, Seed, Größe, Render-, Refiner- und Auto-inpaint-Einstellungen wieder her (eine Regel, deren Detektor nicht installiert ist, entfällt mit einem Hinweis); **Remix image** tut dasselbe mit einem neuen Seed; und **Use prompt**, **Use seed** und **Use size** übernehmen jeweils eine Sache. Übernommene Konzepte ersetzen die im Panel mit den Gewichten, die das Bild verwendet hat; alle, die nicht installiert sind oder nicht zum Modell passen, werden in einem Hinweis aufgeführt. Wenn das Modell des Bildes nicht installiert ist oder das Bild vom Canvas gespeichert wurde, bleiben Ihre aktuellen Konzepte erhalten.
 
-Um eine Kombination von Einstellungen für später aufzubewahren, verwenden Sie **Presets** in der Titelleiste des Panels, um die aktuellen Einstellungen unter einem Namen zu speichern und sie erneut anzuwenden. Beim Speichern entscheidet **Include prompts**, ob das Preset auch Ihre Prompts enthält; das Panel merkt sich Ihre Wahl. Wenn Sie ein ohne Prompts gespeichertes Preset anwenden, bleiben Ihre vorhandenen Prompts erhalten. Das Anwenden eines Presets zeigt eine Benachrichtigung mit **Undo**, das die vorherigen Einstellungen wiederherstellt. Nachdem Sie ein Preset angewendet oder gespeichert und dann die Einstellungen geändert haben, überschreibt die Disketten-Schaltfläche neben **Save preset** dieses Preset mit den aktuellen Einstellungen, wobei die Wahl bezüglich der Prompts erhalten bleibt; eine Benachrichtigung mit **Undo** stellt die alten Einstellungen wieder her. Das Löschen eines Presets oder einer gespeicherten Krea-2-Kurve für Conditioning rebalance wird sofort wirksam; eine Benachrichtigung mit **Undo** holt es zurück.
+Um eine Kombination von Einstellungen für später aufzubewahren, verwenden Sie **Presets** in der Titelleiste des Panels, um die aktuellen Einstellungen unter einem Namen zu speichern und sie erneut anzuwenden. Beim Speichern entscheidet **Include prompts**, ob das Preset auch Ihre Prompts enthält; das Panel merkt sich Ihre Wahl. Wenn Sie ein ohne Prompts gespeichertes Preset anwenden, bleiben Ihre vorhandenen Prompts erhalten, und bei einem Preset aus der Zeit vor Auto inpaint bleiben Ihre aktuellen Regeln erhalten. Das Anwenden eines Presets zeigt eine Benachrichtigung mit **Undo**, das die vorherigen Einstellungen wiederherstellt. Nachdem Sie ein Preset angewendet oder gespeichert und dann die Einstellungen geändert haben, überschreibt die Disketten-Schaltfläche neben **Save preset** dieses Preset mit den aktuellen Einstellungen, wobei die Wahl bezüglich der Prompts erhalten bleibt; eine Benachrichtigung mit **Undo** stellt die alten Einstellungen wieder her. Das Löschen eines Presets oder einer gespeicherten Krea-2-Kurve für Conditioning rebalance wird sofort wirksam; eine Benachrichtigung mit **Undo** holt es zurück.
 
 ## Konzepte hinzufügen
 

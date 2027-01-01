@@ -45,7 +45,12 @@ const PRESET_PROMPT_KEYS = [
 ] as const satisfies readonly (keyof GenerateSettings)[];
 
 /** Settings newer than some saved presets: a preset without one keeps the current value instead of the default. */
-const PRESET_NEWER_KEYS = ['dynamicPromptsEnabled'] as const satisfies readonly (keyof GenerateSettings)[];
+const PRESET_NEWER_KEYS = [
+  'autoInpaintEnabled',
+  'autoInpaintRules',
+  'autoInpaintSaveOriginal',
+  'dynamicPromptsEnabled',
+] as const satisfies readonly (keyof GenerateSettings)[];
 
 /**
  * A preset's settings; one saved without prompts keeps the current prompts, one saved before a newer setting keeps the

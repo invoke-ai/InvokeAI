@@ -3,6 +3,7 @@ import type { BackendGraphContract, GraphContract } from '@features/generation/c
 import type { DynamicPromptsSeedBehaviour } from '@features/generation/core/dynamicPrompts';
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
 import type { ModelRole } from '@features/models';
+import type { ObjectDetectorRef } from '@features/models/objectDetectors';
 import type { SeedMode } from '@platform/core/seed';
 
 export type ModelIdentifierConfig = {
@@ -333,6 +334,30 @@ export interface GenerateSettings extends ComponentSlotSettings {
   refinerPositiveAestheticScore: number;
   refinerNegativeAestheticScore: number;
   refinerStart: number;
+  /** Redraws the objects each rule finds in the finished image, one after another; Generate only. */
+  autoInpaintEnabled: boolean;
+  autoInpaintRules: AutoInpaintRule[];
+  /** Keeps the image from before the redraws as a gallery image of its own. */
+  autoInpaintSaveOriginal: boolean;
+}
+
+/** One thing to find and how to redraw it. */
+export interface AutoInpaintRule {
+  id: string;
+  detector: ObjectDetectorRef | null;
+  /** Classes picked from the detector's list; unused by a text detector. */
+  labels: string[];
+  /** What a text detector looks for, commas between things; unused by a class detector. */
+  text: string;
+  /** What the object is redrawn with; empty leaves it to `useMainPrompt`. */
+  prompt: string;
+  useMainPrompt: boolean;
+  /** Denoising strength, 0.01 to 1. */
+  strength: number;
+  scoreThreshold: number;
+  maxObjects: number;
+  /** Trace each object's exact outline with Segment Anything instead of taking the detector's own mask. */
+  outline: boolean;
 }
 
 /** The dynamic prompts fields every surface whose prompt expands persists (Generate, Video). */

@@ -1,7 +1,7 @@
 ---
 title: Generate Panel Reference
 description: Every section of the Generate panel in detail — size, render settings, negative prompts, advanced options, resetting to defaults, concepts, reference images and the prompt tools.
-lastUpdated: 2026-12-20
+lastUpdated: 2027-01-01
 sidebar:
   order: 1
 ---
@@ -88,7 +88,66 @@ Not every model uses a negative prompt. SD 1.5, SDXL, SD 3.5 and CogView4 always
 
 ### Refiner
 
-The **Refiner** section appears for SDXL models. Pick an **SDXL Refiner** model to have it finish the last part of the denoising schedule; the base model stops at **Refiner start** (0.8 by default, so the refiner handles the final 20%) and the refiner continues from there with its own **Refiner steps**, **Refiner CFG** and **Refiner scheduler**. The **Positive** and **Negative aesthetic score** condition the refiner on the aesthetic rating it was trained with. A **Refiner start** of 1 turns the refiner **Off** and disables its tuning controls. Lower **Refiner start** to reactivate the selected refiner; the start control and model picker stay available while it is off. The controls are disabled until a refiner is selected, and refiner models are only offered here, never as the main model. The refiner also runs for SDXL generations from the Canvas. It cannot be combined with **PiD Decode**. See [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+The **Refiner** section holds the SDXL refiner, for SDXL models, and [Auto inpaint](#auto-inpaint), for the model families listed there. For SDXL models, pick an **SDXL Refiner** model to have it finish the last part of the denoising schedule; the base model stops at **Refiner start** (0.8 by default, so the refiner handles the final 20%) and the refiner continues from there with its own **Refiner steps**, **Refiner CFG** and **Refiner scheduler**. The **Positive** and **Negative aesthetic score** condition the refiner on the aesthetic rating it was trained with. A **Refiner start** of 1 turns the refiner **Off** and disables its tuning controls. Lower **Refiner start** to reactivate the selected refiner; the start control and model picker stay available while it is off. The controls are disabled until a refiner is selected, and refiner models are only offered here, never as the main model. The refiner also runs for SDXL generations from the Canvas. It cannot be combined with **PiD Decode**. See [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+
+#### Auto inpaint
+
+Small objects in a finished image, such as faces in a crowd or hands, often lack detail. **Auto inpaint** finds them, redraws each one at full resolution and puts it back, all in one press of Invoke:
+
+<Steps>
+
+1. The image is generated as usual.
+
+2. A rule looks for its objects in it, for example faces, with an [object detector](/users-guide/models/model-format-support/#object-detection).
+
+3. Each object is cut out together with some of its surroundings.
+
+4. The cut-out is enlarged to the model's working size.
+
+5. The same model redraws the object. The surroundings stay as they are.
+
+6. The cut-out is shrunk again and put back with a soft edge.
+
+7. The next object, and then the next rule, continue from that image.
+
+</Steps>
+
+Turn **Auto inpaint** on to get a first rule; **Add rule** adds more, up to four. **How it works** in the panel sums up the steps. You need an installed object detector; the **Detector** picker offers to install one if there is none. `tinylens/face-hand-person-detector-base` finds faces, hands and people, and SAM 3 finds what you describe.
+
+| Field | What it does | Default |
+|---|---|---|
+| **Detector** | The model that finds the objects. | The first installed detector with fixed classes (by name), else SAM 3 or another text detector |
+| Classes, or **Find** | What to look for. A detector with fixed classes lists them; a text detector has a **Find** field for one or more descriptions, separated by commas. | `face` if the detector knows it, otherwise its first class; **Find** starts empty |
+| **Prompt** | What the objects are redrawn with (see below). | Empty |
+| **Use the main prompt** | Redraws with the panel's prompt instead of the class name. A rule's own **Prompt** takes priority. | Off |
+| **Strength** | How much of an object is redrawn, from 0.05 to 1. | 0.4 |
+| **Minimum score** | How sure the detector must be, from 0.05 to 0.95. Lower it if objects are missed, raise it if other things are picked up. | 0.4 |
+| **Max objects** | The most objects the rule redraws, best detection score first, from 1 to 32. | 8 |
+| **Exact outline** | Redraws along the object's outline instead of its box, traced with Segment Anything 2, which downloads on first use. Not shown for SAM 3, which gives outlines itself. | Off |
+
+##### What to put in the prompt
+
+With an empty **Prompt** and **Use the main prompt** off, each object is redrawn with its class name only, such as `face` or `hand` (with a text detector, the description that found it). That can lose details such as freckles, eye color or a beard, and SDXL faces can come out worse than before. **A short description of what should be there gives better results**, above all for faces on SDXL, for example `face of an old man with a grey beard and freckles`. Don't ask for a "close-up": the cut-out already is one. A rule's prompt applies to every object the rule finds, so use separate rules for things that need different descriptions.
+
+**Use the main prompt** helps when it holds a style, a person or LoRA trigger words that the objects need. It can also paint the whole scene into a small object, especially hands at a strength of 0.5 or more, and it can make several people look alike.
+
+##### Strength
+
+0.3 to 0.5 is the useful range, and 0.4 is the default. From about 0.6 on, the model may replace a person or paint something else.
+
+##### What to expect
+
+- Each object adds a pass, and how long it takes depends on the model: about a third of the image's own time for SD 1.5, Qwen Image and Krea-2, and up to about as long as the image itself for MOSS-Image. **Max objects** limits how many passes a rule adds.
+- When nothing is found, the image stays as it is, without an error. An object that already fills about the model's working size (more than about 900 pixels on a side for a 1024-pixel model) is also left as it is.
+- The model's concepts (LoRAs) apply to the redraws. Reference images, ControlNet and the SDXL refiner are not used for them.
+- Available for SD 1.5, SDXL, FLUX.1 (not FLUX Fill), FLUX.2, Z-Image, Qwen Image, Anima, Krea-2 and MOSS-Image models.
+- It runs for Generate runs, whether the results go to the Gallery or to the Canvas. Generations from the Canvas do not use it.
+
+##### The original image
+
+The finished image keeps a link to the image from before Auto inpaint. In the Preview's **Details** tab, **History** shows it with **Open** and **Compare**.
+
+With **Save original image** off (the default), the original is an [intermediate](/users-guide/image-generation/intermediates/): it is not listed in the Gallery, and the link works until intermediates are cleared. With it on, the original is also saved to the same board, so every run adds two images; the finished one is selected. With the Canvas as destination, only the finished image becomes a candidate; the original stays an intermediate, which **History** can open.
 
 ### Advanced settings
 
@@ -119,9 +178,9 @@ Either way your prompts and concepts are left alone, and a notification lists wh
 
 To apply a model's defaults every time you change models, turn on **Apply model defaults when switching models** in the Generate widget's settings (the cog in its header, or **Settings** › **Generate**). It is off by default. As with the output filters, a change in an open project applies to that project only, and **Use as my default** makes it your default. While it is on, picking another model in the Generate panel or the command palette also applies that model's defaults, as **Apply model defaults** does, except the size, which stays as it is; the **Switched to …** notification lists what they changed, and its **Undo** puts back the previous model and your earlier values. Recalling an image, applying a preset, opening a project and undo never apply them.
 
-To return to the settings of an earlier image instead, open **Use** in the Preview's header, or right-click the image in the Gallery or Preview and open **Reuse from image**. **All settings** restores its model, concepts, prompts, seed, size, render and refiner settings; **Remix image** does the same but keeps your seed and sets the seed mode to Random, so the next Invoke makes a new take; and **Use prompt**, **Use seed** and **Use size** recall one thing at a time. Recalled concepts replace the ones in the panel at the weights the image used; any that are not installed or do not fit the model are listed in a notice. If the image's model is not installed, or the image was saved from the canvas, your current concepts are kept.
+To return to the settings of an earlier image instead, open **Use** in the Preview's header, or right-click the image in the Gallery or Preview and open **Reuse from image**. **All settings** restores its model, concepts, prompts, seed, size, render, refiner and Auto inpaint settings (a rule whose detector is not installed is left out, with a notice); **Remix image** does the same but keeps your seed and sets the seed mode to Random, so the next Invoke makes a new take; and **Use prompt**, **Use seed** and **Use size** recall one thing at a time. Recalled concepts replace the ones in the panel at the weights the image used; any that are not installed or do not fit the model are listed in a notice. If the image's model is not installed, or the image was saved from the canvas, your current concepts are kept.
 
-To keep a combination of settings for later, use **Presets** in the panel's title bar to save the current settings under a name and apply them again. When you save, **Include prompts** decides whether the preset keeps your prompts too; the panel remembers your choice. Applying a preset saved without prompts keeps the prompts you have. Applying a preset shows a notification with **Undo**, which restores the settings you had before. After you apply or save a preset and then change the settings, the floppy-disk button beside **Save preset** overwrites that preset with the current settings, keeping its choice about prompts; a notification with **Undo** puts the old settings back. Deleting a preset, or a saved Krea-2 conditioning rebalance curve, takes effect immediately; a notification with **Undo** brings it back.
+To keep a combination of settings for later, use **Presets** in the panel's title bar to save the current settings under a name and apply them again. When you save, **Include prompts** decides whether the preset keeps your prompts too; the panel remembers your choice. Applying a preset saved without prompts keeps the prompts you have, and one saved before Auto inpaint existed keeps your current rules. Applying a preset shows a notification with **Undo**, which restores the settings you had before. After you apply or save a preset and then change the settings, the floppy-disk button beside **Save preset** overwrites that preset with the current settings, keeping its choice about prompts; a notification with **Undo** puts the old settings back. Deleting a preset, or a saved Krea-2 conditioning rebalance curve, takes effect immediately; a notification with **Undo** brings it back.
 
 ## Adding concepts
 

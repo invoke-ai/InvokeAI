@@ -1,4 +1,5 @@
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { toObjectDetectorRef } from '@features/models/objectDetectors';
 import {
   getIdenticalIterationCount,
   getSeedSequenceLength,
@@ -12,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './types';
 
 import { COMPONENT_SLOTS } from './componentSlots';
+import { autoInpaintRules } from './graphCoverage.testing';
 import {
   calculateNewSize,
   clampDimension,
@@ -410,6 +412,15 @@ describe('Generate widget value snapshots', () => {
 
     expect(synced.model).toBe(currentModel);
     expect(synced.loras[0]?.model).toBe(currentLora);
+  });
+
+  it("respells a rule's classes as the installed detector does, keeping the ones it lacks", () => {
+    const record = { base: 'any', hash: 'h', key: 'd', labels: ['Face'], name: 'Faces', type: 'object_detector' };
+    const [rule] = autoInpaintRules();
+    const stored = { ...rule!, detector: toObjectDetectorRef(record), labels: ['face', 'dog'] };
+    const synced = syncGenerateWidgetValuesWithModels({ ...values, autoInpaintRules: [stored] }, [record]);
+
+    expect(synced.autoInpaintRules[0]?.labels).toEqual(['Face', 'dog']);
   });
 
   it('does not resync cloned current model snapshots by reference alone', () => {

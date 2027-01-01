@@ -71,6 +71,9 @@ const setModel = (project: Project, base: GenerateWidgetValues['model']['base'])
   const previous = getProjectWidgetValues(project, 'generate');
   const model = { base, key: 'test-model', name: 'Test Model', type: 'main' } as GenerateWidgetValues['model'];
   const values: GenerateWidgetValues = {
+    autoInpaintEnabled: false,
+    autoInpaintRules: [],
+    autoInpaintSaveOriginal: false,
     aspectRatioId: '1:1',
     aspectRatioIsLocked: false,
     aspectRatioValue: 1,

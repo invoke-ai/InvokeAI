@@ -366,6 +366,7 @@ describe('record rows of newer keys', () => {
 
 /** Keys of a record the panel shows under another row, or not as one, with the reason. */
 const NOT_ROWS: Readonly<Record<string, string>> = {
+  auto_inpaint_original_image: 'the History section shows it',
   canvas_v3_metadata: 'the Canvas document; its layer stacks show as the canvas layer rows',
   controlnets: 'the legacy alias of control_layers, which shows each executed control once',
   guidance: 'shown only for a record without cfg_scale; a record with both leaves open which one drove the run',
@@ -380,7 +381,7 @@ const ROW_OF: Readonly<Record<string, string>> = {
   positive_prompt: 'positivePrompt',
 };
 /** Keys whose values are a list: one row per entry, none for an empty list. */
-const LISTS = new Set(['control_layers', 'loras', 'ref_images', 'regions']);
+const LISTS = new Set(['auto_inpaint', 'control_layers', 'loras', 'ref_images', 'regions']);
 
 describe('image record keys', () => {
   it('shows a row for every key the shared image record cases write, or names why it does not', () => {

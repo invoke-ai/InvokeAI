@@ -295,6 +295,7 @@ a Hugging Face folder.
 | SAM 3 | what the text in `labels` names | boxes and outlines | ✓ | ✗ |
 
 The canvas uses the same detectors in **Select object** with **Detect**; see the [Canvas guide](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+[Auto inpaint](/users-guide/image-generation/generate-panel/#auto-inpaint) in the Generate panel uses them to redraw what they find.
 
 - D-FINE and RF-DETR have fixed classes. `labels` takes their exact names, separated by commas, in any case; empty
   means all classes. An unknown name is refused with the list of known ones. A name that itself contains a comma cannot

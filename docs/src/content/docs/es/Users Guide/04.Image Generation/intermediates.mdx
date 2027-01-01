@@ -1,7 +1,7 @@
 ---
 title: Intermedios
 description: Recupera espacio en disco eliminando las imágenes y los videos temporales que deja la generación, por proyecto y por cuenta.
-lastUpdated: 2026-10-26
+lastUpdated: 2027-01-01
 sidebar:
   order: 7
 ---
@@ -11,6 +11,8 @@ import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
 La generación deja atrás imágenes y videos temporales: composiciones del lienzo, vistas previas de filtros, candidatos en preparación y otros archivos que nunca llegaron a la galería. Estos **intermedios** ocupan espacio en disco. **Settings › Intermediates** muestra cuánto espacio podría recuperar cada proyecto y elimina solo lo que ya nada necesita.
+
+[Auto inpaint](/users-guide/image-generation/generate-panel/#auto-inpaint) conserva como intermedia la imagen anterior a los nuevos dibujos, salvo que **Save original image** esté activado. Al eliminar las intermedias también se borran esos originales, y entonces **History**, en los detalles de la imagen terminada, indica que el original ya no está disponible.
 
 Ábrelo desde Settings, o desde:
 

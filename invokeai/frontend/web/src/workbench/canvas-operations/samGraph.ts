@@ -1,10 +1,10 @@
-import type { ModelConfig } from '@features/models';
 import type { Rect, Vec2 } from '@workbench/canvas-engine/api';
-import type { ObjectDetectorRef, SamDetectInput, SamInput, SamModel } from '@workbench/canvas-operations/api';
+import type { SamDetectInput, SamInput, SamModel } from '@workbench/canvas-operations/api';
 import type { BackendGraphContract, BackendInvocationContract } from '@workbench/graphContracts';
 export type { SamInput, SamModel } from '@workbench/canvas-operations/api';
 
 import { addEdge, addNode } from '@features/generation/graph';
+import { DETECT_MAX_OBJECTS, isSam3Detector, parseDetectPhrases } from '@features/models/objectDetectors';
 import { documentToExportLocalSamPoint } from '@workbench/canvas-engine/api';
 
 export interface BuildSamGraphOptions {
@@ -22,76 +22,16 @@ export interface BuiltSamGraph {
   resultNodeIds?: readonly string[];
 }
 
-/** The most objects one detection returns, best score first. */
-export const DETECT_MAX_OBJECTS = 32;
-
-export const toObjectDetectorRef = (model: ModelConfig): ObjectDetectorRef => {
-  const known = Array.isArray(model.labels)
-    ? model.labels.filter((label): label is string => typeof label === 'string')
-    : [];
-  // The node splits its labels at commas, so a class whose name holds one could never be asked for.
-  const labels = known.filter((label) => !label.includes(','));
-  return {
-    base: model.base,
-    hash: model.hash,
-    key: model.key,
-    labels: known.length > 0 ? labels : null,
-    name: model.name,
-    type: model.type === 'sam3' ? 'sam3' : 'object_detector',
-  };
-};
-
-const installedDetectors = (models: readonly ModelConfig[]): ModelConfig[] =>
-  models.filter((model) => (model.type === 'object_detector' || model.type === 'sam3') && !model.is_missing);
-
-/** The first installed detector by name that has a class list, else a SAM 3 model, else the first installed one. */
-export const pickDefaultObjectDetector = (models: readonly ModelConfig[]): ObjectDetectorRef | null => {
-  const detectors = installedDetectors(models)
-    .sort((left, right) => left.name.localeCompare(right.name))
-    .map(toObjectDetectorRef);
-  return (
-    detectors.find((detector) => detector.labels !== null) ??
-    detectors.find((detector) => detector.type === 'sam3') ??
-    detectors[0] ??
-    null
-  );
-};
-
-/** SAM 3's masks are outlines already, so there is nothing for Segment Anything to trace. */
-export const isSam3Detector = (detector: ObjectDetectorRef | null): boolean => detector?.type === 'sam3';
-
 /** Whether Segment Anything takes part in a detection. The switch keeps its value while it has no say. */
 export const usesExactOutline = ({ detector, outline }: SamDetectInput): boolean =>
   outline && !isSam3Detector(detector);
-
-const isSameDetector = (left: ObjectDetectorRef, right: ObjectDetectorRef): boolean =>
-  left.key === right.key && left.hash === right.hash && JSON.stringify(left.labels) === JSON.stringify(right.labels);
-
-/** The detector as the library has it now (the same object while unchanged), or null once it is gone. */
-export const resolveObjectDetector = (
-  detector: ObjectDetectorRef,
-  models: readonly ModelConfig[]
-): ObjectDetectorRef | null => {
-  const model = installedDetectors(models).find((candidate) => candidate.key === detector.key);
-  if (!model) {
-    return null;
-  }
-  const current = toObjectDetectorRef(model);
-  return isSameDetector(current, detector) ? detector : current;
-};
-
-/** The picked classes the detector also has, in its spelling. A text detector has none. */
-export const carryDetectLabels = (labels: readonly string[], detector: ObjectDetectorRef): string[] => {
-  const known = new Map((detector.labels ?? []).map((label) => [label.toLowerCase(), label]));
-  return labels.flatMap((label) => known.get(label.toLowerCase()) ?? []);
-};
 
 const hasDetectTarget = ({ detector, labels, scoreThreshold, text }: SamDetectInput): boolean =>
   detector !== null &&
   scoreThreshold >= 0 &&
   scoreThreshold <= 1 &&
   // An empty class list would ask for every class, so it is never valid.
-  (detector.labels === null ? text.split(',').some((part) => part.replace(/\./g, '').trim()) : labels.length > 0);
+  (detector.labels === null ? parseDetectPhrases(text).length > 0 : labels.length > 0);
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 

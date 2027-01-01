@@ -28,6 +28,7 @@ import { CopyIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { PreviewHistory } from './PreviewHistory';
 import { parsePreviewMetadata, type PreviewMetadataEntry } from './previewMetadata';
 
 /** Children are keyed by account and identity so closure or identity changes abort supported transports. */
@@ -98,7 +99,7 @@ const PreviewDetailsQuery = ({
   item.kind === 'video' ? (
     <VideoDetailsQuery accountEpoch={accountEpoch} itemKey={itemKey} videoName={item.name} />
   ) : image ? (
-    <ImageDetailsQuery actions={actions} image={image} />
+    <ImageDetailsQuery accountEpoch={accountEpoch} actions={actions} image={image} />
   ) : (
     <DetailsTabs graph={null} metadata={null} workflow={null}>
       <ImageDetails
@@ -166,7 +167,15 @@ const VideoDetails = ({ entries }: { entries: readonly PreviewMetadataEntry[] })
 );
 
 /** Metadata and workflow from the gallery's shared entries (recall reads the workflow too), failing separately. */
-const ImageDetailsQuery = ({ actions, image }: { actions: ImageActions; image: GalleryImage }) => {
+const ImageDetailsQuery = ({
+  accountEpoch,
+  actions,
+  image,
+}: {
+  accountEpoch: number;
+  actions: ImageActions;
+  image: GalleryImage;
+}) => {
   const metadataQuery = useQuery(galleryImageMetadataOptions(captureAccountScope(), image.imageName));
   const workflowQuery = useQuery(galleryImageWorkflowOptions(captureAccountScope(), image.imageName));
   // Show complete raw metadata alongside parsed fields because workflows may add arbitrary entries.
@@ -185,6 +194,7 @@ const ImageDetailsQuery = ({ actions, image }: { actions: ImageActions; image: G
       <ImageDetails
         actions={actions}
         capabilities={capabilities}
+        accountEpoch={accountEpoch}
         image={image}
         isLoading={metadataQuery.isPending}
         metadata={metadata}
@@ -218,6 +228,7 @@ const getFailedReads = (metadata: DetailsReadState, workflow: DetailsReadState):
 
 const ImageDetails = ({
   actions,
+  accountEpoch,
   capabilities,
   image,
   isLoading,
@@ -225,6 +236,8 @@ const ImageDetails = ({
 }: {
   actions: ImageActions;
   capabilities: ImageRecallCapabilities;
+  /** Keys the History read; absent without an image. */
+  accountEpoch?: number;
   image: GalleryImage | null;
   isLoading: boolean;
   metadata: GalleryImageMetadata | null;
@@ -248,6 +261,9 @@ const ImageDetails = ({
   return (
     <Scrollable flex="1" minH="0">
       <Stack gap="2" pe="1">
+        {accountEpoch === undefined ? null : (
+          <PreviewHistory accountEpoch={accountEpoch} actions={actions} metadata={metadata} />
+        )}
         {isLoading ? (
           <Text color="fg.subtle" fontSize="xs">
             {t('widgets.preview.loadingMetadata')}

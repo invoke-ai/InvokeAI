@@ -41,6 +41,7 @@ import {
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { parseDateTokens } from '@platform/search/dateTokens';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -221,7 +222,8 @@ export interface PreviewNavigationState {
   getNavigatedPage: (item: GalleryItem) => number;
   /** Lazily fetch the full ordered listing when an action needs an item beyond the sparse loaded pages. */
   loadOrderedRefs: (signal: AbortSignal) => Promise<GalleryItemRef[]>;
-  selectPreviewItem: (item: GalleryItem) => void;
+  /** `unloadedPage` stamps an item no loaded page holds, in place of the listing's first page. */
+  selectPreviewItem: (item: GalleryItem, unloadedPage?: number) => void;
   /** How many of `boardItems` lead as the starred strip, ahead of the in-progress sessions. */
   stripItemCount: number;
 }
@@ -416,7 +418,7 @@ export const usePreviewNavigation = ({
   }, [hasStrip, selectedItem, selectedItemKey, stripData]);
 
   const getSelectionPageIn = useCallback(
-    (item: GalleryItem, pages: typeof boardPageResults): number => {
+    (item: GalleryItem, pages: typeof boardPageResults, unloadedPage?: number): number => {
       const itemKey = toGalleryItemKey(item);
       const page = pages.find(({ data }) => data.items.some((candidate) => toGalleryItemKey(candidate) === itemKey));
 
@@ -426,15 +428,13 @@ export const usePreviewNavigation = ({
       }
 
       return page === undefined
-        ? isPaginatedWindow && !isDeepPageWindow
-          ? selectedPage
-          : 0
+        ? (unloadedPage ?? (isPaginatedWindow && !isDeepPageWindow ? selectedPage : 0))
         : page.offset / GALLERY_PAGE_SIZE;
     },
     [isDeepPageWindow, isPaginatedWindow, navigationSemanticQuery, selectedPage]
   );
   const stampSelection = useCallback(
-    (item: GalleryItem, pages: typeof boardPageResults) => {
+    (item: GalleryItem, pages: typeof boardPageResults, unloadedPage?: number) => {
       if (isAccountScopeCurrent(accountScope)) {
         const page = pages.find(({ data }) =>
           data.items.some((candidate) => toGalleryItemKey(candidate) === toGalleryItemKey(item))
@@ -454,7 +454,7 @@ export const usePreviewNavigation = ({
             ? candidateAbsoluteIndex
             : undefined;
 
-        selectGalleryItem(item, getSelectionPageIn(item, pages), absoluteIndex);
+        selectGalleryItem(item, getSelectionPageIn(item, pages, unloadedPage), absoluteIndex);
       }
     },
     [accountScope, getSelectionPageIn, selectGalleryItem]
@@ -477,9 +477,9 @@ export const usePreviewNavigation = ({
   const [selectionPlace, setSelectionPlace] = useState<PreviewNavigationPlace | null>(null);
   // An explicit pick, even of the shown item, is a new selection: it no longer holds a place it left.
   const selectPreviewItem = useCallback(
-    (item: GalleryItem) => {
+    (item: GalleryItem, unloadedPage?: number) => {
       setSelectionPlace(null);
-      stampSelection(item, boardPageResults);
+      stampSelection(item, boardPageResults, unloadedPage);
     },
     [boardPageResults, stampSelection]
   );
@@ -886,13 +886,20 @@ export const usePreviewNavigation = ({
           }
 
           if (cursorNeedsLocation && selectedItem) {
+            // The server answers 404 for an image no listing holds (an intermediate); step from where it was shown.
             const located = await fetchVerifiedGalleryItemPage(
               queryClient,
               listingFilterWithStarred,
               toGalleryItemRef(selectedItem),
               accountScope,
               requestSignal
-            );
+            ).catch((error: unknown) => {
+              if (error instanceof ApiError && error.status === 404) {
+                return null;
+              }
+
+              throw error;
+            });
 
             if (!isCurrentNavigation()) {
               return false;

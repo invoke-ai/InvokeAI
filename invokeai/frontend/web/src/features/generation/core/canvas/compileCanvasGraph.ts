@@ -6,7 +6,6 @@ import type { FamilyGraph, FamilyLatentSpace } from '@features/generation/core/f
 import type { ComponentModelConfig, GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
 
 import {
-  getDenoisingStartClipping,
   getGenerationUiPolicy,
   getGenerationValidationReasons,
   hasEnabledKrea2EditReferences,
@@ -58,18 +57,7 @@ import {
 } from './addRegionalGuidance';
 import { type CanvasSize, resolveCanvasProcessingSize } from './canvasProcessingSize';
 import { isAnimaInpaintAdapterModel } from './controlValidation';
-
-/** Sigma-clipping families start at 1 - strength^0.2; FLUX Fill at 0; others at 1 - strength. */
-const canvasDenoisingStart = (model: GenerateModelConfig, strength: number): number => {
-  if (isFluxFillModel(model)) {
-    return 0;
-  }
-  const clipping = getDenoisingStartClipping(model);
-  if (clipping?.kind === 'sigma') {
-    return 1 - strength ** 0.2;
-  }
-  return Math.min(1 - strength, clipping?.maxStart ?? 1);
-};
+import { addDenoiseMask, canvasDenoisingStart } from './inpaintDenoise';
 
 /** Re-derives the base denoise range from the strength; the refiner hand-over rule stays with its owner. */
 const setCanvasDenoisingRange = (
@@ -655,29 +643,14 @@ const graftMaskTail = (
   const { compositing, destination, initialImageName, latents, model, settings } = args;
   const { denoise, graph } = family;
 
-  const gradientMask = addNode(graph, {
-    coherence_mode: compositing.coherenceMode,
-    edge_radius: compositing.coherenceEdgeSize,
-    ...(latents.fp32 === undefined ? {} : { fp32: latents.fp32 }),
+  const gradientMask = addDenoiseMask(graph, {
+    coherence: compositing,
+    denoise,
     id: 'create_gradient_mask',
-    ...(args.gradientImageEdge ? {} : { image: { image_name: initialImageName } }),
-    minimum_denoise: compositing.coherenceMinDenoise,
-    type: 'create_gradient_mask',
-    ...(args.gradientMaskImage ? { mask: args.gradientMaskImage } : {}),
+    image: args.gradientImageEdge ?? { image_name: initialImageName },
+    latents,
+    mask: args.gradientMaskEdge ?? args.gradientMaskImage,
   });
-
-  if (args.gradientMaskEdge) {
-    addEdge(graph, args.gradientMaskEdge.node, args.gradientMaskEdge.field, gradientMask, 'mask');
-  }
-  if (args.gradientImageEdge) {
-    addEdge(graph, args.gradientImageEdge.node, args.gradientImageEdge.field, gradientMask, 'image');
-  }
-  addEdge(graph, latents.vae.node, latents.vae.field, gradientMask, 'vae');
-  // The optional UNet edge only applies to SD-family models (legacy `isMainModelWithoutUnet`).
-  if (latents.unet) {
-    addEdge(graph, latents.unet.node, latents.unet.field, gradientMask, 'unet');
-  }
-  addEdge(graph, gradientMask, 'denoise_mask', denoise, 'denoise_mask');
 
   const inpaint: CanvasInpaintSources = {
     image: args.adapterImageEdge ?? { image_name: initialImageName },

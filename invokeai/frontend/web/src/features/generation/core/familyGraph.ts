@@ -75,7 +75,14 @@ export type FamilyPipelineSettings = Pick<
   | 't5EncoderModel'
   | 'vae'
   | 'vaePrecision'
->;
+> &
+  // Optional: Upscale has no control for these, and without one the node keeps its own default.
+  Partial<
+    Pick<
+      GenerateSettings,
+      'mossImageUncondSkipLayers' | 'qwenImageEncoderQuantization' | 'qwenImageShift' | 'zImageShift'
+    >
+  >;
 
 /** Prompts, seed, loader, LoRAs, encoders, denoise and decode; Generate-only additions cannot be asked for here. */
 export interface FamilyPipelineInput {

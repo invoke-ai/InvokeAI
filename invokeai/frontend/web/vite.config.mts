@@ -160,6 +160,9 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/ui/promptFields/promptAttentionHotkeys.ts',
   // Generate's sections and the on-demand model-defaults chunk share it.
   '/features/generation/ui/shared/modelDefaultSettings.ts',
+  // Generate's Auto inpaint rules and the Canvas's object selection share the detector class toggles.
+  '/features/models/classToggles.ts',
+  '/features/models/ui/components/ClassToggles.tsx',
   '/platform/ui/ResizeHandle.tsx',
   '/platform/ui/SeedInput.tsx',
   '/platform/ui/ScrubberField.tsx',

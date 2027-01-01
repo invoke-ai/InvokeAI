@@ -1,7 +1,7 @@
 ---
 title: Intermediates
 description: Reclaim disk space by deleting the temporary images and videos generation leaves behind, per project and per account.
-lastUpdated: 2026-10-26
+lastUpdated: 2027-01-01
 sidebar:
   order: 7
 ---
@@ -11,6 +11,8 @@ import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
 Generation leaves temporary images and videos behind: canvas composites, filter previews, staging candidates and other files that never reached the gallery. These **intermediates** take up disk space. **Settings › Intermediates** shows how much space each project could reclaim and deletes only what nothing needs any more.
+
+[Auto inpaint](/users-guide/image-generation/generate-panel/#auto-inpaint) keeps the image from before its redraws as an intermediate unless **Save original image** is on. Deleting intermediates also removes these originals, and **History** in the finished image's details then says that the original is no longer available.
 
 Open it from Settings, or from:
 

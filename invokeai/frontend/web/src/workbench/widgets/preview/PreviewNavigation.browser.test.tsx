@@ -15,6 +15,7 @@ import { requestGalleryItemReveal } from '@features/gallery/contracts';
 import { noteGallerySelectionIntent } from '@features/gallery/core/selection';
 import { createQueueCoordinator, type QueueCoordinatorBackendPort } from '@features/queue/runtime/coordinator';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { ApiError } from '@platform/transport/http';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
 import { QueryClient, QueryClientProvider, type InfiniteData } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -167,6 +168,7 @@ const mocks = vi.hoisted(() => {
       }
     >(),
     verifiedGalleryPage: null as null | { index: number; offset: number; page: GalleryItemsPage; total: number },
+    verifiedGalleryPageError: null as Error | null,
     verifiedGalleryPageFetches: [] as Array<{ ref: { kind: 'image' | 'video'; name: string }; signal: AbortSignal }>,
     galleryItemPages: [] as GalleryItemsPage[],
     galleryItemNames: [] as Array<{ kind: 'image' | 'video'; name: string }>,
@@ -442,6 +444,8 @@ vi.mock('@features/gallery/queries', () => ({
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) {
         abort();
+      } else if (mocks.verifiedGalleryPageError) {
+        reject(mocks.verifiedGalleryPageError);
       } else {
         resolve(result);
       }
@@ -877,6 +881,7 @@ beforeEach(() => {
   mocks.galleryPageFetchSignals.length = 0;
   mocks.deferredPageFetches.clear();
   mocks.verifiedGalleryPage = null;
+  mocks.verifiedGalleryPageError = null;
   mocks.verifiedGalleryPageFetches.length = 0;
   mocks.galleryItemNames = [];
   mocks.galleryItemNamesGate = null;
@@ -1142,6 +1147,68 @@ describe('preview keyboard navigation boundary', () => {
         2,
         true
       )
+    );
+  });
+
+  // Comparing with an intermediate and swapping leaves it shown; no listing holds it.
+  it.each(['arrow key', 'button'])('steps with the %s from a shown image the server cannot locate', async (by) => {
+    setGalleryValues({
+      recentImages: [],
+      selectedImage: legacyImage('intermediate', '2030-01-01T00:00:00.000Z'),
+      selectedImageName: 'intermediate',
+    });
+    mocks.verifiedGalleryPageError = new ApiError('Not found', 404);
+
+    await render();
+    // Only a loaded listing shows that the shown image is not in it.
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 100);
+        })
+    );
+    await (by === 'button'
+      ? act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Show next item"]')!.click())
+      : pressArrow('ArrowRight'));
+
+    await vi.waitFor(() => expect(mocks.commands.gallery.selectItem).toHaveBeenCalled());
+    expect(mocks.verifiedGalleryPageFetches).toHaveLength(1);
+  });
+
+  // No loaded page holds the intermediate, so the swap must not stamp it with the listing's first page.
+  it('steps from a swapped-in intermediate beside the finished image, deep in the board', async () => {
+    const at = (index: number) =>
+      createImageItem(`item-${index}`, new Date(Date.UTC(2026, 6, 20) - index * 60_000).toISOString());
+    mocks.galleryItemPages = Array.from({ length: 6 }, (_page, page) => ({
+      items: Array.from({ length: 60 }, (_item, index) => at(page * 60 + index)),
+      total: 360,
+    }));
+    const finished = at(200);
+    setGalleryValues({
+      compareImage: legacyImage('original', new Date(Date.parse(finished.createdAt) - 5_000).toISOString()),
+      galleryPage: 3,
+      recentImages: [],
+      selectedImage: legacyImage(finished.name, finished.createdAt),
+      selectedImageName: finished.name,
+      selectedImageQuery: { ...deepQuery, page: 3 },
+    });
+
+    await render();
+    await act(async () => {
+      registeredCommands.get('viewer.swapImages')?.();
+      await Promise.resolve();
+    });
+    await commitLastSelection();
+    await act(async () => {
+      publishGalleryValues({ compareImage: null });
+      await Promise.resolve();
+    });
+    mocks.commands.gallery.selectItem.mockClear();
+    mocks.verifiedGalleryPageError = new ApiError('Not found', 404);
+    await pressArrow('ArrowLeft');
+
+    await vi.waitFor(() =>
+      expect(mocks.commands.gallery.selectItem.mock.lastCall?.[0]).toMatchObject({ name: finished.name })
     );
   });
 

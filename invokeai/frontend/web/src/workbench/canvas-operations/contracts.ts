@@ -1,3 +1,4 @@
+import type { ObjectDetectorRef } from '@features/models/objectDetectors';
 import type { UtilityGraphExecutionStatus } from '@features/queue/utility';
 import type {
   CommitGeneratedImageResult,
@@ -31,7 +32,6 @@ import type {
   SamModel,
   SamSessionError,
   SamSessionSnapshot,
-  ObjectDetectorRef,
   RetryControlDetectionResult,
 } from '@workbench/canvas-operations/operationTypes';
 import type { BackendGraphContract } from '@workbench/graphContracts';

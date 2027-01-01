@@ -2,108 +2,19 @@
 import type { SamDetectInput } from '@workbench/canvas-operations/api';
 import type { KeyboardEvent } from 'react';
 
-import { Flex, Input, Stack, Text } from '@chakra-ui/react';
+import { Input, Stack, Text } from '@chakra-ui/react';
+import { ClassToggles } from '@features/models/classToggles';
+import { DETECT_MAX_OBJECTS, isSam3Detector, toObjectDetectorRef } from '@features/models/objectDetectors';
 import { ModelSelect } from '@features/models/react';
-import { Button } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
-import { Scrollable } from '@platform/ui/Scrollable';
 import { SliderNumberField } from '@platform/ui/SliderNumberField';
-import { DETECT_MAX_OBJECTS, isSam3Detector, toObjectDetectorRef } from '@workbench/canvas-operations/api';
 import { PropertyControlRow, PropertySwitchRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const DETECTOR_MODEL_TYPES = ['object_detector', 'sam3'] as const;
 const MIN_SCORE = 0.05;
 const MAX_SCORE = 0.95;
-/** Longer class lists get a filter and a bounded height. */
-const UNFILTERED_CLASS_LIMIT = 12;
-
-/** The detector's classes as toggles; picked ones stay in view while filtering. */
-const ClassToggles = ({
-  classes,
-  disabled,
-  picked,
-  onChange,
-}: {
-  classes: readonly string[];
-  disabled: boolean;
-  picked: readonly string[];
-  onChange: (picked: string[]) => void;
-}) => {
-  const { t } = useTranslation();
-  const labelId = useId();
-  const [filter, setFilter] = useState('');
-  // Un-picked while the filter hides it: listed until the filter changes, so the focused toggle stays.
-  const [kept, setKept] = useState<readonly string[]>([]);
-  const isLong = classes.length > UNFILTERED_CLASS_LIMIT;
-  const query = filter.trim().toLowerCase();
-  const pickedSet = new Set(picked);
-  const matches = (name: string) => name.toLowerCase().includes(query);
-  const shown = classes.filter((name) => pickedSet.has(name) || kept.includes(name) || matches(name));
-  const toggle = (name: string) => {
-    if (pickedSet.has(name)) {
-      setKept([...kept, name]);
-      onChange(picked.filter((other) => other !== name));
-    } else {
-      onChange([...picked, name]);
-    }
-  };
-  const toggles = (
-    <Flex aria-labelledby={labelId} gap="1" role="group" wrap="wrap">
-      {shown.map((name) => {
-        const pressed = pickedSet.has(name);
-        return (
-          <Button
-            key={name}
-            aria-pressed={pressed}
-            disabled={disabled}
-            maxW="full"
-            size="xs"
-            variant={pressed ? 'solid' : 'outline'}
-            onClick={() => toggle(name)}
-          >
-            <Text as="span" truncate>
-              {name}
-            </Text>
-          </Button>
-        );
-      })}
-    </Flex>
-  );
-  return (
-    <Stack gap="1">
-      <Text color="fg.muted" id={labelId}>
-        {t('widgets.layers.selectObject.classes')}
-      </Text>
-      {isLong ? (
-        <>
-          <Input
-            aria-label={t('widgets.layers.selectObject.filterClasses')}
-            autoComplete="off"
-            placeholder={t('widgets.layers.selectObject.filterClasses')}
-            value={filter}
-            onChange={(event) => {
-              setFilter(event.currentTarget.value);
-              setKept([]);
-            }}
-          />
-          <Scrollable maxH="10rem">{toggles}</Scrollable>
-          <Text aria-live="polite" color="fg.muted" fontSize="sm">
-            {classes.some(matches) ? null : t('widgets.layers.selectObject.noClassesMatch')}
-          </Text>
-        </>
-      ) : (
-        toggles
-      )}
-      {picked.length === 0 ? (
-        <Text color="fg.muted" fontSize="sm">
-          {t('widgets.layers.selectObject.pickClass')}
-        </Text>
-      ) : null}
-    </Stack>
-  );
-};
 
 /** What detect mode looks for and how its result is split into masks. */
 export const SamDetectSettings = ({

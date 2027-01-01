@@ -19,6 +19,7 @@ import {
   registerImageCluster,
 } from '@features/gallery/contracts';
 import { galleryKeys } from '@features/gallery/queries';
+import { autoInpaintRules } from '@features/generation/core/graphCoverage.testing';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { getWorkflowGeneratorKey } from '@features/workflow/utility';
@@ -204,6 +205,9 @@ const createGenerateValues = (overrides: Partial<GenerateWidgetValues> = {}): Ge
   aspectRatioId: '1:1',
   aspectRatioIsLocked: false,
   aspectRatioValue: 1,
+  autoInpaintEnabled: false,
+  autoInpaintRules: [],
+  autoInpaintSaveOriginal: false,
   batchCount: 1,
   pidMode: 'off',
   pidDecoderModel: null,
@@ -473,6 +477,21 @@ const submitGenerate = (state: WorkbenchState) =>
 
 describe('Invoke Front', () => {
   const getQueuedSnapshot = (state: WorkbenchState) => getActiveProject(state).queue.items[0]?.snapshot;
+
+  it.each([
+    ['gallery', false, ['canvas_output']],
+    ['gallery', true, ['canvas_output', 'auto_inpaint_original']],
+    // Every Canvas result is staged, so the original is not one there.
+    ['canvas', true, ['canvas_output']],
+  ] as const)('counts the image before Auto inpaint as a result where it is kept (%s, %s)', (to, keep, expected) => {
+    const state = primeGenerate(withInvocationDestination(createInitialWorkbenchState(), to), {
+      autoInpaintEnabled: true,
+      autoInpaintRules: autoInpaintRules(),
+      autoInpaintSaveOriginal: keep,
+    });
+
+    expect(getQueuedSnapshot(submitGenerate(state))?.resultNodeIds).toEqual(expected);
+  });
 
   it('records front priority on resolved submissions only when the command asks for it', () => {
     const submitResolved = (prepend?: boolean) => {

@@ -10,10 +10,14 @@ export const QUEUE_SOURCE_RESULT_NODE_IDS: Readonly<Partial<Record<QueueSourceId
 };
 
 /** The snapshot fields that limit a source's queued run to its result nodes. */
-export const getQueueSourceResultSelection = (sourceId: QueueSourceId): { resultNodeIds?: string[] } => {
+export const getQueueSourceResultSelection = (
+  sourceId: QueueSourceId,
+  /** Further nodes this run delivers beside the source's own, such as an original it keeps. */
+  additionalNodeIds: readonly string[] = []
+): { resultNodeIds?: string[] } => {
   const resultNodeIds = QUEUE_SOURCE_RESULT_NODE_IDS[sourceId];
 
-  return resultNodeIds ? { resultNodeIds: [...resultNodeIds] } : {};
+  return resultNodeIds ? { resultNodeIds: [...resultNodeIds, ...additionalNodeIds] } : {};
 };
 
 /** Source kinds whose pending queue items the runtime enqueues to the backend. */

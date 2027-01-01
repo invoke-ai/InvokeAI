@@ -31,6 +31,8 @@ vi.mock('./GenerationUiContext', () => ({
     </div>
   ),
   useGenerationUi: () => ({
+    models: { catalog: CATALOG },
+    project: { invocationSourceId: 'generate' },
     sectionPreferences: { sectionsOpen: { refiner: true }, setSectionsOpen: vi.fn() },
   }),
 }));

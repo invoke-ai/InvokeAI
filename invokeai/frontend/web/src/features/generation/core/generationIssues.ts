@@ -58,7 +58,12 @@ export interface GenerationIssue {
    * Where the problem is fixed. `field` names a control that shows the message itself (a component slot, the guidance
    * scrubber), or a group a section lists its issues under; without it the section lists the issue at its top.
    */
-  target: { field?: GenerationIssueField; referenceImageId?: string; section: GenerateSectionId };
+  target: {
+    autoInpaintRuleId?: string;
+    field?: GenerationIssueField;
+    referenceImageId?: string;
+    section: GenerateSectionId;
+  };
   fix?: GenerationIssueFix;
 }
 

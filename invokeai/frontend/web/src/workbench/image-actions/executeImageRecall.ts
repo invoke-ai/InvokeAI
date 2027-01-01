@@ -67,6 +67,19 @@ const getSkippedRefinerMessage = ({ name, reason }: ImageRecallSkip, t: TFunctio
   }
 };
 
+const getSkippedDetectorMessage = ({ name, reason }: ImageRecallSkip, t: TFunction): string => {
+  const values = { name: name ?? t('widgets.gallery.itemActions.recall.unnamedDetector') };
+
+  switch (reason) {
+    case 'ambiguous':
+      return t('widgets.gallery.itemActions.recall.skippedDetector.ambiguous', values);
+    case 'invalid':
+      return t('widgets.gallery.itemActions.recall.skippedDetector.invalid', values);
+    default:
+      return t('widgets.gallery.itemActions.recall.skippedDetector.unresolved', values);
+  }
+};
+
 const getSkippedConceptMessage = ({ name, reason }: ImageRecallSkip, t: TFunction): string => {
   const values = { name: name ?? t('widgets.gallery.itemActions.recall.unnamedConcept') };
 
@@ -624,6 +637,9 @@ export const executeImageRecall = async ({
           })
         : null,
       skippedRefiner ? getSkippedRefinerMessage(skippedRefiner, t) : null,
+      ...result.skipped
+        .filter((skipped) => skipped.subject === 'detector')
+        .map((skipped) => getSkippedDetectorMessage(skipped, t)),
       workflowUnreadable && hasRecallableVaeSettings(metadata, result.values.model)
         ? t('widgets.gallery.itemActions.recall.decodeSettingsHeldBack')
         : null,
