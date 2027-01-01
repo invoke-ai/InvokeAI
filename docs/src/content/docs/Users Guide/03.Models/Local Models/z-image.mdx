@@ -121,7 +121,9 @@ Two Z-Image ControlNets are available as starters (both are part of the bundle):
 
 Every Z-Image Turbo Fun-ControlNet alibaba-pai has published can be installed from its `.safetensors` file:
 the first Union release, Union 2.0, the Union and Tile 2.1 builds (8-step, 2601 and 2602 included) and the 2.1
-Lite builds. Invoke tells them apart by their weights. Invoke does not inpaint through a Z-Image ControlNet:
+Lite builds. Invoke tells them apart by their weights. A file in any other layout, such as a repack that drops
+keys, a fine-tune with a different number of blocks or a file with extra keys, is refused at install with the
+reason. Invoke does not inpaint through a Z-Image ControlNet:
 a control layer takes a control image only.
 
 On the Canvas, add a **Control Layer** while a Z-Image model is selected. The layer uses a Z-Image
