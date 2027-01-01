@@ -182,8 +182,10 @@ def test_denoise_node_applies_region_loras(monkeypatch):
         return saved["latents"]
 
     both_global = run(["a", "b"], [])
-    assert (both_global - run(["a"], [])).abs().max() > 1e-2
-    torch.testing.assert_close(run(["a"], ["b"]), both_global, atol=1e-4, rtol=1e-4)
+    assert (both_global - run(["a"], [])).abs().mean() > 1
+    # One way adds the LoRA to the weights, the other to the output. The latents reach 50 here, and the CPUs in CI round
+    # them differently by up to 2e-4.
+    torch.testing.assert_close(run(["a"], ["b"]), both_global, atol=2e-3, rtol=0)
 
 
 @pytest.mark.parametrize("dumped", [False, True])
