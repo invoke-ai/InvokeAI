@@ -154,9 +154,9 @@ class KontextExtension:
                 # no consumer card has spare beside a resident transformer. Untiled first, because
                 # tiling changes the reference latents and with them the generation; tiled only when
                 # the untiled attempt has already failed, which turns a dead generation into a
-                # slower one. The FLUX.2 sibling forces a tile unconditionally
-                # (`flux2/ref_image_extension.py`); whether that trade is right here is a question
-                # about reference fidelity, not about memory, and is left open deliberately.
+                # slower one. The FLUX.2 sibling does the same where attention runs fused
+                # and tiles up front where it would not, where the untiled encode does not fit the
+                # memory budget, or where the user forces tiling (`flux2/ref_image_extension.py`).
                 try:
                     moments = encode_reference()
                 except RuntimeError as e:

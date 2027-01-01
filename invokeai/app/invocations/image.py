@@ -454,7 +454,7 @@ class UnsharpMaskInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Unsharp Mask (Oklab)",
     tags=["image", "unsharp_mask", "oklab"],
     category="image",
-    version="1.0.0",
+    version="1.0.1",
 )
 class OklabUnsharpMaskInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Applies an unsharp mask filter to an image in the Oklab color space"""
@@ -464,8 +464,9 @@ class OklabUnsharpMaskInvocation(BaseInvocation, WithMetadata, WithBoard):
     strength: float = InputField(ge=0, description="Unsharp mask strength", default=50)
 
     def pil_from_tensor(self, tensor: torch.Tensor) -> Image.Image:
-        array = torch.clamp(tensor, 0.0, 1.0).permute(1, 2, 0).cpu().numpy()
-        return Image.fromarray((array * 255).astype("uint8"))
+        # Round: the color conversions leave float error, and truncating it would darken unchanged pixels.
+        pixels = (tensor.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+        return Image.fromarray(pixels.permute(1, 2, 0).cpu().numpy())
 
     def tensor_from_pil(self, img: Image.Image) -> torch.Tensor:
         return torch.from_numpy(numpy.array(img, dtype=numpy.float32) / 255.0).permute(2, 0, 1)
@@ -912,7 +913,7 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Adjust Image Hue (Oklch)",
     tags=["image", "hue", "oklch"],
     category="image",
-    version="1.0.0",
+    version="1.0.1",
 )
 class OklchImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Adjusts the hue of an image in Oklch space."""
@@ -929,17 +930,11 @@ class OklchImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard)
         oklch = oklch_from_oklab(oklab_from_linear_srgb(linear_srgb_from_srgb(rgb)))
         oklch[2, ...] = (oklch[2, ...] + self.hue) % 360.0
 
+        # Round: the color conversions leave float error, and truncating it would darken unchanged pixels.
+        adjusted_srgb = srgb_from_linear_srgb(linear_srgb_from_oklch(oklch))
+        pixels = (adjusted_srgb.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
         image = _restore_original_mode(
-            Image.fromarray(
-                (
-                    torch.clamp(srgb_from_linear_srgb(linear_srgb_from_oklch(oklch)), 0.0, 1.0)
-                    .permute(1, 2, 0)
-                    .cpu()
-                    .numpy()
-                    * 255.0
-                ).astype(numpy.uint8),
-                mode="RGB",
-            ),
+            Image.fromarray(pixels.permute(1, 2, 0).cpu().numpy(), mode="RGB"),
             mode,
             alpha_channel,
         )
@@ -1492,37 +1487,37 @@ class ExpandMaskWithFadeInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Apply Mask to Image",
     tags=["image", "mask", "blend"],
     category="mask",
-    version="1.0.0",
+    version="1.1.0",
 )
 class ApplyMaskToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
-    """
-    Extracts a region from a generated image using a mask and blends it seamlessly onto a source image.
-    The mask uses black to indicate areas to keep from the generated image and white for areas to discard.
-    """
+    """Applies a grayscale mask to an image's alpha while preserving its RGB channels."""
 
     image: ImageField = InputField(description="The image from which to extract the masked region")
-    mask: ImageField = InputField(description="The mask defining the region (black=keep, white=discard)")
+    mask: ImageField = InputField(description="The mask defining the region (white=keep, black=discard)")
     invert_mask: bool = InputField(
         default=False,
         description="Whether to invert the mask before applying it",
     )
+    multiply_alpha: bool = InputField(
+        default=False,
+        description="Multiply the original alpha by the mask instead of replacing it",
+    )
 
     def invoke(self, context: InvocationContext) -> ImageOutput:
-        # Load images
         image = context.images.get_pil(self.image.image_name, mode="RGBA")
         mask = context.images.get_pil(self.mask.image_name, mode="L")
 
+        if mask.size != image.size:
+            raise ValueError("size mismatch")
         if self.invert_mask:
-            # Invert the mask if requested
-            mask = ImageOps.invert(mask.copy())
+            mask = ImageOps.invert(mask)
 
-        # Combine the mask as the alpha channel of the image
-        r, g, b, _ = image.split()  # Split the image into RGB and alpha channels
-        result_image = Image.merge("RGBA", (r, g, b, mask))  # Use the mask as the new alpha channel
+        r, g, b, alpha = image.split()
+        if self.multiply_alpha:
+            mask = ImageChops.multiply(alpha, mask)
+        result_image = Image.merge("RGBA", (r, g, b, mask))
 
-        # Save the resulting image
         image_dto = context.images.save(image=result_image)
-
         return ImageOutput.build(image_dto)
 
 

@@ -1,19 +1,27 @@
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Self
 
 from pydantic import Field
+from safetensors import SafetensorError
 
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import (
+    InvalidMatchError,
     NotAMatchError,
     raise_for_class_name,
     raise_for_override_fields,
     raise_if_not_dir,
     raise_if_not_file,
+    raise_if_sdnq_settings_unreadable,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import (
+    ModelOnDisk,
+    read_safetensors_header,
+    read_safetensors_index,
+)
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, Qwen3VariantType
 from invokeai.backend.model_manager.util.llamacpp_keys import is_llamacpp_decoder_state_dict
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -22,6 +30,7 @@ from invokeai.backend.quantization.sdnq.detection import (
     safetensors_have_sdnq_keys,
     safetensors_tensor_names,
 )
+from invokeai.backend.quantization.sdnq.loaders import sdnq_weight_shape
 from invokeai.backend.quantization.sdnq.sdnq_tensor import SDNQTensor
 
 
@@ -109,7 +118,7 @@ def _folder_tensor_names(mod: ModelOnDisk) -> set[str]:
     return names
 
 
-def folder_is_sdnq_quantized(mod: ModelOnDisk) -> bool:
+def folder_is_sdnq_quantized(mod: ModelOnDisk, *, tolerate_deep_marker: bool = False) -> bool:
     """True if the Qwen3 encoder folder at `mod.path` holds SDNQ-quantized weights.
 
     `Qwen3Encoder_Qwen3Encoder_Config` and `Qwen3Encoder_SDNQ_Folder_Config` must be mutually
@@ -119,8 +128,13 @@ def folder_is_sdnq_quantized(mod: ModelOnDisk) -> bool:
     the root and only at safetensors sitting directly in it. A markerless SDNQ encoder in the nested
     `text_encoder/` layout was therefore rejected by *both* and stored as `unknown`.
     """
-    if any(folder_has_sdnq_marker(folder) for folder in _encoder_dirs(mod)):
-        return True
+    for folder in _encoder_dirs(mod):
+        try:
+            if folder_has_sdnq_marker(folder):
+                return True
+        except RecursionError:
+            if not tolerate_deep_marker:
+                raise
     return safetensors_have_sdnq_keys(f for folder in _encoder_dirs(mod) for f in folder.glob("*.safetensors"))
 
 
@@ -265,6 +279,93 @@ def _get_qwen3_variant_from_state_dict(state_dict: dict[str | int, Any]) -> Opti
     # Unknown sizes mean this is NOT a recognized Qwen3 variant (could be another causal LM in GGUF format such as
     # Mistral or Llama, which use identical llama.cpp key naming).
     return qwen3_variant_from_hidden_size(hidden_size)
+
+
+def _has_expert_layers(tensor_names: Iterable[str | int]) -> bool:
+    """Check for a mixture-of-experts feed-forward (`mlp.experts.*`), such as Qwen3MoE's.
+
+    It has Qwen3's q_norm/k_norm too, but the dense `mlp.gate_proj` the loader builds is not there.
+    """
+    return any(isinstance(key, str) and ".mlp.experts." in key for key in tensor_names)
+
+
+def _read_shard_descriptors(file: Path) -> dict[str, Any]:
+    """The tensor descriptors of one safetensors file as objects, or {} where neither reader accepts the file.
+
+    The loader also reads a descriptor written as an array, which `read_safetensors_header` refuses.
+    `read_safetensors_index` reads both forms but wants the whole payload, which looking at shapes does not need.
+    """
+    try:
+        return read_safetensors_header(file)
+    except OSError:
+        return {}
+    except ValueError:
+        pass
+    try:
+        header, _ = read_safetensors_index(file)
+    except (OSError, SafetensorError):
+        return {}
+    return {
+        name: dict(zip(("dtype", "shape", "data_offsets"), entry, strict=True)) if isinstance(entry, list) else entry
+        for name, entry in header.items()
+    }
+
+
+def _read_folder_descriptors(folder: Path) -> dict[str, Any]:
+    """The tensor descriptors of all safetensors directly in `folder`, the files the SDNQ loader reads."""
+    descriptors: dict[str, Any] = {}
+    for file in sorted(folder.glob("*.safetensors")):
+        descriptors.update(_read_shard_descriptors(file))
+    return descriptors
+
+
+# What `Qwen3EncoderSDNQLoader` reads its model's sizes from, under exactly these names, and the attention head width
+# it builds every Qwen3 size with.
+QWEN3_EMBEDDING_WEIGHT = "model.embed_tokens.weight"
+QWEN3_LAYER0_WEIGHTS = (
+    "model.layers.0.self_attn.q_proj.weight",
+    "model.layers.0.self_attn.k_proj.weight",
+    "model.layers.0.mlp.gate_proj.weight",
+)
+QWEN3_HEAD_DIM = 128
+
+# The QK-normalization weights of that model, which are the ones the loader loads. The layer number is spelled as the
+# model spells it: a tensor under another spelling, such as "00", belongs to no layer and is ignored by the loader.
+_QWEN3_QK_NORM_WEIGHT = re.compile(r"model\.layers\.(?:0|[1-9]\d*)\.self_attn\.[qk]_norm\.weight")
+
+
+def _reject_weights_the_sdnq_loader_cannot_build(folder: Path) -> None:
+    """Refuse SDNQ weights in `folder` that `Qwen3EncoderSDNQLoader` cannot build a Qwen3 from.
+
+    It checks that the tensors the loader reads its configuration from are there, that the token embedding is
+    two-dimensional, and that the QK-normalization weights the loader loads are there and as wide as it builds them.
+    Anything else that stops a load is left to the loader.
+    """
+    headers = _read_folder_descriptors(folder)
+    missing = [name for name in (QWEN3_EMBEDDING_WEIGHT, *QWEN3_LAYER0_WEIGHTS) if name not in headers]
+    if missing:
+        raise NotAMatchError(f"the SDNQ Qwen3 encoder loader builds from {missing}, which {folder} does not hold")
+    embedding_shape = list(sdnq_weight_shape(folder, QWEN3_EMBEDDING_WEIGHT, headers))
+    if len(embedding_shape) != 2:
+        raise NotAMatchError(f"the SDNQ Qwen3 encoder loader needs a 2D token embedding, not {embedding_shape}")
+    qk_norms = sorted(name for name in headers if _QWEN3_QK_NORM_WEIGHT.fullmatch(name))
+    if not qk_norms:
+        raise NotAMatchError(f"the SDNQ Qwen3 encoder loader needs q_norm/k_norm weights, which {folder} does not hold")
+    for name in qk_norms:
+        shape = list(sdnq_weight_shape(folder, name, headers))
+        if shape != [QWEN3_HEAD_DIM]:
+            raise NotAMatchError(
+                f"{name} has shape {shape}; the SDNQ Qwen3 encoder loader builds {QWEN3_HEAD_DIM}-wide attention heads"
+            )
+
+
+def _qwen3_variant_from_sdnq_embedding(folder: Path) -> Optional[Qwen3VariantType]:
+    """The variant named by the width the loader gives the token embedding of the SDNQ weights in `folder`."""
+    headers = _read_folder_descriptors(folder)
+    if QWEN3_EMBEDDING_WEIGHT not in headers:
+        return None
+    shape = sdnq_weight_shape(folder, QWEN3_EMBEDDING_WEIGHT, headers)
+    return qwen3_variant_from_hidden_size(shape[1]) if len(shape) == 2 else None
 
 
 class Qwen3Encoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
@@ -428,7 +529,9 @@ class Qwen3Encoder_Qwen3Encoder_Config(Config_Base):
     def _reject_if_sdnq_quantized(cls, mod: ModelOnDisk) -> None:
         # Shared with Qwen3Encoder_SDNQ_Folder_Config so the two configs cannot both reject (or both
         # accept) the same folder.
-        if folder_is_sdnq_quantized(mod):
+        # A marker nested too deep leaves it to the keys, here and in the SDNQ config, which refuses SDNQ weights whose
+        # settings cannot be read. A Text LLM folder asks without this: nothing there would refuse them.
+        if folder_is_sdnq_quantized(mod, tolerate_deep_marker=True):
             raise NotAMatchError("folder is SDNQ-quantized; use Qwen3Encoder_SDNQ_Folder_Config")
 
     @classmethod
@@ -642,7 +745,7 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
         # Shared with the rejection guard in Qwen3Encoder_Qwen3Encoder_Config: exactly one of the two
         # configs claims a given folder. A corrupt or foreign quantization_config.json falls through
         # to the key check there instead of aborting this probe with a JSONDecodeError.
-        if not folder_is_sdnq_quantized(mod):
+        if not folder_is_sdnq_quantized(mod, tolerate_deep_marker=True):
             raise NotAMatchError("directory does not look like an SDNQ-quantized Qwen3 encoder")
 
         # A root config.json next to tokenizer files is a complete causal LM (TextLLM), not a Qwen3
@@ -657,8 +760,9 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
         # architecture in the (text_encoder/)config.json or Qwen3-specific state-dict keys.
         cls._validate_is_qwen3_encoder(mod)
 
-        variant = cls._get_variant_from_dir(mod)
-        variant = override_fields.pop("variant", None) or variant
+        raise_if_sdnq_settings_unreadable(resolve_qwen3_encoder_dir(mod.path))
+
+        variant = override_fields.pop("variant", None) or cls._get_variant_from_dir(mod)
         return cls(variant=variant, **override_fields)
 
     @staticmethod
@@ -710,7 +814,7 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
             try:
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError, RecursionError):
                 continue
             names: set[str] = set(cfg.get("architectures") or [])
             class_name = cfg.get("_class_name")
@@ -740,7 +844,18 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
             raise NotAMatchError(
                 "state dict bundles a Qwen-VL visual tower; this is a Qwen-VL encoder, not a text-only Qwen3 encoder"
             )
+        # Qwen3.5 has those weights too. Its config.json would say so, but it may be absent or unreadable.
+        if _has_qwen3_5_layers(tensor_names):
+            raise NotAMatchError("state dict has Qwen3.5 linear-attention layers; this is a Qwen3.5 encoder, not Qwen3")
+        if _has_expert_layers(tensor_names):
+            raise NotAMatchError(
+                "state dict has mixture-of-experts layers; the SDNQ Qwen3 encoder loader builds only the dense Qwen3"
+            )
         if _has_qwen3_specific_keys(tensor_names):
+            folder = resolve_qwen3_encoder_dir(mod.path)
+            # First, so that such settings are named: the shapes below are read through them.
+            raise_if_sdnq_settings_unreadable(folder)
+            _reject_weights_the_sdnq_loader_cannot_build(folder)
             return
 
         raise NotAMatchError(
@@ -750,25 +865,30 @@ class Qwen3Encoder_SDNQ_Folder_Config(Config_Base):
 
     @classmethod
     def _get_variant_from_dir(cls, mod: ModelOnDisk) -> Qwen3VariantType:
-        """Determine variant from config.json hidden_size, defaulting to 4B."""
-        QWEN3_06B_HIDDEN_SIZE = 1024
-        QWEN3_4B_HIDDEN_SIZE = 2560
-        QWEN3_8B_HIDDEN_SIZE = 4096
+        """The variant of the embedding's width, which is what the loader builds the encoder with.
 
+        `config.json`'s `hidden_size` decides where the weights show no known width (no embedding under that name,
+        or one of a width no Qwen3 size has), and 4B where no config says either. A config that is there but cannot
+        be read is not the same as none: it may have named another size, so then the model is refused.
+        """
+        if variant := _qwen3_variant_from_sdnq_embedding(resolve_qwen3_encoder_dir(mod.path)):
+            return variant
+
+        unreadable: list[str] = []
         for cfg_path in (mod.path / "config.json", mod.path / "text_encoder" / "config.json"):
             if not cfg_path.exists():
                 continue
             try:
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError, RecursionError) as e:
+                unreadable.append(f"{cfg_path} ({e})")
                 continue
-            hidden_size = cfg.get("hidden_size")
-            if hidden_size == QWEN3_8B_HIDDEN_SIZE:
-                return Qwen3VariantType.Qwen3_8B
-            if hidden_size == QWEN3_4B_HIDDEN_SIZE:
-                return Qwen3VariantType.Qwen3_4B
-            if hidden_size == QWEN3_06B_HIDDEN_SIZE:
-                return Qwen3VariantType.Qwen3_06B
-            break
+            if variant := qwen3_variant_from_hidden_size(cfg.get("hidden_size")):
+                return variant
+        if unreadable:
+            raise InvalidMatchError(
+                "the size of this Qwen3 encoder cannot be determined: its weight headers and SDNQ settings do not "
+                f"show it and {', '.join(unreadable)} cannot be read. Download the file again or replace it."
+            )
         return Qwen3VariantType.Qwen3_4B

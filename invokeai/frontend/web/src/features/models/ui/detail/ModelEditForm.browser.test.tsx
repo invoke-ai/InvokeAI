@@ -241,6 +241,28 @@ describe('ModelEditForm', () => {
     );
   });
 
+  it('offers Kandinsky ImageSR as a type, sends it, and keeps it on a model that has it', async () => {
+    api.updateModel.mockResolvedValue({ ...diffusersVae, base: 'any', type: 'kandinsky_image_sr' });
+    await mount(diffusersVae);
+
+    await pick(host, 'models.type', getModelTypeLabel('kandinsky_image_sr'));
+    await act(async () => {
+      saveButton().click();
+      await Promise.resolve();
+    });
+
+    expect(api.updateModel).toHaveBeenCalledWith(
+      'sdxl-vae',
+      expect.objectContaining({ type: 'kandinsky_image_sr' }),
+      expect.anything()
+    );
+
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await mount({ ...diffusersVae, base: 'any', key: 'kisr', type: 'kandinsky_image_sr' } as ModelConfig);
+    expect(selectTrigger(host, 'models.type').textContent).toContain('Kandinsky ImageSR');
+  });
+
   it("shows the backend's refusal as readable text", async () => {
     api.updateModel.mockRejectedValue(
       new ApiError(JSON.stringify({ detail: "Model 'Checkpoint Main' does not support variant" }), 409)

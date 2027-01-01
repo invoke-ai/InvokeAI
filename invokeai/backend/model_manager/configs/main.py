@@ -41,6 +41,9 @@ from invokeai.backend.model_manager.configs.default_settings import (  # noqa: E
     DEFAULTS_PRECISION as DEFAULTS_PRECISION,
 )
 from invokeai.backend.model_manager.configs.default_settings import (
+    WEIGHT_STORAGE,
+)
+from invokeai.backend.model_manager.configs.default_settings import (
     MainModelDefaultSettings as MainModelDefaultSettings,
 )
 from invokeai.backend.model_manager.configs.flux2_variant import (
@@ -115,6 +118,23 @@ class Main_Config_Base(ABC, BaseModel):
         default=None,
         description="Default settings for this model",
     )
+    weight_storage_options: tuple[WEIGHT_STORAGE, ...] | None = Field(
+        default=None,
+        # Left out of a dump while unset, like `default_settings.components`: the field is filled in on the way out.
+        exclude_if=lambda value: value is None,
+        description=(
+            "The weight-storage choices this record offers. Served to `weight_storage_api=2` clients and never stored."
+        ),
+    )
+
+    # The selector choices of this config class, first entry `default`. `None` offers `default` and, where the loader
+    # registered FP8 Storage support, `fp8`. A family that converts dense weights declares its choices here and its
+    # recipe on the loader (`ModelLoader.dense_weights_recipe`).
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = None
+
+    def narrow_weight_storage_options(self, options: tuple[WEIGHT_STORAGE, ...]) -> tuple[WEIGHT_STORAGE, ...]:
+        """Remove the class choices this record cannot honour, once identification knows what it holds."""
+        return options
 
 
 def _has_bnb_nf4_keys(state_dict: dict[str | int, Any]) -> bool:
@@ -1376,18 +1396,17 @@ class Main_Checkpoint_SD3_Config(Checkpoint_Config_Base, Main_Config_Base, Confi
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
         from invokeai.backend.sd3.safetensors_checkpoint import (
             build_sd3_checkpoint_transformer,
-            open_sd3_checkpoint,
+            read_sd3_checkpoint_header,
         )
 
         raise_if_not_file(mod)
         raise_for_override_fields(cls, override_fields)
 
         try:
-            with open_sd3_checkpoint(mod.path) as checkpoint:
-                if checkpoint is None:
-                    raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
-                header, _ = checkpoint
-                model = build_sd3_checkpoint_transformer(header.tensors)
+            header = read_sd3_checkpoint_header(mod.path)
+            if header is None:
+                raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
+            model = build_sd3_checkpoint_transformer(header.tensors)
         except ValueError as e:
             raise InvalidMatchError(f"this SD3 safetensors transformer cannot be loaded: {e}") from None
 
@@ -1586,6 +1605,14 @@ class Main_Diffusers_ZImage_Config(Diffusers_Config_Base, Main_Config_Base, Conf
 class Main_Checkpoint_ZImage_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for Z-Image single-file checkpoint models (safetensors, etc)."""
 
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "dense",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
+
     base: Literal[BaseModelType.ZImage] = Field(default=BaseModelType.ZImage)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
     variant: ZImageVariantType = Field()
@@ -1760,6 +1787,7 @@ def _raise_for_undecodable_int8_weights(
     what: str,
     supported: str,
     discarded: tuple[str, ...] = (),
+    markers: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Refuse at install the int8 weights a checkpoint loader decoding ``formats`` would refuse at load.
 
@@ -1769,18 +1797,22 @@ def _raise_for_undecodable_int8_weights(
     the file: one header parse plus a seek per marker, and only for a file with int8 weights to explain.
     ``read_header`` mirrors whether the loader also reads ``_quantization_metadata``, and ``discarded`` the
     layers it drops before reading any marker.
+
+    A caller that has already read the file's `markers` passes them, so that they are not read again: a read that
+    fails here is taken for markers that are not there.
     """
     if not any(
         isinstance(key, str) and key.endswith(".weight") and getattr(value, "dtype", None) is torch.int8
         for key, value in state_dict.items()
     ):
         return
-    try:
-        markers = mod.comfy_quant_markers()
-    except Exception:
-        # Not readable safetensors, so there are no markers to find and nothing explains the int8 weights. The
-        # refusal below is the right answer for that file too.
-        markers = {}
+    if markers is None:
+        try:
+            markers = mod.comfy_quant_markers()
+        except Exception:
+            # Not readable safetensors, so there are no markers to find and nothing explains the int8 weights. The
+            # refusal below is the right answer for that file too.
+            markers = {}
     header_layers = parse_quantization_metadata(mod.metadata()) if read_header else {}
     try:
         undecodable = int8_weights_without_a_decodable_marker(
@@ -2421,12 +2453,23 @@ class Main_Checkpoint_MiniMaxH3Image_Config(Checkpoint_Config_Base, Main_Config_
         at the wrong noise levels and render noise without any error.
         """
         raw = mod.metadata().get("config")
+        if raw is None:
+            return
+        # A header config that is there but cannot be read may declare any grid, so it is refused, not skipped.
+        unreadable = (
+            "this MiniMax-H3-Image file's header `config` cannot be read, so its PDD sampling grid cannot be checked"
+        )
         try:
-            declared = json.loads(raw)["transformer"] if raw else {}
-        except (ValueError, KeyError, TypeError):
+            config = json.loads(raw)
+        except (ValueError, RecursionError) as e:
+            raise InvalidMatchError(f"{unreadable} ({e}).") from e
+        if not isinstance(config, dict):
+            raise InvalidMatchError(f"{unreadable} (it is not a JSON object).")
+        declared = config.get("transformer")
+        if declared is None:
             return
         if not isinstance(declared, dict):
-            return
+            raise InvalidMatchError(f"{unreadable} (its `transformer` entry is not a JSON object).")
         steps, sigmas = declared.get("pdd_steps"), declared.get("pdd_sigmas")
         if steps is not None and steps != NUM_STEPS:
             raise InvalidMatchError(
@@ -2510,6 +2553,14 @@ class Main_Diffusers_LTX2_Config(Diffusers_Config_Base, Main_Config_Base, Config
     folder that carries it, so the loader never re-classifies at generation time.
     """
 
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "fp8",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
+
     base: Literal[BaseModelType.LTX2] = Field(BaseModelType.LTX2)
     variant: LTX2VariantType = Field()
     generation: str = Field(description="The LTX-2 generation the folder's files belong to, e.g. '2.5'.")
@@ -2517,12 +2568,19 @@ class Main_Diffusers_LTX2_Config(Diffusers_Config_Base, Main_Config_Base, Config
         default_factory=dict,
         description="Component role -> weight file name inside the folder.",
     )
+
     components_only: bool = Field(
         default=False,
         description="Whether the folder holds only the shared components (VAEs, vocoder, connectors, "
         "upsamplers) without a transformer - the transformer must then be supplied as a single-file "
         "selection at generation time.",
     )
+
+    def narrow_weight_storage_options(self, options: tuple[WEIGHT_STORAGE, ...]) -> tuple[WEIGHT_STORAGE, ...]:
+        # Conversions apply to the LTX-2.5 transformer, which a component-only folder does not carry.
+        if self.generation != "2.5" or self.components_only or not self.components.get(ltx2_layout.ROLE_TRANSFORMER):
+            return tuple(option for option in options if option in ("default", "fp8"))
+        return options
 
     @classmethod
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
@@ -2605,10 +2663,24 @@ class Main_Checkpoint_LTX2_Config(Checkpoint_Config_Base, Main_Config_Base, Conf
     Distilled are told apart by the filename.
     """
 
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "fp8",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
+
     base: Literal[BaseModelType.LTX2] = Field(default=BaseModelType.LTX2)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
     variant: LTX2VariantType = Field()
     generation: str = Field(description="The LTX-2 generation the transformer belongs to, e.g. '2.5'.")
+
+    def narrow_weight_storage_options(self, options: tuple[WEIGHT_STORAGE, ...]) -> tuple[WEIGHT_STORAGE, ...]:
+        # Conversions apply to LTX-2.5 transformers only.
+        if self.generation != "2.5":
+            return tuple(option for option in options if option in ("default", "fp8"))
+        return options
 
     @classmethod
     def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
@@ -2688,6 +2760,14 @@ KREA2_DISCARDED_NATIVE_FINAL_LAYERS = ("last.down", "last.up")
 
 class Main_Checkpoint_Krea2_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for Krea-2 single-file checkpoint models (safetensors, etc)."""
+
+    WEIGHT_STORAGE_OPTIONS: ClassVar[tuple[WEIGHT_STORAGE, ...] | None] = (
+        "default",
+        "dense",
+        "fp8_invokeai",
+        "int8",
+        "nvfp4",
+    )
 
     base: Literal[BaseModelType.Krea2] = Field(default=BaseModelType.Krea2)
     format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
@@ -5244,5 +5324,41 @@ class Main_GGUF_MossImage_Config(Checkpoint_Config_Base, Main_Config_Base, Confi
 
         if not _has_ggml_tensors(state_dict):
             raise NotAMatchError("state dict does not look like GGUF quantized")
+
+        return cls(**override_fields)
+
+
+class Main_Diffusers_SenseNova_Config(Diffusers_Config_Base, Main_Config_Base, Config_Base):
+    """Native SenseNova NEO-unify BF16 model and tokenizer folder."""
+
+    base: Literal[BaseModelType.SenseNova] = Field(default=BaseModelType.SenseNova)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        from invokeai.backend.sensenova.checkpoint import inspect_sensenova_checkpoint
+
+        raise_if_not_dir(mod)
+        raise_for_override_fields(cls, override_fields)
+
+        declared = get_config_dict_or_raise(mod.path / "config.json")
+
+        if declared.get("model_type") != "neo_chat":
+            raise NotAMatchError("Not a SenseNova NEO-unify model.")
+
+        try:
+            inspect_sensenova_checkpoint(mod.path)
+        except (OSError, ValueError) as exc:
+            raise InvalidMatchError(f"Invalid SenseNova checkpoint: {exc}") from exc
+
+        required_tokenizer_files = (
+            "tokenizer_config.json",
+            "vocab.json",
+            "merges.txt",
+        )
+
+        missing = [name for name in required_tokenizer_files if not (mod.path / name).is_file()]
+
+        if missing:
+            raise InvalidMatchError(f"SenseNova tokenizer is incomplete: {', '.join(missing)}.")
 
         return cls(**override_fields)

@@ -15,6 +15,7 @@ from transformers import BatchFeature
 
 import invokeai.backend.image_util.safety_checker as safety
 from invokeai.app.invocations.image import (
+    ApplyMaskToImageInvocation,
     ImageChannelMultiplyInvocation,
     ImageChannelOffsetInvocation,
     ImageField,
@@ -356,6 +357,68 @@ def test_image_paste_rejects_a_mask_that_does_not_match_the_image_size(mask_size
         )
 
 
+def _apply_mask_context(image: Image.Image, mask: Image.Image) -> MagicMock:
+    context = _build_context(image)
+    images = {"image": image, "mask": mask}
+    context.images.get_pil.side_effect = lambda image_name, mode: images[image_name].convert(mode)
+    return context
+
+
+@pytest.mark.parametrize(
+    ("source_alpha", "options", "expected"),
+    [
+        ([0, 128, 255, 64], {}, [255, 128, 0, 255]),
+        ([0, 128, 255, 64], {"invert_mask": True}, [0, 127, 255, 0]),
+        ([0, 128, 255, 64], {"multiply_alpha": True}, [0, 64, 0, 64]),
+        ([0, 128, 255, 64], {"multiply_alpha": True, "invert_mask": True}, [0, 63, 255, 0]),
+        (None, {}, [255, 128, 0, 255]),
+        (None, {"invert_mask": True}, [0, 127, 255, 0]),
+    ],
+    ids=["rgba", "rgba-inverted", "multiply", "multiply-inverted", "rgb", "rgb-inverted"],
+)
+def test_apply_mask_to_image_alpha(
+    source_alpha: list[int] | None, options: dict[str, bool], expected: list[int]
+) -> None:
+    image = Image.new("RGB", (4, 1), (27, 140, 230))
+    if source_alpha is not None:
+        alpha = Image.new("L", image.size)
+        alpha.putdata(source_alpha)
+        image.putalpha(alpha)
+    mask = Image.new("L", image.size)
+    mask.putdata([255, 128, 0, 255])
+    context = _apply_mask_context(image, mask)
+
+    ApplyMaskToImageInvocation(
+        image=ImageField(image_name="image"), mask=ImageField(image_name="mask"), **options
+    ).invoke(context)
+
+    result = context.images.save.call_args.kwargs["image"]
+    assert result.mode == "RGBA"
+    assert [result.getpixel((x, 0)) for x in range(result.width)] == [(27, 140, 230, alpha) for alpha in expected]
+
+
+@pytest.mark.parametrize(
+    ("mask_size", "multiply_alpha"),
+    [
+        ((3, 2), False),
+        ((1, 2), False),
+        # ImageChops.multiply would crop this mask to the image without an error.
+        ((3, 2), True),
+    ],
+)
+def test_apply_mask_to_image_rejects_a_different_mask_size(mask_size: tuple[int, int], multiply_alpha: bool) -> None:
+    context = _apply_mask_context(Image.new("RGBA", (2, 2)), Image.new("L", mask_size))
+
+    with pytest.raises(ValueError, match="size mismatch"):
+        ApplyMaskToImageInvocation(
+            image=ImageField(image_name="image"),
+            mask=ImageField(image_name="mask"),
+            multiply_alpha=multiply_alpha,
+        ).invoke(context)
+
+    context.images.save.assert_not_called()
+
+
 def test_image_collection_invocation_preserves_existing_collection_values() -> None:
     images = [ImageField(image_name="first"), ImageField(image_name="second")]
 
@@ -463,6 +526,26 @@ def test_oklch_hue_adjustment_invocation_preserves_alpha_and_rotates_hue_in_oklc
         expected_rgb.permute(1, 2, 0).numpy(),
         atol=1 / 255.0,
     )
+
+
+@pytest.mark.parametrize(
+    "invocation",
+    [
+        OklchImageHueAdjustmentInvocation(image=ImageField(image_name="in"), hue=0),
+        OklabUnsharpMaskInvocation(image=ImageField(image_name="in"), strength=0),
+    ],
+    ids=["hue-0", "strength-0"],
+)
+def test_oklab_nodes_keep_every_pixel_when_nothing_is_adjusted(
+    invocation: OklchImageHueAdjustmentInvocation | OklabUnsharpMaskInvocation,
+) -> None:
+    pixels = numpy.random.default_rng(0).integers(0, 256, size=(64, 64, 3), dtype=numpy.uint8)
+    context = _build_context(Image.fromarray(pixels))
+
+    invocation.invoke(context)
+
+    saved_image = context.images.save.call_args.kwargs["image"]
+    numpy.testing.assert_array_equal(numpy.asarray(saved_image), pixels)
 
 
 def test_hue_adjustment_invocation_preserves_alpha() -> None:

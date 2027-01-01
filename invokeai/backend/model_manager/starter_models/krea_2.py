@@ -18,6 +18,7 @@ krea2_turbo = StarterModel(
     description="Krea-2 Turbo - distilled 12B parameter text-to-image model (8 steps, CFG disabled). "
     "Full diffusers pipeline including the Qwen-Image VAE and Qwen3-VL text encoder. ~26GB",
     type=ModelType.Main,
+    format=ModelFormat.Diffusers,
     variant=Krea2VariantType.Turbo,
 )
 
@@ -30,6 +31,7 @@ krea2_raw = StarterModel(
     "including the Qwen-Image VAE and Qwen3-VL text encoder. Primarily a base for finetuning / LoRA "
     "training; Turbo is recommended for standard inference. ~26GB",
     type=ModelType.Main,
+    format=ModelFormat.Diffusers,
     variant=Krea2VariantType.Base,
 )
 
@@ -53,10 +55,12 @@ krea2_turbo_nvfp4 = StarterModel(
     base=BaseModelType.Krea2,
     source="https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_nvfp4.safetensors",
     description="Krea-2 Turbo transformer in Comfy-Org's nvfp4 build: under a third of the full-precision "
-    "transformer's memory (~7.7GB), about the size of the Q4_K_M GGUF. It saves memory, not time - the weights are "
-    "decoded every step. Ships only the transformer, so the Qwen-Image VAE and Qwen3-VL encoder are installed as "
+    "transformer's memory (~7.7GB), about the size of the Q4_K_M GGUF. By default, its 4-bit weights are decoded "
+    "each step. NVFP4 Compute can use native FP4 matmuls when enabled and supported by your runtime. Ships only the "
+    "transformer, so the Qwen-Image VAE and Qwen3-VL encoder are installed as "
     "dependencies.",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     variant=Krea2VariantType.Turbo,
     dependencies=[qwen_image_vae, qwen3_vl_encoder_4b],
 )
@@ -66,10 +70,11 @@ krea2_turbo_fp8 = StarterModel(
     name="Krea-2 Turbo (fp8)",
     base=BaseModelType.Krea2,
     source="https://huggingface.co/Comfy-Org/Krea-2/resolve/1171f4dc7e325bf3734586942e737872506c73e1/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
-    description="Krea-2 Turbo transformer in Comfy-Org's scaled fp8 build. FP8 Storage is switched on when it is "
-    "installed, so its fp8 layers stay fp8, about 13.1GB once loaded. Ships only the transformer, so the Qwen-Image "
+    description="Krea-2 Turbo transformer in Comfy-Org's scaled fp8 build. Default weight storage keeps its published "
+    "fp8 layers as-is, about 13.1GB once loaded. Ships only the transformer, so the Qwen-Image "
     "VAE and Qwen3-VL encoder are installed as dependencies. ~13.1GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     variant=Krea2VariantType.Turbo,
     dependencies=[qwen_image_vae, qwen3_vl_encoder_4b],
 )
@@ -83,6 +88,7 @@ krea2_turbo_int8 = StarterModel(
     "supported GPU, about 13.5GB once loaded; int8 Compute can run them on NVIDIA int8 tensor cores. Ships only the "
     "transformer, so the Qwen-Image VAE and Qwen3-VL encoder are installed as dependencies. ~13.5GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     variant=Krea2VariantType.Turbo,
     dependencies=[qwen_image_vae, qwen3_vl_encoder_4b],
 )
@@ -118,9 +124,11 @@ krea2_raw_fp8 = StarterModel(
     name="Krea-2 Raw (fp8)",
     base=BaseModelType.Krea2,
     source=f"{_KREA2_COMFY_RAW}/krea2_raw_fp8_scaled.safetensors",
-    description=f"Krea-2 Raw transformer in Comfy-Org's scaled fp8 build. FP8 Storage is switched on when it is installed. "
+    description=f"Krea-2 Raw transformer in Comfy-Org's scaled fp8 build. Default weight storage keeps its published fp8 "
+    "layers as-is. "
     f"{_KREA2_RAW_NOTE} ~13.1GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     variant=Krea2VariantType.Base,
     dependencies=[qwen_image_vae, qwen3_vl_encoder_4b],
 )
@@ -132,6 +140,7 @@ krea2_raw_int8 = StarterModel(
     source=f"{_KREA2_COMFY_RAW}/krea2_raw_int8_convrot.safetensors",
     description=f"Krea-2 Raw transformer in Comfy-Org's int8_convrot build. {_KREA2_RAW_NOTE} ~13.5GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     variant=Krea2VariantType.Base,
     dependencies=[qwen_image_vae, qwen3_vl_encoder_4b],
 )
@@ -170,6 +179,7 @@ krea2_raw_nvfp4 = StarterModel(
     "krea2_raw_nvfp4.safetensors",
     description=f"Krea-2 Raw transformer in an nvfp4 build by rockerBOO. {_KREA2_RAW_NOTE} ~8.8GB",
     type=ModelType.Main,
+    format=ModelFormat.Checkpoint,
     variant=Krea2VariantType.Base,
     dependencies=[qwen_image_vae, qwen3_vl_encoder_4b],
 )
