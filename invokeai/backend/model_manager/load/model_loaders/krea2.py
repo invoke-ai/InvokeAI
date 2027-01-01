@@ -999,7 +999,9 @@ class Krea2GGUFCheckpointModel(ModelLoader):
                 model=model,
                 skip_patterns=_model_declared_skip_patterns(model),
             )
-            swap_in_int8_linears(model, sd, quantized)
+            swap_in_int8_linears(
+                model, sd, quantized, dtype=compute_dtype, reserve=self._ram_cache.memory_manager.admit_construction
+            )
             self._logger.info(
                 packed_storage_line(
                     "Krea-2",

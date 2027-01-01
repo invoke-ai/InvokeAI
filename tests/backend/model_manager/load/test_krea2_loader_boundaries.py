@@ -354,11 +354,12 @@ def test_pre_ampere_float16_reaches_krea2_checkpoints_and_opted_in_qwen3_vl_enco
 
 
 def _bare_gguf_loader(device: str = "cpu") -> Krea2GGUFCheckpointModel:
-    """A GGUF loader with just the state `_decision` reads: the device it loads for."""
+    """A GGUF loader with its device and an isolated admission callback."""
     loader = object.__new__(Krea2GGUFCheckpointModel)
     loader._torch_device = torch.device(device)
     loader._load_decision = None
     loader._logger = MagicMock()
+    loader._ram_cache = MagicMock()
     return loader
 
 
@@ -468,7 +469,7 @@ def test_gguf_cache_does_not_share_weights_between_pre_ampere_and_ampere_gpus(mo
             loader._ram_cache.shutdown()
 
 
-def _gguf_driver(monkeypatch, path, model_class):
+def _gguf_driver(monkeypatch, path, model_class, *, compute_dtype=torch.float32):
     import diffusers
 
     config = Main_GGUF_Krea2_Config.model_construct(path=str(path), variant=Krea2VariantType.Turbo)
@@ -480,7 +481,7 @@ def _gguf_driver(monkeypatch, path, model_class):
     )
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.krea2.TorchDevice.choose_bfloat16_safe_dtype",
-        lambda _device: torch.float32,
+        lambda _device: compute_dtype,
     )
     return loader, config
 
@@ -514,6 +515,23 @@ def test_gguf_loader_keeps_a_q8_cr_layer_int8_through_the_native_rename(monkeypa
     assert to_q.weight.dtype is torch.int8
     assert torch.allclose(to_q._dequantized_weight(torch.device("cpu"), torch.float32), payload.dequantized, atol=1e-5)
     assert isinstance(model.img_in.weight, GGMLTensor)
+
+
+def test_gguf_loader_validates_q8_cr_scale_in_the_configured_dtype(monkeypatch, tmp_path) -> None:
+    from tests.fixtures.quantized_payloads import q8_cr_marker, write_gguf
+
+    width = _TinyNativeKrea2.WIDTH
+    tensors = {
+        **_native_block(width),
+        "blocks.0.attn.wq.weight": torch.zeros(width, width, dtype=torch.int8),
+        "blocks.0.attn.wq.weight_scale": torch.full((width, 1), 3.4e38, dtype=torch.float32),
+    }
+    path = tmp_path / "krea2_q8_cr_bf16.gguf"
+    write_gguf(path, tensors, quant={"blocks.0.attn.wq.weight": q8_cr_marker(group_size=4)})
+    loader, config = _gguf_driver(monkeypatch, path, _TinyNativeKrea2, compute_dtype=torch.bfloat16)
+
+    with pytest.raises(ValueError, match=r"transformer_blocks\.0\.attn\.to_q.*non-finite weight_scale.*bfloat16"):
+        loader._load_from_gguf(config)
 
 
 def test_gguf_loader_keeps_a_q4_cr_layer_packed_through_the_native_rename(monkeypatch, tmp_path) -> None:
