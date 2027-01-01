@@ -2,7 +2,7 @@
 title: Introduction to the Model Manager
 sidebar:
   label: Model Manager
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 ---
 
 import { FileTree, Code, Steps } from '@astrojs/starlight/components';
@@ -61,7 +61,7 @@ INT8. The planner checks staging limits and live free VRAM for each load. On Win
 of the raw CUDA and NVML readings when NVML is available and applies the staging margin once. The model
 cache accounts for host costs through its usual size policy.
 
-Scaled FP8 can choose CUDA for individual BF16 source weights larger than 2 MiB. INT8 requires IEEE
+On discrete GPUs, scaled FP8 can choose CUDA for individual BF16 source weights larger than 2 MiB. INT8 requires IEEE
 FP32 CPU matmul and full-precision cuBLAS with TF32 disabled. The CPU Hadamard probe selects one rotation
 for the read. `full` uses one 256-term matmul. `halves` uses `bmm` for the first 128 terms and `baddbmm_`
 to accumulate the other 128. Discrete CUDA INT8 requires every eligible layer to satisfy the shape and
@@ -69,6 +69,16 @@ staging constraints. Unknown eligibility, a failed parity check, or insufficient
 read to the CPU before encoding. If the loader encounters a recognized unsupported operation during
 qualified discrete CUDA conversion in either format, it discards the partial results and retries the whole
 read once on the CPU, subject to normal memory admission. Out-of-memory and unexpected errors propagate.
+
+CUDA INT8 conversion requires BF16 compute and BF16 source weights for every eligible layer.
+`_plan_int8_cuda` in `invokeai/backend/quantization/dense_weights.py` (from the repository root)
+chooses the same row chunks for integrated and discrete GPUs. Widths 2048, 4096, 8192 and 16384 use
+4,194,304 elements per chunk. Other widths require one of nine exact `(rows, width)` pairs from Krea-2
+and Z-Image. Changing the chunk size can change the FP32 reduction order and packed bytes.
+
+On GB10 and N1X, the encoder uses the `full` rotation and the reader budgets simultaneous CPU and CUDA
+copies against shared RAM. If any eligible layer fails the shape or memory checks, the whole INT8 read
+falls back to the CPU subject to host memory admission.
 See [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/).
 
 The first load builds and caches converted in-memory weights, so cold loading takes additional work. Changing a load-affecting record setting invalidates cached model instances and fences invocation outputs. Late results from the previous settings cannot be reused. Quantization and native arithmetic can change image results, so review outputs at the same seed.

@@ -10,6 +10,7 @@ from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.quantization import dense_weights
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotPayload
 from invokeai.backend.util import nvml
+from tests.backend.quantization.int8_cuda_cases import INT8_CUDA_CHUNKS
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +49,7 @@ def _metadata_model(shapes: dict[str, tuple[int, int]]) -> tuple[torch.nn.Module
     return model, output_views, by_raw
 
 
-def _select(monkeypatch, shapes, free_bytes=None):
+def _select(monkeypatch, shapes, free_bytes=None, *, device=torch.device("cuda")):
     model, output_views, by_raw = _metadata_model(shapes)
     if free_bytes is not None:
         monkeypatch.setattr(dense_weights, "_cuda_conversion_memory_free", lambda *_args: free_bytes)
@@ -58,13 +59,14 @@ def _select(monkeypatch, shapes, free_bytes=None):
         by_raw,
         frozenset({"attention"}),
         (),
-        torch.device("cuda"),
+        device,
         "int8",
         torch.bfloat16,
     )[0]
 
 
-def test_int8_cuda_plan_requires_every_eligible_layer_to_fit(monkeypatch) -> None:
+@pytest.mark.parametrize("unsupported", [(1025, 4096), (3072, 6144)], ids=["tail", "unqualified-multiple"])
+def test_int8_cuda_plan_requires_every_eligible_layer_to_fit(monkeypatch, unsupported) -> None:
     queried = []
     monkeypatch.setattr(
         dense_weights,
@@ -72,12 +74,29 @@ def test_int8_cuda_plan_requires_every_eligible_layer_to_fit(monkeypatch) -> Non
         lambda *_args: queried.append(True) or 2**40,
     )
 
-    candidates = _select(monkeypatch, {"good": (2048, 2048), "unsupported": (1025, 4096)})
+    candidates = _select(monkeypatch, {"good": (2048, 2048), "unsupported": unsupported, "krea": (1536, 6144)})
 
-    assert len(candidates) == 2
+    assert len(candidates) == 3
     assert all(candidate.encode_device.type == "cpu" for candidate in candidates)
     assert all(candidate.row_chunk == dense_weights._INT8_ROW_CHUNK for candidate in candidates)
     assert not queried
+
+
+def test_int8_cuda_plan_charges_both_shared_copies_and_the_qualified_row_chunk(monkeypatch) -> None:
+    shapes = {"small": (3840, 3840), "large": (16384, 6144)}
+    # BF16 source, INT8 codes and FP32 scales coexist on both devices. Only the CUDA chunk needs scratch.
+    source_and_payload = 16384 * (6144 * 3 + 4)
+    scratch = 512 * 6144 * 64 + 256**2 * 4
+    peak = 2 * source_and_payload + scratch
+    required_free = peak + 512 * 2**20
+
+    candidates = _select(monkeypatch, shapes, required_free - 1)
+    assert [candidate.encode_device.type for candidate in candidates] == ["cpu", "cpu"]
+    for free in (required_free, required_free + 1):
+        candidates = _select(monkeypatch, shapes, free)
+        assert [candidate.encode_device.type for candidate in candidates] == ["cuda", "cuda"]
+        assert candidates[1].cuda_peak_bytes == peak
+        assert candidates[1].host_scratch_bytes == source_and_payload + scratch
 
 
 def test_int8_cuda_plan_uses_one_memory_headroom_decision_for_all_layers(monkeypatch) -> None:
@@ -220,7 +239,7 @@ def test_int8_cuda_probe_rejects_a_qualified_but_discrete_device_without_samplin
         "unsupported-build",
     ],
 )
-def test_int8_cuda_probe_requires_integrated_build_device_and_precision(
+def test_int8_cuda_plan_uses_qualified_chunks_only_on_supported_integrated_profiles(
     monkeypatch, build: str, name: str | None, expected: bool
 ) -> None:
     monkeypatch.delenv("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE", raising=False)
@@ -256,9 +275,15 @@ def test_int8_cuda_probe_requires_integrated_build_device_and_precision(
     )
 
     device = torch.device("cuda:2")
-    free_bytes = dense_weights._cuda_conversion_memory_free(device, "int8")
+    projections = INT8_CUDA_CHUNKS.keys() | dense_weights._INT8_CUDA_ROW_CHUNKS.keys()
+    shapes = {f"proj{i}": shape for i, shape in enumerate(projections)}
+    candidates = _select(monkeypatch, shapes, device=device)
 
-    assert free_bytes == (2**40 if expected else None)
+    assert {candidate.shape: candidate.row_chunk for candidate in candidates} == {
+        shape: chunk if expected else 256 for shape, chunk in INT8_CUDA_CHUNKS.items()
+    }
+    assert all(candidate.encode_device == (device if expected else torch.device("cpu")) for candidate in candidates)
+    assert all(candidate.int8_rotation is None for candidate in candidates)
     assert properties_devices == ([device] if build in {"windows", "linux"} else [])
     assert memory_devices == ([device] if expected else [])
 

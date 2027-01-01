@@ -32,7 +32,9 @@ InvokeAI automatically uses a qualified GPU for conversion when compute precisio
 - Linux x86-64 (including WSL2) or Windows x64, with PyTorch 2.14.1+cu130 (CUDA 13.0) and a discrete
   NVIDIA GPU with known properties, native BF16 (SM 8.0 or later), and compatible compiled CUDA kernels.
 
-The integrated INT8 tests used LTX-2.5 Dev with driver 621.47 on Windows N1X and 580.178.04 on Linux GB10.
+On N1X and GB10, rotated INT8 conversion supports the projection widths used by LTX-2.5 Dev and nine
+additional weight shapes used by Krea-2 Turbo and Z-Image Turbo. Tests used driver 621.47 on Windows
+N1X and 580.178.04 on Linux GB10.
 
 InvokeAI checks live host headroom for integrated CUDA because the CPU and GPU share memory. The discrete
 conversion planner estimates the source weights and packed results in host RAM separately from its live free

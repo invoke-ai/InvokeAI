@@ -34,6 +34,7 @@ the CPU, so they establish the policy and the routing, not how the kernels compu
 """
 
 import logging
+import math
 
 import numpy as np
 import pytest
@@ -51,6 +52,7 @@ from invokeai.backend.quantization.int8_convrot import (
     dequantize_convrot_weight,
 )
 from invokeai.backend.util.triton_kernels import TritonKernelHealth
+from tests.backend.quantization.int8_cuda_cases import planned_int8_cuda_geometries
 
 GROUP = CONVROT_GROUP_SIZE
 CPU = torch.device("cpu")
@@ -429,36 +431,47 @@ def test_no_byte_of_the_payload_depends_on_the_row_chunk_size(row_chunk: int, dt
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("cols", [2048, 4096, 8192, 16384])
-def test_integrated_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
-    """The measured GB10 and N1X paths keep CPU codes and scales across LTX widths and difficult values."""
+@pytest.mark.parametrize(("row_chunk", "cols"), sorted(planned_int8_cuda_geometries()))
+def test_integrated_cuda_candidate_matches_cpu_payload_bytes(monkeypatch, row_chunk: int, cols: int) -> None:
+    """GB10 and N1X must keep CPU codes and scales at every qualified CUDA chunk shape."""
     if not torch.cuda.is_available():
         pytest.skip("requires a validated integrated-CUDA PyTorch build and CUDA")
-    device = torch.device("cuda")
+    device = torch.device("cuda", torch.cuda.current_device())
     free_bytes = dense_weights._cuda_conversion_memory_free(device, "int8")
     if free_bytes is None:
         pytest.skip("requires the validated GB10 or N1X build, device, and CuBLAS settings")
 
-    row_chunk = 4_194_304 // cols
-    rows = row_chunk
+    # Real projections have full CPU chunks even when a single CUDA chunk spans 640 or 1152 rows.
+    rows = math.lcm(row_chunk, 256)
     source_bytes = rows * cols * torch.bfloat16.itemsize
     elements = rows * cols
-    scratch = elements * 64 + GROUP**2 * torch.float32.itemsize
+    scratch = row_chunk * cols * 64 + GROUP**2 * torch.float32.itemsize
     peak = 2 * source_bytes + 2 * elements + 2 * rows * torch.float32.itemsize + scratch
     if free_bytes < peak + max(512 * 2**20, peak // 4):
         pytest.skip("insufficient integrated memory for the bounded integrated CUDA encoder check")
     generator = torch.Generator().manual_seed(cols)
-    exponents = torch.linspace(-24, 24, row_chunk).unsqueeze(1)
-    weight = (torch.randn(row_chunk, cols, generator=generator) * torch.exp2(exponents)).to(torch.bfloat16)
+    exponents = torch.linspace(-24, 24, rows).unsqueeze(1)
+    weight = (torch.randn(rows, cols, generator=generator) * torch.exp2(exponents)).to(torch.bfloat16)
     weight[:, ::5] *= 2**-14
     weight[:, 1::7] *= 2**12
-    weight[1].fill_(131072.0)
-    weight[0].zero_()
+    weight[:5].zero_()
     weight[0, : 7 * GROUP : GROUP] = torch.tensor(
         [2032.0, 39.75, 40.0, 40.25, -39.75, -40.0, -40.25], dtype=torch.bfloat16
     )
+    # Splitting the rotation into two sums would keep the tiny term and change the first code to 3.
+    weight[1, [0, 128, 129, 130]] = torch.tensor([1032, 2**-14, -996, 4], dtype=torch.bfloat16)
+    weight[2] = -weight[1]
+    weight[3].fill_(131072.0)
 
     cpu = int8_convrot.quantize_dense_to_int8convrot(weight, "integrated", row_chunk=256)
+    rotations = []
+    rotate = Int8Rotation._rotate
+
+    def observe_rotation(self: Int8Rotation, source: torch.Tensor, rotation: torch.Tensor) -> torch.Tensor:
+        rotations.append((source.device, source.shape, self))
+        return rotate(self, source, rotation)
+
+    monkeypatch.setattr(Int8Rotation, "_rotate", observe_rotation)
     with torch.autocast(device_type="cuda", dtype=torch.float16):
         cuda = dense_weights._encode_int8_weight(
             weight,
@@ -470,12 +483,16 @@ def test_integrated_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
         assert torch.is_autocast_enabled("cuda")
     torch.cuda.synchronize(device)
 
+    assert rotations == [(device, (row_chunk * cols // GROUP, GROUP), Int8Rotation.FULL)] * (rows // row_chunk)
     assert cuda is not None
     assert not torch.is_autocast_enabled("cuda")
-    assert cuda.weight.device.type == "cpu"
+    assert cuda.weight.device == cuda.weight_scale.device == CPU
+    assert cuda.weight.dtype == cpu.weight.dtype == torch.int8
+    assert cuda.weight_scale.dtype == cpu.weight_scale.dtype == torch.float32
     assert torch.equal(cuda.weight, cpu.weight)
     assert torch.equal(cuda.weight_scale.view(torch.int32), cpu.weight_scale.view(torch.int32))
     assert cuda.weight[0, : 7 * GROUP : GROUP].tolist() == [127, 2, 2, 3, -2, -2, -3]
+    assert cuda.weight[1:3, 0].tolist() == [2, -2]
 
 
 def test_int8_payload_validation_disables_ambient_cpu_autocast_and_restores_it() -> None:

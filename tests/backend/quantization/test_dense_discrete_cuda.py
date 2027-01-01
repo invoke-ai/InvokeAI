@@ -15,6 +15,7 @@ from invokeai.backend.quantization import dense_weights, int8_convrot
 from invokeai.backend.quantization.int8_convrot import Int8Rotation
 from invokeai.backend.util import devices
 from invokeai.backend.util import logging as invokeai_logging
+from tests.backend.quantization.int8_cuda_cases import INT8_CUDA_CHUNKS
 
 _MIB = 2**20
 _DEVICE = torch.device("cuda:3")
@@ -335,29 +336,14 @@ def test_fp8_dedicated_read_reserves_host_source_and_outputs_separately(tmp_path
 def test_int8_dedicated_plan_selects_verified_chunks_and_rotation_for_the_entire_model(
     monkeypatch, discrete_cuda, rotation
 ):
-    chunks = {
-        (2048, 2048): 2048,
-        (4096, 4096): 1024,
-        (4096, 8192): 512,
-        (8192, 16384): 256,
-        (2560, 2560): 1280,
-        (6912, 2560): 1152,
-        (3840, 3840): 640,
-        (10240, 3840): 640,
-        (2560, 6912): 512,
-        (6144, 6144): 512,
-        (1536, 6144): 512,
-        (16384, 6144): 512,
-        (3840, 10240): 256,
-    }
-    shapes = {f"proj{i}": shape for i, shape in enumerate(chunks)}
+    shapes = {f"proj{i}": shape for i, shape in enumerate(INT8_CUDA_CHUNKS)}
     discrete_cuda.free = (256 + 128 + 256 + 512) * _MIB + 8192 * 4 + 256**2 * 4
     discrete_cuda.rotation = rotation
     plan = _plan(monkeypatch, shapes, "int8")
 
     assert all(
         candidate.encode_device == _DEVICE
-        and candidate.row_chunk == chunks[candidate.shape]
+        and candidate.row_chunk == INT8_CUDA_CHUNKS[candidate.shape]
         and candidate.int8_rotation is rotation
         for candidate in plan._candidates
     )
@@ -458,7 +444,7 @@ def test_int8_dedicated_read_uses_the_selected_rotation_or_cpu_reference(
     tmp_path, monkeypatch, discrete_cuda, scenario
 ):
     shape = (128, 256)
-    monkeypatch.setitem(dense_weights._INT8_DISCRETE_ROW_CHUNKS, shape, 128)
+    monkeypatch.setitem(dense_weights._INT8_CUDA_ROW_CHUNKS, shape, 128)
     # Simulate a higher CUDA host estimate so the reader can retry with a smaller CPU reservation.
     monkeypatch.setattr(dense_weights, "_hadamard_build_peak_bytes", lambda _size: 3 * _MIB)
     discrete_cuda.rotation = None if scenario == "unknown" else Int8Rotation.HALVES
@@ -722,8 +708,8 @@ def test_discrete_cuda_read_replays_on_cpu_only_after_unsupported_encoding(
     cpu_chunk = 128 if fp8 else 256
     gpu_chunk = 1024 if fp8 else 128
     if not fp8:
-        monkeypatch.setitem(dense_weights._INT8_DISCRETE_ROW_CHUNKS, shape, gpu_chunk)
-        monkeypatch.setitem(dense_weights._INT8_DISCRETE_ROW_CHUNKS, second_shape, gpu_chunk)
+        monkeypatch.setitem(dense_weights._INT8_CUDA_ROW_CHUNKS, shape, gpu_chunk)
+        monkeypatch.setitem(dense_weights._INT8_CUDA_ROW_CHUNKS, second_shape, gpu_chunk)
         discrete_cuda.rotation = Int8Rotation.HALVES
 
     path = tmp_path / "runtime-fallback.safetensors"

@@ -30,8 +30,9 @@ durante la carga. Si la precisión de cálculo es BF16, InvokeAI usa automática
 - Linux x86-64 (incluido WSL2) o Windows x64, con PyTorch 2.14.1+cu130 (CUDA 13.0) y una GPU NVIDIA dedicada
   con propiedades conocidas, BF16 nativo (SM 8.0 o posterior) y kernels CUDA compilados compatibles.
 
-Las pruebas de INT8 en GPU integradas usaron LTX-2.5 Dev con el controlador 621.47 en Windows con N1X
-y 580.178.04 en Linux con GB10.
+En N1X y GB10, la conversión a INT8 rotado admite los anchos de proyección de LTX-2.5 Dev y nueve
+tamaños adicionales de matrices de pesos de Krea-2 Turbo y Z-Image Turbo. Las pruebas usaron el
+controlador 621.47 en Windows con N1X y 580.178.04 en Linux con GB10.
 
 En CUDA integrado, InvokeAI comprueba la memoria libre del sistema porque la CPU y la GPU comparten
 memoria. En GPU dedicadas, el plan estima la RAM para los pesos de origen y los resultados empaquetados y

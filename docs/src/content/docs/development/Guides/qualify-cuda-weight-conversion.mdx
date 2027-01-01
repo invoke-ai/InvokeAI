@@ -1,13 +1,29 @@
 ---
 title: Qualify CUDA Weight Conversion
-description: Verify and measure automatic discrete CUDA weight conversion against CPU conversion.
+description: Verify integrated CUDA INT8 encoding and benchmark discrete CUDA weight conversion against the CPU.
 lastUpdated: 2026-12-31
 ---
 
-Start by comparing packed weights and scales in the production weight reader, then measure cold loads
-with actual checkpoints. Run the commands from the repository root while the device is idle.
+Run the commands from the repository root while the device is idle.
+
+## Check rotated INT8 on an integrated GPU
+
+Run this test on GB10 with Linux aarch64 and PyTorch `2.14.1+cu130`, and on N1X with Windows ARM64
+and PyTorch `2.14.0+cu134`.
+
+```sh
+uv run --no-sync pytest -m slow tests/backend/quantization/test_int8_encoder.py::test_integrated_cuda_candidate_matches_cpu_payload_bytes
+```
+
+Require all ten distinct `(chunk rows, width)` cases to pass without skips on each system. Four cover
+the LTX-2.5 widths and six cover the nine additional Krea-2 and Z-Image weight shapes. The test compares
+INT8 codes and FP32 scales byte for byte against the CPU, including values near rounding ties.
+The benchmark commands below require a discrete GPU on x86-64.
 
 ## Screen a discrete GPU
+
+Start by comparing packed weights and scales in the production weight reader, then measure cold loads
+with actual checkpoints.
 
 The benchmark exercises automatic conversion on Linux x86-64 (including WSL2) and Windows x64. It
 requires an explicit CUDA device index, PyTorch `2.14.1+cu130` with CUDA 13.0, and a discrete NVIDIA

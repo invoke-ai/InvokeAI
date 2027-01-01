@@ -30,8 +30,9 @@ FP8 matmul की जाँच अलग से होती है।
 - Linux x86-64 (WSL2 सहित) या Windows x64 पर PyTorch 2.14.1+cu130 (CUDA 13.0) और ऐसी discrete NVIDIA GPU
   जिसके गुण ज्ञात हों, जिस पर native BF16 (SM 8.0 या नया) और संगत compiled CUDA kernels उपलब्ध हों।
 
-Integrated GPU के INT8 परीक्षणों में LTX-2.5 Dev के साथ Windows N1X पर driver 621.47 और Linux GB10
-पर driver 580.178.04 इस्तेमाल हुआ।
+N1X और GB10 पर rotated INT8 conversion में LTX-2.5 Dev की projection widths के साथ-साथ Krea-2 Turbo
+और Z-Image Turbo में इस्तेमाल होने वाले नौ अन्य weight shapes भी समर्थित हैं। परीक्षणों में Windows N1X पर
+driver 621.47 और Linux GB10 पर driver 580.178.04 इस्तेमाल हुआ।
 
 Integrated CUDA पर InvokeAI उस समय उपलब्ध host RAM की जाँच करता है, क्योंकि CPU और GPU एक ही memory
 का इस्तेमाल करते हैं। Discrete GPU पर conversion planner source weights और packed परिणामों की host RAM
