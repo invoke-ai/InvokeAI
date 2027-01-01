@@ -491,6 +491,18 @@ describe('createSelectObjectSession in detect mode', () => {
     expect(harness.deps.runGraph).toHaveBeenCalledTimes(2);
   });
 
+  it('ignores the Segment Anything model for SAM 3 with exact outlines still switched on', async () => {
+    const harness = detectHarness();
+    const sam3 = { ...detector, labels: null, type: 'sam3' as const };
+    harness.session.update({ input: { ...input, detector: sam3, outline: true, text: 'button' } });
+    await harness.session.process();
+
+    harness.session.update({ model: 'segment-anything-huge' });
+
+    await expect(harness.session.process()).resolves.toBe('deduped');
+    expect(harness.session.getSnapshot()).toMatchObject({ input: { outline: true } });
+  });
+
   it('reports nothing found without a preview or a retry', async () => {
     const harness = detectHarness(0);
     harness.session.update({ input });

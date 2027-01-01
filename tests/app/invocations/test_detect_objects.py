@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -12,8 +13,12 @@ from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
 from invokeai.backend.image_util.object_detection.detr_object_detector import DetrObjectDetector
+from invokeai.backend.image_util.segment_anything.sam3_pipeline import Sam3Instances
 from invokeai.backend.model_manager.configs.object_detector import ObjectDetector_Diffusers_Config
+from invokeai.backend.model_manager.configs.sam3 import SAM3_Diffusers_Config
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from tests.app.invocations.test_sam3_segment import HEIGHT, WIDTH, square
+from tests.app.invocations.test_sam3_segment import context as sam3_context
 from tests.backend.image_util.object_detection.fixtures import FixedOutputModel
 
 LABELS = {0: "N/A", 1: "person", 2: "bicycle"}
@@ -233,3 +238,142 @@ def test_max_objects_keeps_the_best_of_what_the_filter_leaves(detection_filter, 
     assert len(saved) == len(boxes) + 1
     for separate, box in zip(_separate(output, saved), boxes, strict=True):
         assert torch.equal(separate, _rectangles(box))
+
+
+def _found(*hits: tuple[float, torch.Tensor, tuple[int, int, int, int]]) -> Sam3Instances:
+    """SAM 3 instances at the image's own resolution: a score, an outline and the model's box in pixels for each."""
+    size = torch.tensor([WIDTH, HEIGHT, WIDTH, HEIGHT], dtype=torch.float32)
+    return Sam3Instances(
+        probabilities=torch.stack([mask.float() for _, mask, _ in hits]) if hits else torch.zeros(0, HEIGHT, WIDTH),
+        scores=torch.tensor([score for score, _, _ in hits]),
+        boxes=torch.tensor([box for _, _, box in hits], dtype=torch.float32).reshape(-1, 4) / size,
+    )
+
+
+def _run_sam3(found: dict[str, Sam3Instances], ctx=None, calls=None, **inputs):
+    """Run the node with SAM 3 finding `found[phrase]`. Returns the output, the context and the phrases asked for.
+
+    The keyword arguments of each pipeline call are appended to `calls`."""
+    ctx = ctx or sam3_context()
+    ctx.models.get_config.return_value = SAM3_Diffusers_Config(
+        key="key", hash="hash", path="sam3", name="SAM 3", source="sam3", source_type="path", file_size=1
+    )
+    asked: list[str] = []
+
+    def find(_model, _processor, _image, prompt, **kwargs):
+        asked.append(prompt)
+        if calls is not None:
+            calls.append(kwargs)
+        return found[prompt]
+
+    model = ModelIdentifierField(key="key", hash="hash", name="SAM 3", base=BaseModelType.Any, type=ModelType.SAM3)
+    with (
+        patch("invokeai.app.invocations.detect_objects.find_sam3_instances", find),
+        patch("invokeai.app.invocations.detect_objects.encode_sam3_image", return_value="embeds") as encode,
+    ):
+        output = DetectObjectsInvocation(image=ImageField(image_name="input"), model=model, **inputs).invoke(ctx)
+    encode.assert_called_once()
+    return output, ctx, asked
+
+
+def test_sam3_needs_a_text_before_it_is_loaded():
+    ctx = sam3_context()
+
+    with pytest.raises(ValueError, match="enter it in 'labels'"):
+        _run_sam3({}, ctx=ctx, labels=" . , ")
+
+    ctx.models.load.assert_not_called()
+
+
+def test_sam3_hits_carry_their_phrase_score_and_the_models_box():
+    # The box is the model's, not the bounds of the outline.
+    found = {
+        "button": _found((0.5, square(1, 1, 3), (1, 1, 5, 4))),
+        "hand": _found((0.9, square(6, 9, 4), (9, 6, 13, 10))),
+    }
+
+    calls: list[dict] = []
+
+    output, ctx, asked = _run_sam3(found, calls=calls, labels="button, hand.", score_threshold=0.3, separate_masks=True)
+
+    assert asked == ["button", "hand"]
+    assert [(call["score_threshold"], call["mask_filter"], call["vision_embeds"]) for call in calls] == [
+        (0.3, "all", "embeds"),
+        (0.3, "all", "embeds"),
+    ]
+    assert [(box.label, box.score) for box in output.bounding_boxes] == [
+        ("hand", pytest.approx(0.9)),
+        ("button", pytest.approx(0.5)),
+    ]
+    assert _boxes(output) == [(9, 6, 13, 10), (1, 1, 5, 4)]
+    hand, button, merged = ctx.saved
+    assert torch.equal(hand, square(6, 9, 4)[None])
+    assert torch.equal(button, square(1, 1, 3)[None])
+    assert torch.equal(merged, (square(6, 9, 4) | square(1, 1, 3))[None])
+
+
+@pytest.mark.parametrize(
+    ("second_outline", "second_box", "labels"),
+    [
+        (square(1, 1, 5), (1, 1, 6, 6), ["bracelet"]),
+        # Three of 25 pixels and a row of the box differ: much for an IoU, nothing for an object this small.
+        (square(1, 1, 5) & ~square(1, 1, 1) & ~square(1, 5, 1) & ~square(5, 1, 1), (1, 2, 6, 6), ["bracelet"]),
+        (square(2, 2, 3), (1, 1, 6, 6), ["bracelet", "watch"]),
+    ],
+    ids=["same outline", "a few pixels differ", "other outline in the same box"],
+)
+def test_two_phrases_found_one_object_only_with_one_outline(second_outline, second_box, labels):
+    found = {
+        "watch": _found((0.6, second_outline, second_box)),
+        "bracelet": _found((0.8, square(1, 1, 5), (1, 1, 6, 6))),
+    }
+
+    output, _, _ = _run_sam3(found, labels="watch, bracelet")
+
+    assert [box.label for box in output.bounding_boxes] == labels
+
+
+def test_nearly_the_same_box_twice_under_one_phrase_is_one_object():
+    found = {"x": _found((0.6, square(1, 1, 3), (1, 1, 11, 11)), (0.8, square(6, 9, 4), (1, 1, 11, 10)))}
+
+    output, _, _ = _run_sam3(found, labels="x")
+
+    assert [box.score for box in output.bounding_boxes] == pytest.approx([0.8])
+
+
+@pytest.mark.parametrize(
+    ("inputs", "box"),
+    [({"max_objects": 1}, (1, 1, 4, 4)), ({"detection_filter": "largest"}, (9, 6, 13, 10))],
+)
+def test_sam3_hits_are_filtered_and_limited(inputs, box):
+    found = {"x": _found((0.9, square(1, 1, 3), (1, 1, 4, 4)), (0.5, square(6, 9, 4), (9, 6, 13, 10)))}
+
+    output, _, _ = _run_sam3(found, labels="x", **inputs)
+
+    assert _boxes(output) == [box]
+
+
+def test_stray_pixels_of_a_sam3_outline_do_not_reach_the_mask():
+    outline = square(1, 1, 5)
+    outline[10, 14] = True
+
+    _, ctx, _ = _run_sam3({"x": _found((0.9, outline, (1, 1, 6, 6)))}, labels="x")
+
+    (mask,) = ctx.saved
+    assert torch.equal(mask, square(1, 1, 5)[None])
+
+
+def test_a_canceled_sam3_run_stops_between_two_phrases():
+    ctx = sam3_context()
+    # Asked after loading the processor, before encoding the image, then before each phrase.
+    answers = iter([False, False, False, True])
+    ctx.util.is_canceled.side_effect = lambda: next(answers)
+    found = {"a": _found(), "b": _found()}
+
+    calls: list[dict] = []
+
+    with pytest.raises(CanceledException):
+        _run_sam3(found, ctx=ctx, calls=calls, labels="a, b")
+
+    assert len(calls) == 1
+    assert ctx.saved == []

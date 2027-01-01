@@ -4,12 +4,9 @@ import torch
 from PIL import Image
 from transformers import BaseImageProcessor, PreTrainedModel
 
-from invokeai.backend.image_util.object_detection.detection import Detection, box_iou, clip_box
+from invokeai.backend.image_util.object_detection.detection import DUPLICATE_IOU, Detection, box_iou, clip_box
 from invokeai.backend.raw_model import RawModel
 
-# D-FINE returns some objects twice, mostly with an IoU of 0.9 or more. The limit is high so that two people who
-# overlap stay two.
-DUPLICATE_IOU = 0.8
 # What `id2label` calls the class numbers its dataset leaves unused.
 UNUSED_LABEL = "N/A"
 

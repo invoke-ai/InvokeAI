@@ -37044,15 +37044,15 @@
               }
             ],
             "default": null,
-            "description": "The object detection model.",
+            "description": "An object detection model, or SAM 3, which finds what a text names.",
             "field_kind": "input",
             "input": "any",
             "orig_required": true,
-            "ui_model_type": ["object_detector"]
+            "ui_model_type": ["object_detector", "sam3"]
           },
           "labels": {
             "default": "",
-            "description": "What to find, separated by commas. Empty finds every class the model knows; Grounding DINO needs text here.",
+            "description": "What to find, separated by commas. Empty finds every class the model knows; Grounding DINO and SAM 3 need text here.",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -37113,7 +37113,7 @@
           }
         },
         "required": ["type", "id"],
-        "tags": ["object detection", "segmentation", "mask", "grounding dino", "rf-detr", "d-fine"],
+        "tags": ["object detection", "segmentation", "mask", "grounding dino", "rf-detr", "d-fine", "sam3"],
         "title": "Detect Objects",
         "type": "object",
         "version": "1.0.0",

@@ -41,7 +41,7 @@ def square(top: int, left: int, size: int) -> torch.Tensor:
 def instances(*masks: torch.Tensor) -> Sam3Instances:
     """Instances at the image's own resolution, which the upsampling leaves as it is."""
     stack = torch.stack(masks).float() if masks else torch.zeros(0, HEIGHT, WIDTH)
-    return Sam3Instances(probabilities=stack, scores=torch.full((len(masks),), 0.9))
+    return Sam3Instances(probabilities=stack, scores=torch.full((len(masks),), 0.9), boxes=torch.zeros(len(masks), 4))
 
 
 def context() -> MagicMock:
@@ -154,7 +154,7 @@ def test_the_instances_are_merged() -> None:
 @pytest.mark.parametrize(("mask_threshold", "expected"), [(0.4, True), (0.6, False)])
 def test_the_masks_are_cut_at_the_mask_threshold(mask_threshold: float, expected: bool) -> None:
     probabilities = square(2, 2, 4).float() * 0.55
-    found = Sam3Instances(probabilities=probabilities[None], scores=torch.tensor([0.9]))
+    found = Sam3Instances(probabilities=probabilities[None], scores=torch.tensor([0.9]), boxes=torch.zeros(1, 4))
     _, ctx, _ = run(node(prompt="cat", mask_threshold=mask_threshold, apply_polygon_refinement=False), found)
     assert torch.equal(saved_mask(ctx), square(2, 2, 4) & expected)
 

@@ -8,12 +8,12 @@ import { Button } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { SliderNumberField } from '@platform/ui/SliderNumberField';
-import { DETECT_MAX_OBJECTS, toObjectDetectorRef } from '@workbench/canvas-operations/api';
+import { DETECT_MAX_OBJECTS, isSam3Detector, toObjectDetectorRef } from '@workbench/canvas-operations/api';
 import { PropertyControlRow, PropertySwitchRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-const DETECTOR_MODEL_TYPES = ['object_detector'] as const;
+const DETECTOR_MODEL_TYPES = ['object_detector', 'sam3'] as const;
 const MIN_SCORE = 0.05;
 const MAX_SCORE = 0.95;
 /** Longer class lists get a filter and a bounded height. */
@@ -133,6 +133,7 @@ export const SamDetectSettings = ({
         <ModelSelect
           installAction
           modelTypes={DETECTOR_MODEL_TYPES}
+          scopeLabel={t('widgets.layers.selectObject.detectorModelsScope')}
           value={detector?.key ?? null}
           onChange={(model) => onChange({ ...input, detector: model ? toObjectDetectorRef(model) : null })}
         />
@@ -176,12 +177,14 @@ export const SamDetectSettings = ({
           }}
         />
       </Stack>
-      <PropertySwitchRow
-        checked={input.outline}
-        disabled={disabled}
-        label={t('widgets.layers.selectObject.outline')}
-        onCheckedChange={(outline) => onChange({ ...input, outline })}
-      />
+      {isSam3Detector(detector) ? null : (
+        <PropertySwitchRow
+          checked={input.outline}
+          disabled={disabled}
+          label={t('widgets.layers.selectObject.outline')}
+          onCheckedChange={(outline) => onChange({ ...input, outline })}
+        />
+      )}
       <PropertySwitchRow
         checked={separateObjects}
         disabled={disabled}

@@ -3,6 +3,10 @@ from dataclasses import dataclass
 import torch
 import torch.nn.functional as F
 
+# Some detectors return an object twice, mostly with an IoU of 0.9 or more. The limit is high so that two people who
+# overlap stay two.
+DUPLICATE_IOU = 0.8
+
 
 @dataclass(frozen=True)
 class Detection:

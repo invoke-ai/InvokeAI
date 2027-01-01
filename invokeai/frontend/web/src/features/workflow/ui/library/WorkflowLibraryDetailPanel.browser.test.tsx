@@ -280,7 +280,7 @@ const slot = (base: string, modelType: string, label: string): WorkflowModelRequ
   base,
   kind: 'slot',
   label,
-  modelType,
+  modelTypes: [modelType],
 });
 
 const SDXL_REQUIREMENTS: readonly WorkflowModelRequirement[] = [slot('sdxl', 'main', 'SDXL 1.0')];

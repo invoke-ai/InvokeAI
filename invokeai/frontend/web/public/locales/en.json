@@ -5863,6 +5863,7 @@
         "clearBox": "Clear box",
         "detectMode": "Detect",
         "detector": "Detector",
+        "detectorModelsScope": "object detectors",
         "detectText": "Find",
         "detectTextPlaceholder": "face, hand",
         "errorCommitFailed": "Select Object could not apply or save the result.",

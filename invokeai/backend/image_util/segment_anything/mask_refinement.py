@@ -5,6 +5,7 @@
 import cv2
 import numpy as np
 import numpy.typing as npt
+import torch
 
 
 def mask_to_polygon(mask: npt.NDArray[np.uint8]) -> list[tuple[int, int]]:
@@ -56,3 +57,15 @@ def polygon_to_mask(
     cv2.fillPoly(mask, [pts], color=(fill_value,))
 
     return mask
+
+
+def refine_mask(mask: torch.Tensor) -> torch.Tensor:
+    """A bool mask `[height, width]` on the CPU as its largest polygon: smooths the edges, removes small pieces and
+    holes.
+
+    An empty mask has no polygon, and stays empty."""
+    np_mask = mask.numpy().astype(np.uint8)
+    if not np_mask.any():
+        return mask
+    refined = polygon_to_mask(mask_to_polygon(np_mask), np_mask.shape)
+    return torch.from_numpy(refined.astype(bool))

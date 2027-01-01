@@ -273,6 +273,7 @@ máscara. Instala un detector como carpeta de Hugging Face.
 | RF-DETR | las clases con las que se entrenó | recuadros | ✓ | ✗ |
 | RF-DETR Seg | las clases con las que se entrenó | recuadros y contornos | ✓ | ✗ |
 | Grounding DINO | lo que describe el texto de `labels` | recuadros | ✓ | ✗ |
+| SAM 3 | lo que nombra el texto de `labels` | recuadros y contornos | ✓ | ✗ |
 
 El lienzo usa los mismos detectores en **Select object** con **Detect**; consulta la [guía del Canvas](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
 
@@ -282,13 +283,18 @@ El lienzo usa los mismos detectores en **Select object** con **Detect**; consult
 - `tinylens/face-hand-person-detector-base`, un modelo D-FINE, encuentra caras, manos y personas. Con el prompt `face`,
   Grounding DINO también señala animales; este modelo lo hace mucho menos. Su ficha no tiene mediciones para dibujos ni
   anime. Los modelos entrenados con COCO conocen `person`, pero ni caras ni manos.
-- Grounding DINO hace una pasada por cada término de `labels`, así que más términos tardan más.
-- Solo RF-DETR Seg da el contorno de un objeto. Con cualquier otro detector la máscara es un rectángulo relleno. Para
+- Grounding DINO hace una pasada por cada término de `labels`, así que más términos tardan más. SAM 3 lee la imagen una
+  sola vez, así que cada término adicional añade mucho menos tiempo.
+- SAM 3 necesita texto en `labels`. También encuentra cosas pequeñas, como botones y joyas. Un objeto que encuentra con
+  dos términos y el mismo contorno se devuelve una sola vez, con la mejor puntuación. Para instalarlo, consulta
+  [Segmentación](#segmentation).
+- Solo RF-DETR Seg y SAM 3 dan el contorno de un objeto. Con cualquier otro detector la máscara es un rectángulo relleno. Para
   una máscara exacta, conecta `bounding_boxes` al nodo **Segment Anything**.
 - **Max Objects** conserva solo esa cantidad de objetos, primero los de mayor puntuación (0 los conserva todos). Con **Separate Masks** activado, el nodo devuelve además una máscara por objeto en `masks`, y el nodo **Crop Masks** recorta cada una a su área pintada y la guarda como imagen.
 - Una carpeta con pesos cuantizados, sin sus archivos del procesador o sin pesos safetensors se rechaza con un mensaje.
   Los archivos `.pth` del paquete `rfdetr` no son compatibles.
-- Los detectores que hay entre los modelos iniciales tienen licencia Apache-2.0. Los modelos de detección RF-DETR XL,
+- Los detectores que hay entre los modelos iniciales tienen licencia Apache-2.0, salvo SAM 3 (consulta
+  [Segmentación](#segmentation)). Los modelos de detección RF-DETR XL,
   2XL, Atto, Femto y Pico están bajo la PML 1.0 de Roboflow, y los modelos D-FINE entrenados con Objects365 pueden
   estar sujetos a las condiciones de ese conjunto de datos. Consulta la página del modelo antes de un uso comercial.
 - El nodo **Grounding DINO (Text Prompt Object Detection)** sigue funcionando, pero está obsoleto y descarga su propia
@@ -329,7 +335,7 @@ El lienzo usa los mismos detectores en **Select object** con **Detect**; consult
 | SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
 
 SAM 3 es el único modelo de segmentación que se instala desde el Model Manager; las herramientas de Segment Anything 1 y 2 y Grounding
-DINO descargan sus modelos la primera vez que se usan. El nodo **Segment Anything 3** del editor de workflows usa SAM 3. Una
+DINO descargan sus modelos la primera vez que se usan. El nodo **Segment Anything 3** del editor de workflows y la [detección de objetos](#object-detection) usan SAM 3. Una
 carpeta de SAM 3 se reconoce por su `config.json` (un `Sam3VideoModel` o `Sam3Model`) y se instala solo si también
 contiene sus archivos de procesador y tokenizador y todos los tensores del detector, sin cuantizar, en `model.safetensors` o en los
 fragmentos que enumera `model.safetensors.index.json`. Los tensores del rastreador de vídeo de los mismos archivos se ignoran. Una carpeta sin pesos, como el repositorio `facebook/sam3.1`, que solo incluye un

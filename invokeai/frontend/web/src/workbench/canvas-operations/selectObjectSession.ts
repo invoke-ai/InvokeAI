@@ -9,7 +9,7 @@ import type {
 import type { SamSessionError, SamSessionErrorCode } from '@workbench/canvas-operations/operationTypes';
 import type { SamInput, SamModel } from '@workbench/canvas-operations/samGraph';
 
-import { carryDetectLabels, isSamDocumentInputValid } from '@workbench/canvas-operations/samGraph';
+import { carryDetectLabels, isSamDocumentInputValid, usesExactOutline } from '@workbench/canvas-operations/samGraph';
 
 import type { SelectedObject, SelectObjectPreparedSource, SelectObjectReadyResult } from './layerImageResult';
 
@@ -155,14 +155,14 @@ const isPreviewIsolated = <T>(state: SelectObjectSessionState<T>): boolean =>
 
 const stableInputHash = <T>(state: SelectObjectSessionState<T>): string => {
   if (state.input.type === 'detect') {
-    const { detector, labels, outline, scoreThreshold, text } = state.input;
+    const { detector, labels, scoreThreshold, text } = state.input;
     return JSON.stringify([
       'detect',
       detector ? [detector.key, detector.hash] : null,
       detector?.labels === null ? text.trim() : [...labels].sort(),
       scoreThreshold,
       // The detect graph never inverts, and Segment Anything only takes part while tracing outlines.
-      outline ? state.model : null,
+      usesExactOutline(state.input) ? state.model : null,
     ]);
   }
   const input =
@@ -636,7 +636,7 @@ export const createSelectObjectSession = <T>(options: CreateSelectObjectSessionO
       }
       const input = changes.input ?? state.input;
       const usesInvert = input.type !== 'detect';
-      const usesSam = input.type !== 'detect' || input.outline;
+      const usesSam = input.type !== 'detect' || usesExactOutline(input);
       const processingChanged =
         ('input' in changes && changes.input !== state.input) ||
         (usesSam && 'model' in changes && changes.model !== state.model) ||

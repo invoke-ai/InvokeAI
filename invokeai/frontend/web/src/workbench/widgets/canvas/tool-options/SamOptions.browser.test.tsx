@@ -14,6 +14,12 @@ import { page, userEvent } from 'vitest/browser';
 
 import { selectObjectOperationForm } from './SamOptions';
 
+// The model picker links to the Model Manager, and there is no router here.
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  Link: () => null,
+}));
+
 const SamSection = createOperationSection(selectObjectOperationForm);
 
 const enCatalog: Record<string, unknown> = await fetch('/locales/en.json').then((response) => response.json());
@@ -231,6 +237,7 @@ describe('Select Object detect mode in a 280 px pane', () => {
     name: 'Face Detector',
     type: 'object_detector' as const,
   };
+  const sam3 = { base: 'any', hash: 's', key: 'sam3', labels: null, name: 'SAM 3', type: 'sam3' as const };
   const detectInput = {
     detector,
     labels: ['face'],
@@ -243,7 +250,9 @@ describe('Select Object detect mode in a 280 px pane', () => {
   const render = async (patch: Partial<SamSessionSnapshot>, width = 280) => {
     setModelsSnapshotForTests({
       error: null,
-      models: [{ ...detector, description: null, file_size: 1, format: 'diffusers', path: '', source: '' } as never],
+      models: [detector, sam3].map(
+        (model) => ({ ...model, description: null, file_size: 1, format: 'diffusers', path: '', source: '' }) as never
+      ),
       status: 'loaded',
     });
     const i18n = createInstance();
@@ -391,6 +400,29 @@ describe('Select Object detect mode in a 280 px pane', () => {
       .element(page.getByRole('status').filter({ hasText: 'Nothing was found.' }))
       .toHaveTextContent('Nothing was found. Lower the minimum score, or look for something else.');
     await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('offers SAM 3 as a detector, with a text to find and nothing to trace outlines with', async () => {
+    const { operations, set } = await render({});
+    await userEvent.click(page.getByRole('button', { name: /Detector.*Face Detector/ }));
+    // Two model types, and still named after what they are for.
+    await expect.element(page.getByRole('listbox', { name: 'Available object detectors' })).toBeVisible();
+    await expect.element(page.getByPlaceholder('Search object detectors…')).toBeVisible();
+    await userEvent.click(page.getByRole('option', { name: /SAM 3/ }));
+    expect(operations.updateSelectObjectSession).toHaveBeenLastCalledWith({
+      input: { ...detectInput, detector: sam3 },
+    });
+
+    await set({ input: { ...detectInput, detector: sam3, labels: [], outline: true } });
+    const settings = page.getByRole('button', { name: 'Settings' });
+    if (settings.element().getAttribute('aria-expanded') !== 'true') {
+      await userEvent.click(settings);
+    }
+
+    await expect.element(page.getByRole('textbox', { name: 'Find' })).toBeVisible();
+    await expect.element(page.getByRole('checkbox', { name: 'Auto-update preview' })).toBeVisible();
+    await expect.element(page.getByRole('checkbox', { name: 'Exact outline' })).not.toBeInTheDocument();
+    await expect.element(page.getByRole('combobox', { exact: true, name: 'Model' })).not.toBeInTheDocument();
   });
 
   it('runs a text detector with Enter', async () => {

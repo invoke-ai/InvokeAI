@@ -195,7 +195,32 @@ describe('extractWorkflowModelRequirements', () => {
 
     const { requirements } = extractWorkflowModelRequirements(document, templates);
 
-    expect(requirements).toEqual([{ base: 'sdxl', kind: 'slot', label: 'SDXL checkpoint', modelType: 'main' }]);
+    expect(requirements).toEqual([{ base: 'sdxl', kind: 'slot', label: 'SDXL checkpoint', modelTypes: ['main'] }]);
+  });
+
+  it('fills a field of two model types from either, and names both when neither is installed', () => {
+    const templates: InvocationTemplates = {
+      detect: invocationTemplate('detect', {
+        model: fieldInput('model', { required: true, uiModelType: ['object_detector', 'sam3'] }),
+      }),
+    };
+    const { requirements } = extractWorkflowModelRequirements(
+      graphDocument([invocationNode('a', 'detect', {})]),
+      templates
+    );
+    const resolve = (installedModels: InstalledModelSummary[]) =>
+      resolveWorkflowModelRequirements(requirements, {
+        activeInstallSources: new Set(),
+        installedModels,
+        starterModels: [],
+      })[0];
+
+    expect(requirements[0]?.label).toBe('Object detector or SAM 3');
+    expect(resolve([])).toMatchObject({ status: 'unresolvable' });
+    expect(resolve([{ base: 'any', hash: 'h', key: 'k', name: 'SAM 3', type: 'sam3' }])).toMatchObject({
+      matchedModelName: 'SAM 3',
+      status: 'installed',
+    });
   });
 
   it('does not extract a slot requirement for an empty optional model field', () => {
@@ -315,7 +340,7 @@ describe('resolveWorkflowModelRequirements', () => {
       base: 'sdxl',
       kind: 'slot',
       label: 'SDXL checkpoint',
-      modelType: 'main',
+      modelTypes: ['main'],
     };
     const installedModels: InstalledModelSummary[] = [
       { base: 'sdxl', hash: 'h', key: 'k', name: 'Some SDXL Checkpoint', type: 'main' },
@@ -335,7 +360,7 @@ describe('resolveWorkflowModelRequirements', () => {
       base: null,
       kind: 'slot',
       label: 'Qwen3.5 Encoder',
-      modelType: 'qwen3_5_encoder',
+      modelTypes: ['qwen3_5_encoder'],
     };
     const roleServing: InstalledModelSummary = {
       base: 'any',
@@ -388,7 +413,7 @@ describe('resolveWorkflowModelRequirements', () => {
       base: 'sdxl',
       kind: 'slot',
       label: 'SDXL checkpoint',
-      modelType: 'main',
+      modelTypes: ['main'],
     };
     const starterModels: StarterCatalogEntry[] = [
       { base: 'sdxl', is_installed: false, name: 'Some SDXL Checkpoint', source: 'hf/some-model', type: 'main' },
@@ -408,7 +433,7 @@ describe('resolveWorkflowModelRequirements', () => {
       base: 'sdxl',
       kind: 'slot',
       label: 'SDXL checkpoint',
-      modelType: 'main',
+      modelTypes: ['main'],
     };
     const starterModels: StarterCatalogEntry[] = [
       {
@@ -435,7 +460,7 @@ describe('resolveWorkflowModelRequirements', () => {
       base: 'flux',
       kind: 'slot',
       label: 'FLUX checkpoint',
-      modelType: 'main',
+      modelTypes: ['main'],
     };
 
     const [resolved] = resolveWorkflowModelRequirements([requirement], {
@@ -467,7 +492,7 @@ describe('getAddModelsSearchTerm', () => {
     base: 'flux',
     kind: 'slot',
     label: 'FLUX checkpoint',
-    modelType: 'main',
+    modelTypes: ['main'],
   };
 
   it('sends an installable row to the catalog entry that can supply it, by name', () => {
@@ -509,13 +534,13 @@ describe('getAddModelsSearchTerm', () => {
 
   it("falls back to a base-less slot's model type", () => {
     expect(
-      getAddModelsSearchTerm(resolve({ base: null, kind: 'slot', label: 'VAE', modelType: 'vae' }, 'unresolvable'))
+      getAddModelsSearchTerm(resolve({ base: null, kind: 'slot', label: 'VAE', modelTypes: ['vae'] }, 'unresolvable'))
     ).toBe('vae');
   });
 
   it('has nothing to search for a requirement that describes neither', () => {
     expect(
-      getAddModelsSearchTerm(resolve({ base: null, kind: 'slot', label: 'Model', modelType: null }, 'unresolvable'))
+      getAddModelsSearchTerm(resolve({ base: null, kind: 'slot', label: 'Model', modelTypes: [] }, 'unresolvable'))
     ).toBeNull();
     expect(
       getAddModelsSearchTerm(

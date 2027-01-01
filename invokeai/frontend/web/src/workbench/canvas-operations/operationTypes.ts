@@ -44,7 +44,7 @@ export interface ObjectDetectorRef {
   hash: string;
   name: string;
   base: string;
-  type: 'object_detector';
+  type: 'object_detector' | 'sam3';
   /** Null when the detector finds what a text describes instead of fixed classes. */
   labels: readonly string[] | null;
 }

@@ -37,20 +37,32 @@ export const toObjectDetectorRef = (model: ModelConfig): ObjectDetectorRef => {
     key: model.key,
     labels: known.length > 0 ? labels : null,
     name: model.name,
-    type: 'object_detector',
+    type: model.type === 'sam3' ? 'sam3' : 'object_detector',
   };
 };
 
 const installedDetectors = (models: readonly ModelConfig[]): ModelConfig[] =>
-  models.filter((model) => model.type === 'object_detector' && !model.is_missing);
+  models.filter((model) => (model.type === 'object_detector' || model.type === 'sam3') && !model.is_missing);
 
-/** The first installed detector by name that has a class list, else the first installed one. */
+/** The first installed detector by name that has a class list, else a SAM 3 model, else the first installed one. */
 export const pickDefaultObjectDetector = (models: readonly ModelConfig[]): ObjectDetectorRef | null => {
   const detectors = installedDetectors(models)
     .sort((left, right) => left.name.localeCompare(right.name))
     .map(toObjectDetectorRef);
-  return detectors.find((detector) => detector.labels !== null) ?? detectors[0] ?? null;
+  return (
+    detectors.find((detector) => detector.labels !== null) ??
+    detectors.find((detector) => detector.type === 'sam3') ??
+    detectors[0] ??
+    null
+  );
 };
+
+/** SAM 3's masks are outlines already, so there is nothing for Segment Anything to trace. */
+export const isSam3Detector = (detector: ObjectDetectorRef | null): boolean => detector?.type === 'sam3';
+
+/** Whether Segment Anything takes part in a detection. The switch keeps its value while it has no say. */
+export const usesExactOutline = ({ detector, outline }: SamDetectInput): boolean =>
+  outline && !isSam3Detector(detector);
 
 const isSameDetector = (left: ObjectDetectorRef, right: ObjectDetectorRef): boolean =>
   left.key === right.key && left.hash === right.hash && JSON.stringify(left.labels) === JSON.stringify(right.labels);
@@ -173,7 +185,8 @@ export const documentToExportLocalSamInput = (input: SamInput, exportRect: Rect)
 };
 
 const buildDetectGraph = (options: BuildSamGraphOptions, input: SamDetectInput): BuiltSamGraph => {
-  const { detector, outline, scoreThreshold } = input;
+  const { detector, scoreThreshold } = input;
+  const outline = usesExactOutline(input);
   if (!detector) {
     throw new Error('An object detector is required.');
   }

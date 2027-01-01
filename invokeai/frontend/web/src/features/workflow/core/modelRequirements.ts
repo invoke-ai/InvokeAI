@@ -26,7 +26,8 @@ export interface WorkflowModelIdentifier {
 
 export type WorkflowModelRequirement =
   | { kind: 'exact'; identifier: WorkflowModelIdentifier; label: string }
-  | { kind: 'slot'; base: string | null; modelType: string | null; label: string };
+  /** `modelTypes` are the types the field takes; empty takes any. */
+  | { kind: 'slot'; base: string | null; modelTypes: readonly string[]; label: string };
 
 export interface WorkflowModelRequirementSet {
   requirements: readonly WorkflowModelRequirement[];
@@ -73,9 +74,13 @@ const getModelTypeLabel = (modelType: string): string => MODEL_TYPE_LABELS[model
 
 const capitalize = (value: string): string => (value.length === 0 ? value : value[0]?.toUpperCase() + value.slice(1));
 
-const buildSlotLabel = (fieldTemplate: FieldInputTemplate, base: string | null, modelType: string | null): string => {
+const buildSlotLabel = (
+  fieldTemplate: FieldInputTemplate,
+  base: string | null,
+  modelTypes: readonly string[]
+): string => {
   const baseLabel = base ? getModelBaseLabel(base) : null;
-  const typeLabel = modelType ? getModelTypeLabel(modelType) : null;
+  const typeLabel = modelTypes.map(getModelTypeLabel).join(' or ');
 
   if (baseLabel && typeLabel) {
     return `${baseLabel} ${typeLabel}`;
@@ -214,10 +219,10 @@ const visitNodeModelNeeds = (
     }
 
     const base = fieldTemplate.uiModelBase?.[0] ?? null;
-    const modelType = fieldTemplate.uiModelType?.[0] ?? null;
+    const modelTypes = fieldTemplate.uiModelType ?? [];
 
     visitSlot(
-      { base, kind: 'slot', label: buildSlotLabel(fieldTemplate, base, modelType), modelType },
+      { base, kind: 'slot', label: buildSlotLabel(fieldTemplate, base, modelTypes), modelTypes },
       fieldTemplate.name
     );
   }
@@ -260,7 +265,7 @@ export const extractWorkflowModelRequirements = (
     requirements.push({ identifier, kind: 'exact', label: identifier.name ?? identifier.key });
   };
   const addSlotRequirement = (requirement: Extract<WorkflowModelRequirement, { kind: 'slot' }>): void => {
-    const signature = `${requirement.base ?? ''}::${requirement.modelType ?? ''}`;
+    const signature = `${requirement.base ?? ''}::${requirement.modelTypes.join('|')}`;
 
     if (!seenSlotSignatures.has(signature)) {
       seenSlotSignatures.add(signature);
@@ -390,16 +395,18 @@ const findInstalledForExact = (
   return null;
 };
 
-/** A model fills a slot of `modelType` through its primary type or any role (null = any type). */
-const servesType = (model: InstalledModelSummary, modelType: string | null): boolean =>
-  modelType === null || model.type === modelType || (model.roles ?? []).some((role) => role.type === modelType);
+/** A model fills a slot through its primary type or any role. */
+const servesTypes = (model: InstalledModelSummary, modelTypes: readonly string[]): boolean =>
+  modelTypes.length === 0 ||
+  modelTypes.includes(model.type) ||
+  (model.roles ?? []).some((role) => modelTypes.includes(role.type));
 
 const findInstalledForSlot = (
   base: string | null,
-  modelType: string | null,
+  modelTypes: readonly string[],
   installedModels: readonly InstalledModelSummary[]
 ): InstalledModelSummary | null =>
-  installedModels.find((model) => (base === null || model.base === base) && servesType(model, modelType)) ?? null;
+  installedModels.find((model) => (base === null || model.base === base) && servesTypes(model, modelTypes)) ?? null;
 
 const matchesStarterName = (starter: StarterCatalogEntry, name: string): boolean => {
   const target = name.toLowerCase();
@@ -431,11 +438,12 @@ const findStarterForExact = (
 
 const findStarterForSlot = (
   base: string | null,
-  modelType: string | null,
+  modelTypes: readonly string[],
   starterModels: readonly StarterCatalogEntry[]
 ): StarterCatalogEntry | null =>
   starterModels.find(
-    (starter) => (base === null || starter.base === base) && (modelType === null || starter.type === modelType)
+    (starter) =>
+      (base === null || starter.base === base) && (modelTypes.length === 0 || modelTypes.includes(starter.type))
   ) ?? null;
 
 const isStarterActivelyInstalling = (
@@ -482,7 +490,7 @@ export const resolveWorkflowModelRequirements = (
       );
     }
 
-    const installed = findInstalledForSlot(requirement.base, requirement.modelType, deps.installedModels);
+    const installed = findInstalledForSlot(requirement.base, requirement.modelTypes, deps.installedModels);
 
     if (installed) {
       return { matchedModelName: installed.name, requirement, starterMatch: null, status: 'installed' };
@@ -490,7 +498,7 @@ export const resolveWorkflowModelRequirements = (
 
     return resolveFromStarter(
       requirement,
-      findStarterForSlot(requirement.base, requirement.modelType, deps.starterModels),
+      findStarterForSlot(requirement.base, requirement.modelTypes, deps.starterModels),
       deps.activeInstallSources
     );
   });
@@ -513,5 +521,5 @@ export const getAddModelsSearchTerm = (resolved: ResolvedModelRequirement): stri
     return requirement.identifier.name?.trim() || requirement.identifier.base?.trim() || null;
   }
 
-  return requirement.base?.trim() || requirement.modelType?.trim() || null;
+  return requirement.base?.trim() || requirement.modelTypes[0]?.trim() || null;
 };

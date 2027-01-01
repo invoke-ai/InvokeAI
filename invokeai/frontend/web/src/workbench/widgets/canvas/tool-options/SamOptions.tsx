@@ -18,6 +18,7 @@ import {
   type SamSessionErrorCode,
   type SamSessionSnapshot,
   type SelectObjectSaveTarget,
+  usesExactOutline,
 } from '@workbench/canvas-operations/api';
 import { patchWorkbenchPreferences } from '@workbench/settings/store';
 import { useSamSession } from '@workbench/widgets/canvas/engineStoreHooks';
@@ -273,7 +274,7 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
   const processingLocked = settingsLocked || isSamProcessingStatus(session.status);
   const isDetect = session.input.type === 'detect';
   // Detection only uses Segment Anything while it traces outlines.
-  const usesSam = session.input.type !== 'detect' || session.input.outline;
+  const usesSam = session.input.type !== 'detect' || usesExactOutline(session.input);
   return (
     <>
       {usesSam ? (

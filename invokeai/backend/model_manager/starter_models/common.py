@@ -342,7 +342,8 @@ sam3 = StarterModel(
     base=BaseModelType.Any,
     source="facebook/sam3",
     description="Segment Anything 3: finds every instance of a text prompt or example box in an image. Used by the "
-    "Segment Anything 3 node in the workflow editor. ~3.4GB. SAM License. Gated: request access on the Hugging Face "
+    "Segment Anything 3 node in the workflow editor, and as an object detector by Detect Objects and Select object. "
+    "~3.4GB. SAM License. Gated: request access on the Hugging Face "
     "page, wait for Meta's approval, then add your HuggingFace token under API Keys in the Model Manager.",
     type=ModelType.SAM3,
     format=ModelFormat.Diffusers,

@@ -55,7 +55,12 @@ const STARTERS = [
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const FLUX_SLOT: WorkflowModelRequirement = { base: 'flux', kind: 'slot', label: 'FLUX checkpoint', modelType: 'main' };
+const FLUX_SLOT: WorkflowModelRequirement = {
+  base: 'flux',
+  kind: 'slot',
+  label: 'FLUX checkpoint',
+  modelTypes: ['main'],
+};
 
 const readyEnrichment = (): WorkflowLibraryEntryEnrichment => ({
   document: createProjectGraph('requirements-fixture'),

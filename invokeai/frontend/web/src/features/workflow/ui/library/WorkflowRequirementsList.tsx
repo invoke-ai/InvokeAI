@@ -19,7 +19,7 @@ const EMPTY_COUNTS: ReadonlyMap<string, number> = new Map();
 const getRequirementKey = (requirement: WorkflowModelRequirement): string =>
   requirement.kind === 'exact'
     ? `exact:${requirement.identifier.key}:${requirement.identifier.hash ?? ''}`
-    : `slot:${requirement.base ?? ''}:${requirement.modelType ?? ''}`;
+    : `slot:${requirement.base ?? ''}:${requirement.modelTypes.join('|')}`;
 
 type ReadyEnrichment = Extract<WorkflowLibraryEntryEnrichment, { status: 'ready' }>;
 

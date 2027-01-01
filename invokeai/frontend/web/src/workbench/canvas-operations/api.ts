@@ -102,8 +102,10 @@ export {
   buildSamGraph,
   DETECT_MAX_OBJECTS,
   documentToExportLocalSamInput,
+  isSam3Detector,
   isSamDocumentInputValid,
   isSamInputValid,
   toObjectDetectorRef,
+  usesExactOutline,
 } from './samGraph';
 export { isSamRunError } from './selectObjectSession';

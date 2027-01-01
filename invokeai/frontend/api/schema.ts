@@ -13245,13 +13245,13 @@ export type components = {
              */
             image?: components["schemas"]["ImageField"] | null;
             /**
-             * @description The object detection model.
+             * @description An object detection model, or SAM 3, which finds what a text names.
              * @default null
              */
             model?: components["schemas"]["ModelIdentifierField"] | null;
             /**
              * Labels
-             * @description What to find, separated by commas. Empty finds every class the model knows; Grounding DINO needs text here.
+             * @description What to find, separated by commas. Empty finds every class the model knows; Grounding DINO and SAM 3 need text here.
              * @default
              */
             labels?: string;
