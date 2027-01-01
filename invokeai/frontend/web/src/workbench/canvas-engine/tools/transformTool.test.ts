@@ -267,6 +267,8 @@ const resumeOnPress = (h: Harness, mode: TransformMode, transform: LayerTransfor
 const activate = (t: Tool, ctx: ToolContext): void => t.onActivate?.(ctx);
 const down = (t: Tool, ctx: ToolContext, i: PointerInput): void => t.onPointerDown?.(ctx, i);
 const move = (t: Tool, ctx: ToolContext, i: PointerInput): void => t.onPointerMove?.(ctx, i, [i]);
+const key = (t: Tool, ctx: ToolContext, code: 'Alt' | 'Shift', pressed: boolean) =>
+  t.onModifierKey?.(ctx, code, pressed);
 const up = (t: Tool, ctx: ToolContext, i: PointerInput): void => t.onPointerUp?.(ctx, i);
 
 describe('transform tool: session lifecycle', () => {
@@ -792,6 +794,65 @@ describe('transform tool: quad modes', () => {
     expect(h.steps).not.toHaveBeenCalled();
   });
 
+  it('switches a Distort side to sliding and back as Shift changes mid-drag, without a pointer move', () => {
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'distort');
+    const free = [
+      { x: 0, y: 0 },
+      { x: 120, y: 10 },
+      { x: 120, y: 110 },
+      { x: 0, y: 100 },
+    ];
+
+    down(tool, h.ctx, pointer(100, 50));
+    move(tool, h.ctx, pointer(120, 60));
+    expect(quadOf(h)).toEqual(free);
+    expect(tool.cursor?.(h.ctx)).toBe('move');
+
+    expect(key(tool, h.ctx, 'Shift', true)).toBe(false);
+    expect(quadOf(h)).toEqual([
+      { x: 0, y: 0 },
+      { x: 100, y: 10 },
+      { x: 100, y: 110 },
+      { x: 0, y: 100 },
+    ]);
+    expect(tool.cursor?.(h.ctx)).toBe('ns-resize');
+    expect(h.ctx.updateCursor).toHaveBeenCalledTimes(1);
+
+    key(tool, h.ctx, 'Shift', false);
+    expect(quadOf(h)).toEqual(free);
+    expect(tool.cursor?.(h.ctx)).toBe('move');
+  });
+
+  it('follows Shift in the hover cursor over a Distort side', () => {
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'distort');
+
+    move(tool, h.ctx, pointer(100, 50, { buttons: 0 }));
+    expect(tool.cursor?.(h.ctx)).toBe('move');
+    key(tool, h.ctx, 'Shift', true);
+    expect(tool.cursor?.(h.ctx)).toBe('ns-resize');
+  });
+
+  it('scales about the centre while Alt is held mid-drag in Free', () => {
+    const h = createHarness(doc());
+    const tool = createTransformTool();
+    openIn(tool, h, 'free');
+
+    down(tool, h.ctx, pointer(100, 100));
+    move(tool, h.ctx, pointer(110, 110));
+    key(tool, h.ctx, 'Alt', true);
+
+    expect(h.session()?.transform).toMatchObject({
+      scaleX: expect.closeTo(1.2, 9),
+      scaleY: expect.closeTo(1.2, 9),
+      x: expect.closeTo(-10, 9),
+      y: expect.closeTo(-10, 9),
+    });
+  });
+
   it('moves the partner corner the opposite way in Perspective', () => {
     const h = createHarness(doc());
     const tool = createTransformTool();
@@ -894,11 +955,11 @@ describe('transform tool: warp mode', () => {
     expect(h.warps).toHaveLength(0);
   });
 
-  it('toggles an anchor in the selection on Shift-click without dragging', () => {
+  it.each([{ shift: true }, { ctrl: true }])('toggles an anchor without dragging on a click with %o', (modifiers) => {
     const { h, tool } = warpHarness(undefined, [NW]);
 
-    down(tool, h.ctx, pointer(100, 100, { shift: true }));
-    move(tool, h.ctx, pointer(120, 120, { shift: true }));
+    down(tool, h.ctx, pointer(100, 100, modifiers));
+    move(tool, h.ctx, pointer(120, 120, modifiers));
 
     expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SE]);
     expect(h.warps).toHaveLength(0);
@@ -934,6 +995,47 @@ describe('transform tool: warp mode', () => {
     down(tool, h.ctx, pointer(50, 50, { ctrl: true }));
 
     expect(h.split).toHaveBeenCalledWith({ x: 0.5, y: 0.5 }, 'horizontal');
+  });
+
+  it('lets Shift win over a Mod split on the surface', () => {
+    const { h, tool } = warpHarness(undefined, [SE]);
+    const modifiers = { ctrl: true, shift: true };
+
+    down(tool, h.ctx, pointer(40, 40, modifiers));
+    move(tool, h.ctx, pointer(-10, -10, modifiers));
+    up(tool, h.ctx, pointer(-10, -10, modifiers));
+
+    expect(h.split).not.toHaveBeenCalled();
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SE]);
+  });
+
+  it('replaces the selection with a plain marquee from outside the mesh, and clears it on a click there', () => {
+    const { h, tool } = warpHarness(undefined, [SE]);
+
+    down(tool, h.ctx, pointer(-30, -30));
+    move(tool, h.ctx, pointer(60, 120));
+    up(tool, h.ctx, pointer(60, 120));
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SW]);
+
+    down(tool, h.ctx, pointer(-30, -30, { shift: true }));
+    up(tool, h.ctx, pointer(-30, -30, { shift: true }));
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SW]);
+
+    down(tool, h.ctx, pointer(-30, -30));
+    up(tool, h.ctx, pointer(-30, -30));
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([]);
+  });
+
+  it('adds the anchors inside a Shift-drag from the surface, leaving the warp alone', () => {
+    const { h, tool } = warpHarness(undefined, [SE]);
+
+    down(tool, h.ctx, pointer(40, 40, { shift: true }));
+    move(tool, h.ctx, pointer(-10, -10, { shift: true }));
+    up(tool, h.ctx, pointer(-10, -10, { shift: true }));
+
+    expect(h.ctx.stores.transformWarpEdit.get().selection).toEqual([NW, SE]);
+    expect(h.warps).toHaveLength(0);
+    expect(h.steps).not.toHaveBeenCalled();
   });
 
   it('adds the anchors inside a Shift-drag marquee on release', () => {

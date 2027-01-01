@@ -143,7 +143,7 @@ interface LayerSession {
 /** A pressed target's drag: `drag` runs past the threshold, `release` on pointer-up, `cancel` restores the press state. */
 interface Gesture {
   readonly startScreen: Vec2;
-  readonly cursor: string;
+  cursor(modifiers: PointerModifiers): string;
   drag(input: PointerInput): void;
   release(moved: boolean, input: PointerInput): void;
   cancel(): void;
@@ -185,6 +185,8 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
   let moved = false;
   // The cursor for the target under the pointer while idle (session but no drag).
   let hoverCursor: string | null = null;
+  // The latest pointer sample with the modifiers now held, so a modifier key acts without a pointer move.
+  let lastInput: PointerInput | null = null;
 
   const isMod = (modifiers: PointerModifiers): boolean => (isMacOs ? modifiers.meta : modifiers.ctrl);
 
@@ -334,6 +336,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
         ctx.updateTransformWarp?.(nextWarp);
       }
     };
+    const cursor = target.kind === 'rotate' ? 'grabbing' : freeCursor(subject, target);
     return {
       cancel: () => {
         if (subject.kind === 'float') {
@@ -347,7 +350,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
           }
         }
       },
-      cursor: target.kind === 'rotate' ? 'grabbing' : freeCursor(subject, target),
+      cursor: () => cursor,
       drag: (next) => {
         if (warp && toLocal && startLocal && target.kind === 'scale' && isMod(next.modifiers)) {
           const p = applyToPoint(toLocal, next.documentPoint);
@@ -389,7 +392,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
     ctx: ToolContext,
     startWarp: LayerWarp,
     input: PointerInput,
-    cursor: string,
+    cursor: Gesture['cursor'],
     edit: (input: PointerInput) => LayerWarp,
     onClick?: () => void
   ): Gesture => {
@@ -458,7 +461,8 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
     }
     const handle = target.kind === 'corner' ? target.corner : target.edge;
     const start = applyToPoint(session.toLocal, input.documentPoint);
-    return warpEditGesture(ctx, warp, input, quadCursor(session, warp, mode, target, input.modifiers), (next) => {
+    const cursor = (modifiers: PointerModifiers): string => quadCursor(session, warp, mode, target, modifiers);
+    return warpEditGesture(ctx, warp, input, cursor, (next) => {
       const p = applyToPoint(session.toLocal, next.documentPoint);
       return dragQuadHandle(warp, handle, { x: p.x - start.x, y: p.y - start.y }, mode, next.modifiers);
     });
@@ -480,8 +484,9 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       warp,
     });
 
-  /** Drags the anchors' marquee in screen space; on release its anchors join the selection. */
+  /** Drags the anchors' marquee in screen space; Shift or Mod at the press adds to the selection instead of replacing. */
   const marqueeGesture = (ctx: ToolContext, session: LayerSession, warp: LayerWarp, input: PointerInput): Gesture => {
+    const additive = input.modifiers.shift || isMod(input.modifiers);
     const start = input.screenPoint;
     const clear = (): void => {
       ctx.stores.marqueePreview.set(null);
@@ -489,7 +494,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
     };
     return {
       cancel: clear,
-      cursor: 'crosshair',
+      cursor: () => 'crosshair',
       drag: (next) => {
         const a = ctx.viewport.screenToDocument(start);
         const b = ctx.viewport.screenToDocument(next.screenPoint);
@@ -507,12 +512,15 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       release: (didMove, next) => {
         clear();
         if (!didMove) {
+          if (!additive) {
+            selectAnchors(ctx, []);
+          }
           return;
         }
         const end = next.screenPoint;
         const rect = { height: end.y - start.y, width: end.x - start.x, x: start.x, y: start.y };
         const inside = anchorsInRect(warp, session.toScreen, rect);
-        selectAnchors(ctx, [...ctx.stores.transformWarpEdit.get().selection, ...inside]);
+        selectAnchors(ctx, additive ? [...ctx.stores.transformWarpEdit.get().selection, ...inside] : inside);
       },
       startScreen: start,
     };
@@ -530,7 +538,10 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       }
       return null;
     }
-    if (isMod(modifiers) && (target?.kind === 'line' || target?.kind === 'surface')) {
+    if (!target || (modifiers.shift && (target.kind === 'line' || target.kind === 'surface'))) {
+      return marqueeGesture(ctx, session, warp, input);
+    }
+    if (isMod(modifiers) && (target.kind === 'line' || target.kind === 'surface')) {
       ctx.splitTransformWarp?.(target.frame, target.kind === 'line' ? perpendicularSplit(target.axis) : 'crosswise');
       ctx.invalidate({ overlay: true });
       return null;
@@ -540,8 +551,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       const frame = frameFromLocal(warp, applyToPoint(session.toLocal, next.documentPoint));
       return { x: frame.x - startFrame.x, y: frame.y - startFrame.y };
     };
-    const clearSelection = (): void => selectAnchors(ctx, []);
-    switch (target?.kind) {
+    switch (target.kind) {
       case 'anchor': {
         const anchor = target.anchorIndex;
         if (modifiers.alt) {
@@ -549,7 +559,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
           ctx.invalidate({ overlay: true });
           return null;
         }
-        if (modifiers.shift) {
+        if (modifiers.shift || isMod(modifiers)) {
           selectAnchors(
             ctx,
             selection.includes(anchor) ? selection.filter((a) => a !== anchor) : [...selection, anchor]
@@ -560,11 +570,23 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
         if (anchors !== selection) {
           selectAnchors(ctx, anchors);
         }
-        return warpEditGesture(ctx, warp, input, 'move', (next) => moveWarpAnchors(warp, anchors, frameDelta(next)));
+        return warpEditGesture(
+          ctx,
+          warp,
+          input,
+          () => 'move',
+          (next) => moveWarpAnchors(warp, anchors, frameDelta(next))
+        );
       }
       case 'handle': {
         const control = target.controlIndex;
-        return warpEditGesture(ctx, warp, input, 'move', (next) => moveWarpHandle(warp, control, frameDelta(next)));
+        return warpEditGesture(
+          ctx,
+          warp,
+          input,
+          () => 'move',
+          (next) => moveWarpHandle(warp, control, frameDelta(next))
+        );
       }
       case 'line':
       case 'surface': {
@@ -573,25 +595,11 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
           ctx,
           warp,
           input,
-          'grabbing',
+          () => 'grabbing',
           (next) => dragWarpSurface(warp, frame, frameDelta(next)),
-          clearSelection
+          () => selectAnchors(ctx, [])
         );
       }
-      case undefined:
-        return modifiers.shift
-          ? marqueeGesture(ctx, session, warp, input)
-          : {
-              cancel: () => {},
-              cursor: 'default',
-              drag: () => {},
-              release: (didMove) => {
-                if (!didMove) {
-                  clearSelection();
-                }
-              },
-              startScreen: screenPoint,
-            };
       default:
         return null;
     }
@@ -611,7 +619,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
         return 'move';
       case 'line':
       case 'surface':
-        return isMod(input.modifiers) ? 'crosshair' : 'grab';
+        return isMod(input.modifiers) || input.modifiers.shift ? 'crosshair' : 'grab';
       default:
         return 'default';
     }
@@ -654,6 +662,28 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
     return mode === 'warp' ? warpHover(ctx, session, warp, input) : quadHover(session, warp, mode, input);
   };
 
+  const refreshHover = (ctx: ToolContext, input: PointerInput): void => {
+    const cursor = hover(ctx, input);
+    if (cursor !== hoverCursor) {
+      hoverCursor = cursor;
+      ctx.updateCursor();
+    }
+  };
+
+  /** Runs the active drag on `input`, once past the threshold. */
+  const dragTo = (ctx: ToolContext, active: Gesture, previous: PointerModifiers, input: PointerInput): void => {
+    if (active.cursor(input.modifiers) !== active.cursor(previous)) {
+      ctx.updateCursor();
+    }
+    const { startScreen } = active;
+    moved ||=
+      Math.hypot(input.screenPoint.x - startScreen.x, input.screenPoint.y - startScreen.y) >=
+      TRANSFORM_DRAG_THRESHOLD_PX;
+    if (moved) {
+      active.drag(input);
+    }
+  };
+
   const endGesture = (): void => {
     gesture = null;
     moved = false;
@@ -661,8 +691,8 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
 
   return {
     cursor: () => {
-      if (gesture) {
-        return gesture.cursor;
+      if (gesture && lastInput) {
+        return gesture.cursor(lastInput.modifiers);
       }
       return hoverCursor ?? 'default';
     },
@@ -689,6 +719,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
     },
     onDeactivate: (ctx, opts) => {
       hoverCursor = null;
+      lastInput = null;
       setSplitHover(ctx, null);
       endGesture();
       if (opts?.temporary) {
@@ -720,6 +751,22 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       }
       return open;
     },
+    onModifierKey: (ctx, code, pressed) => {
+      const key = code === 'Alt' ? 'alt' : 'shift';
+      if (code === 'Space' || !lastInput || lastInput.modifiers[key] === pressed) {
+        return false;
+      }
+      const previous = lastInput.modifiers;
+      lastInput = { ...lastInput, modifiers: { ...previous, [key]: pressed } };
+      if (gesture) {
+        dragTo(ctx, gesture, previous, lastInput);
+      } else if (!ctx.stores.transformWarpEdit.get().armedSplit) {
+        // An armed split's hover line must not come back after the pointer left the canvas.
+        refreshHover(ctx, lastInput);
+      }
+      // Never claims the key: `usesAltKey` already refuses the picker, and Space keeps its pan hold.
+      return false;
+    },
     onPointerCancel: (ctx) => {
       // Revert just this drag (keep the session / the float); Escape's own session-level cancel is separate.
       if (gesture) {
@@ -732,6 +779,7 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       if (gesture || (input.buttons & PRIMARY_BUTTON) === 0) {
         return;
       }
+      lastInput = input;
       const doc = ctx.getDocument();
       if (!doc) {
         return;
@@ -762,25 +810,16 @@ export const createTransformTool = ({ isMacOs = IS_MAC_OS }: { isMacOs?: boolean
       moved = false;
     },
     onPointerMove: (ctx, input) => {
+      const previous = lastInput?.modifiers ?? input.modifiers;
+      lastInput = input;
       if (gesture) {
-        if (!moved) {
-          const dxs = input.screenPoint.x - gesture.startScreen.x;
-          const dys = input.screenPoint.y - gesture.startScreen.y;
-          if (Math.hypot(dxs, dys) < TRANSFORM_DRAG_THRESHOLD_PX) {
-            return;
-          }
-          moved = true;
-        }
-        gesture.drag(input);
-        return;
-      }
-      const cursor = hover(ctx, input);
-      if (cursor !== hoverCursor) {
-        hoverCursor = cursor;
-        ctx.updateCursor();
+        dragTo(ctx, gesture, previous, input);
+      } else {
+        refreshHover(ctx, input);
       }
     },
     onPointerUp: (_ctx, input) => {
+      lastInput = input;
       gesture?.release(moved, input);
       endGesture();
     },

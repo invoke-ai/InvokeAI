@@ -362,6 +362,23 @@ describe('pointer pipeline: hover refresh after a view change', () => {
     expect(last.batch).toEqual([last.input]);
   });
 
+  it('re-delivers the Shift and Alt held now, not those of the last move', () => {
+    const h = createHarness();
+    h.pipeline.onPointerEnter();
+    h.pipeline.onPointerMove(makePointerEvent({ buttons: 0, clientX: 40 }));
+    const refreshed = () => {
+      h.pipeline.refreshHover();
+      return h.tool.moves.at(-1)!.input.modifiers;
+    };
+
+    h.pipeline.onKeyDown(makeKeyEvent({ key: 'Shift', target: SURFACE_TARGET }));
+    h.pipeline.onKeyDown(makeKeyEvent({ code: 'AltLeft', key: 'Alt', target: SURFACE_TARGET }));
+    expect(refreshed()).toMatchObject({ alt: true, shift: true });
+
+    h.pipeline.onKeyUp(makeKeyEvent({ key: 'Shift', target: SURFACE_TARGET, type: 'keyup' }));
+    expect(refreshed()).toMatchObject({ alt: true, shift: false });
+  });
+
   it('sends hover pressure, not the pressure of the stroke that ended under the still pen', () => {
     const h = createHarness();
     h.pipeline.onPointerEnter();

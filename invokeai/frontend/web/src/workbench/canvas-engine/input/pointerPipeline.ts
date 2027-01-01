@@ -164,7 +164,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
   let hovered = false;
   let hoverPoint: Vec2 | null = null;
   let controlKey: ControlKeyState = 'unknown';
-  // The last move a tool received, so a hover refresh keeps its pointer type and modifiers.
+  // The last move a tool received, with the Shift and Alt now held, for a hover refresh to re-send.
   let lastToolMove: PointerInput | null = null;
   let gestureActive = false;
   let activePointerId: number | null = null;
@@ -444,6 +444,15 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
     adjustLeftPicker = false;
   }
 
+  /** Tells the active tool about a hold key; returns whether the tool claimed it. */
+  function sendModifierKey(code: 'Space' | 'Alt' | 'Shift', pressed: boolean): boolean {
+    if (lastToolMove && code !== 'Space') {
+      const held = code === 'Alt' ? { alt: pressed } : { shift: pressed };
+      lastToolMove = { ...lastToolMove, modifiers: { ...lastToolMove.modifiers, ...held } };
+    }
+    return deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), code, pressed) ?? false;
+  }
+
   function refreshHover(): void {
     if (!hovered || !hoverPoint || !lastToolMove || gestureActive || middlePanning) {
       return;
@@ -497,7 +506,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         if (event.ctrlKey || event.metaKey || holdOwner(event) === null) {
           return;
         }
-        if (deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), 'Space', true)) {
+        if (sendModifierKey('Space', true)) {
           event.preventDefault();
           return;
         }
@@ -517,7 +526,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         // Firefox and Windows activate the menu bar on a lone Alt unless both press and release are prevented.
         event.preventDefault();
         altClaimed = true;
-        if (deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), 'Alt', true)) {
+        if (sendModifierKey('Alt', true)) {
           return;
         }
         // A tool that reads Alt as a gesture modifier keeps it; pointer events still carry `altKey`.
@@ -535,7 +544,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
         beginBboxTempTool();
       }
       if (event.key === 'Shift' && holdOwner(event) !== null) {
-        deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), 'Shift', true);
+        sendModifierKey('Shift', true);
       }
     },
     claimContextMenu: () => {
@@ -554,7 +563,7 @@ export const createPointerPipeline = (deps: PointerPipelineDeps): PointerPipelin
       const modifier =
         event.code === 'Space' ? 'Space' : isAltKey(event) ? 'Alt' : event.key === 'Shift' ? 'Shift' : null;
       if (modifier) {
-        deps.getActiveTool()?.onModifierKey?.(deps.getToolContext(), modifier, false);
+        sendModifierKey(modifier, false);
       }
       if (event.code === 'Space' && tempHold === 'space') {
         releaseTempTool();
