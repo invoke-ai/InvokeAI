@@ -160,6 +160,13 @@ Generate tab or the Canvas and describe the result you want in the prompt. No ex
 In the workflow editor, wrap each image in a **Kontext Conditioning - FLUX** node and connect it (or a
 collection of them) to the **Reference Images** input of **FLUX2 Denoise**.
 
+The reference images are encoded untiled wherever the VAE's attention runs fused (CUDA) and the encode fits the
+memory available. The same seed can therefore give a slightly different result than in earlier versions, which always
+encoded them in 512 px tiles. They are still encoded in tiles in three cases: always on ROCm, where Invoke sends the VAE's
+512-wide attention head to the unfused math kernel, and on Apple Silicon, where torch cannot report whether the attention
+runs fused; on any device when the untiled encode would not fit (half of the
+GPU's memory, or half of the free system memory on the CPU); and when `force_tiled_decode` is set. An untiled encode that runs out of memory is retried tiled.
+
 ## ControlNet
 
 The **FLUX.2 [dev] ControlNet Union** starter model is alibaba-pai's *Fun-ControlNet-Union* for FLUX.2 [dev]

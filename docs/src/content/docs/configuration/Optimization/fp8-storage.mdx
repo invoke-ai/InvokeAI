@@ -24,16 +24,42 @@ FP8 conversion and retention require the load target to support float8 storage, 
 casting them to the compute dtype. If that device probe fails, InvokeAI uses a full-width representation. Native FP8
 matmul support is checked separately.
 
-For eligible loads with BF16 source weights and BF16 compute precision, set the model's **Weight Storage** to **FP8** (scaled) to encode weights during loading. GPU encoding is available on these platforms:
+Choose **FP8** (scaled) or **INT8** under **Weight Storage** to convert eligible BF16 transformer weights at load.
+InvokeAI automatically uses a qualified GPU for conversion when compute precision is BF16:
 
 - Windows ARM64 with an integrated NVIDIA N1X GPU (compute capability 12.1), PyTorch 2.14.0+cu134 (CUDA 13.4).
 - Linux aarch64 with an integrated NVIDIA GB10 GPU (SM 12.1), PyTorch 2.14.1+cu130 (CUDA 13.0).
+- Linux x86-64 (including WSL2) or Windows x64, with PyTorch 2.14.1+cu130 (CUDA 13.0) and a discrete
+  NVIDIA GPU with known properties, native BF16 (SM 8.0 or later), and compatible compiled CUDA kernels.
 
-For **INT8**, InvokeAI can also convert BF16 weights on the GPU with the two configurations listed above. InvokeAI does not require a specific driver version for GPU FP8 or INT8 conversion. INT8 conversion was tested with LTX-2.5 Dev on Windows N1X with driver 621.47 and Linux GB10 with driver 580.178.04. Conversion is automatic with BF16 compute, full-precision FP32 cuBLAS, and supported dimensions for every eligible layer.
+The integrated INT8 tests used LTX-2.5 Dev with driver 621.47 on Windows N1X and 580.178.04 on Linux GB10.
 
-If GPU conversion is unavailable or staging does not fit, InvokeAI uses the CPU if the CPU plan fits. For INT8, this decision applies to the whole model. A failure during conversion stops the load. These storage choices do not enable FP8, INT8 or NVFP4 compute. **Save quantized copy** still runs on the CPU.
+InvokeAI checks live host headroom for integrated CUDA because the CPU and GPU share memory. The discrete
+conversion planner estimates the source weights and packed results in host RAM separately from its live free
+VRAM check for copies and temporary work. The model cache applies its usual size policy on discrete GPUs.
 
-**Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality. Repeated generations reuse loaded weights while the model stays in memory.
+For discrete CUDA, InvokeAI compares packed weights and scales from a small CPU and GPU conversion and
+caches the result for each format. It selects CPU conversion if eligibility is unknown or the comparison fails.
+Scaled FP8 chooses the device for each weight. A discrete GPU can convert a BF16 source weight larger than
+2 MiB if it fits the staging budget.
+
+Rotated INT8 requires supported dimensions and chunk sizes for every eligible layer, enough memory for the
+largest planned allocation, and full-precision FP32 cuBLAS with TF32 disabled. On discrete CUDA, it also
+requires a recognized CPU rotation order. See [CUDA conversion qualification](/development/guides/qualify-cuda-weight-conversion/)
+for test results and benchmark commands.
+
+When the GPU or its memory budget is unsuitable, InvokeAI uses the CPU subject to the model cache's usual
+admission policy. For INT8, the fallback applies to the whole conversion and is chosen before encoding
+starts. If a qualified discrete CUDA GPU encounters a recognized unsupported operation during FP8 or INT8
+conversion, InvokeAI discards the partial results and retries the whole read once on the CPU under the same
+admission policy. Out-of-memory and unexpected errors stop the load. The source file and protected layers are
+preserved. Already quantized weights follow the loader's retention policy.
+
+The conversion runs on a cold load. Subsequent generations reuse the loaded weights until the model is
+evicted. The conversion device is independent of native compute settings. **Save quantized copy** runs on
+the CPU.
+
+**Weight storage for BF16 models.** Try conversion on load first to check memory use and output quality.
 
 For regular use, choose a compatible quantized file and leave **Weight Storage** on **Default**. This skips conversion each time InvokeAI reloads the model from disk. For eligible Krea-2, Z-Image and LTX-2.5 models, [**Save quantized copy**](/users-guide/models/introduction/#save-a-quantized-copy) creates a reusable FP8 (scaled), INT8 or NVFP4 file. LTX-2.5 saves an independent single-file transformer that preserves Dev or Distilled. Components are not saved. Keep the BF16 original for quality comparison or fallback if disk space allows. Weight storage is separate from native compute, and neither conversion nor a saved copy guarantees a particular inference speed or quality.
 

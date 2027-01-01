@@ -12,6 +12,7 @@ from invokeai.backend.quantization.nvfp4_validation import (
     VALIDATION_SCRATCH_BYTES,
     NVFP4PackingError,
     NVFP4ValidationError,
+    validate_nvfp4_device_guard,
     validate_nvfp4_global_scale,
     validate_nvfp4_output,
     validate_nvfp4_result,
@@ -118,6 +119,55 @@ def test_complete_input_reduction_on_strided_batches_and_static_override():
     x[389, 2, -1] = float("nan")
     with pytest.raises(ValueError, match="finite"):
         validate_nvfp4_global_scale(x=x, g=calibrated, input_scale=calibrated)
+
+
+@pytest.mark.parametrize(
+    "minimum,expected_scale,expected_status,wrong_scale,wrong_status",
+    [(-2688.0, 1.0, 0, 0.5, 4), (-1344.0, 0.5, 4, 1.0, 0)],
+    ids=["false-rejection-at-fp32-tiny", "false-acceptance-below-fp32-tiny"],
+)
+def test_dynamic_guard_checks_product_against_the_scale_from_extrema(
+    minimum, expected_scale, expected_status, wrong_scale, wrong_status
+):
+    # Only the last product changes verdict when g moves across the FP32 normal boundary.
+    extrema = {
+        "minimum": torch.tensor(minimum, dtype=torch.bfloat16),
+        "maximum": torch.tensor(1.0, dtype=torch.bfloat16),
+    }
+    factors = (torch.tensor(0.75), torch.tensor(1.125), torch.tensor(torch.finfo(torch.float32).tiny))
+    validate_nvfp4_device_guard(
+        **extrema, calibrated=False, factors=factors, g=torch.tensor(expected_scale), status=expected_status
+    )
+    with pytest.raises(NVFP4ValidationError, match="deferred scale status"):
+        validate_nvfp4_device_guard(
+            **extrema, calibrated=False, factors=factors, g=torch.tensor(wrong_scale), status=wrong_status
+        )
+
+
+def test_calibrated_guard_marks_nonfinite_input_separately_from_invalid_scale():
+    kwargs = {
+        "minimum": torch.tensor(0.0),
+        "maximum": torch.tensor(float("inf")),
+        "g": torch.tensor(0.5),
+        "factors": (torch.tensor(0.25),),
+        "calibrated": True,
+    }
+    validate_nvfp4_device_guard(**kwargs, status=8)
+    with pytest.raises(NVFP4ValidationError, match="deferred scale status"):
+        validate_nvfp4_device_guard(**kwargs, status=1)
+    validate_nvfp4_device_guard(**{**kwargs, "maximum": torch.tensor(1.0)}, status=0)
+
+
+def test_dynamic_guard_handles_nan_extrema_with_a_finite_kernel_scale():
+    nan = torch.tensor(float("nan"))
+    validate_nvfp4_device_guard(
+        minimum=nan,
+        maximum=nan,
+        calibrated=False,
+        g=torch.tensor(torch.finfo(torch.float32).tiny),
+        factors=(torch.tensor(2.0),),
+        status=1,
+    )
 
 
 def test_output_enforces_local_and_row_limits_including_zero_rows_and_extreme_magnitudes():
