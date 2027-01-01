@@ -12,7 +12,7 @@ import type { WidgetTypeId } from '@workbench/widgetContracts';
 import { legacyGeneratedImageToGalleryItem, toGalleryItemKey } from '@features/gallery';
 import {
   getBoundedRecentImages,
-  getGalleryCompareImage,
+  getGalleryCompareItem,
   getSelectedGalleryItemFromValues,
 } from '@features/gallery/contracts';
 import { getVideoModelPolicy } from '@features/video';
@@ -237,10 +237,10 @@ export const collectGalleryStoreKnownItemFields = (
       record(selectedItem);
     }
 
-    const compareImage = getGalleryCompareImage(values);
+    const compareItem = getGalleryCompareItem(values);
 
-    if (compareImage) {
-      record(legacyGeneratedImageToGalleryItem(compareImage));
+    if (compareItem) {
+      record(compareItem);
     }
   }
 
