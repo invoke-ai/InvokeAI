@@ -107,7 +107,7 @@ def _denoise(**overrides) -> ZImageDenoiseInvocation:
         "denoising_start": 0.0,
         "denoising_end": 1.0,
         "add_noise": True,
-        "transformer": SimpleNamespace(transformer=_model(ModelType.Main), loras=[]),
+        "transformer": SimpleNamespace(transformer=_model(ModelType.Main), loras=[], regional_loras=[]),
         "positive_conditioning": ZImageConditioningField(conditioning_name="pos"),
         "negative_conditioning": ZImageConditioningField(conditioning_name="neg"),
         "guidance_scale": 3.0,

@@ -46,8 +46,8 @@ The analytic terms:
   under Windows, whose fused kernels are disabled, a 1024px generation spilled 7.7 GB into shared system memory while
   the node reserved only the default working memory. `sdpa_score_matrix_bytes` prices the term only where it is really
   built. An attention mask narrows which fused kernels a build can use, so the call is told whether one is passed:
-  regional prompting's additive bias. The forward passes none at batch size 1 otherwise, and a ControlNet's blocks take
-  exactly the arguments the base blocks take.
+  the additive bias of regional prompting or region LoRAs. The forward passes none at batch size 1 otherwise, and a
+  ControlNet's blocks take exactly the arguments the base blocks take.
 - Regional prompting's attention bias (`_regional_attention_bias_bytes`).
 - A ControlNet first runs its own blocks over a sequence of the same length and keeps one hint per block, alive
   until the last layer it adds to. Measured on the hooked forward over the plain one at 1024px: 1.8 hint-sized tensors
