@@ -677,6 +677,11 @@ materialization.
   invocation. Pending `If` state is reconstructed from durable execution edges, prepared mappings, and the activation token after
   rehydration.
 
+- An `If` in a nested `For` continuation is prepared in the owning loop iteration after its child loops finalize.
+  Its branch dependencies within the continuation wait for that frame's condition to resolve.
+  The materializer retries incomplete continuations from finalized loop contexts and reuses nodes already prepared
+  in that frame, including after rehydration. A body with zero iterations retires after its loop and enclosing axes finish.
+
 - A branch `Collect` whose `item` source combines exactly two sibling `Iterate` axes can close the axis beside the
   `If` condition axis. The compatibility materializer expands that sibling `Iterate` beneath each resolved `If` frame
   selecting the `Collect` branch, pairs only the matching condition frame, and closes the branch interval empty when no
