@@ -3,24 +3,25 @@
  * that seeded random draws use a different generator.
  */
 
-import type { InvocationTemplates, ProjectGraphState, WorkflowInvocationNode } from './types';
-
 import { getCanonicalWorkflowEdges } from './forLoops';
 import { createWorkflowIssue, type WorkflowIssueReason } from './readinessIssues';
-import { isInvocationNode } from './types';
+import {
+  BATCH_COLLECTION_FIELDS,
+  type InvocationTemplates,
+  isInvocationNode,
+  isWorkflowBatchNodeType,
+  type ProjectGraphState,
+  type WorkflowBatchNodeType,
+  type WorkflowInvocationNode,
+} from './types';
+
+export { isWorkflowBatchNodeType, type WorkflowBatchNodeType };
 
 export const WORKFLOW_BATCH_GROUP_IDS = ['None', 'Group 1', 'Group 2', 'Group 3', 'Group 4', 'Group 5'] as const;
 export type WorkflowBatchGroupId = (typeof WORKFLOW_BATCH_GROUP_IDS)[number];
 
 /** The backend truncates a batch to its remaining queue capacity, whose default ceiling this mirrors. */
 export const WORKFLOW_BATCH_MAX_ITEMS = 10_000;
-
-const BATCH_COLLECTION_FIELDS = {
-  float_batch: 'floats',
-  image_batch: 'images',
-  integer_batch: 'integers',
-  string_batch: 'strings',
-} as const;
 
 const GENERATOR_OUTPUT_FIELDS = {
   float_generator: 'floats',
@@ -36,11 +37,7 @@ const GENERATOR_FIELD_TYPE_NAMES = {
   string_generator: 'StringGeneratorField',
 } as const;
 
-export type WorkflowBatchNodeType = keyof typeof BATCH_COLLECTION_FIELDS;
 export type WorkflowGeneratorNodeType = keyof typeof GENERATOR_OUTPUT_FIELDS;
-
-export const isWorkflowBatchNodeType = (type: string): type is WorkflowBatchNodeType =>
-  Object.hasOwn(BATCH_COLLECTION_FIELDS, type);
 
 export const isWorkflowGeneratorNodeType = (type: string): type is WorkflowGeneratorNodeType =>
   Object.hasOwn(GENERATOR_OUTPUT_FIELDS, type);

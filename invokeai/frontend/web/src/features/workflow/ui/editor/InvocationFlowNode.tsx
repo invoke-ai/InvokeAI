@@ -65,6 +65,7 @@ import {
   ChevronRightIcon,
   CpuIcon,
   FlaskConicalIcon,
+  ArchiveIcon,
   HammerIcon,
   LinkIcon,
   MinusIcon,
@@ -529,6 +530,7 @@ const BatchGroupSuffix = ({ node }: { node: WorkflowInvocationNode }) => {
 
 const CLASSIFICATION_GLYPHS: Record<string, { color: string; icon: LucideIcon }> = {
   beta: { color: 'yellow.fg', icon: HammerIcon },
+  deprecated: { color: 'orange.fg', icon: ArchiveIcon },
   internal: { color: 'purple.fg', icon: CpuIcon },
   prototype: { color: 'red.fg', icon: FlaskConicalIcon },
   special: { color: 'green.fg', icon: ZapIcon },

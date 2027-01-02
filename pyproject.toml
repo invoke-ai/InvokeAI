@@ -628,6 +628,8 @@ version = { attr = "invokeai.version.__version__" }
 # absent from a wheel install and that loader raises FileNotFoundError.
 "invokeai.backend.minimax_h3" = ["*.json"]
 "invokeai.backend.t5" = ["tokenizer/*.json"]
+# The bundled external provider catalog, read at startup.
+"invokeai.app.services.external_generation" = ["catalog/*.json"]
 # Configs handed to diffusers when a single-file SD/SDXL checkpoint or ControlNet loads.
 "invokeai.backend.stable_diffusion" = ["diffusers_configs/**/*.json", "diffusers_configs/README.md"]
 # Fitted working-memory coefficients, read by every estimator that declares an EstimatorSpec.

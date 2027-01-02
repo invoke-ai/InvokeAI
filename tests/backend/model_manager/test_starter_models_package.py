@@ -17,8 +17,8 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType
 
 PACKAGE_DIR = Path(starters.__file__).parent
 
-# One module per architecture, plus the three that are not architectures.
-NOT_AN_ARCHITECTURE = {"types", "common", "external"}
+# One module per architecture, plus the two that are not architectures.
+NOT_AN_ARCHITECTURE = {"types", "common"}
 
 
 def test_the_curated_order_is_not_a_sorted_one() -> None:
@@ -36,7 +36,7 @@ def test_no_model_is_listed_twice() -> None:
 
 def test_each_architecture_module_holds_one_architecture() -> None:
     """A module that mixes bases means the split has drifted and the file names stop meaning
-    anything. `common` and `external` are exempt by definition.
+    anything. `common` is exempt by definition.
 
     Read from the source rather than the module namespace: three modules legitimately *import* a
     model from another architecture — Krea-2 shares Qwen-Image's VAE, Z-Image the FLUX one, and the
@@ -78,7 +78,7 @@ def test_every_bundle_is_reachable_from_the_catalogue() -> None:
 
 
 def test_the_package_splits_along_the_lines_it_claims() -> None:
-    """Fifteen architecture modules plus types, common and external. Named so a contributor adding
+    """Fifteen architecture modules plus types and common. Named so a contributor adding
     an architecture knows which file to open without reading any of them."""
     modules = {info.name for info in pkgutil.iter_modules([str(PACKAGE_DIR)])}
     assert NOT_AN_ARCHITECTURE < modules
