@@ -57343,8 +57343,8 @@ export type components = {
          *     The layout is transformers' own `Qwen3_5ForConditionalGeneration` state dict, as ComfyUI exports the FLUX.3
          *     prompt upsampler (bf16, or `int8_tensorwise` with a multi-token-prediction head the loader drops). The file
          *     carries weights only; the loader supplies config, tokenizer and processor from the vendored Qwen3.5 assets,
-         *     which exist for the 9B. The same file is Comfy-Org's MOSS-Image text encoder, so it also serves as a Qwen3.5
-         *     encoder (role).
+         *     which exist for the 9B. The same file can also serve as a Qwen3.5 encoder for MOSS-Image when its final norm
+         *     is unscaled.
          */
         TextLLM_Checkpoint_Config: {
             /**
