@@ -52,6 +52,7 @@ import functools
 import json
 import math
 import struct
+import sys
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -61,6 +62,7 @@ from typing import Any, TypeVar
 import numpy as np
 import torch
 
+from invokeai.backend.model_manager.memory_capacity import require_host_scratch
 from invokeai.backend.quantization.dense_decode import (
     cast_dense_aliases,
     finite_check_scratch_bytes,
@@ -167,10 +169,9 @@ def build_regular_hadamard(size: int, dtype: torch.dtype = torch.float32) -> tor
     return (h / (size**0.5)).to(dtype)
 
 
-def _hadamard_build_peak_bytes(size: int) -> int:
-    """Peak bytes :func:`build_regular_hadamard` holds while building a float32 matrix: the float64 seed, the
-    float64 product and its normalized copy, and the float32 result."""
-    return (len(_HADAMARD_SEED) ** 2 + 2 * size**2) * torch.float64.itemsize + size**2 * torch.float32.itemsize
+def _hadamard_build_peak_bytes(size: int, dtype: torch.dtype = torch.float32) -> int:
+    """Bound the float64 seed, product and normalization scratch, and the result."""
+    return (len(_HADAMARD_SEED) ** 2 + 2 * size**2) * torch.float64.itemsize + size**2 * dtype.itemsize
 
 
 # One derotation matrix per (size, device, dtype), shared by every layer that needs it.
@@ -679,6 +680,7 @@ class Int8ConvrotLinear(DequantizingLinear):
         self.convrot = convrot
         self.group_size = group_size
         self.full_precision_matmul = full_precision_matmul
+        self._portable_bf16_rotation = False
         self.register_buffer("weight", weight)
         self.register_buffer("weight_scale", weight_scale.to(torch.float32))
         if convrot:
@@ -709,6 +711,10 @@ class Int8ConvrotLinear(DequantizingLinear):
         # `_dequantize_fp16_rows`), so the fp16 decode runs in fp32 row chunks and casts once per chunk.
         if dtype is torch.float16:
             return _dequantize_fp16_rows(self.weight, self.weight_scale, self.convrot, self.group_size, device)
+        if self._portable_bf16_rotation and device.type == "cpu" and dtype is torch.bfloat16:
+            hadamard = shared_regular_hadamard(self.group_size, device, torch.float32)
+            scaled = _scale_weight_in_place(copy_weight_to_device(self.weight, device).to(dtype), self.weight_scale)
+            return _derotate_bf16_in_float32(scaled, hadamard)
         return _scale_and_derotate(
             copy_weight_to_device(self.weight, device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
         )
@@ -758,7 +764,15 @@ class Int8ConvrotLinear(DequantizingLinear):
         ``2 * out_features`` rows at a time, so its int8 activation copy plus a streamed int8 weight stay below
         these two weights (see ``int8_matmul``).
         """
-        return 2 * self.out_features * self.in_features * compute_dtype.itemsize
+        elements = self.out_features * self.in_features
+        if self._portable_bf16_rotation and compute_dtype is torch.bfloat16:
+            # This estimate has no device argument, so include the portable CPU path's buffers and cold matrix.
+            itemsize = compute_dtype.itemsize + (2 + int(not self.weight.is_contiguous())) * torch.float32.itemsize
+            return max(
+                elements * itemsize + self.group_size**2 * torch.float32.itemsize,
+                _hadamard_build_peak_bytes(self.group_size),
+            )
+        return 2 * elements * compute_dtype.itemsize
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, convrot={self.convrot}"
@@ -779,9 +793,19 @@ def _scale_and_derotate(weight: torch.Tensor, scale: torch.Tensor, convrot: bool
     _scale_weight_in_place(weight, scale)
     if not convrot:
         return weight
-    out_features, in_features = weight.shape
     hadamard = shared_regular_hadamard(group_size, weight.device, weight.dtype)
+    return _derotate_weight(weight, hadamard)
+
+
+def _derotate_weight(weight: torch.Tensor, hadamard: torch.Tensor) -> torch.Tensor:
+    out_features, in_features = weight.shape
+    group_size = hadamard.shape[0]
     return (weight.view(out_features, in_features // group_size, group_size) @ hadamard).view(out_features, in_features)
+
+
+def _derotate_bf16_in_float32(weight: torch.Tensor, hadamard: torch.Tensor) -> torch.Tensor:
+    with torch.autocast(device_type="cpu", enabled=False):
+        return _derotate_weight(weight.float(), hadamard).to(torch.bfloat16)
 
 
 def _scale_weight_in_place(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -791,7 +815,13 @@ def _scale_weight_in_place(weight: torch.Tensor, scale: torch.Tensor) -> torch.T
 
 
 def _dequantize_fp16_rows(
-    weight_q: torch.Tensor, weight_scale: torch.Tensor, convrot: bool, group_size: int, device: torch.device
+    weight_q: torch.Tensor,
+    weight_scale: torch.Tensor,
+    convrot: bool,
+    group_size: int,
+    device: torch.device,
+    *,
+    hadamard: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """The fp16 fallback decode: the row scale and the derotation applied in fp32 row chunks, cast once per chunk.
 
@@ -828,14 +858,15 @@ def _dequantize_fp16_rows(
         # (scalar, [1], [1, 1] -- layouts check_int8_scale_layout supports) broadcasts whole, and a
         # chunked slice of it is out of range or empty from the second chunk on.
         per_row = scale.dim() == 2 and scale.shape[0] == rows
-        hadamard = shared_regular_hadamard(group_size, device, torch.float32) if convrot else None
+        if convrot and hadamard is None:
+            hadamard = shared_regular_hadamard(group_size, device, torch.float32)
         chunk = max(1, min(rows // 8, DEQUANTIZE_ROWS_PER_PASS))
         for start in range(0, rows, chunk):
             stop = min(start + chunk, rows)
             w = copy_weight_to_device(weight_q[start:stop], device).to(torch.float32)
             w.mul_(scale[start:stop] if per_row else scale)
             if hadamard is not None:
-                w = (w.view(stop - start, cols // group_size, group_size) @ hadamard).view(stop - start, cols)
+                w = _derotate_weight(w, hadamard)
             result[start:stop].copy_(w)
     return result
 
@@ -1128,6 +1159,30 @@ def check_int8_scale_layout(path: str, weight: torch.Tensor, scale: torch.Tensor
     )
 
 
+def _invalid_int8_payload_message(architecture: str, path: str, detail: str) -> str:
+    return f"{architecture} INT8 layer '{path}' {detail}. Download the checkpoint again or use another build."
+
+
+def _require_real_int8_scale(path: str, scale: torch.Tensor, layout: ConvrotLayout, *, architecture: str) -> None:
+    if not layout.packed_int4 and scale.is_complex():
+        raise ValueError(
+            _invalid_int8_payload_message(architecture, path, f"requires a real weight_scale, got {scale.dtype}")
+        )
+
+
+def _require_finite_int8_scale(scale: torch.Tensor, *, architecture: str, path: str) -> None:
+    require_finite_dense_weight(
+        scale,
+        architecture=architecture,
+        path=path,
+        source="int8 weight_scale",
+        dtype=scale.dtype,
+        error_message=_invalid_int8_payload_message(
+            architecture, path, f"has a non-finite weight_scale of dtype {scale.dtype}"
+        ),
+    )
+
+
 def reject_unmarked_int8_weights(
     sd: dict[str, Any],
     markers: Mapping[str, Any],
@@ -1308,6 +1363,20 @@ def _can_stay_int8(path: str, weight: Any, model: torch.nn.Module | None, skip_p
         return True
 
 
+def _is_shape_only_state_dict(sd: Mapping[str, Any], model: torch.nn.Module | None) -> bool:
+    """A stripped checkpoint can describe an empty model without supplying any parameter values."""
+    return (
+        bool(sd)
+        and all(isinstance(tensor, torch.Tensor) and tensor.is_meta for tensor in sd.values())
+        and (model is None or all(parameter.is_meta for parameter in model.parameters()))
+    )
+
+
+def _require_materialized_int8_payload(path: str, weight: torch.Tensor, scale: torch.Tensor) -> None:
+    if weight.is_meta or scale.is_meta:
+        raise ValueError(f"INT8 layer '{path}' needs materialized weight and weight_scale for validation.")
+
+
 def split_int8_convrot_layers(
     sd: dict[str, Any],
     quantized: dict[str, dict[str, Any]],
@@ -1329,8 +1398,12 @@ def split_int8_convrot_layers(
     rotation are both present, so the decode is unambiguous, and the affected tensors are the small
     ones (norms, timestep MLPs). Refusing would reject a checkpoint that loads correctly for the
     sake of a saving measured in megabytes.
+
+    A wholly meta state dict may build the layout of an empty model in default storage mode.
+    Its widened tensors describe the decoded shapes and dtypes.
     """
     surviving = {} if dense else _surviving_int8_layers(sd, quantized, model, skip_patterns)
+    shape_only = not dense and _is_shape_only_state_dict(sd, model)
     dense_aliases: dict[str, str] = {}
     if dense:
         if model is None:
@@ -1340,6 +1413,11 @@ def split_int8_convrot_layers(
     for path in paths:
         marker = quantized[path]
         if path in surviving:
+            if not shape_only and marker.get("format") == INT8_TENSORWISE_FORMAT:
+                weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
+                if weight is not None and scale is not None:
+                    # A split can drop a real scale from shared INT4 state; it was still a real load at entry.
+                    _require_materialized_int8_payload(path, weight, scale)
             continue
         if dense and dense_aliases[path] != path:
             sd[f"{path}.weight"] = sd[f"{dense_aliases[path]}.weight"]
@@ -1352,17 +1430,40 @@ def split_int8_convrot_layers(
             raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
         check_int8_scale_layout(path, weight, scale)
         layout = marker_layout(marker)
+        _require_real_int8_scale(path, scale, layout, architecture=architecture)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
             raise ValueError(
                 f"'{path}' is marked {'convrot' if layout.convrot else 'packed int4'} but its weight is "
                 f"{tuple(weight.shape)}. Both are defined over a weight's input dimension, so there is nothing to "
                 "undo here."
             )
-        decoded = dequantize_convrot_weight(
-            weight, scale, layout.convrot, dtype, layout.group_size, packed_int4=layout.packed_int4
-        )
-        if dense:
-            require_finite_dense_weight(decoded, architecture=architecture, path=path, source="int8", dtype=dtype)
+        if shape_only:
+            check_int8_rotation_width(path, layout, weight)
+            unpacked_shape = (weight.shape[0], weight.shape[1] * 2) if layout.packed_int4 else weight.shape
+            shape = torch.broadcast_shapes(unpacked_shape, as_column_scale(weight, scale).shape)
+            decoded = torch.empty(shape, dtype=dtype, device=weight.device)
+        else:
+            if dense or not layout.packed_int4:
+                _require_materialized_int8_payload(path, weight, scale)
+            decoded = dequantize_convrot_weight(
+                weight, scale, layout.convrot, dtype, layout.group_size, packed_int4=layout.packed_int4
+            )
+            if layout.packed_int4 and dense:
+                require_finite_dense_weight(decoded, architecture=architecture, path=path, source="int8", dtype=dtype)
+            elif not layout.packed_int4:
+                mode = "in Dense storage" if dense else "when widened"
+                require_finite_dense_weight(
+                    decoded,
+                    architecture=architecture,
+                    path=path,
+                    source="int8",
+                    dtype=dtype,
+                    error_message=_invalid_int8_payload_message(
+                        architecture, path, f"does not decode to finite {dtype} weights {mode}"
+                    ),
+                )
+                if not decoded.numel() and scale.is_floating_point():
+                    _require_finite_int8_scale(scale, architecture=architecture, path=path)
         sd[f"{path}.weight"] = decoded
         del sd[f"{path}.weight_scale"]
     return surviving
@@ -1387,6 +1488,7 @@ def validate_dense_int8_layers(
         if weight.dtype is not torch.int8 or weight.dim() == 0:
             raise ValueError(f"'{path}' is marked quantized but expected an int8 weight tensor, got {weight.dtype}.")
         layout = marker_layout(marker)
+        _require_real_int8_scale(path, scale, layout, architecture=architecture)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
             raise ValueError(
                 f"'{path}' is marked {'convrot' if layout.convrot else 'packed int4'} but its weight is "
@@ -1531,13 +1633,18 @@ def _retained_fp8_keys(
 
 
 def check_int8_layer_layout(
-    path: str, marker: Mapping[str, Any], weight: torch.Tensor | None, scale: torch.Tensor | None
+    path: str,
+    marker: Mapping[str, Any],
+    weight: torch.Tensor | None,
+    scale: torch.Tensor | None,
+    *,
+    architecture: str = "checkpoint",
 ) -> ConvrotLayout:
     """Refuse a marked layer the int8/int4 linears cannot be built from, and return its layout.
 
-    Both tensors present, a 2-D weight, a scale granularity the decode implements, a readable marker. Whether the
+    Both tensors present, a 2-D weight, a scale the decode implements, a readable marker. Whether the
     rotation fits the layer's width is :func:`check_int8_rotation_width`, kept apart so the swap can report a payload
-    that does not match the architecture first. Only shapes are read, so an installer can ask it of meta tensors.
+    that does not match the architecture first. This also works with meta tensors.
     """
     fmt = marker.get("format")
     if weight is None or scale is None:
@@ -1550,7 +1657,9 @@ def check_int8_layer_layout(
             "Only a Linear weight can be kept quantized; dequantize this one instead."
         )
     check_int8_scale_layout(path, weight, scale)
-    return marker_layout(marker)
+    layout = marker_layout(marker)
+    _require_real_int8_scale(path, scale, layout, architecture=architecture)
+    return layout
 
 
 def check_int8_rotation_width(path: str, layout: ConvrotLayout, weight: torch.Tensor) -> None:
@@ -1571,7 +1680,162 @@ def check_int8_rotation_width(path: str, layout: ConvrotLayout, weight: torch.Te
             )
 
 
-def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: dict[str, dict[str, Any]]) -> None:
+_INT8_VALIDATION_TILE = 256
+_INT8_VALIDATION_SCALE_CHUNK = 4096
+
+
+def _check_packed_int8_values(
+    path: str,
+    weight: torch.Tensor,
+    scale: torch.Tensor,
+    layout: ConvrotLayout,
+    dtype: torch.dtype,
+    *,
+    architecture: str,
+    autocast_dtype: torch.dtype | None = None,
+) -> bool:
+    """Check scaling and report whether a retained rotation needs an actual decode."""
+    if not weight.numel():
+        if scale.is_floating_point():
+            _require_finite_int8_scale(scale, architecture=architecture, path=path)
+        return False
+    compute_dtype = torch.float32 if dtype is torch.float16 else dtype
+    scale = as_column_scale(weight, scale)
+    # The fp16 fallback multiplies in-place in fp32, but a non-scalar float64 scale promotes the product first.
+    scale_dtype = (
+        torch.float64 if dtype is torch.float16 and scale.dim() and scale.dtype is torch.float64 else compute_dtype
+    )
+    # FP16 derotation operates on FP32 coefficients and can bring them into range before narrowing.
+    # Autocast narrows the already-scaled FP32 coefficients at the matmul.
+    scaled_dtype = autocast_dtype or (compute_dtype if layout.convrot else dtype)
+    safe_scale = torch.finfo(scaled_dtype).max / 128
+    # Each contribution has a Hadamard coefficient of magnitude 1/sqrt(group_size).
+    # Bound all partial sums with headroom for rounding, including the final FP16 cast.
+    rotation_limit = (
+        torch.finfo(autocast_dtype or dtype).max / (2 * math.sqrt(layout.group_size)) if layout.convrot else math.inf
+    )
+    needs_rotation = False
+    per_row = scale.numel() != 1
+    rows = weight.shape[0]
+    row_step = _INT8_VALIDATION_SCALE_CHUNK if per_row else max(1, rows)
+    with torch.no_grad():
+        for start in range(0, rows, row_step):
+            stop = min(start + row_step, rows)
+            scales = (scale[start:stop] if per_row else scale).to(scale_dtype)
+            max_scale = scales.abs().amax().item()
+            if not math.isfinite(max_scale):
+                raise ValueError(
+                    _invalid_int8_payload_message(
+                        architecture, path, f"has a non-finite weight_scale for {dtype} decoding"
+                    )
+                )
+            if max_scale <= safe_scale and (not layout.convrot or max_scale <= rotation_limit / 128):
+                continue
+            for row in range(start, stop, _INT8_VALIDATION_TILE):
+                row_stop = min(row + _INT8_VALIDATION_TILE, stop)
+                row_scales = scales[row - start : row_stop - start] if per_row else scales
+                for column in range(0, weight.shape[1], _INT8_VALIDATION_TILE):
+                    block = weight[row:row_stop, column : column + _INT8_VALIDATION_TILE]
+                    lo, hi = torch.aminmax(block, dim=1, keepdim=True)
+                    lo = lo.to(compute_dtype).mul_(row_scales).to(scaled_dtype)
+                    hi = hi.to(compute_dtype).mul_(row_scales).to(scaled_dtype)
+                    if not (torch.isfinite(lo) & torch.isfinite(hi)).all().item():
+                        raise ValueError(
+                            _invalid_int8_payload_message(
+                                architecture, path, f"has non-finite scaled weights in {scaled_dtype}"
+                            )
+                        )
+                    if layout.convrot and not needs_rotation:
+                        needs_rotation = max(lo.abs().amax().item(), hi.abs().amax().item()) > rotation_limit
+    return needs_rotation
+
+
+def _check_rotated_int8_values(
+    path: str,
+    weight: torch.Tensor,
+    scale: torch.Tensor,
+    group_size: int,
+    dtype: torch.dtype,
+    reserve: HostMemoryReserver | None,
+    *,
+    architecture: str,
+    autocast_dtype: torch.dtype | None = None,
+) -> bool:
+    """Use the CPU runtime's operand shape for a suspect rotation without caching its matrix.
+
+    Report whether CPU runtime must share the portable Windows BF16 rotation used here. Native CPU BF16
+    GEMM can fault on Windows, and its summation order can differ near overflow even where it is available.
+    Accelerator GEMMs still follow their own summation order.
+    """
+    device = torch.device("cpu")
+    float16_rows = dtype is torch.float16
+    output_dtype = autocast_dtype or dtype
+    windows_bf16 = output_dtype is torch.bfloat16 and sys.platform == "win32"
+    rotation_dtype = torch.float32 if float16_rows or windows_bf16 else output_dtype
+    elements = weight.numel()
+    if float16_rows:
+        chunk_rows = max(1, min(weight.shape[0] // 8, DEQUANTIZE_ROWS_PER_PASS))
+        chunk_itemsize = 2 * rotation_dtype.itemsize
+        if scale.dim() and scale.dtype is torch.float64:
+            # The multiply holds the FP32 coefficients, their promoted FP64 copy, and the FP64 product.
+            chunk_itemsize = rotation_dtype.itemsize + 2 * torch.float64.itemsize
+        decode_bytes = elements * dtype.itemsize + chunk_rows * weight.shape[1] * chunk_itemsize
+    else:
+        decode_bytes = 2 * elements * rotation_dtype.itemsize
+        if windows_bf16:
+            decode_bytes += elements * output_dtype.itemsize
+        if autocast_dtype is not None:
+            # Scaling is still FP32. Its result is released after the cast, before the GEMM.
+            decode_bytes = max(decode_bytes, elements * (dtype.itemsize + output_dtype.itemsize))
+        decode_bytes += scale.numel() * dtype.itemsize
+    if not weight.is_contiguous():
+        decode_bytes += elements * rotation_dtype.itemsize
+    transfer_bytes = (weight.nbytes if weight.device != device else 0) + (scale.nbytes if scale.device != device else 0)
+    peak = max(
+        _hadamard_build_peak_bytes(group_size, rotation_dtype),
+        group_size**2 * rotation_dtype.itemsize
+        + max(
+            decode_bytes + transfer_bytes, elements * output_dtype.itemsize + finite_check_scratch_bytes(weight.shape)
+        ),
+    )
+    if reserve is not None:
+        reserve_host_room(reserve, 0, peak)
+    else:
+        require_host_scratch(peak, operation=f"validating INT8 layer '{path}' rotation")
+
+    with torch.no_grad(), torch.autocast(device_type=device.type, enabled=False):
+        hadamard = build_regular_hadamard(group_size, rotation_dtype)
+        if float16_rows:
+            decoded = _dequantize_fp16_rows(weight, scale, True, group_size, device, hadamard=hadamard)
+        else:
+            scaled = _scale_weight_in_place(copy_weight_to_device(weight, device).to(dtype), scale).to(output_dtype)
+            decoded = (
+                _derotate_bf16_in_float32(scaled, hadamard) if windows_bf16 else _derotate_weight(scaled, hadamard)
+            )
+            del scaled
+        require_finite_dense_weight(
+            decoded,
+            architecture=architecture,
+            path=path,
+            source="int8 rotated",
+            dtype=output_dtype,
+            error_message=_invalid_int8_payload_message(
+                architecture, path, f"does not decode to finite {output_dtype} weights after rotation"
+            ),
+        )
+    return windows_bf16 and dtype is torch.bfloat16
+
+
+def swap_in_int8_linears(
+    model: torch.nn.Module,
+    sd: dict[str, Any],
+    quantized: dict[str, dict[str, Any]],
+    *,
+    dtype: torch.dtype | None = None,
+    reserve: HostMemoryReserver | None = None,
+    architecture: str = "checkpoint",
+    autocast_dtype: torch.dtype | None = None,
+) -> None:
     """Replace each quantized ``nn.Linear`` with an ``Int8ConvrotLinear`` or, for a packed int4 marker, an
     ``Int4ConvrotLinear``, sized from the state dict.
 
@@ -1588,13 +1852,19 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
     without a complaint and fail inside the first forward.
 
     Pass only what :func:`split_int8_convrot_layers` returned: every layer refused below is one that
-    split would have dequantized instead.
+    split would have dequantized instead. Validate retained INT8 values in the requested compute dtype
+    or, for callers building directly in that dtype, the replaced Linear's dtype. A wholly meta
+    state dict for an empty model is checked for layout alone.
+
+    Supply ``autocast_dtype`` when autocast narrows FP32 matmul operands. The coefficients still
+    multiply in FP32 before that cast.
     """
+    shape_only = _is_shape_only_state_dict(sd, model)
     for path, marker in quantized.items():
         fmt = marker.get("format")
         weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
-        layout = check_int8_layer_layout(path, marker, weight, scale)
-        assert weight is not None
+        layout = check_int8_layer_layout(path, marker, weight, scale, architecture=architecture)
+        assert weight is not None and scale is not None
         parent, attribute, target = _resolve_int8_target(model, path)
         decoded = (weight.shape[0], weight.shape[1] * (2 if layout.packed_int4 else 1))
         if decoded != (target.out_features, target.in_features):
@@ -1622,6 +1892,8 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
                 weight=weight, weight_scale=scale, convrot=layout.convrot, bias=bias, group_size=layout.group_size
             )
         else:
+            if not shape_only:
+                _require_materialized_int8_payload(path, weight, scale)
             layer = Int8ConvrotLinear(
                 weight=weight,
                 weight_scale=scale,
@@ -1630,6 +1902,21 @@ def swap_in_int8_linears(model: torch.nn.Module, sd: dict[str, Any], quantized: 
                 group_size=layout.group_size,
                 full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
+            compute_dtype = dtype if dtype is not None else target.weight.dtype
+            matmul_cast = autocast_dtype if compute_dtype is torch.float32 else None
+            if not shape_only and _check_packed_int8_values(
+                path, weight, scale, layout, compute_dtype, architecture=architecture, autocast_dtype=matmul_cast
+            ):
+                layer._portable_bf16_rotation = _check_rotated_int8_values(
+                    path,
+                    weight,
+                    scale,
+                    layout.group_size,
+                    compute_dtype,
+                    reserve,
+                    architecture=architecture,
+                    autocast_dtype=matmul_cast,
+                )
         setattr(parent, attribute, layer)
 
 
@@ -1854,6 +2141,8 @@ def install_int8_convrot_layers(
         marked = pinned
         for key in [key for key, tensor in sd.items() if tensor.is_meta]:
             sd[key] = read(key)
+            if sd[key].is_meta:
+                raise ValueError(f"{architecture}: the reader did not materialize '{key}'.")
             if key not in marked and is_castable_float(sd[key]):
                 sd[key] = sd[key].to(dtype)
     surviving = split_int8_convrot_layers(
@@ -1868,7 +2157,7 @@ def install_int8_convrot_layers(
         model=model,
         skip_patterns=patterns,
     )
-    swap_in_int8_linears(model, sd, surviving)
+    swap_in_int8_linears(model, sd, surviving, dtype=dtype, reserve=reserve, architecture=architecture)
     return surviving
 
 

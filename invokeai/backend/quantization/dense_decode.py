@@ -90,7 +90,9 @@ def cast_dense_aliases(
             state_dict[alias] = state_dict[representative]
 
 
-def require_finite_dense_weight(weight: Any, *, architecture: str, path: str, source: str, dtype: torch.dtype) -> None:
+def require_finite_dense_weight(
+    weight: Any, *, architecture: str, path: str, source: str, dtype: torch.dtype, error_message: str | None = None
+) -> None:
     """Reject non-finite decoded values with reduction scratch bounded independently of weight size."""
     if not isinstance(weight, torch.Tensor) or weight.is_meta:
         raise ValueError(f"{architecture} {source} layer '{path}' cannot be validated as a dense {dtype} weight.")
@@ -114,7 +116,9 @@ def require_finite_dense_weight(weight: Any, *, architecture: str, path: str, so
             slab = slab.contiguous()
         minimum, maximum = torch.aminmax(slab)
         if not (torch.isfinite(minimum) & torch.isfinite(maximum)).item():
-            raise ValueError(
-                f"{architecture} {source} layer '{path}' does not decode to finite dense values in the requested "
-                f"dtype {dtype}. Dense storage is unsafe."
-            )
+            if error_message is None:
+                error_message = (
+                    f"{architecture} {source} layer '{path}' does not decode to finite dense values in the requested "
+                    f"dtype {dtype}. Dense storage is unsafe."
+                )
+            raise ValueError(error_message)

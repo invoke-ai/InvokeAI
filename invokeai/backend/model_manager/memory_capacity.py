@@ -68,6 +68,21 @@ def fp8_activation_chunk_elements(device: torch.device) -> int:
     return _FP8_CUDA_UMA_ACTIVATION_CHUNK_ELEMENTS
 
 
+def _live_host_capacity_bytes() -> int:
+    from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
+
+    try:
+        return MemoryManager.host_memory_available()
+    except OSError:
+        return 0
+
+
+def require_host_scratch(needed_bytes: int, *, operation: str) -> None:
+    """Refuse standalone host scratch when live headroom is insufficient or unavailable."""
+    if needed_bytes > _live_host_capacity_bytes():
+        raise MemoryError(f"Insufficient host memory for {operation} ({needed_bytes / 2**20:.2f} MiB).")
+
+
 def execution_capacity_bytes(
     device: torch.device, *, purpose: Literal["prefix_cache", "vae_tile", "vae_pretile", "reference_encode"]
 ) -> int | None:
@@ -93,13 +108,7 @@ def execution_capacity_bytes(
         total = int(torch.xpu.get_device_properties(device).total_memory)
     elif device.type == "cpu" and purpose == "reference_encode":
         # The cache places nothing for a CPU VAE, so the live free host memory is the only bound on the encode.
-        from invokeai.backend.model_manager.load.model_cache.memory_manager import MemoryManager
-
-        try:
-            return MemoryManager.host_memory_available()
-        except OSError:
-            # None would allow an untiled encode of any size.
-            return 0
+        return _live_host_capacity_bytes()
     else:
         return None
     return None if purpose == "prefix_cache" and total == 0 else total

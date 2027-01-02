@@ -44,6 +44,7 @@ from invokeai.backend.quantization.int8_convrot import (
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys
 
 _PID_ACTIVATION_CHUNK_SIZE = 1024
@@ -327,8 +328,44 @@ def required_pid_net_shapes(
     return MappingProxyType({k: tuple(v.shape) for k, v in net.state_dict().items()})
 
 
+def pid_autocast_dtype(device: torch.device) -> torch.dtype | None:
+    return torch.bfloat16 if device.type == "cuda" else None
+
+
+def _pid_linear_input_dtype(path: str, autocast_dtype: torch.dtype) -> torch.dtype:
+    """Track the inputs in PidNet's latent decode. FP32 norms and LQ gate residuals promote back to FP32.
+
+    INT8 scales in the incoming activation dtype before the matmul's own autocast.
+    """
+    section, _, indexed_path = path.partition(".")
+    _, _, projection = indexed_path.partition(".")
+    if section == "patch_blocks":
+        reduced = projection in {
+            "adaLN_modulation_img.0",
+            "adaLN_modulation_txt.0",
+            "attn.proj_x",
+            "attn.proj_y",
+            "mlp_x.w2",
+            "mlp_y.w2",
+        }
+    elif section == "pixel_blocks":
+        reduced = projection in {"attn.qkv", "attn.proj", "expand_from_attn", "mlp.fc2"}
+    else:
+        reduced = path in {
+            "t_embedder.mlp.2",
+            "lq_proj.pit_head",
+            "lq_proj.gate_modules.0.content_proj",
+        } or path.startswith("lq_proj.output_heads.")
+    return autocast_dtype if reduced else torch.float32
+
+
 def load_pid_decoder(
-    state_dict: dict[Any, Tensor], backbone: BaseModelType, *, header_layers: Mapping[str, Any] | None = None
+    state_dict: dict[Any, Tensor],
+    backbone: BaseModelType,
+    *,
+    header_layers: Mapping[str, Any] | None = None,
+    autocast_dtype: torch.dtype | None = None,
+    reserve: HostMemoryReserver | None = None,
 ) -> PidNet:
     """Instantiate a PidNet for *backbone* and populate it with *state_dict*.
 
@@ -337,7 +374,8 @@ def load_pid_decoder(
     serialisation. The decoder generation is read off the latent projection's
     width; a state dict that names none is built as v1, so a truncated or
     malformed file still reaches the key reports below. The caller still owns
-    dtype/device placement of the returned net.
+    dtype/device placement of the returned net. Pass its decode autocast dtype
+    to check the INT8 scales at the width used by each retained Linear.
     """
     discriminator_shape = getattr(state_dict.get(BACKBONE_DISCRIMINATOR_KEY), "shape", None)
     version = (
@@ -372,12 +410,22 @@ def load_pid_decoder(
     # purely scaled fp8 has no int8 marker at all, so it never reached the check that exists for it.
     reject_foreign_quantization_scales(state_dict, int8_markers, "PiD", net)
     if int8_markers:
-        # The rest of `install_int8_convrot_layers` does not apply here -- this path has no model
-        # cache to reserve against, and `load_state_dict` copies into float32 parameters rather than
-        # casting the dict.
-        swap_in_int8_linears(
-            net, state_dict, split_int8_convrot_layers(state_dict, int8_markers, torch.float32, model=net)
-        )
+        # Widened tensors are copied into float32 parameters. Packed tensors take the width of their input.
+        packed = split_int8_convrot_layers(state_dict, int8_markers, torch.float32, model=net, architecture="PiD")
+        streams: dict[torch.dtype | None, dict[str, dict[str, Any]]] = {}
+        for path, marker in packed.items():
+            dtype = _pid_linear_input_dtype(path, autocast_dtype) if autocast_dtype is not None else None
+            streams.setdefault(dtype, {})[path] = marker
+        for dtype, layers in streams.items():
+            swap_in_int8_linears(
+                net,
+                state_dict,
+                layers,
+                dtype=dtype,
+                autocast_dtype=autocast_dtype if dtype is torch.float32 else None,
+                reserve=reserve,
+                architecture="PiD",
+            )
 
     # strict=False so we can report missing and unexpected keys separately. Missing keys are fatal:
     # the model cache builds loaders under `skip_torch_weight_init()`, which no-ops every
@@ -636,7 +684,7 @@ class PiDDecoder:
         # numerically sensitive reductions like RMSNorm stay in the parameter
         # dtype. PidNet is intentionally loaded in fp32 (see the loader) so
         # those reductions actually keep their precision.
-        autocast_dtype = torch.bfloat16 if device.type == "cuda" else None
+        autocast_dtype = pid_autocast_dtype(device)
         batch_size = latent.shape[0]
 
         # Spatial size of the noise tensor — the decoder operates in pixel

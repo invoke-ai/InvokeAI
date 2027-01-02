@@ -20,6 +20,7 @@ import torch
 from diffusers.models.transformers.transformer_minimax_h3 import MiniMaxH3AttnProcessor
 from safetensors.torch import save_file
 
+from invokeai.backend.model_manager import memory_capacity
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_MiniMaxH3_Config
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
@@ -225,6 +226,48 @@ def test_the_marker_group_size_reaches_the_module(tmp_path) -> None:
     assert torch.corrcoef(torch.stack([dequantized, original.flatten()]))[0, 1] > 0.999
 
 
+@pytest.mark.parametrize("stream_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
+def test_a_packed_transformer_layer_uses_the_checkpoint_stream_dtype(tmp_path, stream_dtype: torch.dtype) -> None:
+    sd = _tiny_remote_code_state_dict()
+    sd["condition_proj.weight"] = sd["condition_proj.weight"].to(stream_dtype)
+    sd[QUANTIZED_SOURCE_KEY] = torch.zeros_like(sd[QUANTIZED_SOURCE_KEY], dtype=torch.int8)
+    sd["blocks.0.attn.out_proj.weight_scale"] = torch.tensor(3.4e38)
+    sd["blocks.0.attn.out_proj.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+    path = tmp_path / "minimax_h3_int8.safetensors"
+    save_file(sd, path)
+
+    if stream_dtype is torch.bfloat16:
+        with pytest.raises(
+            ValueError,
+            match=r"MiniMax H3 INT8 layer 'transformer_blocks\.0\.attn\.to_out\.0'.*weight_scale.*bfloat16",
+        ):
+            _load(path)
+    else:
+        assert isinstance(_quantized_module(_load(path)), Int8ConvrotLinear)
+
+
+def test_a_suspect_packed_transformer_rotation_obeys_host_admission(tmp_path, monkeypatch) -> None:
+    sd = _tiny_remote_code_state_dict()
+    sd[QUANTIZED_SOURCE_KEY] = torch.ones_like(sd[QUANTIZED_SOURCE_KEY], dtype=torch.int8)
+    sd["blocks.0.attn.out_proj.weight_scale"] = torch.tensor(1.5e38)
+    sd["blocks.0.attn.out_proj.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 4}
+    )
+    path = tmp_path / "minimax_h3_int8_suspect.safetensors"
+    save_file(sd, path)
+    cache = _cache_with_host_memory(monkeypatch, 0)
+    monkeypatch.setattr(memory_capacity, "_live_host_capacity_bytes", lambda: pytest.fail("bypassed host admission"))
+    decode = MagicMock(side_effect=AssertionError("rotation started before host admission"))
+    monkeypatch.setattr(int8_convrot, "build_regular_hadamard", decode)
+
+    try:
+        with pytest.raises(MemoryError, match="Insufficient host memory"):
+            _load(path, ram_cache=cache)
+        decode.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
 def test_a_blockwise_scale_grid_is_refused_by_name(tmp_path) -> None:
     """H3 constructed its modules without the scale-layout check, so a block grid broadcast
     against the weight instead of raising: for a square weight that is silent."""
@@ -333,6 +376,146 @@ def _encoder_loader():
     loader._ram_cache = admission_cache()
     loader._logger = MagicMock()
     return loader
+
+
+@pytest.fixture
+def tiny_text_encoder(monkeypatch: pytest.MonkeyPatch) -> dict[str, torch.Tensor]:
+    from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
+
+    config = Qwen3VLConfig(
+        text_config={
+            "hidden_size": 8,
+            "intermediate_size": 16,
+            "num_hidden_layers": 2,
+            "num_attention_heads": 2,
+            "num_key_value_heads": 2,
+            "head_dim": 4,
+            "vocab_size": 16,
+        },
+        vision_config={
+            "hidden_size": 8,
+            "intermediate_size": 16,
+            "out_hidden_size": 8,
+            "depth": 1,
+            "num_heads": 2,
+            "deepstack_visual_indexes": [0],
+        },
+        tie_word_embeddings=True,
+    )
+    build = Qwen3VLForConditionalGeneration._from_config
+    with torch.device("meta"):
+        model = build(config)
+    monkeypatch.setattr(Qwen3VLForConditionalGeneration, "_from_config", lambda _config: build(config))
+    monkeypatch.setattr("invokeai.backend.minimax_h3.text_conditioning.MINIMAX_H3_TEXT_ENCODER_LAYER", 2)
+    tensors = {}
+    for key, tensor in model.state_dict().items():
+        if key in {"lm_head.weight", "model.language_model.norm.weight"}:
+            continue
+        source_key = key.replace("model.language_model.", "model.").replace("model.visual.", "visual.")
+        tensors[source_key] = torch.zeros(tensor.shape, dtype=tensor.dtype)
+    return tensors
+
+
+@pytest.mark.parametrize(
+    ("layer", "other_prefix", "converted"),
+    [
+        ("model.layers.0.self_attn.q_proj", "visual.", "model.language_model.layers.0.self_attn.q_proj"),
+        ("visual.blocks.0.attn.qkv", "model.", "model.visual.blocks.0.attn.qkv"),
+    ],
+    ids=["language", "vision"],
+)
+def test_the_text_encoder_checks_each_packed_layer_at_its_own_stream_dtype(
+    tmp_path: Path, tiny_text_encoder: dict[str, torch.Tensor], layer: str, other_prefix: str, converted: str
+) -> None:
+    path = tmp_path / "minimax_h3_text_int8.safetensors"
+    sd = {
+        key: tensor.to(torch.bfloat16) if key.startswith(other_prefix) else tensor
+        for key, tensor in tiny_text_encoder.items()
+    }
+    sd[f"{layer}.weight"] = torch.zeros_like(sd[f"{layer}.weight"], dtype=torch.int8)
+    sd[f"{layer}.weight_scale"] = torch.tensor(3.4e38)
+    sd[f"{layer}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+    save_file(sd, path)
+    config = SimpleNamespace(path=str(path))
+    model = _encoder_loader()._load_text_encoder_from_singlefile(config)
+    assert isinstance(model.get_submodule(converted), Int8ConvrotLinear)
+
+    own_prefix = "model." if other_prefix == "visual." else "visual."
+    for key in sd:
+        if key.startswith(own_prefix) and sd[key].is_floating_point() and key != f"{layer}.weight_scale":
+            sd[key] = sd[key].to(torch.bfloat16)
+    bf16_path = path.with_name("minimax_h3_text_int8_bf16.safetensors")
+    save_file(sd, bf16_path)
+    config.path = str(bf16_path)
+    with pytest.raises(ValueError, match=rf"MiniMax H3 text encoder INT8 layer '{converted}'.*weight_scale.*bfloat16"):
+        _encoder_loader()._load_text_encoder_from_singlefile(config)
+
+
+def test_a_float32_input_rmsnorm_sets_packed_attention_precision(tmp_path, tiny_text_encoder) -> None:
+    sd = tiny_text_encoder
+    sd["model.embed_tokens.weight"] = sd["model.embed_tokens.weight"].to(torch.bfloat16)
+    layer = "model.layers.0.self_attn.q_proj"
+    sd[f"{layer}.weight"] = torch.zeros_like(sd[f"{layer}.weight"], dtype=torch.int8)
+    sd[f"{layer}.weight_scale"] = torch.tensor(3.4e38)
+    sd[f"{layer}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+    path = tmp_path / "minimax_h3_text_mixed.safetensors"
+    save_file(sd, path)
+
+    model = _encoder_loader()._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
+    seen = []
+    projection = model.get_submodule("model.language_model.layers.0.self_attn.q_proj")
+    handle = projection.register_forward_pre_hook(lambda _module, args: seen.append(args[0].dtype))
+    with torch.no_grad(), handle:
+        result = model.model(input_ids=torch.tensor([[1, 2]]), use_cache=False)
+    assert seen == [torch.float32]
+    assert torch.isfinite(result.last_hidden_state).all()
+
+
+def test_a_post_attention_rmsnorm_promotes_the_mlp_and_following_layers(tmp_path, tiny_text_encoder) -> None:
+    sd = tiny_text_encoder
+    for key in sd:
+        if key.startswith(("model.embed_tokens.", "model.layers.0.input_layernorm.", "model.layers.0.self_attn.")):
+            sd[key] = sd[key].to(torch.bfloat16)
+    # A BF16 norm weight cannot narrow the FP32 residual from the preceding layer.
+    norm = "model.layers.1.input_layernorm.weight"
+    sd[norm] = sd[norm].to(torch.bfloat16)
+    for layer in ("model.layers.0.mlp.gate_proj", "model.layers.1.self_attn.q_proj"):
+        sd[f"{layer}.weight"] = torch.zeros_like(sd[f"{layer}.weight"], dtype=torch.int8)
+        sd[f"{layer}.weight_scale"] = torch.tensor(3.4e38)
+        sd[f"{layer}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+    path = tmp_path / "minimax_h3_text_promoted.safetensors"
+    save_file(sd, path)
+
+    model = _encoder_loader()._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
+
+    assert isinstance(model.get_submodule("model.language_model.layers.0.mlp.gate_proj"), Int8ConvrotLinear)
+    assert isinstance(model.get_submodule("model.language_model.layers.1.self_attn.q_proj"), Int8ConvrotLinear)
+
+
+def test_a_suspect_packed_encoder_rotation_obeys_host_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tiny_text_encoder: dict[str, torch.Tensor]
+) -> None:
+    layer = "model.layers.0.self_attn.q_proj"
+    tiny_text_encoder[f"{layer}.weight"] = torch.ones_like(tiny_text_encoder[f"{layer}.weight"], dtype=torch.int8)
+    tiny_text_encoder[f"{layer}.weight_scale"] = torch.tensor(1.5e38)
+    tiny_text_encoder[f"{layer}.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 4}
+    )
+    path = tmp_path / "minimax_h3_text_int8_suspect.safetensors"
+    save_file(tiny_text_encoder, path)
+    loader = _encoder_loader()
+    cache = _cache_with_host_memory(monkeypatch, 0)
+    monkeypatch.setattr(memory_capacity, "_live_host_capacity_bytes", lambda: pytest.fail("bypassed host admission"))
+    loader._ram_cache = cache
+    decode = MagicMock(side_effect=AssertionError("rotation started before host admission"))
+    monkeypatch.setattr(int8_convrot, "build_regular_hadamard", decode)
+
+    try:
+        with pytest.raises(MemoryError, match="Insufficient host memory"):
+            loader._load_text_encoder_from_singlefile(SimpleNamespace(path=str(path)))
+        decode.assert_not_called()
+    finally:
+        cache.shutdown()
 
 
 def test_the_text_encoder_refuses_undeclared_fp8_after_the_read(tmp_path) -> None:

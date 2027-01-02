@@ -96,6 +96,24 @@ def _stream_dtype(sd: dict[str, torch.Tensor], quant_markers: dict[str, Any], fp
     return max(stored, key=stored.__getitem__, default=torch.bfloat16)
 
 
+def _language_projection_dtypes(sd: dict[str, torch.Tensor], num_layers: int) -> dict[str, torch.dtype]:
+    """Follow Qwen3-VL RMSNorm's parameter multiply and the residuals that carry its promoted dtype forward."""
+    embedding = sd.get("model.language_model.embed_tokens.weight")
+    if embedding is None or not embedding.is_floating_point():
+        return {}
+    dtype = embedding.dtype
+    projections = {}
+    for index in range(num_layers):
+        prefix = f"model.language_model.layers.{index}"
+        for norm, projection in (("input_layernorm", "self_attn"), ("post_attention_layernorm", "mlp")):
+            scale = sd.get(f"{prefix}.{norm}.weight")
+            if scale is None or not scale.is_floating_point():
+                return projections
+            dtype = torch.promote_types(dtype, scale.dtype)
+            projections[f"{prefix}.{projection}"] = dtype
+    return projections
+
+
 def raise_if_no_weight_shards(submodel_path: Path, submodel_label: str, remedy: str) -> None:
     """Fail with an actionable message when a components-only (slim) install is asked for a
     submodel whose weights it does not carry.
@@ -373,7 +391,14 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         # the curve table makes `torch.lerp` refuse the first denoise step and the heads lose precision
         # silently.
         install_dense(fp32_modules, torch.float32, [key for key in sd if in_modules(key, fp32_modules)])
-        swap_in_int8_linears(model, sd, quant_markers)
+        swap_in_int8_linears(
+            model,
+            sd,
+            quant_markers,
+            dtype=stream_dtype,
+            reserve=self._ram_cache.memory_manager.admit_construction,
+            architecture="MiniMax H3",
+        )
         replace_block_adaln(model, stream_dtype)
 
         model.load_state_dict(sd, strict=True, assign=True)
@@ -478,9 +503,29 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         # for this Identity before accepting a truncated encoder.
         model.model.language_model.norm = torch.nn.Identity()
 
-        # Shared helper, not a second copy: it applies the scale-layout check and reads each
-        # marker's own `convrot_groupsize` rather than assuming 256.
-        swap_in_int8_linears(model, sd, quant_markers)
+        # The vision stack follows its patch projection. The language stack's RMSNorms can widen its activations.
+        dtypes = (
+            _language_projection_dtypes(sd, num_layers)
+            if any(path.startswith(layer_prefix) for path in quant_markers)
+            else {}
+        )
+        if any(path.startswith("model.visual.") for path in quant_markers):
+            patch_weight = sd.get("model.visual.patch_embed.proj.weight")
+            if patch_weight is not None and patch_weight.is_floating_point():
+                dtypes["model.visual"] = patch_weight.dtype
+        streams: dict[torch.dtype | None, dict[str, dict[str, Any]]] = {}
+        for path, marker in quant_markers.items():
+            stream = "model.visual" if path.startswith("model.visual.") else path.rpartition(".")[0]
+            streams.setdefault(dtypes.get(stream), {})[path] = marker
+        for dtype, markers in streams.items():
+            swap_in_int8_linears(
+                model,
+                sd,
+                markers,
+                dtype=dtype,
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                architecture="MiniMax H3 text encoder",
+            )
 
         missing, unexpected = model.load_state_dict(sd, strict=False, assign=True)
         if unexpected:
