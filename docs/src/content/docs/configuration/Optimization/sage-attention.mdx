@@ -38,6 +38,7 @@ there, which ranks PyTorch's cuDNN kernel ahead of memory-efficient attention:
 | LTX-2.5 distilled (int8) | 1248×704, 121 frames | 37.2 s → 32.9 s (−12 %) | Video self-attention only; text cross-attention and the audio streams stay on PyTorch. The audio reads the video through cross-attention, so it changes too, but measured no more than with an exact kernel swap: no shift against the picture, same loudness. |
 | Wan 2.2 TI2V-5B (GGUF Q8) | 1280×704, 121 frames | 286.1 s → 216.8 s (−24 %) | |
 | Wan 2.2 T2V A14B (GGUF Q4_K_M, 4-step Lightning LoRA) | 832×480, 81 frames | 61.3 s → 46.5 s (−24 %) | Measured with `device_working_mem_gb: 10`. |
+| MiniMax H3 pruned (int8), image and video references | 960×544, 90 frames, 6 evaluations | 124.7 s → 87.2 s (−30 %) | Measured on an RTX 5090 with partial loading. The first 20 % of the evaluations (here 2 of 6) keep PyTorch's attention: they fix the shot's layout, and with SageAttention from the first one the same seed reframes the shot. With them, frames stayed at 24.5 dB PSNR / 0.90 SSIM of the default attention's. |
 
 At 1024×1024 most of a step is spent outside attention, so the gain is small; at high resolutions and for video,
 attention dominates. GGUF models spend much of each step dequantizing weights, which SageAttention does not touch.
@@ -47,8 +48,9 @@ smaller (not measured).
 ## Requirements
 
 - **An NVIDIA GPU with compute capability 8.0 or newer** — RTX 30-series, RTX 40-series, RTX 50-series, A100, H100.
-  InvokeAI has measured it on an RTX 4090; the other generations use the kernels SageAttention picks for them, which
-  InvokeAI has not validated (on RTX 30-series cards, its Triton kernel). Jetson Orin is not supported.
+  InvokeAI has measured it on an RTX 4090 and, for MiniMax H3, an RTX 5090; the other generations use the kernels
+  SageAttention picks for them, which InvokeAI has not validated (on RTX 30-series cards, its Triton kernel). Jetson
+  Orin is not supported.
 - **SageAttention 2.2, installed separately.** InvokeAI was validated with 2.2.0. The `sageattention` package on PyPI is
   the older SageAttention 1 and is not used.
 - **Triton**, which InvokeAI's CUDA extra includes on Windows x64, Windows ARM64 and Linux (on Windows the
