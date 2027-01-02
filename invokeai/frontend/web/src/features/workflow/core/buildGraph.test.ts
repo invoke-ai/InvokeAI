@@ -300,7 +300,7 @@ describe('compileProjectGraph', () => {
     expect(backendGraph?.nodes[sourceId]).toMatchObject({ type: 'source', use_cache: true, value: 'hello' });
     // The connected input's direct value must not be sent alongside the edge.
     expect(backendGraph?.nodes[sinkId]).not.toHaveProperty('text');
-    expect(backendGraph?.edges).toMatchObject([
+    expect(backendGraph?.edges).toEqual([
       { destination: { field: 'text', node_id: sinkId }, source: { field: 'out', node_id: sourceId }, type: 'default' },
     ]);
   });
@@ -823,8 +823,12 @@ describe('node settings in a compiled graph', () => {
     expect(field).toMatchObject({ isConnected: false, isLocked: false });
     expect(Object.values(document.form.elements).filter((element) => element.type === 'node-field')).toHaveLength(1);
     expect(backendGraph?.nodes.flag).toMatchObject({ value: true });
-    expect(backendGraph?.edges).toMatchObject([
-      { destination: { field: 'use_cache', node_id: 'image' }, source: { field: 'value', node_id: 'flag' } },
+    expect(backendGraph?.edges).toEqual([
+      {
+        destination: { field: 'use_cache', node_id: 'image' },
+        source: { field: 'value', node_id: 'flag' },
+        type: 'default',
+      },
     ]);
   });
 
