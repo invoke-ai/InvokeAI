@@ -14,7 +14,7 @@ class FakeGlmModel(torch.nn.Module):
         self.repaired = False
         self.forward_input_device: torch.device | None = None
 
-    def forward(self, input_ids: torch.Tensor, output_hidden_states: bool = False):
+    def forward(self, input_ids: torch.Tensor, output_hidden_states: bool = False, use_cache: bool | None = None):
         assert output_hidden_states
         if not self.repaired:
             raise RuntimeError("model must be repaired before forward")

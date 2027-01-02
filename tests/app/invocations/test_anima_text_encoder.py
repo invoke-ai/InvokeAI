@@ -24,7 +24,13 @@ class FakeQwen3Encoder(torch.nn.Module):
     def device(self) -> torch.device:
         return torch.device("cpu")
 
-    def forward(self, input_ids: torch.Tensor, attention_mask=None, output_hidden_states: bool = False):
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask=None,
+        output_hidden_states: bool = False,
+        use_cache: bool | None = None,
+    ):
         assert output_hidden_states
         self.forward_input_device = input_ids.device
         hidden = input_ids.unsqueeze(-1).float()

@@ -21,6 +21,8 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import LTX2Co
 # 1.74 GiB against 0.36 GiB. The multipliers below count the copies each stage holds at once -- the
 # tower keeps every layer's output and then the stacked tensor, the connectors normalize, scale and
 # project the stack per modality -- and the bases cover the rest, with 16-26% margin.
+# The tower's figure includes a KV cache (0.33 GiB) that `encode_hidden_states` turns off, so its base is that much
+# too high; lowering it takes a new measurement.
 _TOWER_STATE_COPIES = 2
 _TOWER_BASE_BYTES = 1536 * 2**20
 _CONNECTOR_STATE_COPIES = 4
@@ -82,6 +84,7 @@ def encode_hidden_states(
         input_ids=inputs.input_ids.to(device),
         attention_mask=attention_mask,
         output_hidden_states=True,
+        use_cache=False,
     )
     return torch.stack(outputs.hidden_states, dim=-1).flatten(2, 3), attention_mask
 
