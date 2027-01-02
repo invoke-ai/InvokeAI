@@ -17,7 +17,9 @@ from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.shared.database.types import now_text
 
 _BOARD_OF = select(board_videos.c.board_id).where(board_videos.c.video_name == bindparam("video_name"))
-_REMOVE = delete(board_videos).where(board_videos.c.video_name == bindparam("video_name"))
+_REMOVE = delete(board_videos).where(
+    board_videos.c.video_name == bindparam("video_name"), board_videos.c.board_id == bindparam("board_id")
+)
 # Both counts in one pass, as the gallery's views list videos: those either view lists, and those Uploads lists
 # (assets). An OTHER video, which neither view shows, is in neither count.
 _COUNTS = (
@@ -67,9 +69,9 @@ class BoardVideoQueries(QueryModule):
         )
 
     @write
-    def remove(self, conn: Connection, video_name: str) -> None:
-        """Takes the video off whichever board it is on."""
-        conn.execute(_REMOVE, {"video_name": video_name})
+    def remove(self, conn: Connection, video_name: str, board_id: str) -> bool:
+        """Takes the video off this board; whether it was on it."""
+        return conn.execute(_REMOVE, {"video_name": video_name, "board_id": board_id}).rowcount > 0
 
     @read
     def board_of(self, conn: Connection, video_name: str) -> Optional[str]:

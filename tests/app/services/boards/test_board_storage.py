@@ -417,8 +417,10 @@ def test_a_video_is_on_one_board_at_a_time_and_counted_by_category(
     assert board_videos.get_counts_for_board(first) == (1, 1)  # asset.mp4
     assert board_videos.get_counts_for_board(second) == (1, 0)
 
-    board_videos.remove_video_from_board(general)
+    assert board_videos.remove_video_from_board(general, first) is False
+    assert board_videos.get_board_for_video(general) == second
 
+    assert board_videos.remove_video_from_board(general, second) is True
     assert board_videos.get_board_for_video(general) is None
 
 

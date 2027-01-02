@@ -1230,10 +1230,20 @@ def remove_video_from_board(
 ) -> RemoveVideosFromBoardResult:
     # The video's owner may always take it off a board; anyone else needs to manage the board's items, as for
     # images.
+    # Read the board before authorizing, never after: read later, the delete could be scoped to a board the video
+    # reached after the check.
     old_board_id = ApiDependencies.invoker.services.board_video_records.get_board_for_video(video_name)
     _assert_video_action(video_name, current_user, ItemAction.RemoveFromBoard)
     try:
-        ApiDependencies.invoker.services.board_video_records.remove_video_from_board(video_name=video_name)
+        services = ApiDependencies.invoker.services
+        removed = old_board_id is not None and services.board_video_records.remove_video_from_board(
+            video_name=video_name, board_id=old_board_id
+        )
+        # With nothing deleted, the answer depends on where the video is now, as for images.
+        if not removed:
+            moved = services.board_video_records.get_board_for_video(video_name) is not None
+            if moved or not services.video_records.exists(video_name):
+                return RemoveVideosFromBoardResult(removed_videos=[], affected_boards=[])
         return RemoveVideosFromBoardResult(
             removed_videos=[video_name],
             affected_boards=list({old_board_id or "none", "none"}),

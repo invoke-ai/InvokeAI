@@ -1036,7 +1036,9 @@ def test_remove_video_from_board_succeeds_for_video_owner_on_foreign_private_boa
         headers={"Authorization": f"Bearer {user2_token}"},
     )
     assert response.status_code == status.HTTP_200_OK
-    mock_invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(video_name="uploaded.mp4")
+    mock_invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(
+        video_name="uploaded.mp4", board_id="user1-private-board"
+    )
 
 
 def test_remove_video_from_board_succeeds_for_board_owner_of_non_owned_video(
@@ -1059,7 +1061,9 @@ def test_remove_video_from_board_succeeds_for_board_owner_of_non_owned_video(
         headers={"Authorization": f"Bearer {user1_token}"},
     )
     assert response.status_code == status.HTTP_200_OK
-    mock_invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(video_name="stranded.mp4")
+    mock_invoker.services.board_video_records.remove_video_from_board.assert_called_once_with(
+        video_name="stranded.mp4", board_id=board_id
+    )
 
 
 @pytest.mark.parametrize("general_access", ["restricted", "viewer", "contributor"])
