@@ -24,7 +24,7 @@ from invokeai.backend.patches.lora_conversions.ernie_image_lora_constants import
     ernie_image_weight_shape,
     split_ernie_image_lora_key,
 )
-from invokeai.backend.patches.lora_conversions.flux3_lora_constants import update_shape
+from invokeai.backend.patches.lora_conversions.lora_key_parse import update_shape
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 
 
