@@ -93,7 +93,7 @@ export const CANVAS_SETTINGS: readonly CanvasBooleanSetting[] = [
   {
     defaultValue: true,
     key: CANVAS_CHECKERBOARD_KEY,
-    labelKey: 'widgets.canvas.settings.checkerboard',
+    labelKey: 'widgets.canvas.settings.showBackground',
     section: 'display',
     store: 'checkerboard',
   },
@@ -119,6 +119,12 @@ export const CANVAS_SETTINGS: readonly CanvasBooleanSetting[] = [
     store: 'ruleOfThirds',
   },
 ];
+
+export const CANVAS_BACKGROUND_STYLE_KEY = 'backgroundStyle';
+export const CANVAS_BACKGROUND_STYLES = ['checkerboard', 'dynamicGrid'] as const;
+
+export const readCanvasBackgroundStyle = (values: ResolvedValues | undefined): 'checkerboard' | 'dynamicGrid' =>
+  values?.[CANVAS_BACKGROUND_STYLE_KEY] === 'dynamicGrid' ? 'dynamicGrid' : 'checkerboard';
 
 /** Feeds the engine's `scrollInput` store; a select, so it stays outside `CANVAS_SETTINGS`. */
 export const CANVAS_SCROLL_INPUT_KEY = 'scrollInput';

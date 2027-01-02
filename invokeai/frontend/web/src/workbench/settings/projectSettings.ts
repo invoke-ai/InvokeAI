@@ -59,6 +59,7 @@ export const getLayeredSettings = (): LayeredSettingsTable =>
     },
     widgetValues: {
       canvas: {
+        backgroundStyle: oneOf('checkerboard', ['dynamicGrid']),
         bboxOverlay: typedBoolean(false),
         clipToBbox: typedBoolean(false),
         invertBrushSizeScroll: typedBoolean(false),

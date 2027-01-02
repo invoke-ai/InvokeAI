@@ -4857,7 +4857,12 @@
       "selectStagedCandidate": "Select staged candidate {{number}}",
       "settings": {
         "bboxOverlay": "Dim outside frame",
-        "checkerboard": "Checkerboard background",
+        "showBackground": "Show background",
+        "backgroundStyle": "Background style",
+        "backgroundStyleOptions": {
+          "checkerboard": "Checkerboard",
+          "dynamicGrid": "Dynamic grid"
+        },
         "clipToBbox": "Clip strokes to frame",
         "clearCaches": "Clear caches",
         "grid": "Show grid",

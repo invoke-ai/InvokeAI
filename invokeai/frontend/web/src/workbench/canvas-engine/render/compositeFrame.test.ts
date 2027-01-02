@@ -274,10 +274,16 @@ describe('the staged candidate', () => {
 });
 
 describe('compositor options', () => {
-  it('omits the checkerboard while the toggle is off', () => {
+  it('selects the dynamic grid in place of the checkerboard and hides it with the background toggle', () => {
+    harness.stores.dynamicGrid.set(true);
+    draw();
+    expect(lastCompositeOptions().checkerboardTile).toBeNull();
+    expect(lastCompositeOptions().dynamicGrid).toBeDefined();
+
     harness.stores.checkerboard.set(false);
     draw();
     expect(lastCompositeOptions().checkerboardTile).toBeNull();
+    expect(lastCompositeOptions().dynamicGrid).toBeUndefined();
   });
 
   it('skips a layer with an open text-edit session so the portal is not double-drawn', () => {

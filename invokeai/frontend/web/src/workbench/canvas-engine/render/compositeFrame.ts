@@ -322,12 +322,21 @@ export const createCompositeFrame = (deps: CreateCompositeFrameDeps): CompositeF
 
       let usedMaskScratch = false;
       const started = quality && !unchanged ? performance.now() : 0;
+      const showBackground = stores.checkerboard.get();
+      const showDynamicGrid = showBackground && stores.dynamicGrid.get();
       compositeDocument(screen, doc, layerCache, view, {
         damage: frameDamage,
         adjustedSurface: deps.getAdjustedSurface,
         groupSurface: deps.getGroupSurface,
         backend: deps.backend,
-        checkerboardTile: stores.checkerboard.get() ? deps.getCheckerboardTile() : null,
+        checkerboardTile: showBackground && !showDynamicGrid ? deps.getCheckerboardTile() : null,
+        dynamicGrid: showDynamicGrid
+          ? {
+              zoom,
+              dpr: viewport.getDpr(),
+              colors: stores.dynamicGridColors.get(),
+            }
+          : undefined,
         clipRect: isolatedGuard && samPreview ? samPreview.rect : null,
         controlView: isolatedGuard ? null : deps.getControlView(),
         damageSince: layerCache.damageSince,

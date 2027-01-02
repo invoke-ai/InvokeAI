@@ -176,6 +176,36 @@ describe('compositeDocument', () => {
     expect(typeof styles[0]).toBe('object');
   });
 
+  it.each([
+    { zoom: 1.5, firstFineLineX: 29 },
+    { zoom: 2, firstFineLineX: 21 },
+  ])('anchors the dynamic background to the document at zoom $zoom', ({ zoom, firstFineLineX }) => {
+    const backend = createTestStubRasterBackend();
+    const caches = createLayerCacheStore(backend);
+    caches.getOrCreate('raster', 10, 10);
+    const target = backend.createSurface(100, 100);
+
+    compositeDocument(
+      target,
+      makeDoc([rasterLayer('raster')]),
+      caches,
+      { ...VIEW, a: zoom, d: zoom, e: 5 },
+      {
+        backend,
+        dynamicGrid: { zoom, dpr: 1, colors: { coarse: '#ffffff', fine: '#808080' } },
+      }
+    );
+
+    const layerDraw = target.callLog.findIndex((entry) => entry.op === 'drawImage');
+    const beforeLayer = target.callLog.slice(0, layerDraw);
+    expect(layerDraw).toBeGreaterThan(0);
+    expect(
+      beforeLayer.find((entry) => entry.op === 'moveTo' && typeof entry.args[0] === 'number' && entry.args[0] > 5)?.args
+    ).toEqual([firstFineLineX, 0]);
+    expect(beforeLayer.some((entry) => entry.op === 'moveTo' && entry.args[0] === 5)).toBe(true);
+    expect(beforeLayer.filter((entry) => entry.op === 'stroke')).toHaveLength(2);
+  });
+
   it('colorizes the mask alpha via source-in on an intermediate surface', () => {
     const base = createTestStubRasterBackend();
     const created: StubRasterSurface[] = [];

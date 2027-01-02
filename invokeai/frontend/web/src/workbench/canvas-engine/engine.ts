@@ -381,7 +381,9 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     canRedo: stores.canRedo,
     canUndo: stores.canUndo,
     checkerboard: stores.checkerboard,
+    dynamicGrid: stores.dynamicGrid,
     checkerColors: stores.checkerColors,
+    dynamicGridColors: stores.dynamicGridColors,
     clipToBbox: stores.clipToBbox,
     colorPickerOptions: stores.colorPickerOptions,
     colorPair: stores.colorPair,
@@ -1924,6 +1926,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   };
   const unsubscribeBrushOptions = subscribeSizeChange(stores.brushOptions, 'brush');
   const unsubscribeEraserOptions = subscribeSizeChange(stores.eraserOptions, 'eraser');
+  const unsubscribeDynamicGrid = stores.dynamicGrid.subscribe(() => scheduler.invalidate({ all: true }));
+  const unsubscribeDynamicGridColors = stores.dynamicGridColors.subscribe(() => scheduler.invalidate({ all: true }));
   const unsubscribeCheckerboard = stores.checkerboard.subscribe(() => scheduler.invalidate({ all: true }));
   const unsubscribeControlViewLock = stores.documentEditingLocked.subscribe(() => {
     if (stores.documentEditingLocked.get()) {
@@ -2719,6 +2723,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(unsubscribeBrushOptions);
     cleanup.run(unsubscribeEraserOptions);
     cleanup.run(unsubscribeCheckerboard);
+    cleanup.run(unsubscribeDynamicGrid);
+    cleanup.run(unsubscribeDynamicGridColors);
     cleanup.run(unsubscribeTransformReveal);
     cleanup.run(unsubscribeFloatReveal);
     cleanup.run(unsubscribeControlViewLock);
