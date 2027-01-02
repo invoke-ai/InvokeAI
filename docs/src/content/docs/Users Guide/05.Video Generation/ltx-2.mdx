@@ -1,6 +1,6 @@
 ---
 title: LTX-2
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-30
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -112,6 +112,22 @@ LTX-2 generates picture and soundtrack as one sequence, so it can hold either st
 * **Video-to-audio** keeps the clip's frames fixed and generates a soundtrack. The output is your original footage, frame for frame, with the generated soundtrack muxed in.
 
 Both run on the single-pass canvases only. Guidance applies as usual on Dev; in particular **Audio CFG** is the one that steers a video-to-audio soundtrack toward the prompt.
+
+## IC-LoRAs
+
+An **IC-LoRA** (in-context LoRA) turns one clip into another: day into night, a street into the same street without people, a dry road into a flooded one. LTX-2 reads your clip beside the one it generates, frame for frame, so motion and framing follow the source while the part the IC-LoRA was trained on changes.
+
+Use the **Video to Video - LTX-2** [workflow](/users-guide/video-generation/video-workflows/#bundled-ltx-2-workflows). In a graph of your own, the **Reference Conditioning - LTX-2** node encodes the clip: it takes the transformer from **Apply LoRA - LTX-2**, and its output goes into Denoise. The Video panel has no slot for a reference, and an IC-LoRA added to its LoRA list runs without one, which gives you an unrelated clip. That is also what **Recall parameters** sets up from a finished clip: it restores the prompt, the settings and the LoRA, not the reference.
+
+* **Where to get them.** Lightricks publishes IC-LoRAs for LTX-2.5 on Hugging Face as `LTX-2.5-22b-IC-LoRA-…`. The repositories are license-gated: accept the license there and install with a Hugging Face token. Each model page says what to write in the prompt and which sizes, lengths and settings the LoRA was trained for; follow it, because the results depend on it.
+* **Dev or Distilled.** Both run them. Distilled runs without guidance, so a change can come out weaker there. If it does, describe the result you want more plainly, or use Dev with the CFG the model page recommends.
+* **Frame rate and length.** The clip is read from its first frame at its own frame rate, without resampling, so generate at that rate. The model pages name the rate the LoRA was trained at, mostly 24 fps; convert a clip that runs much faster before you upload it. A clip shorter than the frame count ends the video with it.
+* **Size.** The model pages name training sizes between 768×448 and 1024×576, so start at 512p. Most IC-LoRAs read the clip at the generation's size. Some read a smaller one, such as Lightricks' Pixel Spatial Upscaler at half size; the node reads this from the LoRA's file and resizes the clip. The canvas then has to be a multiple of 64 instead of 32: 512p meets that for a 16:9 clip, 768p for a 4:3 one.
+* **Still pictures.** An IC-LoRA that works from a picture, such as a reference sheet of characters and props, takes it on the node's **Image** input. The picture is held for the whole length.
+* **Cost.** The clip takes as many tokens as the generation (a quarter of them at half size), so a step costs about as much as for a video twice as long. It needs more memory than that: on an RTX 4090 at 1248×704 and 121 frames, about 10 GB beside the model's weights.
+* **Soundtrack.** It is generated along with the picture. The source clip's own is not carried over.
+
+An IC-LoRA's layers have the same names and sizes as those of a LoRA for the older LTX-Video 13B, so Invoke tells them apart by the file's header. A file whose header names neither the LTX-2 version nor a reference scale installs as an unknown model. An IC-LoRA installed with an earlier version of Invoke was also registered as unknown: select it in the Model Manager and use **Re-identify model**.
 
 ## Installing LTX-2
 

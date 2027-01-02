@@ -60,6 +60,7 @@ from invokeai.backend.patches.lora_conversions.ltx2_lora_constants import (
     has_ltx2_lora_keys,
     has_non_ltx2_architecture_keys,
     has_unsupported_ltx2_lora_variant_keys,
+    is_ltx2_video_only_lora,
 )
 from invokeai.backend.patches.lora_conversions.lycoris_flat_lora_constants import LycorisFlatFamily, lycoris_flat_family
 from invokeai.backend.patches.lora_conversions.minimax_h3_lora_constants import (
@@ -699,7 +700,7 @@ LORA_FAMILIES: tuple[LoRAFamily, ...] = (
         "LTX-2",
         ModelType.LoRA,
         (BaseModelType.LTX2,),
-        owns=lambda p: has_ltx2_lora_keys(p.keys),
+        owns=lambda p: has_ltx2_lora_keys(p.keys) or is_ltx2_video_only_lora(p.state_dict, p.metadata),
         judge=_judge_ltx2,
         convert=_convert_ltx2,
     ),

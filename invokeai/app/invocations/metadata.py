@@ -406,6 +406,7 @@ GENERATION_MODES = Literal[
     "ltx2_lf2v",
     "ltx2_flf2v",
     "ltx2_extend_video",
+    "ltx2_ref2v",
     "minimax_h3_lf2v",
     "minimax_h3_flf2v",
     "minimax_h3_extend_video",

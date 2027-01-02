@@ -335,7 +335,8 @@ approval, then add your HuggingFace token under **API Keys** in the Model Manage
 | Qwen-Image, Krea-2, Wan 2.2, Anima | ✓ (LyCORIS/kohya and Diffusers PEFT, including LoKR, and for Qwen-Image LoHA, where noted on the family page) | Qwen-Image (single-file checkpoint: Fun and InstantX ControlNet Unions; InstantX Inpainting is refused), Anima (ControlNet-LLLite) | Krea-2 Control LoRA |
 | Qwen-Image-2.1 | ✓ (ComfyUI, diffusers/PEFT and kohya, including LoKR, LoHA and DoRA as noted on the family page) | ✗ | |
 | FLUX.3 | ✓ (diffusers/PEFT, ComfyUI and ai-toolkit files and Diffusers folders, including DoRA, and LoKR and LoHA under diffusers or BFL module names; LyCORIS's flattened `lycoris_…` names are not recognized, and PEFT LoKr/LoHa adapters with a diffusers header and distillation extracts are refused, as noted on the family page) | ✗ | |
-| LTX-2, MiniMax H3, MiniMax-H3-Image | ✓ (plain low-rank; LoKR, LoHA and DoRA are refused) | ✗ | |
+| LTX-2 | ✓ (plain low-rank; LoKR, LoHA and DoRA are refused) | ✗ | IC-LoRA (video stream only; recognized by its header) |
+| MiniMax H3, MiniMax-H3-Image | ✓ (plain low-rank; LoKR, LoHA and DoRA are refused) | ✗ | |
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR and LoHA too, DoRA is refused) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G too; DoRA is refused; on Diffusers, native safetensors and GGUF mains) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya and diffusers files and Diffusers folders, LoKR too; DoRA is refused, LoHA is not recognized; a diffusers file's header scale is applied, and headers with `rank_pattern`/`alpha_pattern`, a non-LoRA `peft_type` or malformed JSON are refused) | ✗ | |

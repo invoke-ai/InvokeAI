@@ -31,8 +31,6 @@ from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
 from invokeai.backend.patches.lora_conversions.ltx2_lora_constants import (
     LTX2_LORA_TRANSFORMER_PREFIX,
-    has_ltx2_lora_keys,
-    has_non_ltx2_architecture_keys,
     has_unsupported_ltx2_lora_variant_keys,
     is_ltx2_diffusers_top_level_path,
 )
@@ -49,12 +47,6 @@ _PEFT_PREFIXES_TO_STRIP = (
     "diffusion_model.",
     "transformer.",
 )
-
-
-def is_state_dict_likely_in_ltx2_format(state_dict: Dict[str, torch.Tensor]) -> bool:
-    """Heuristic: does this state dict look like an LTX-2 LoRA in the published layout?"""
-    str_keys = [k for k in state_dict.keys() if isinstance(k, str)]
-    return has_ltx2_lora_keys(str_keys) and not has_non_ltx2_architecture_keys(str_keys)
 
 
 def lora_model_from_ltx2_state_dict(state_dict: Dict[str, torch.Tensor], alpha: float | None = None) -> ModelPatchRaw:

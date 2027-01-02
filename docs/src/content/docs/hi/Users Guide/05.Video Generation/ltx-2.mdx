@@ -1,6 +1,6 @@
 ---
 title: LTX-2
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-30
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -112,6 +112,22 @@ LTX-2 picture और soundtrack को एक sequence के रूप मे�
 * **Video-to-audio** clip के frames स्थिर रखता है और एक soundtrack जनरेट करता है। Output आपकी मूल footage है, frame दर frame, जिसमें जनरेट किया गया soundtrack mux किया गया है।
 
 दोनों सिर्फ़ single-pass canvases पर चलते हैं। Dev पर guidance हमेशा की तरह लागू होती है; खास तौर पर **Audio CFG** वह है जो video-to-audio soundtrack को prompt की ओर निर्देशित करता है।
+
+## IC-LoRAs
+
+एक **IC-LoRA** (in-context LoRA) एक clip को दूसरी में बदलता है: दिन को रात में, किसी सड़क को बिना लोगों वाली उसी सड़क में, सूखी सड़क को पानी से भरी सड़क में। LTX-2 आपकी clip को जनरेट हो रही clip के साथ-साथ, frame दर frame पढ़ता है, इसलिए motion और framing मूल clip के अनुसार रहते हैं और सिर्फ़ वही हिस्सा बदलता है जिसके लिए IC-LoRA train किया गया है।
+
+**Video to Video - LTX-2** [workflow](/users-guide/video-generation/video-workflows/#bundled-ltx-2-workflows) इस्तेमाल करें। अपने graph में **Reference Conditioning - LTX-2** node clip को encode करता है: यह transformer को **Apply LoRA - LTX-2** से लेता है, और इसका output Denoise में जाता है। Video panel में reference के लिए कोई जगह नहीं है; उसकी LoRA list में जोड़ा गया IC-LoRA बिना reference के चलता है और आपकी clip से असंबंधित clip देता है। तैयार clip से **Recall parameters** भी यही सेट करता है: वह prompt, settings और LoRA वापस लाता है, reference नहीं।
+
+* **कहाँ से लें।** Lightricks LTX-2.5 के IC-LoRAs को Hugging Face पर `LTX-2.5-22b-IC-LoRA-…` नाम से प्रकाशित करता है। ये repositories license-gated हैं: वहाँ license स्वीकार करें और Hugging Face token के साथ इंस्टॉल करें। हर model page बताता है कि prompt में क्या लिखना है और LoRA किन sizes, लंबाइयों और settings के लिए train किया गया है; उसका पालन करें, क्योंकि नतीजे इसी पर निर्भर करते हैं।
+* **Dev या Distilled।** दोनों इन्हें चलाते हैं। Distilled बिना guidance के चलता है, इसलिए वहाँ बदलाव कमज़ोर आ सकता है। ऐसा हो तो मनचाहा नतीजा ज़्यादा साफ़ शब्दों में लिखें, या Dev को उस CFG के साथ इस्तेमाल करें जो model page सुझाता है।
+* **Frame rate और लंबाई।** Clip अपने पहले frame से, अपनी ही frame rate पर, बिना resampling के पढ़ी जाती है, इसलिए उसी rate पर जनरेट करें। Model pages वह rate बताते हैं जिस पर LoRA train किया गया था, ज़्यादातर 24 fps; इससे कहीं तेज़ clip को अपलोड करने से पहले convert करें। Frames की संख्या से छोटी clip वीडियो को अपने साथ ही खत्म कर देती है।
+* **Size।** Model pages 768×448 और 1024×576 के बीच के training sizes बताते हैं, इसलिए 512p से शुरू करें। ज़्यादातर IC-LoRAs clip को generation के size पर पढ़ते हैं। कुछ छोटी clip पढ़ते हैं, जैसे Lightricks का Pixel Spatial Upscaler आधे size पर; node यह LoRA की फ़ाइल से पढ़ता है और clip का size बदलता है। तब canvas को 32 की जगह 64 का multiple होना चाहिए, जो 16:9 clip के लिए 512p और 4:3 clip के लिए 768p से मिलता है।
+* **स्थिर इमेज।** जो IC-LoRA किसी इमेज से काम करता है, जैसे characters और props की reference sheet, उसे वह node के **Image** input पर मिलती है। इमेज पूरी लंबाई तक स्थिर रखी जाती है।
+* **लागत।** Clip उतने ही tokens लेती है जितने generation (आधे size पर उसका एक चौथाई), इसलिए एक step लगभग उतना ही महँगा है जितना दोगुने लंबे वीडियो का। Memory इससे ज़्यादा चाहिए: RTX 4090 पर 1248×704 और 121 frames में model के weights के अलावा लगभग 10 GB।
+* **Soundtrack।** यह picture के साथ जनरेट होता है। मूल clip का soundtrack नहीं रखा जाता।
+
+किसी IC-LoRA की layers के नाम और sizes पुराने LTX-Video 13B के LoRA जैसे ही होते हैं, इसलिए Invoke उन्हें फ़ाइल के header से पहचानता है। जिस फ़ाइल का header न LTX-2 version बताता है और न reference scale, वह unknown model के रूप में इंस्टॉल होती है। Invoke के किसी पुराने version से इंस्टॉल किया गया IC-LoRA भी unknown के रूप में दर्ज हुआ था: उसे Model Manager में चुनें और **Re-identify model** इस्तेमाल करें।
 
 ## LTX-2 इंस्टॉल करना
 

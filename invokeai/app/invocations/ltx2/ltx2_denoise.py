@@ -20,6 +20,7 @@ from invokeai.app.invocations.fields import (
     LTX2AudioConditioningField,
     LTX2ConditioningField,
     LTX2FullVideoConditioningField,
+    LTX2ReferenceConditioningField,
     LTX2VideoConditioningField,
     MetadataField,
     OutputField,
@@ -45,8 +46,15 @@ from invokeai.backend.ltx2.constants import (
     LTX2_MODALITY_SCALE,
     LTX2_STAGE_2_NOISE_SCALE,
     LTX2_STG_SCALE,
+    LTX2_TOKEN_MODULATION_BYTES,
 )
-from invokeai.backend.ltx2.denoise import build_denoise_state, build_refine_state, denoise, preview_latent_frame
+from invokeai.backend.ltx2.denoise import (
+    LTX2Reference,
+    build_denoise_state,
+    build_refine_state,
+    denoise,
+    preview_latent_frame,
+)
 from invokeai.backend.ltx2.guidance import LTX2Guidance
 from invokeai.backend.ltx2.packing import (
     latent_frame_count,
@@ -114,7 +122,7 @@ class LTX2DenoiseOutput(MetadataOutput):
     title="Denoise - LTX-2",
     tags=["ltx", "ltx2", "video", "audio", "denoise"],
     category="latents",
-    version="1.6.0",
+    version="1.7.0",
     classification=Classification.Prototype,
 )
 class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -171,6 +179,12 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
         description=FieldDescriptions.ltx2_full_video_conditioning,
         input=Input.Connection,
         title="Video Conditioning",
+    )
+    reference_conditioning: LTX2ReferenceConditioningField | None = InputField(
+        default=None,
+        description=FieldDescriptions.ltx2_reference_conditioning,
+        input=Input.Connection,
+        title="Reference Conditioning",
     )
     width: int = InputField(default=1248, gt=0, multiple_of=LTX2_CANVAS_MULTIPLE, description="Canvas width.")
     height: int = InputField(default=704, gt=0, multiple_of=LTX2_CANVAS_MULTIPLE, description="Canvas height.")
@@ -261,7 +275,9 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
         return patch_specs
 
     @staticmethod
-    def _estimate_working_memory(video_rows: int, audio_rows: int, patch_bytes: int = 0) -> int:
+    def _estimate_working_memory(
+        video_rows: int, audio_rows: int, patch_bytes: int = 0, *, conditioned: bool = False
+    ) -> int:
         """Estimate peak transformer activation bytes so the model cache reserves enough headroom.
 
         The 22B transformer is partially loaded on any card this runs on, and without a hint the
@@ -287,9 +303,14 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
         looks generous at small canvases and converges on the measurement exactly where running out
         would be most expensive. The base additionally covers block weights arriving on device under
         partial loading, which a fully resident measurement does not see.
+
+        ``conditioned`` says a video token is held, which gives every one of them its own timestep:
+        see ``LTX2_TOKEN_MODULATION_BYTES``. All the points above are runs with nothing held.
         """
         MiB = 1024**2
         estimated = video_rows * int(MiB // 4.5) + audio_rows * (MiB // 10) + 1024**3
+        if conditioned:
+            estimated += video_rows * LTX2_TOKEN_MODULATION_BYTES
         if patch_bytes > 0:
             # `patch_bytes` is what the patches actually weigh, and is passed as zero unless they
             # will be sidecar-patched: the direct path returns each patch to the CPU as it goes, so
@@ -314,10 +335,9 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             # minority case rather than a claim about this run. On a distilled checkpoint `auto` has
             # already resolved correctly and saying anything would be simply wrong.
             context.logger.info(
-                "LTX-2 schedule is Auto with %d LoRA(s) applied. Auto follows the checkpoint, which a LoRA "
-                "does not change -- if one of these is a step-distillation LoRA, set Schedule to 'Distilled' "
-                "or the run will sample its step count on the guided schedule.",
-                len(self.transformer.loras),
+                f"LTX-2 schedule is Auto with {len(self.transformer.loras)} LoRA(s) applied. Auto follows the "
+                "checkpoint, which a LoRA does not change -- if one of these is a step-distillation LoRA, set "
+                "Schedule to 'Distilled' or the run will sample its step count on the guided schedule."
             )
         if self.transformer.variant is None:
             raise ValueError(
@@ -424,8 +444,16 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             )
         return context.tensors.load(self.video_conditioning.latents_name)
 
+    def _load_reference(self, context: InvocationContext) -> LTX2Reference | None:
+        field = self.reference_conditioning
+        if field is None:
+            return None
+        return LTX2Reference(latents=context.tensors.load(field.latents_name), downscale_factor=field.downscale_factor)
+
     def _build_metadata(self) -> MetadataField:
-        if (
+        if getattr(self, "reference_conditioning", None) is not None:
+            gen_mode = "ltx2_ref2v"
+        elif (
             getattr(self, "video_conditioning", None) is not None
             and getattr(self, "keyframe_conditioning", None) is not None
         ):
@@ -530,6 +558,33 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
                 {"fps": (self.full_video_conditioning.fps, self.fps)},
             )
 
+        if self.reference_conditioning is not None:
+            if not self.transformer.loras:
+                raise ValueError(
+                    "The reference is wired, but no LoRA is applied to this node's transformer, so the model would not "
+                    "follow it. Wire the transformer from the Apply LoRA node, as for Reference Conditioning - LTX-2."
+                )
+            self._require_matching(
+                "Reference Conditioning - LTX-2",
+                {
+                    "width": (self.reference_conditioning.width, self.width),
+                    "height": (self.reference_conditioning.height, self.height),
+                },
+                {},
+            )
+            # A reference may end before the clip does, but not outlast it.
+            if self.reference_conditioning.num_frames > self.num_frames:
+                raise ValueError(
+                    f"The reference covers {self.reference_conditioning.num_frames} frames but this denoise makes "
+                    f"{self.num_frames}. Take Reference Conditioning - LTX-2's num_frames output, or give it this count."
+                )
+            source_fps = self.reference_conditioning.fps
+            if source_fps is not None and abs(source_fps - self.fps) > 0.01:
+                context.logger.warning(
+                    f"The reference clip runs at {source_fps:g} fps and this generation at {self.fps:g}. It is read "
+                    "frame for frame, so the result plays at another speed than the clip."
+                )
+
         distilled = self._resolve_distilled(context)
         guidance = self._resolve_guidance(context, distilled)
         if distilled and self.steps != LTX2_DISTILLED_STEPS:
@@ -576,6 +631,7 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
                 keyframe_latent_index=keyframe_index,
                 keyframe_strength=self.keyframe_conditioning.strength if self.keyframe_conditioning else 1.0,
                 audio_prefix_latents=audio_prefix_latents,
+                reference=self._load_reference(context),
             )
         else:
             state = build_denoise_state(
@@ -602,6 +658,7 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
                     if self.full_video_conditioning is not None
                     else None
                 ),
+                reference=self._load_reference(context),
             )
 
         device = TorchDevice.choose_torch_device()
@@ -631,8 +688,9 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
 
         estimated_working_memory = self._estimate_working_memory(
             # The sequence as built, not the grid: a held keyframe rides on the end of it and is
-            # attended over in every forward -- 858 rows on top of 13728 at 1248x704 x121 -- and the
-            # fit is tightest exactly where running out is most expensive.
+            # attended over in every forward -- 858 rows on top of 13728 at 1248x704 x121, and a
+            # reference clip as many again as the generation -- and the fit is tightest exactly where
+            # running out is most expensive.
             state.video_latents.shape[1],
             state.audio_latents_count,
             # The patches' own byte count, not a per-LoRA guess. This reservation is subtracted from
@@ -640,6 +698,7 @@ class LTX2DenoiseInvocation(BaseInvocation, WithMetadata):
             # fewer resident transformer weights, and a blind constant large enough for the rank-450
             # distilled accelerator (8.3 GiB) would cost a rank-16 style LoRA the same.
             sidecar_patch_bytes,
+            conditioned=state.conditioning_mask is not None,
         )
         # An int8-convrot, nvfp4 or GGUF build materializes each linear's dequantized weight inside the
         # forward, which the model's resident size does not account for. Read from the unlocked model,

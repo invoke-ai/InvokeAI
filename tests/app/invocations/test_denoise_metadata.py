@@ -1391,6 +1391,15 @@ def test_generation_mode_inference_and_upstream_preservation() -> None:
         .root["generation_mode"]
         == "ltx2_v2a"
     )
+    # A first frame beside the reference only steers how the reference is turned into the clip.
+    assert (
+        ltx_node.model_copy(
+            update={"reference_conditioning": SimpleNamespace(), "video_conditioning": SimpleNamespace()}
+        )
+        ._build_metadata()
+        .root["generation_mode"]
+        == "ltx2_ref2v"
+    )
 
     h3_node = MiniMaxH3DenoiseInvocation.model_construct(
         transformer=MiniMaxH3TransformerField(transformer=tf_id, loras=[], adaln_overlay=None),

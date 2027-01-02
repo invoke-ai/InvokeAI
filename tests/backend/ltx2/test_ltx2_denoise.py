@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from diffusers.models.transformers.transformer_ltx2 import LTX2AudioVideoRotaryPosEmbed
 
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.ltx2.constants import (
@@ -15,6 +16,7 @@ from invokeai.backend.ltx2.constants import (
     LTX2_STAGE_2_NOISE_SCALE,
 )
 from invokeai.backend.ltx2.denoise import (
+    LTX2Reference,
     _step_noise,
     build_denoise_state,
     build_refine_state,
@@ -352,7 +354,7 @@ def test_a_keyframe_rides_on_the_end_of_the_sequence_and_is_trimmed_off_the_resu
     transformer = TransformerStub(target=torch.randn(1, ROWS, LTX2_LATENT_CHANNELS))
     extra = LATENT[1] * LATENT[2]
 
-    assert state.keyframe_tokens == extra
+    assert state.appended_tokens == extra
     assert state.video_latents.shape[1] == ROWS + extra
 
     video, _ = _denoise(transformer, state, LTX2Guidance(**OFF))
@@ -376,7 +378,7 @@ def test_a_keyframe_is_presented_clean_at_every_forward_and_keeps_its_value() ->
     for call in transformer.calls:
         held = call["hidden_states"].float()[:, ROWS:]
         assert torch.allclose(held, packed, atol=1e-5)
-        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(state.keyframe_tokens))
+        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(state.appended_tokens))
         assert (call["timestep"][0, :ROWS] > 0).all()
 
 
@@ -408,7 +410,7 @@ def test_a_first_frame_and_a_keyframe_compose_into_first_to_last_interpolation()
     anchor_rows = LATENT[1] * LATENT[2]
     for call in transformer.calls:
         assert torch.equal(call["timestep"][0, :anchor_rows], torch.zeros(anchor_rows))
-        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(state.keyframe_tokens))
+        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(state.appended_tokens))
         assert (call["timestep"][0, anchor_rows:ROWS] > 0).all()
     assert torch.allclose(unpack_video_latents(video, *LATENT)[:, :, :1], image_latents, atol=1e-5)
 
@@ -434,7 +436,7 @@ def test_first_and_last_frames_anchor_the_picture_generated_for_a_held_soundtrac
 
     for call in transformer.calls:
         assert torch.allclose(call["hidden_states"].float()[:, ROWS:], pack_video_latents(keyframe), atol=1e-5)
-        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(state.keyframe_tokens))
+        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(state.appended_tokens))
         assert torch.allclose(call["audio_hidden_states"].float(), soundtrack, atol=1e-5)
     assert torch.allclose(unpack_video_latents(video, *LATENT)[:, :, :1], image_latents, atol=1e-5)
     assert torch.allclose(audio, soundtrack, atol=1e-5)
@@ -448,7 +450,7 @@ def test_a_partially_held_keyframe_is_noised_to_its_share_of_the_step() -> None:
 
     half = float(state.sigmas[0]) * 1000 * 0.5
     held = transformer.calls[0]["timestep"][0, ROWS:]
-    assert held.tolist() == pytest.approx([half] * state.keyframe_tokens)
+    assert held.tolist() == pytest.approx([half] * state.appended_tokens)
 
 
 @pytest.mark.parametrize("index", [0, -1, LATENT[0], LATENT[0] + 5])
@@ -544,13 +546,179 @@ def test_the_refine_pass_is_given_the_keyframe_again_or_it_would_end_somewhere_e
     )
     transformer = TransformerStub(target=torch.randn(1, ROWS, LTX2_LATENT_CHANNELS))
 
-    assert state.keyframe_tokens == LATENT[1] * LATENT[2]
+    assert state.appended_tokens == LATENT[1] * LATENT[2]
 
     video, _ = _denoise(transformer, state, LTX2Guidance(**OFF))
 
     packed = pack_video_latents(keyframe)
     for call in transformer.calls:
         assert torch.allclose(call["hidden_states"].float()[:, ROWS:], packed, atol=1e-5)
+    assert video.shape[1] == ROWS
+
+
+def _reference(frames: int = LATENT[0], height: int = LATENT[1], width: int = LATENT[2], **kwargs) -> LTX2Reference:
+    latents = torch.randn(1, LTX2_LATENT_CHANNELS, frames, height, width, generator=torch.Generator().manual_seed(12))
+    return LTX2Reference(latents=latents, **kwargs)
+
+
+def test_a_reference_is_read_clean_behind_the_generation_and_trimmed_off_the_result() -> None:
+    """An IC-LoRA was trained on the source clip's clean tokens behind the noisy ones. They are read at every
+    forward, they never change, and they are not part of the clip that comes back."""
+    reference = _reference()
+    state = _state(reference=reference)
+    transformer = TransformerStub(target=torch.randn(1, ROWS, LTX2_LATENT_CHANNELS))
+
+    video, _ = _denoise(transformer, state, LTX2Guidance(**OFF))
+
+    assert len(transformer.calls) == 3
+    for call in transformer.calls:
+        assert call["hidden_states"].shape[1] == call["video_coords"].shape[2] == 2 * ROWS
+        assert torch.allclose(call["hidden_states"].float()[:, ROWS:], pack_video_latents(reference.latents), atol=1e-5)
+        assert torch.equal(call["timestep"][0, ROWS:], torch.zeros(ROWS))
+        assert (call["timestep"][0, :ROWS] > 0).all()
+    assert video.shape[1] == ROWS
+
+
+def _with_grid_positions(transformer: TransformerStub) -> TransformerStub:
+    """Give the stub the positions the released transformer uses."""
+    transformer.rope = LTX2AudioVideoRotaryPosEmbed(
+        dim=32, patch_size=1, patch_size_t=1, base_num_frames=20, base_height=2048, base_width=2048
+    )
+    return transformer
+
+
+def test_a_reference_shares_the_positions_of_the_frames_it_becomes() -> None:
+    """The positions are all that pairs a reference token with the one it turns into."""
+    transformer = _with_grid_positions(TransformerStub())
+
+    _denoise(transformer, _state(reference=_reference()), LTX2Guidance(**OFF))
+
+    coords = transformer.calls[0]["video_coords"]
+    assert torch.equal(coords[:, :, ROWS:], coords[:, :, :ROWS])
+
+
+def test_a_smaller_reference_is_spread_over_the_whole_canvas() -> None:
+    """One encoded at half size has a quarter of the tokens. Left at its own positions it would describe the
+    canvas's top left corner; each token covers a 2x2 patch of the generation instead."""
+    transformer = _with_grid_positions(TransformerStub())
+
+    _denoise(transformer, _state(reference=_reference(height=1, width=1, downscale_factor=2)), LTX2Guidance(**OFF))
+
+    generated, reference = transformer.calls[0]["video_coords"][0].split([ROWS, LATENT[0]], dim=1)
+    assert reference[1].tolist() == reference[2].tolist() == [[0.0, HEIGHT], [0.0, WIDTH]]
+    # Time is not scaled: each reference frame keeps the instant of the frame it becomes.
+    assert torch.equal(reference[0], generated[0, :: LATENT[1] * LATENT[2]])
+
+
+def test_a_reference_shorter_than_the_clip_covers_its_opening() -> None:
+    transformer = _with_grid_positions(TransformerStub())
+
+    video, _ = _denoise(transformer, _state(reference=_reference(frames=1)), LTX2Guidance(**OFF))
+
+    first_frame = LATENT[1] * LATENT[2]
+    coords = transformer.calls[0]["video_coords"]
+    assert torch.equal(coords[:, :, ROWS:], coords[:, :, :first_frame])
+    assert video.shape[1] == ROWS
+
+
+@pytest.mark.parametrize("distilled", [False, True])
+def test_a_reference_composes_with_a_first_and_a_last_frame(distilled: bool) -> None:
+    """The keyframe's rows come first, then the reference's: positions, mask and values have to agree on that,
+    on the ancestral schedule's re-noised steps too."""
+    image_latents = torch.randn(1, LTX2_LATENT_CHANNELS, 1, LATENT[1], LATENT[2])
+    keyframe, reference = _keyframe(), _reference()
+    state = build_denoise_state(
+        num_frames=FRAMES,
+        height=HEIGHT,
+        width=WIDTH,
+        fps=24.0,
+        seed=7,
+        distilled=distilled,
+        num_steps=3,
+        image_latents=image_latents,
+        keyframe_latents=keyframe,
+        keyframe_latent_index=LATENT[0] - 1,
+        reference=reference,
+    )
+    transformer = _with_grid_positions(TransformerStub(target=torch.randn(1, ROWS, LTX2_LATENT_CHANNELS)))
+
+    video, _ = _denoise(transformer, state, LTX2Guidance(**OFF))
+
+    frame = LATENT[1] * LATENT[2]
+    held = torch.cat([pack_video_latents(keyframe), pack_video_latents(reference.latents)], dim=1)
+    for call in transformer.calls:
+        assert torch.allclose(call["hidden_states"].float()[:, ROWS:], held, atol=1e-5)
+        assert torch.equal(call["video_coords"][:, :, ROWS + frame :], call["video_coords"][:, :, :ROWS])
+    assert torch.allclose(unpack_video_latents(video, *LATENT)[:, :, :1], image_latents, atol=1e-5)
+
+
+@pytest.mark.parametrize("distilled", [False, True])
+def test_adding_a_reference_does_not_reshuffle_the_generation(distilled: bool) -> None:
+    """The stub ignores the extra tokens, so whatever moves comes from the noise. Both the opening draw and
+    the ancestral steps' must leave the clip and its soundtrack the noise the same seed gave them without one."""
+
+    def run(**kwargs):
+        state = build_denoise_state(
+            num_frames=FRAMES,
+            height=HEIGHT,
+            width=WIDTH,
+            fps=24.0,
+            seed=7,
+            distilled=distilled,
+            num_steps=3,
+            **kwargs,
+        )
+        return _denoise(TransformerStub(), state, LTX2Guidance(**OFF))
+
+    plain_video, plain_audio = run()
+    video, audio = run(reference=_reference())
+
+    assert torch.equal(video, plain_video)
+    assert torch.equal(audio, plain_audio)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        _reference(width=LATENT[2] + 1),
+        _reference(frames=LATENT[0] + 1),
+        # Encoded at full size for an IC-LoRA that reads half, and the other way round.
+        _reference(downscale_factor=2),
+        _reference(height=1, width=1),
+    ],
+    ids=["other-canvas", "longer-than-the-clip", "full-size-for-half", "half-size-for-full"],
+)
+def test_a_reference_that_does_not_fit_the_generation_is_refused(reference: LTX2Reference) -> None:
+    with pytest.raises(ValueError, match="reference was encoded"):
+        _state(reference=reference)
+
+
+def test_a_reference_beside_a_whole_clip_conditioning_is_refused() -> None:
+    with pytest.raises(ValueError, match="reference cannot be combined"):
+        _state(frozen_video_latents=_clip(), reference=_reference())
+
+
+def test_a_refine_pass_that_keeps_the_ic_lora_reads_the_reference_again() -> None:
+    reference = _reference()
+    state = build_refine_state(
+        video_latents=torch.randn(1, LTX2_LATENT_CHANNELS, *LATENT),
+        audio_latents=torch.randn(1, audio_latent_count(FRAMES, 24.0), 128),
+        num_frames=FRAMES,
+        height=HEIGHT,
+        width=WIDTH,
+        fps=24.0,
+        seed=7,
+        distilled=False,
+        num_steps=2,
+        noise_scale=LTX2_STAGE_2_NOISE_SCALE,
+        reference=reference,
+    )
+    transformer = TransformerStub(target=torch.randn(1, ROWS, LTX2_LATENT_CHANNELS))
+
+    video, _ = _denoise(transformer, state, LTX2Guidance(**OFF))
+
+    for call in transformer.calls:
+        assert torch.allclose(call["hidden_states"].float()[:, ROWS:], pack_video_latents(reference.latents), atol=1e-5)
     assert video.shape[1] == ROWS
 
 

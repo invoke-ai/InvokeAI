@@ -308,6 +308,23 @@ def _ltx_video(prefix: str) -> Keys:
     return keys
 
 
+def _anima_diffusers() -> Keys:
+    """Anima under diffusers' Cosmos names, which are LTX-2's video stream's at half its width."""
+    keys: Keys = {}
+    for name in ("attn1.to_q", "attn1.to_out.0", "attn2.to_q"):
+        keys |= _pair(f"transformer.transformer_blocks.0.{name}", 2048, 2048, rank=8)
+    keys |= _pair("transformer.transformer_blocks.0.ff.net.0.proj", 8192, 2048, rank=8)
+    return keys
+
+
+def _ltx2_ic_lora() -> Keys:
+    """ltx-2.5-22b-ic-lora-day-to-night: the video stream alone, so no key of it is LTX-2's own."""
+    keys = _ltx_video("diffusion_model.")
+    keys |= _pair("diffusion_model.transformer_blocks.0.ff.net.0.proj", 16384, 4096, rank=32)
+    keys |= _pair("diffusion_model.transformer_blocks.0.ff.net.2", 4096, 16384, rank=32)
+    return keys
+
+
 def _kohya_flattened(keys: Keys) -> Keys:
     """Kohya's names for the same layers: `lora_unet__layers_0_feed_forward_w1.lora_down.weight`."""
     flattened = {}
@@ -704,6 +721,28 @@ def _built_cases() -> list[Case]:
             for p in _LTX2_PREFIXES
         ),
         *(Case(f"ltx-video-prefix={p or '<none>'}", _ltx_video(p), UNCLAIMED) for p in _LTX2_PREFIXES),
+        # An IC-LoRA has LTX-Video 13B's keys: only what the header says tells whose it is.
+        Case(
+            "ltx2-ic-lora",
+            _ltx2_ic_lora(),
+            ltx2,
+            metadata={"model_version": "2.5", "reference_downscale_factor": "1"},
+        ),
+        Case("ltx2-ic-lora-version-only", _ltx2_ic_lora(), ltx2, metadata={"model_version": "2.3.0"}),
+        Case("ltx2-ic-lora-reference-only", _ltx2_ic_lora(), ltx2, metadata={"reference_downscale_factor": "2"}),
+        Case("ltx2-ic-lora-musubi", _ltx2_ic_lora(), ltx2, metadata={"ss_reference_downscale_factor": "2"}),
+        Case("ltx2-ic-lora-no-header", _ltx2_ic_lora(), UNCLAIMED),
+        Case("ltx-video-lora-version", _ltx2_ic_lora(), UNCLAIMED, metadata={"model_version": "0.9.8"}),
+        Case(
+            "ltx-video-ic-lora-version",
+            _ltx2_ic_lora(),
+            UNCLAIMED,
+            metadata={"model_version": "0.9.8", "reference_downscale_factor": "1"},
+        ),
+        # `model_version` is also what an author may call their own release.
+        Case("anima-diffusers-version", _anima_diffusers(), anima, metadata={"model_version": "2.1"}),
+        # The header alone claims nothing: another architecture's keys stay that architecture's.
+        Case("ltx2-version-on-foreign-keys", _pair("blocks.0.cross.q", 64, 64), UNCLAIMED, {"model_version": "2.5"}),
         Case(
             "ltx2-checkpoint",
             {k.replace(".lora_A.weight", ".weight").replace(".lora_B.weight", ".bias"): v for k, v in _ltx2().items()},

@@ -1,6 +1,6 @@
 ---
 title: LTX-2
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-30
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -112,6 +112,22 @@ LTX-2 generiert Bild und Tonspur als eine Sequenz, daher kann es einen der beide
 * **Video-zu-Audio** hält die Frames des Clips fest und generiert eine Tonspur. Die Ausgabe ist Ihr Originalmaterial, Frame für Frame, mit der generierten Tonspur hineingemischt.
 
 Beide laufen nur auf den einstufigen Canvas-Größen. Guidance wirkt bei Dev wie gewohnt; insbesondere ist **Audio CFG** diejenige, die eine Video-zu-Audio-Tonspur in Richtung des Prompts lenkt.
+
+## IC-LoRAs
+
+Eine **IC-LoRA** (In-Context-LoRA) macht aus einem Clip einen anderen: aus Tag wird Nacht, aus einer Straße dieselbe Straße ohne Menschen, aus einer trockenen Fahrbahn eine überflutete. LTX-2 liest Ihren Clip neben dem, den es generiert, Frame für Frame. Bewegung und Bildausschnitt folgen deshalb der Quelle, während sich der Teil ändert, auf den die IC-LoRA trainiert wurde.
+
+Verwenden Sie den [Workflow](/users-guide/video-generation/video-workflows/#bundled-ltx-2-workflows) **Video to Video - LTX-2**. In einem eigenen Graphen kodiert der Node **Reference Conditioning - LTX-2** den Clip: Er nimmt den Transformer von **Apply LoRA - LTX-2**, und seine Ausgabe geht in Denoise. Das Video-Panel hat keinen Platz für eine Referenz. Eine IC-LoRA in seiner LoRA-Liste läuft ohne Referenz, und Sie erhalten einen Clip, der mit Ihrem nichts zu tun hat. Genau das stellt auch **Recall parameters** aus einem fertigen Clip ein: Es übernimmt Prompt, Einstellungen und LoRA, nicht aber die Referenz.
+
+* **Woher Sie sie bekommen.** Lightricks veröffentlicht IC-LoRAs für LTX-2.5 auf Hugging Face als `LTX-2.5-22b-IC-LoRA-…`. Die Repositorys sind durch eine Lizenz geschützt: Akzeptieren Sie dort die Lizenz und installieren Sie mit einem Hugging-Face-Token. Jede Modellseite nennt, was in den Prompt gehört und für welche Größen, Längen und Einstellungen die LoRA trainiert wurde. Halten Sie sich daran, denn die Ergebnisse hängen davon ab.
+* **Dev oder Distilled.** Beide führen sie aus. Distilled läuft ohne Guidance, daher kann eine Änderung dort schwächer ausfallen. Beschreiben Sie dann das gewünschte Ergebnis deutlicher, oder verwenden Sie Dev mit der CFG, die die Modellseite empfiehlt.
+* **Bildrate und Länge.** Der Clip wird ab seinem ersten Frame mit seiner eigenen Bildrate gelesen, ohne Umrechnung; generieren Sie also mit dieser Rate. Die Modellseiten nennen die Rate, mit der die LoRA trainiert wurde, meist 24 fps. Wandeln Sie einen Clip mit deutlich höherer Rate vor dem Hochladen um. Ein Clip, der kürzer ist als die Frame-Anzahl, beendet das Video mit seinem Ende.
+* **Größe.** Die Modellseiten nennen Trainingsgrößen zwischen 768×448 und 1024×576; beginnen Sie deshalb mit 512p. Die meisten IC-LoRAs lesen den Clip in der Größe der Generierung. Manche lesen einen kleineren, etwa der Pixel Spatial Upscaler von Lightricks mit halber Größe. Der Node liest das aus der Datei der LoRA und skaliert den Clip. Die Canvas-Größe muss dann ein Vielfaches von 64 statt von 32 sein. 512p erfüllt das bei einem 16:9-Clip, 768p bei einem 4:3-Clip.
+* **Standbilder.** Eine IC-LoRA, die mit einem Bild arbeitet, etwa einem Referenzblatt mit Figuren und Requisiten, bekommt es über die Eingabe **Image** des Nodes. Das Bild wird über die ganze Länge gehalten.
+* **Aufwand.** Der Clip belegt so viele Tokens wie die Generierung (bei halber Größe ein Viertel davon), daher kostet ein Schritt etwa so viel wie bei einem doppelt so langen Video. Der Speicherbedarf ist noch höher: auf einer RTX 4090 bei 1248×704 und 121 Frames etwa 10 GB neben den Gewichten des Modells.
+* **Tonspur.** Sie wird zusammen mit dem Bild generiert. Die des Quellclips wird nicht übernommen.
+
+Die Schichten einer IC-LoRA haben dieselben Namen und Größen wie die einer LoRA für das ältere LTX-Video 13B. Invoke unterscheidet sie deshalb am Header der Datei. Eine Datei, deren Header weder die LTX-2-Version noch einen Referenzmaßstab nennt, wird als unbekanntes Modell installiert. Auch eine IC-LoRA, die mit einer früheren Version von Invoke installiert wurde, ist als unbekannt registriert: Wählen Sie sie im Model Manager aus und verwenden Sie **Re-identify model**.
 
 ## LTX-2 installieren
 

@@ -1,12 +1,12 @@
 ---
 title: Video Workflows
 description: InvokeAI के साथ आने वाले तैयार Wan 2.2, MiniMax H3 और LTX-2 वीडियो workflows के लिए सरल भाषा में guide — कौन-सा चुनें, और उसे कैसे चलाएँ।
-lastUpdated: 2026-11-02
+lastUpdated: 2026-12-30
 ---
 
 import { Card, CardGrid, Steps, LinkButton } from '@astrojs/starlight/components';
 
-InvokeAI **छब्बीस तैयार वीडियो workflows** के साथ आता है — **Wan 2.2** के लिए दस, **MiniMax H3** के लिए छह और **LTX-2** के लिए दस — ताकि आप खुद nodes जोड़े बिना वीडियो जनरेट करना शुरू कर सकें। हर एक एक पूरी recipe है — इसे **Workflows** library से खोलें, अपने models चुनें, एक prompt type करें (और/या एक इमेज डालें), और **Invoke** दबाएँ।
+InvokeAI **सत्ताईस तैयार वीडियो workflows** के साथ आता है — **Wan 2.2** के लिए दस, **MiniMax H3** के लिए छह और **LTX-2** के लिए ग्यारह — ताकि आप खुद nodes जोड़े बिना वीडियो जनरेट करना शुरू कर सकें। हर एक एक पूरी recipe है — इसे **Workflows** library से खोलें, अपने models चुनें, एक prompt type करें (और/या एक इमेज डालें), और **Invoke** दबाएँ।
 
 यह पेज आपको सही workflow चुनने और उसे चलाने में मदद करता है। Models अंदर से कैसे काम करते हैं, VRAM details और troubleshooting के लिए, [Video Generation guide](/users-guide/video-generation/introduction/) देखें।
 
@@ -34,7 +34,7 @@ InvokeAI **छब्बीस तैयार वीडियो workflows** क
 
 ## मुझे कौन-सा workflow इस्तेमाल करना चाहिए?
 
-Wan workflows तीन families में आते हैं — **Text to Video**, **Image to Video** और **Extend Video** — हर एक में एक high-quality विकल्प, एक "concept LoRA" variant और एक हल्का low-VRAM विकल्प — साथ में एक **Interpolate** workflow जो दो इमेज को जोड़ता है और एक **Extend Video to Image** variant जो continuation को एक target frame की ओर ले जाता है। छह **MiniMax H3** workflows वही conditioning modes cover करते हैं — साथ में reference-conditioned जनरेशन — और sound जोड़ते हैं। दस **LTX-2** workflows इनमें से हर mode को sound के साथ cover करते हैं, **audio-to-video** और **video-to-audio** जोड़ते हैं, और इनमें एक two-stage high-resolution text-to-video और एक LoRA-collection variant शामिल है।
+Wan workflows तीन families में आते हैं — **Text to Video**, **Image to Video** और **Extend Video** — हर एक में एक high-quality विकल्प, एक "concept LoRA" variant और एक हल्का low-VRAM विकल्प — साथ में एक **Interpolate** workflow जो दो इमेज को जोड़ता है और एक **Extend Video to Image** variant जो continuation को एक target frame की ओर ले जाता है। छह **MiniMax H3** workflows वही conditioning modes cover करते हैं — साथ में reference-conditioned जनरेशन — और sound जोड़ते हैं। ग्यारह **LTX-2** workflows इनमें से हर mode को sound के साथ cover करते हैं, **audio-to-video**, **video-to-audio** और **video-to-video** जोड़ते हैं, और इनमें एक two-stage high-resolution text-to-video और एक LoRA-collection variant शामिल है।
 
 | मैं चाहता/चाहती हूँ… | इस्तेमाल करें | Notes |
 |---|---|---|
@@ -49,6 +49,7 @@ Wan workflows तीन families में आते हैं — **Text to Vid
 | किसी वीडियो को एक खास end frame की ओर बढ़ाना | **Extend Video to Image - Wan 2.2 Lightning** या **Extend Video to Image - LTX-2** | वीडियो को आगे बढ़ाता है और नए हिस्से को एक target इमेज तक interpolate करता है। |
 | किसी **soundtrack के लिए** picture बनाना — एक गाना, एक voice recording | **Audio to Video - LTX-2** | Audio जैसा है वैसा ही रहता है; वीडियो उससे मेल खाने के लिए जनरेट किया जाता है, होंठों की हरकत समेत। |
 | किसी **silent या मौजूदा clip में soundtrack** जोड़ना | **Video to Audio - LTX-2** | आपकी footage जैसी है वैसी ही रहती है; उसके लिए एक नया stereo soundtrack जनरेट किया जाता है। |
+| **किसी मौजूदा clip को बदलना** — दिन को रात में, लोगों को हटाना | **Video to Video - LTX-2** | क्या बदलेगा, यह IC-LoRA तय करता है; motion और framing आपकी clip के अनुसार रहते हैं। |
 | अपने style/subject LoRAs जोड़ना | किसी Wan workflow का **w/ Concept LoRAs** variant, या **Text to Video - LTX-2 w/ LoRA Collection** | Base workflow जैसा ही, साथ में आपके LoRAs। |
 | छोटे GPU (≈12–16 GB) पर चलाना | एक **TI2V-5B (Low Quality)** workflow | छोटा model, कम memory, कम quality। |
 
@@ -199,11 +200,14 @@ MiniMax H3 एक प्रतिबंधात्मक community license क�
   <Card title="Video to Audio - LTX-2" icon="seti:video">
     एक clip डालें और LTX-2 उसके लिए एक soundtrack जनरेट करता है। Clip लंबाई और frame rate तय करती है, और output नए audio के साथ आपकी मूल footage है।
   </Card>
+  <Card title="Video to Video - LTX-2" icon="seti:video">
+    एक clip डालें और एक [IC-LoRA](/users-guide/video-generation/ltx-2/#ic-loras) चुनें, और LTX-2 उसी shot का दूसरा रूप जनरेट करता है। Clip frame rate और aspect ratio तय करती है, और Number of Frames से छोटी होने पर वीडियो को अपने साथ खत्म करती है। IC-LoRAs starter bundle का हिस्सा नहीं हैं।
+  </Card>
 </CardGrid>
 
 :::tip[LTX-2 workflows को tune करना]
 * Two-Stage workflow को छोड़कर हर जगह **single-pass resolution** (512p, 704p या 768p) इस्तेमाल करें। दूसरे workflows में कोई refine pass नहीं है, इसलिए 1024p और 1536p, 768p से *छोटे* render होते हैं। Audio-to-video और video-to-audio two-stage में बिल्कुल नहीं चल सकते।
-* **Number of Frames** LTX-2 के 8·n + 1 grid पर होना चाहिए (9, 17, … 121, … 241); Video पैनल के विपरीत, workflows दूसरी values को snap नहीं करते, और run Denoise node पर fail हो जाता है। Frame rate तय करता है कि कितना audio जनरेट होगा, और clip की अवधि भी।
+* **Number of Frames** LTX-2 के 8·n + 1 grid पर होना चाहिए (9, 17, … 121, … 241); Video पैनल के विपरीत, workflows दूसरी values को snap नहीं करते, और run fail हो जाता है। Frame rate तय करता है कि कितना audio जनरेट होगा, और clip की अवधि भी।
 * **Extend करना:** **Context Frames** का default 17 है (24 fps पर लगभग 0.7 s) — motion के लिए काफ़ी, लेकिन sound का सिर्फ़ लगभग एक syllable। गाने या दूसरी लयबद्ध सामग्री के लिए, इसे उसी grid पर बढ़ाएँ (25, 33, 41, 49 …)। **Number of Frames** में context *शामिल* है, इसलिए extension Number of Frames − Context Frames नए frames जोड़ता है; दोनों को साथ में बढ़ाएँ।
 * **Distilled LoRA** (Dev transformer के लिए 8-step fast path) LoRA Collection workflow की सूची में जाता है। Form में **Schedule** को `distilled`, **Steps** को 8 और **CFG** को 1 पर भी सेट करें — `auto` schedule checkpoint का पालन करता है, LoRA का नहीं।
 
@@ -218,7 +222,7 @@ MiniMax H3 एक प्रतिबंधात्मक community license क�
 
 1. **Workflows टैब खोलें** और library से कोई एक workflow लोड करें।
 
-2. **Notes पढ़ें** (note icon) और उनमें सूचीबद्ध models चुनें — main model, VAE और text encoder, साथ में A14B workflows पर Lightning LoRA pair, MiniMax workflows पर H3 loader के तीन चुनाव और Turbo LoRA, या LTX-2 workflows पर LTX-2 loader के तीन चुनाव।
+2. **Notes पढ़ें** (note icon) और उनमें सूचीबद्ध models चुनें — main model, VAE और text encoder, साथ में A14B workflows पर Lightning LoRA pair, MiniMax workflows पर H3 loader के तीन चुनाव और Turbo LoRA, या LTX-2 workflows पर LTX-2 loader के तीन चुनाव, और Video to Video पर IC-LoRA भी।
 
 3. **अपने inputs सेट करें:**
    - *Text to Video* — scene और motion का वर्णन करने वाला एक **positive prompt** type करें।

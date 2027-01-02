@@ -33654,6 +33654,7 @@
                   "ltx2_lf2v",
                   "ltx2_flf2v",
                   "ltx2_extend_video",
+                  "ltx2_ref2v",
                   "minimax_h3_lf2v",
                   "minimax_h3_flf2v",
                   "minimax_h3_extend_video",
@@ -50499,6 +50500,9 @@
                   "$ref": "#/components/schemas/LTX2ModelLoaderInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/LTX2ReferenceConditioningInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/LTX2TextEncoderInvocation"
                 },
                 {
@@ -51385,6 +51389,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/LTX2ModelLoaderOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/LTX2ReferenceConditioningOutput"
                 },
                 {
                   "$ref": "#/components/schemas/LTX2TextEncoderOutput"
@@ -61518,6 +61525,9 @@
                 "$ref": "#/components/schemas/LTX2ModelLoaderInvocation"
               },
               {
+                "$ref": "#/components/schemas/LTX2ReferenceConditioningInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/LTX2TextEncoderInvocation"
               },
               {
@@ -62400,6 +62410,9 @@
               },
               {
                 "$ref": "#/components/schemas/LTX2ModelLoaderOutput"
+              },
+              {
+                "$ref": "#/components/schemas/LTX2ReferenceConditioningOutput"
               },
               {
                 "$ref": "#/components/schemas/LTX2TextEncoderOutput"
@@ -63329,6 +63342,9 @@
               },
               {
                 "$ref": "#/components/schemas/LTX2ModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/LTX2ReferenceConditioningInvocation"
               },
               {
                 "$ref": "#/components/schemas/LTX2TextEncoderInvocation"
@@ -64638,6 +64654,9 @@
           "ltx2_model_loader": {
             "$ref": "#/components/schemas/LTX2ModelLoaderOutput"
           },
+          "ltx2_reference_conditioning": {
+            "$ref": "#/components/schemas/LTX2ReferenceConditioningOutput"
+          },
           "ltx2_text_encoder": {
             "$ref": "#/components/schemas/LTX2TextEncoderOutput"
           },
@@ -65394,6 +65413,7 @@
           "ltx2_lora_collection_loader",
           "ltx2_lora_loader",
           "ltx2_model_loader",
+          "ltx2_reference_conditioning",
           "ltx2_text_encoder",
           "ltx2_video_conditioning",
           "main_model_loader",
@@ -66241,6 +66261,9 @@
               },
               {
                 "$ref": "#/components/schemas/LTX2ModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/LTX2ReferenceConditioningInvocation"
               },
               {
                 "$ref": "#/components/schemas/LTX2TextEncoderInvocation"
@@ -67615,6 +67638,9 @@
               },
               {
                 "$ref": "#/components/schemas/LTX2ModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/LTX2ReferenceConditioningInvocation"
               },
               {
                 "$ref": "#/components/schemas/LTX2TextEncoderInvocation"
@@ -73198,6 +73224,23 @@
             "orig_required": false,
             "title": "Video Conditioning"
           },
+          "reference_conditioning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LTX2ReferenceConditioningField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The reference an LTX-2 IC-LoRA works from (video-to-video)",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Reference Conditioning"
+          },
           "width": {
             "default": 1248,
             "description": "Canvas width.",
@@ -73398,7 +73441,7 @@
         "tags": ["ltx", "ltx2", "video", "audio", "denoise"],
         "title": "Denoise - LTX-2",
         "type": "object",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "output": {
           "$ref": "#/components/schemas/LTX2DenoiseOutput"
         }
@@ -75172,6 +75215,252 @@
           "type"
         ],
         "title": "LTX2ModelLoaderOutput",
+        "type": "object"
+      },
+      "LTX2ReferenceConditioningField": {
+        "description": "A clip an LTX-2 IC-LoRA reads beside the one it generates.\n\nThe generation's canvas rides along, not the clip's own encode size, so the denoise node can refuse a\nmismatch by name; the IC-LoRA's downscale factor relates the two.",
+        "properties": {
+          "latents_name": {
+            "description": "Name of the saved [1, 128, T, h, w] latent tensor.",
+            "title": "Latents Name",
+            "type": "string"
+          },
+          "width": {
+            "description": "Pixel width of the generation the reference was prepared for.",
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "Pixel height of the generation the reference was prepared for.",
+            "title": "Height",
+            "type": "integer"
+          },
+          "num_frames": {
+            "description": "Pixel frames the reference covers, from the generation's first one.",
+            "title": "Num Frames",
+            "type": "integer"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The clip's own frame rate; None for a still, or if the gallery does not know it.",
+            "title": "Fps"
+          },
+          "downscale_factor": {
+            "description": "How many times smaller than the generation the clip was encoded.",
+            "title": "Downscale Factor",
+            "type": "integer"
+          }
+        },
+        "required": ["latents_name", "width", "height", "num_frames", "downscale_factor"],
+        "title": "LTX2ReferenceConditioningField",
+        "type": "object"
+      },
+      "LTX2ReferenceConditioningInvocation": {
+        "category": "conditioning",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Encodes the clip or picture an LTX-2 IC-LoRA works from.\n\nAn IC-LoRA (in-context LoRA) turns one clip into another: day into night, a street into the same street without\npeople. The model reads the reference beside the clip it generates, frame for frame, so generate at the\nreference's own frame rate. Some IC-LoRAs read a still picture instead, such as a sheet of characters and\nprops; an image is held for the whole length.\n\nWire the transformer from the Apply LoRA node: the IC-LoRA's file says how large its reference has to be.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "transformer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LTX2TransformerField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The transformer with the IC-LoRA applied.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true,
+            "title": "Transformer"
+          },
+          "vae": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VAEField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "VAE",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true,
+            "title": "Video VAE"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The clip to work from, read from its first frame. Give a clip or an image.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A picture to work from, held for the whole length. Give a clip or an image.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "width": {
+            "default": 1248,
+            "description": "Canvas width (must match Denoise).",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "multipleOf": 32,
+            "orig_default": 1248,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 704,
+            "description": "Canvas height (must match Denoise).",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "multipleOf": 32,
+            "orig_default": 704,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "num_frames": {
+            "default": 121,
+            "description": "Frames to generate, 8n + 1. A longer clip is read up to here, a shorter one to its end.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 481,
+            "orig_default": 121,
+            "orig_required": false,
+            "title": "Num Frames",
+            "type": "integer"
+          },
+          "tile_size": {
+            "default": 512,
+            "description": "Spatial encode tile, in source pixels. Smaller tiles need less VRAM and take longer.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 64,
+            "orig_default": 512,
+            "orig_required": false,
+            "title": "Tile Size",
+            "type": "integer"
+          },
+          "temporal_tile": {
+            "default": 16,
+            "description": "Temporal encode tile, in source frames. Smaller tiles need less VRAM and take longer.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 8,
+            "orig_default": 16,
+            "orig_required": false,
+            "title": "Temporal Tile",
+            "type": "integer"
+          },
+          "type": {
+            "const": "ltx2_reference_conditioning",
+            "default": "ltx2_reference_conditioning",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["ltx", "ltx2", "video", "ic-lora", "reference", "conditioning"],
+        "title": "Reference Conditioning - LTX-2",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/LTX2ReferenceConditioningOutput"
+        }
+      },
+      "LTX2ReferenceConditioningOutput": {
+        "class": "output",
+        "description": "An encoded reference, and the frame count it gives the generation.",
+        "properties": {
+          "reference_conditioning": {
+            "$ref": "#/components/schemas/LTX2ReferenceConditioningField",
+            "description": "The reference an LTX-2 IC-LoRA works from (video-to-video)",
+            "field_kind": "output",
+            "title": "Reference Conditioning",
+            "ui_hidden": false
+          },
+          "num_frames": {
+            "description": "Frames the reference covers. A clip shorter than the frames asked for ends the generation with it when this is wired into Denoise.",
+            "field_kind": "output",
+            "title": "Num Frames",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "ltx2_reference_conditioning_output",
+            "default": "ltx2_reference_conditioning_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "reference_conditioning", "num_frames", "type", "type"],
+        "title": "LTX2ReferenceConditioningOutput",
         "type": "object"
       },
       "LTX2TextEncoderField": {
@@ -80134,7 +80423,7 @@
           "base"
         ],
         "title": "LoRA_LyCORIS_LTX2_Config",
-        "description": "Model config for LTX-2 LoRA models in LyCORIS (single-file PEFT) format.\n\nLTX-2 LoRAs (e.g. the 2.5 distilled step-accelerator) target the\n``LTX2VideoTransformer3DModel`` in the official Lightricks single-file layout. Detection keys\non submodules that exist only because LTX-2 is a *dual-stream* video+audio transformer -- the\nper-block audio tower and the cross-modal attentions, or the top-level cross-modal modulation\nheads -- and rejects any state dict carrying another architecture's signature. See\n``ltx2_lora_constants`` for the exact patterns, and for why the block path alone is not\nsufficient: LTX-2 shares ``transformer_blocks.N.attn1`` with Wan's diffusers layout and with\nQwenImage."
+        "description": "Model config for LTX-2 LoRA models in LyCORIS (single-file PEFT) format.\n\nLTX-2 LoRAs (e.g. the 2.5 distilled step-accelerator) target the\n``LTX2VideoTransformer3DModel`` in the official Lightricks single-file layout. Detection keys\non submodules that exist only because LTX-2 is a *dual-stream* video+audio transformer -- the\nper-block audio tower and the cross-modal attentions, or the top-level cross-modal modulation\nheads -- and rejects any state dict carrying another architecture's signature. A LoRA of the video\nstream alone, as the IC-LoRAs are, has no such submodule; there the file's header decides. See\n``ltx2_lora_constants`` for the exact patterns, and for why the block path alone is not\nsufficient: LTX-2 shares ``transformer_blocks.N.attn1`` with Wan's diffusers layout and with\nQwenImage."
       },
       "LoRA_LyCORIS_MiniMaxH3Image_Config": {
         "properties": {

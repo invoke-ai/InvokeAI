@@ -1,6 +1,6 @@
 ---
 title: LTX-2
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-30
 alsoListedIn:
   - users-guide/models/local-models
 sidebar:
@@ -112,6 +112,22 @@ LTX-2 genera la imagen y la banda sonora como una sola secuencia, así que puede
 * **Video a audio** mantiene fijos los fotogramas del clip y genera una banda sonora. La salida es tu metraje original, fotograma a fotograma, con la banda sonora generada multiplexada.
 
 Ambos se ejecutan solo en los lienzos de una sola pasada. La guidance se aplica como de costumbre en Dev; en particular, **Audio CFG** es la que orienta hacia el prompt la banda sonora de video a audio.
+
+## IC-LoRAs
+
+Un **IC-LoRA** (LoRA en contexto) convierte un clip en otro: el día en noche, una calle en la misma calle sin gente, una calzada seca en una inundada. LTX-2 lee tu clip junto al que genera, fotograma a fotograma, así que el movimiento y el encuadre siguen al original mientras cambia aquello para lo que se entrenó el IC-LoRA.
+
+Usa el [workflow](/users-guide/video-generation/video-workflows/#bundled-ltx-2-workflows) **Video to Video - LTX-2**. En un grafo propio, el nodo **Reference Conditioning - LTX-2** codifica el clip: toma el transformer de **Apply LoRA - LTX-2** y su salida va a Denoise. El panel de Video no tiene un espacio para una referencia, y un IC-LoRA añadido a su lista de LoRA se ejecuta sin ella, lo que da un clip que no tiene relación con el tuyo. Es también lo que deja preparado **Recall parameters** a partir de un clip terminado: recupera el prompt, los ajustes y el LoRA, pero no la referencia.
+
+* **Dónde conseguirlos.** Lightricks publica IC-LoRAs para LTX-2.5 en Hugging Face como `LTX-2.5-22b-IC-LoRA-…`. Los repositorios están protegidos por licencia: acepta allí la licencia e instala con un token de Hugging Face. Cada página de modelo indica qué escribir en el prompt y para qué tamaños, duraciones y ajustes se entrenó el LoRA; síguela, porque los resultados dependen de ello.
+* **Dev o Distilled.** Ambos los ejecutan. Distilled funciona sin guidance, así que un cambio puede salir más débil. Si ocurre, describe con más claridad el resultado que quieres, o usa Dev con el CFG que recomienda la página del modelo.
+* **Velocidad de fotogramas y duración.** El clip se lee desde su primer fotograma a su propia velocidad, sin remuestreo, así que genera a esa velocidad. Las páginas de modelo indican la velocidad con la que se entrenó el LoRA, casi siempre 24 fps; convierte antes de subirlo un clip que vaya mucho más rápido. Un clip más corto que el número de fotogramas termina el video con él.
+* **Tamaño.** Las páginas de modelo indican tamaños de entrenamiento entre 768×448 y 1024×576, así que empieza con 512p. La mayoría de los IC-LoRAs leen el clip al tamaño de la generación. Algunos leen uno menor, como el Pixel Spatial Upscaler de Lightricks, a la mitad; el nodo lo lee del archivo del LoRA y redimensiona el clip. El lienzo tiene que ser entonces múltiplo de 64 en lugar de 32: 512p lo cumple con un clip 16:9 y 768p con uno 4:3.
+* **Imágenes fijas.** Un IC-LoRA que trabaja a partir de una imagen, como una hoja de referencia de personajes y objetos, la recibe en la entrada **Image** del nodo. La imagen se mantiene durante toda la duración.
+* **Coste.** El clip ocupa tantos tokens como la generación (una cuarta parte a mitad de tamaño), así que un paso cuesta más o menos lo mismo que con un video el doble de largo. Necesita más memoria que eso: en una RTX 4090 a 1248×704 y 121 fotogramas, unos 10 GB además de los pesos del modelo.
+* **Banda sonora.** Se genera junto con la imagen. La del clip original no se conserva.
+
+Las capas de un IC-LoRA tienen los mismos nombres y tamaños que las de un LoRA para el modelo anterior LTX-Video 13B, así que Invoke los distingue por la cabecera del archivo. Un archivo cuya cabecera no indica ni la versión de LTX-2 ni una escala de referencia se instala como modelo desconocido. Un IC-LoRA instalado con una versión anterior de Invoke también se registró como desconocido: selecciónalo en el Model Manager y usa **Re-identify model**.
 
 ## Instalar LTX-2
 

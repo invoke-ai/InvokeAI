@@ -74,6 +74,7 @@ const VIDEO_GENERATION_MODE_IDS: ReadonlySet<string> = new Set([
   'ltx2_lf2v',
   'ltx2_flf2v',
   'ltx2_extend_video',
+  'ltx2_ref2v',
 ]);
 
 export type VideoRecallKind = 'all' | 'remix' | 'prompts' | 'seed' | 'size';

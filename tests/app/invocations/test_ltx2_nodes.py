@@ -6,24 +6,28 @@ import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import numpy as np
 import pytest
 import torch
 from PIL import Image
 from pydantic import ValidationError
+from safetensors.torch import save_file
 
 import invokeai.app.invocations.ltx2.ltx2_audio_conditioning as ltx2_audio_conditioning
 import invokeai.app.invocations.ltx2.ltx2_extend_conditioning as ltx2_extend_conditioning
+import invokeai.app.invocations.ltx2.ltx2_reference_conditioning as ltx2_reference_conditioning
 import invokeai.app.invocations.ltx2.ltx2_video_conditioning as ltx2_video_conditioning
 import invokeai.app.invocations.text_encoder.ltx2_text_encoder as ltx2_text_encoder
 import invokeai.app.invocations.vae.ltx2_latents_to_video as ltx2_latents_to_video
 from invokeai.app.invocations.fields import (
+    ImageField,
     LatentsField,
     LTX2AudioConditioningField,
     LTX2ConditioningField,
     LTX2FullVideoConditioningField,
+    LTX2ReferenceConditioningField,
     LTX2VideoConditioningField,
     VideoField,
 )
@@ -36,6 +40,7 @@ from invokeai.app.invocations.ltx2.ltx2_extend_conditioning import (
 from invokeai.app.invocations.ltx2.ltx2_ideal_dimensions import LTX2IdealDimensionsInvocation
 from invokeai.app.invocations.ltx2.ltx2_latent_upsample import LTX2LatentUpsampleInvocation
 from invokeai.app.invocations.ltx2.ltx2_model_loader import LTX2ModelLoaderInvocation
+from invokeai.app.invocations.ltx2.ltx2_reference_conditioning import LTX2ReferenceConditioningInvocation
 from invokeai.app.invocations.ltx2.ltx2_video_conditioning import LTX2VideoConditioningInvocation
 from invokeai.app.invocations.model import (
     LoRAField,
@@ -46,6 +51,7 @@ from invokeai.app.invocations.model import (
     VAEField,
 )
 from invokeai.app.invocations.vae.ltx2_latents_to_video import LTX2LatentsToVideoInvocation
+from invokeai.app.services.shared.invocation_context import LoggerInterface
 from invokeai.backend.ltx2.clip_frames import CanvasClip
 from invokeai.backend.ltx2.constants import (
     LTX2_AUDIO_LATENT_CHANNELS,
@@ -79,7 +85,8 @@ def _denoise(**kwargs) -> LTX2DenoiseInvocation:
 
 def _context() -> MagicMock:
     context = MagicMock()
-    context.logger = MagicMock()
+    # Its real signatures: unlike the standard library's, these methods take the finished message alone.
+    context.logger = create_autospec(LoggerInterface, instance=True)
     return context
 
 
@@ -176,6 +183,14 @@ def test_the_working_memory_estimate_grows_with_the_sequence() -> None:
     # Measured on a W7900 at these shapes: 0.46 GiB and 2.81 GiB.
     assert small > 0.46 * 2**30
     assert large > 2.81 * 2**30
+
+
+@pytest.mark.parametrize(("video_rows", "measured_mib"), [(5632, 1902), (13728, 4746), (28672, 10088)])
+def test_the_estimate_covers_a_run_that_holds_frames(video_rows: int, measured_mib: int) -> None:
+    """A conditioning mask gives every video token its own timestep, and so its own modulation. Measured on
+    an RTX 4090 at the released 2.5 dimensions (issue 10625); without a term for it the reservation is short
+    from about 13,000 rows up, and Windows pages VRAM instead of raising."""
+    assert LTX2DenoiseInvocation._estimate_working_memory(video_rows, 126, conditioned=True) > measured_mib * 2**20
 
 
 def test_the_model_loader_refuses_a_single_file_transformer_with_no_component_folder() -> None:
@@ -559,7 +574,9 @@ def test_scaled_fp8_ltx_reserves_sidecar_patches_and_cast_scratch(
     monkeypatch.setattr(
         denoise_module,
         "build_denoise_state",
-        lambda **_kwargs: SimpleNamespace(video_latents=torch.zeros(1, 8, 128), audio_latents_count=4),
+        lambda **_kwargs: SimpleNamespace(
+            video_latents=torch.zeros(1, 8, 128), audio_latents_count=4, conditioning_mask=None
+        ),
     )
 
     model = torch.nn.Module()
@@ -1666,23 +1683,270 @@ def test_a_directly_patched_lora_reserves_nothing_for_itself() -> None:
     ) == LTX2DenoiseInvocation._estimate_working_memory(rows, audio)
 
 
-def test_the_reservation_covers_the_keyframe_rows_the_transformer_attends_over(monkeypatch) -> None:
-    """A held keyframe adds rows to every forward -- 858 on top of 13728 at 1248x704 x121 -- and the
-    working-memory fit is tightest exactly where running out costs the most."""
+# ---------------------------------------------------------------------------
+# Reference conditioning: the clip or picture an IC-LoRA works from
+
+
+def _reference_conditioning(loras: list[str], **kwargs) -> LTX2ReferenceConditioningInvocation:
+    defaults = {
+        "transformer": LTX2TransformerField(
+            transformer=_identifier(),
+            loras=[LoRAField(lora=_identifier(name), weight=1.0) for name in loras],
+            variant=LTX2VariantType.Distilled.value,
+        ),
+        "vae": VAEField(vae=_identifier("vae")),
+        "width": 128,
+        "height": 64,
+        "num_frames": 17,
+    }
+    if "image" not in kwargs:
+        defaults["video"] = VideoField(video_name="clip.mp4")
+    return LTX2ReferenceConditioningInvocation(id="reference_cond", **{**defaults, **kwargs})
+
+
+def _ic_lora_context(tmp_path: Path, headers: dict[str, dict[str, str] | None]) -> MagicMock:
+    """A context whose LoRAs are files on disk with these headers."""
+    for name, metadata in headers.items():
+        save_file({"weight": torch.zeros(1)}, tmp_path / f"{name}.safetensors", metadata=metadata)
+    context = _ltx2_vae_context()
+    context.models.get_config.side_effect = lambda identifier: SimpleNamespace(name=identifier.key)
+    context.models.get_absolute_path.side_effect = lambda config: tmp_path / f"{config.name}.safetensors"
+    context.tensors.save.return_value = "reference"
+    context.videos.get_dto.return_value = SimpleNamespace(fps=30.0)
+    return context
+
+
+@pytest.mark.parametrize(
+    ("headers", "factor"),
+    [
+        ({"ic": {"reference_downscale_factor": "1"}}, 1),
+        ({"ic": {"reference_downscale_factor": "2"}}, 2),
+        # A LoRA that takes no reference has nothing to say about its size, whichever side it is applied on.
+        ({"style": None, "ic": {"reference_downscale_factor": "2"}}, 2),
+        ({"ic": {"reference_downscale_factor": "2"}, "style": None}, 2),
+        ({"ic": None}, 1),
+    ],
+)
+def test_the_reference_is_encoded_at_the_size_the_ic_lora_was_trained_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headers: dict[str, dict[str, str] | None], factor: int
+) -> None:
+    asked: dict = {}
+
+    def read(_path, **kwargs):
+        asked.update(kwargs)
+        # 20 frames are two whole groups plus three, which the VAE cannot encode.
+        return _canvas_clip([np.zeros((kwargs["height"], kwargs["width"], 3), dtype=np.uint8)] * 20)
+
+    monkeypatch.setattr(ltx2_reference_conditioning, "read_canvas_frames", read)
+    context = _ic_lora_context(tmp_path, headers)
+    encoded = _stub_video_vae(context, latent_frame_count(17), 64 // factor, 128 // factor)
+
+    output = _reference_conditioning(list(headers), num_frames=25).invoke(context)
+
+    assert (asked["width"], asked["height"], asked["cap"]) == (128 // factor, 64 // factor, 25)
+    assert encoded["pixels"].shape == (1, 3, 17, 64 // factor, 128 // factor)
+    assert output.num_frames == 17
+    assert output.reference_conditioning == LTX2ReferenceConditioningField(
+        latents_name="reference", width=128, height=64, num_frames=17, fps=30.0, downscale_factor=factor
+    )
+    saved = context.tensors.save.call_args.kwargs["tensor"]
+    assert saved.shape == (1, LTX2_LATENT_CHANNELS, latent_frame_count(17), 2 // factor, 4 // factor)
+
+
+@pytest.mark.parametrize(("header", "warned"), [(None, True), ({"reference_downscale_factor": "1"}, False)])
+def test_a_lora_that_does_not_say_it_reads_a_reference_is_pointed_out(
+    tmp_path: Path, header: dict[str, str] | None, warned: bool
+) -> None:
+    """Any LTX-2 LoRA can be picked here. A style LoRA runs to the end and returns a clip that ignores the reference."""
+    context = _ic_lora_context(tmp_path, {"lora": header})
+
+    assert _reference_conditioning(["lora"])._resolve_downscale_factor(context) == 1
+
+    assert context.logger.warning.called is warned
+
+
+@pytest.mark.ffmpeg
+def test_a_picture_is_held_for_the_whole_length(tmp_path: Path) -> None:
+    """An IC-LoRA that reads a reference sheet was trained on the still as a clip of the generation's length."""
+    context = _ic_lora_context(tmp_path, {"ic": {"reference_downscale_factor": "1"}})
+    context.images.get_pil.return_value = Image.new("RGB", (640, 320), (200, 40, 40))
+    encoded = _stub_video_vae(context, latent_frame_count(17), 64, 128)
+
+    output = _reference_conditioning(["ic"], image=ImageField(image_name="sheet.png")).invoke(context)
+
+    pixels = encoded["pixels"].float()
+    assert pixels.shape == (1, 3, 17, 64, 128)
+    assert torch.equal(pixels, pixels[:, :, :1].expand_as(pixels))
+    # The picture itself, on the VAE's -1..1 scale, give or take the codec: (200, 40, 40).
+    assert pixels.mean(dim=(0, 2, 3, 4)).tolist() == pytest.approx([0.57, -0.69, -0.69], abs=0.05)
+    assert output.num_frames == 17
+    # A still has no rate of its own to disagree with the generation's.
+    assert output.reference_conditioning.fps is None
+
+
+@pytest.mark.parametrize(
+    ("loras", "headers", "kwargs", "message"),
+    [
+        ([], {}, {}, "needs an IC-LoRA"),
+        (["ic"], {"ic": None}, {"video": None}, "either a video or an image"),
+        (
+            ["ic"],
+            {"ic": None},
+            {"video": VideoField(video_name="clip.mp4"), "image": ImageField(image_name="sheet.png")},
+            "either a video or an image",
+        ),
+        (["ic"], {"ic": None}, {"num_frames": 16}, "8n \\+ 1"),
+        # A canvas on the VAE's grid whose half is not.
+        (["ic"], {"ic": {"reference_downscale_factor": "2"}}, {"width": 96}, "multiples of 64"),
+        (
+            ["half", "third"],
+            {"half": {"reference_downscale_factor": "2"}, "third": {"reference_downscale_factor": "3"}},
+            {},
+            "'half' at 1/2, 'third' at 1/3",
+        ),
+        # Full size is a size too: this one was trained on it, and would be read at half.
+        (
+            ["full", "half"],
+            {"full": {"reference_downscale_factor": "1"}, "half": {"reference_downscale_factor": "2"}},
+            {},
+            "'full' at 1/1, 'half' at 1/2",
+        ),
+    ],
+    ids=["no-lora", "no-source", "two-sources", "frame-count", "canvas", "two-sizes", "full-and-half"],
+)
+def test_a_reference_that_cannot_be_prepared_is_refused_before_the_vae_loads(
+    tmp_path: Path, loras: list[str], headers: dict, kwargs: dict, message: str
+) -> None:
+    context = _ic_lora_context(tmp_path, headers)
+
+    with pytest.raises(ValueError, match=message):
+        _reference_conditioning(loras, **kwargs).invoke(context)
+
+    context.models.load.assert_not_called()
+
+
+def test_a_reference_clip_under_one_frame_group_is_refused_with_its_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        ltx2_reference_conditioning,
+        "read_canvas_frames",
+        lambda *_a, **_k: _canvas_clip([np.zeros((64, 128, 3), dtype=np.uint8)] * 5),
+    )
+
+    with pytest.raises(ValueError, match="decoded to 5 frame"):
+        _reference_conditioning(["ic"]).invoke(_ic_lora_context(tmp_path, {"ic": None}))
+
+
+def _reference_field(**kwargs) -> LTX2ReferenceConditioningField:
+    defaults = {"latents_name": "reference", "width": 1248, "height": 704, "num_frames": 89, "downscale_factor": 1}
+    return LTX2ReferenceConditioningField(**{**defaults, **kwargs})
+
+
+def _with_ic_lora() -> LTX2TransformerField:
+    return LTX2TransformerField(
+        transformer=_identifier(),
+        loras=[LoRAField(lora=_identifier("ic"), weight=1.0)],
+        variant=LTX2VariantType.Dev.value,
+    )
+
+
+def test_a_reference_without_a_lora_on_the_denoise_is_refused_before_the_transformer_loads() -> None:
+    """The reference node checks the wire it reads; the denoise has its own, which can come from the loader."""
+    context = _context()
+
+    with pytest.raises(ValueError, match="no LoRA is applied to this node's transformer"):
+        _denoise(num_frames=89, reference_conditioning=_reference_field()).invoke(context)
+
+    context.models.load.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("reference", "message"),
+    [({"width": 768}, "width 768 vs 1248"), ({"num_frames": 97}, "covers 97 frames but this denoise makes 89")],
+)
+def test_a_reference_prepared_for_another_run_is_named_before_the_transformer_loads(
+    reference: dict, message: str
+) -> None:
+    context = _context()
+
+    with pytest.raises(ValueError, match=message):
+        _denoise(
+            num_frames=89, transformer=_with_ic_lora(), reference_conditioning=_reference_field(**reference)
+        ).invoke(context)
+
+    context.models.load.assert_not_called()
+
+
+@pytest.mark.parametrize(("refine", "source_fps"), [(False, 24.0), (True, None), (False, 30.0)])
+def test_the_denoise_hands_the_reference_to_the_pass_it_runs(
+    monkeypatch: pytest.MonkeyPatch, refine: bool, source_fps: float | None
+) -> None:
+    """Both passes take it: a two-stage graph that keeps the IC-LoRA has to read the reference in both. A clip at
+    another rate than the generation's still runs, but comes back slowed down, so that is said."""
     import invokeai.app.invocations.ltx2.ltx2_denoise as denoise_module
 
-    captured: list[int] = []
+    captured: dict = {}
+
+    def build(**kwargs):
+        captured["reference"] = kwargs["reference"]
+        raise _StopAfterState
+
+    monkeypatch.setattr(denoise_module, "build_refine_state" if refine else "build_denoise_state", build)
+    context = _context()
+    latents = torch.zeros(1, LTX2_LATENT_CHANNELS, 12, 11, 19)
+    context.tensors.load.return_value = latents
+    context.conditioning.load.return_value = SimpleNamespace(
+        conditionings=[
+            LTX2ConditioningInfo(
+                video_embeds=torch.zeros(1, 4, 8),
+                audio_embeds=torch.zeros(1, 4, 6),
+                attention_mask=torch.ones(1, 4, dtype=torch.int64),
+            )
+        ]
+    )
+    stage_one = {
+        "latents": LatentsField(latents_name="upscaled"),
+        "audio_latents": LatentsField(latents_name="audio"),
+    }
+    node = _denoise(
+        num_frames=89,
+        cfg_scale=1.0,
+        audio_cfg_scale=1.0,
+        transformer=_with_ic_lora(),
+        reference_conditioning=_reference_field(downscale_factor=2, fps=source_fps),
+        **(stage_one if refine else {}),
+    )
+
+    with pytest.raises(_StopAfterState):
+        node.invoke(context)
+
+    assert captured["reference"].latents is latents
+    assert captured["reference"].downscale_factor == 2
+    assert context.logger.warning.called is (source_fps == 30.0)
+
+
+@pytest.mark.parametrize("keyframe_rows", [0, 858])
+def test_the_reservation_covers_the_rows_the_transformer_attends_over(monkeypatch, keyframe_rows: int) -> None:
+    """A held keyframe adds rows to every forward -- 858 on top of 13728 at 1248x704 x121 -- and the
+    working-memory fit is tightest exactly where running out costs the most. It also gives every row its own
+    timestep; a run that holds nothing does not pay for that."""
+    import invokeai.app.invocations.ltx2.ltx2_denoise as denoise_module
+
+    captured: list[tuple[int, bool]] = []
     # The reservation is arithmetic over the sequence, not a hardware question, but `invoke` asks the
     # chosen device for its dtype before it gets there. Left unpinned that reaches the real
     # accelerator: on a macOS runner MPS reports available and then fails every allocation.
     monkeypatch.setattr(TorchDevice, "choose_torch_device", staticmethod(lambda: torch.device("cpu")))
-    node = _denoise(num_frames=121, keyframe_conditioning=_keyframe_field(-1), cfg_scale=1.0, audio_cfg_scale=1.0)
+    held = {"keyframe_conditioning": _keyframe_field(-1)} if keyframe_rows else {}
+    node = _denoise(num_frames=121, cfg_scale=1.0, audio_cfg_scale=1.0, **held)
     monkeypatch.setattr(
         type(node),
         "_estimate_working_memory",
-        lambda _self, sequence, _audio, _loras=0: captured.append(sequence) or (_ for _ in ()).throw(_StopAfterState()),
+        lambda _self, sequence, _audio, _loras=0, *, conditioned: captured.append((sequence, conditioned))
+        or (_ for _ in ()).throw(_StopAfterState()),
     )
-    monkeypatch.setattr(denoise_module, "build_denoise_state", _denoise_state_stub(keyframe_rows=858))
+    monkeypatch.setattr(denoise_module, "build_denoise_state", _denoise_state_stub(keyframe_rows=keyframe_rows))
     context = _context()
     context.tensors.load.return_value = torch.zeros(1, LTX2_LATENT_CHANNELS, 1, 22, 39)
     context.conditioning.load.return_value = SimpleNamespace(
@@ -1698,7 +1962,7 @@ def test_the_reservation_covers_the_keyframe_rows_the_transformer_attends_over(m
     with pytest.raises(_StopAfterState):
         node.invoke(context)
 
-    assert captured == [13728 + 858]
+    assert captured == [(13728 + keyframe_rows, keyframe_rows > 0)]
 
 
 def _denoise_state_stub(keyframe_rows: int):
@@ -1707,6 +1971,7 @@ def _denoise_state_stub(keyframe_rows: int):
     def build(**_kwargs):
         state = SimpleNamespace(
             video_latents=torch.zeros(1, 13728 + keyframe_rows, LTX2_LATENT_CHANNELS),
+            conditioning_mask=torch.zeros(1, 13728 + keyframe_rows) if keyframe_rows else None,
             audio_latents_count=126,
         )
         return state

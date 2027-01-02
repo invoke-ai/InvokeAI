@@ -13,10 +13,12 @@
 #     diffusion_model.adaln_single.emb.timestep_embedder.linear_1.lora_A.weight
 #     diffusion_model.patchify_proj.lora_A.weight
 #
-# The detection helpers below are shared by LTX-2's entry in ``lora_families`` and the
-# conversion code, so the two agree on what counts as an LTX-2 LoRA.
+# LTX-2's entry in ``lora_families`` decides with the detection helpers below what counts as an
+# LTX-2 LoRA; the conversion code shares the ones for variants it cannot apply.
 
 import re
+from collections.abc import Mapping
+from typing import Any
 
 # Prefix for LTX-2 transformer LoRA layers in the ModelPatchRaw layer dict. Same convention
 # as Wan / H3 / Anima / QwenImage — the LayerPatcher uses this prefix to resolve patches
@@ -41,13 +43,30 @@ _PEFT_PREFIX_RE = r"^(?:(?:model\.diffusion_model|diffusion_model|transformer|ba
 #   family but not this architecture.
 # Requiring an audio-side or cross-modal marker is what makes this exclusive.
 #
-# A LoRA without such a marker (video stream only) is deliberately not identified as LTX-2, even though the
+# A LoRA without such a marker (video stream only) is not identified as LTX-2 by its keys, even though the
 # video stream is 4096 wide: LTX-Video 13B (``LTXVideoTransformer3DModel``: 48 blocks, 32 heads of 128, 4096-wide
-# text context) names and shapes ``transformer_blocks.N.attn1/attn2.to_q/to_k/to_v/to_out.0`` identically, as do
-# Cosmos-Predict1 7B LoRAs, so no shape separates them and a wrong claim would apply silently to the wrong model.
+# text context) names and shapes ``transformer_blocks.N.attn1/attn2.to_q/to_k/to_v/to_out.0`` and ``ff.net``
+# identically, as do Cosmos-Predict1 7B LoRAs, so no shape separates them and a wrong claim would apply silently to
+# the wrong model. IC-LoRAs are such files; only their header says LTX-2 (``is_ltx2_video_only_lora``).
 _LTX2_BLOCK_RE = re.compile(
     _PEFT_PREFIX_RE + r"transformer_blocks\.\d+\.(?:audio_attn[12]|audio_to_video_attn|video_to_audio_attn|audio_ff)\."
 )
+# The video stream's own layers, which LTX-Video 13B shares: evidence only at that stream's width, which other
+# families with these names lack (Anima's diffusers layout), and beside a header that names LTX-2.
+_LTX2_VIDEO_STREAM_RE = re.compile(_PEFT_PREFIX_RE + r"transformer_blocks\.\d+\.(?:attn[12]|ff)\.")
+_LTX2_VIDEO_STREAM_WIDTH = 4096
+# The generation the weights were trained for ("2.5", "2.3.0"); LTX-Video releases are 0.9.x.
+_MODEL_VERSION_KEY = "model_version"
+_LTX2_MODEL_VERSION_RE = re.compile(r"2(?:\.|$)")
+# How much larger the output is than the reference an IC-LoRA was trained on, per spatial axis and in time. Lightricks'
+# LTX-2 trainer writes the spatial factor under the first two names, musubi-tuner's under the third, and only when it
+# is not 1. The LTX-Video 13B IC-LoRAs carry none of them.
+_REFERENCE_SPATIAL_FACTOR_KEYS = (
+    "reference_downscale_factor",
+    "reference_spatial_scale_factor",
+    "ss_reference_downscale_factor",
+)
+_REFERENCE_TEMPORAL_FACTOR_KEY = "reference_temporal_scale_factor"
 # The cross-modal modulation heads, which live at the top level rather than per block.
 _LTX2_CROSS_MODAL_RE = re.compile(
     _PEFT_PREFIX_RE + r"(?:av_ca_(?:a2v_gate|v2a_gate|audio_scale_shift|video_scale_shift)_adaln_single|"
@@ -133,6 +152,50 @@ def has_ltx2_lora_keys(str_keys: list[str]) -> bool:
         _LTX2_BLOCK_RE.search(k) or _LTX2_CROSS_MODAL_RE.search(k) or _LTX2_DIFFUSERS_TOP_LEVEL_MARKER_RE.search(k)
         for k in str_keys
     )
+
+
+def is_ltx2_video_only_lora(state_dict: Mapping[str | int, Any], metadata: Mapping[str, Any]) -> bool:
+    """A LoRA of the video stream alone whose header names LTX-2, as the IC-LoRAs are.
+
+    The keys are LTX-Video 13B's too, so the header decides: by the model version if it gives one, else by the
+    reference scale, which only LTX-2's trainers record.
+    """
+    if _MODEL_VERSION_KEY in metadata:
+        names_ltx2 = _LTX2_MODEL_VERSION_RE.match(str(metadata[_MODEL_VERSION_KEY])) is not None
+    else:
+        names_ltx2 = any(key in metadata for key in (*_REFERENCE_SPATIAL_FACTOR_KEYS, _REFERENCE_TEMPORAL_FACTOR_KEY))
+    return names_ltx2 and any(
+        isinstance(key, str)
+        and _LTX2_VIDEO_STREAM_RE.search(key) is not None
+        and _LTX2_VIDEO_STREAM_WIDTH in getattr(value, "shape", ())
+        for key, value in state_dict.items()
+    )
+
+
+def read_reference_downscale_factor(metadata: Mapping[str, Any], name: str) -> int | None:
+    """How many times larger than its reference this IC-LoRA's output is, per spatial axis; None if the header is silent.
+
+    The reference has to be encoded at that fraction of the canvas and its positions scaled back up, or it lands on
+    the wrong part of the picture. Raises for a header this pipeline cannot follow.
+    """
+    temporal = _scale_factor(metadata, _REFERENCE_TEMPORAL_FACTOR_KEY, name)
+    if temporal != 1:
+        raise ValueError(
+            f"IC-LoRA '{name}' was trained on references at 1/{temporal} of the frame rate, which is not supported."
+        )
+    present = [key for key in _REFERENCE_SPATIAL_FACTOR_KEYS if key in metadata]
+    return _scale_factor(metadata, present[0], name) if present else None
+
+
+def _scale_factor(metadata: Mapping[str, Any], key: str, name: str) -> int:
+    value = metadata.get(key, 1)
+    try:
+        factor = float(value)
+    except (TypeError, ValueError):
+        factor = 0.0
+    if factor < 1 or not factor.is_integer():
+        raise ValueError(f"The header of IC-LoRA '{name}' gives {key} as {value!r}; expected a whole number from 1.")
+    return int(factor)
 
 
 def is_ltx2_diffusers_top_level_path(layer_path: str) -> bool:
