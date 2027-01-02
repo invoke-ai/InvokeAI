@@ -17,6 +17,8 @@ from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.schedulers.scheduling_utils import SchedulerMixin
 from transformers import CLIPTokenizer, PreTrainedTokenizerBase, ProcessorMixin, T5Tokenizer
 
+from invokeai.app.util.path_safety import is_contained_filename
+from invokeai.app.util.transfer.shard_index import validate_shard_index_weight_map
 from invokeai.backend.image_util.depth_anything.depth_anything_pipeline import DepthAnythingPipeline
 from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
 from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline import SegmentAnything2Pipeline
@@ -254,10 +256,77 @@ def calc_module_size(model: torch.nn.Module) -> int:
     return mem_params + mem_bufs + quant_state_bytes
 
 
+_MAX_INDEX_JSON_BYTES = 1 * 1024 * 1024
+
+
+def _select_indexed_model_files(
+    model_files: list[Path],
+    files: set[Path],
+    file_format: tuple[str, ...],
+) -> Optional[list[Path]]:
+    """Use a bounded shard index solely to select which on-disk files belong to the model.
+
+    `metadata.total_size` is never read or trusted; only filenames in `weight_map` that match
+    already-discovered weight files in `model_files` are selected. Allocation failures propagate
+    instead of being swallowed.
+    """
+    index_files = [
+        f for f in files if f.name.endswith(".json") and any(f"{ext}.index." in f.name for ext in file_format)
+    ]
+    if len(index_files) != 1:
+        return None
+    index_file = index_files[0]
+
+    try:
+        index_size = index_file.stat().st_size
+    except OSError as e:
+        reraise_allocation_failure(e)
+        return None
+
+    if index_size <= 0 or index_size > _MAX_INDEX_JSON_BYTES:
+        return None
+
+    try:
+        with open(index_file, "rb") as f:
+            raw = f.read(_MAX_INDEX_JSON_BYTES + 1)
+    except OSError as e:
+        reraise_allocation_failure(e)
+        return None
+
+    if len(raw) > _MAX_INDEX_JSON_BYTES:
+        return None
+
+    try:
+        index_data = json.loads(raw)
+        weight_map = validate_shard_index_weight_map(index_file, index_data, is_contained_filename)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, ValueError, TypeError):
+        return None
+
+    model_files_by_name = {f.name: f for f in model_files}
+    selected: list[Path] = []
+    seen: set[str] = set()
+    for shard_name in weight_map.values():
+        if not isinstance(shard_name, str) or shard_name not in model_files_by_name:
+            return None
+        if shard_name not in seen:
+            seen.add(shard_name)
+            selected.append(model_files_by_name[shard_name])
+    return selected
+
+
 def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, variant: Optional[str] = None) -> int:
-    """Estimate the size of a model on disk in bytes."""
-    if model_path.is_file():
-        return model_path.stat().st_size
+    """Estimate the size of a model on disk in bytes from on-disk weight file sizes.
+
+    When a single shard index within the size bound is present for the selected format and variant,
+    its `weight_map` is used only to pick which files to stat (avoiding double-counting repos that
+    ship duplicate weight copies) without ever trusting `metadata.total_size`.
+    """
+    try:
+        if model_path.is_file():
+            return model_path.stat().st_size
+    except OSError as e:
+        reraise_allocation_failure(e)
+        raise
 
     if subfolder is not None:
         subfolder_path = model_path / subfolder
@@ -280,7 +349,11 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     if not model_path.exists():
         return 0
 
-    all_files = [f for f in model_path.iterdir() if (model_path / f).is_file()]
+    try:
+        all_files = [f for f in model_path.iterdir() if (model_path / f).is_file()]
+    except OSError as e:
+        reraise_allocation_failure(e)
+        raise
 
     fp16_files = {f for f in all_files if ".fp16." in f.name or ".fp16-" in f.name}
     bit8_files = {f for f in all_files if ".8bit." in f.name or ".8bit-" in f.name}
@@ -293,22 +366,7 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
     else:
         files = other_files
 
-    # try read from index if exists
-    index_postfix = ".index.json"
-    if variant is not None:
-        index_postfix = f".index.{variant}.json"
-
-    for file in files:
-        if not file.name.endswith(index_postfix):
-            continue
-        try:
-            with open(model_path / file, "r") as f:
-                index_data = json.loads(f.read())
-            return int(index_data["metadata"]["total_size"])
-        except Exception:
-            pass
-
-    # calculate files size if there is no index file
+    # Sum weight files on disk without reading shard index JSON before memory admission.
     formats = [
         (".safetensors",),  # safetensors
         (".bin",),  # torch
@@ -324,9 +382,14 @@ def calc_model_size_by_fs(model_path: Path, subfolder: Optional[str] = None, var
         if len(model_files) == 0:
             continue
 
+        selected_files = _select_indexed_model_files(model_files, files, file_format) or model_files
         model_size = 0
-        for model_file in model_files:
-            file_stats = (model_path / model_file).stat()
+        for model_file in selected_files:
+            try:
+                file_stats = (model_path / model_file).stat()
+            except OSError as e:
+                reraise_allocation_failure(e)
+                raise
             model_size += file_stats.st_size
         return model_size
 

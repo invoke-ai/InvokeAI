@@ -167,7 +167,7 @@ def _tiny_config() -> Qwen2_5_VLConfig:
 
 def _write_sharded_checkpoint(text_encoder_dir: Path, total_size: int) -> dict[str, torch.Tensor]:
     """A two-shard safetensors checkpoint small enough to be read for real, with a config so the loader can build
-    the model config from it. `total_size` is what `calc_model_size_by_fs` reports for it."""
+    the model config from it."""
     text_encoder_dir.mkdir(parents=True)
     _tiny_config().save_pretrained(text_encoder_dir)
     tensors = {
@@ -218,8 +218,19 @@ class TestQuantizedEncoderLoad:
     TOTAL_SIZE = 16 * 2**30  # bf16 Qwen2.5-VL-7B on disk
 
     @pytest.fixture(autouse=True)
-    def _set_up_worker(self, uncached_model_context: MagicMock):
+    def _set_up_worker(self, uncached_model_context: MagicMock, monkeypatch: pytest.MonkeyPatch):
         self.context = uncached_model_context
+        self._monkeypatch = monkeypatch
+
+    def _stub_checkpoint_fs_size(self, encoder_dir: Path) -> None:
+        real_calc = qwen_image_text_encoder_module.calc_model_size_by_fs
+
+        def fake_calc(model_path: Path, *args, **kwargs) -> int:
+            if model_path == encoder_dir:
+                return self.TOTAL_SIZE
+            return real_calc(model_path, *args, **kwargs)
+
+        self._monkeypatch.setattr(qwen_image_text_encoder_module, "calc_model_size_by_fs", fake_calc)
 
     @staticmethod
     def _make_invocation(quantization: str, loras: list[LoRAField] | None = None) -> QwenImageTextEncoderInvocation:
@@ -269,6 +280,7 @@ class TestQuantizedEncoderLoad:
         else:
             model_root = tmp_path / "qwen-vl"
             tensors = _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
+            self._stub_checkpoint_fs_size(model_root / "text_encoder")
 
         context = self.context
         context.models.get_absolute_path.return_value = model_root
@@ -445,6 +457,7 @@ class TestQuantizedEncoderLoad:
         """Both the public offload path and a cold writer can claim memory while Qwen reads the checkpoint."""
         model_root = tmp_path / "qwen-vl"
         _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
+        self._stub_checkpoint_fs_size(model_root / "text_encoder")
         needed = int(self.TOTAL_SIZE * 0.6)
         context = self.context
         cache = context.cache
