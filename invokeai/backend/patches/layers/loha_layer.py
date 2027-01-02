@@ -35,6 +35,17 @@ class LoHALayer(LoRALayerBase):
     def _rank(self) -> int | None:
         return self.w1_b.shape[0]
 
+    def _weight_elements(self) -> int | None:
+        def elements(a: torch.Tensor, b: torch.Tensor, t: torch.Tensor | None) -> int:
+            if t is None:
+                return a.shape[0] * b.shape[1:].numel()
+            return a.shape[1] * b.shape[1:].numel() * t.shape[2:].numel()
+
+        # Both halves state the size. If they disagree, the layer is broken rather than made for another weight, and
+        # multiplying them raises.
+        first, second = elements(self.w1_a, self.w1_b, self.t1), elements(self.w2_a, self.w2_b, self.t2)
+        return first if first == second else None
+
     def out_features(self) -> int:
         """The output rows of the update. A Tucker core's `w1_a` is (rank, rows)."""
         return self.w1_a.shape[1] if self.t1 is not None else self.w1_a.shape[0]

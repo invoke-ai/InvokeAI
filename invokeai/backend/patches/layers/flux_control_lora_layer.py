@@ -8,6 +8,10 @@ class FluxControlLoRALayer(LoRALayer):
     shapes don't match.
     """
 
+    def fits_weight(self, weight_shape: torch.Size) -> bool:
+        """Always: the target parameter is expanded to this layer's shape."""
+        return True
+
     def get_parameters(self, orig_parameters: dict[str, torch.Tensor], weight: float) -> dict[str, torch.Tensor]:
         """This overrides the base class behavior to skip the reshaping step."""
         scale = self.scale()

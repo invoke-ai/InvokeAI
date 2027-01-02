@@ -340,3 +340,28 @@ def test_a_value_reading_patch_gets_the_weight_in_the_inputs_dtype_and_device() 
         model.proj(x)
 
     assert spy.requests and all(request == (x.device, torch.float64) for request in spy.requests)
+
+
+@pytest.mark.parametrize("name", BUILDERS)
+@torch.no_grad()
+def test_a_lora_for_another_width_is_skipped_by_the_unpacked_weight_shape(name: str) -> None:
+    """A packed buffer has its own shape, so the size check has to use the linear's: a LoRA that fits still applies,
+    one made for twice the inputs is left out instead of failing in the forward."""
+    model, dense = _wrapped(name)
+    out_features, in_features = dense.shape
+    x = torch.randn(2, in_features)
+    unpatched = model.proj(x)
+
+    def patched_with(width: int) -> torch.Tensor:
+        lora = LoRALayer(torch.ones(out_features, RANK), None, torch.ones(RANK, width), None, None)
+        with LayerPatcher.apply_smart_model_patches(
+            model=model,
+            patches=[(ModelPatchRaw({"proj": lora}), 1.0)],
+            prefix="",
+            dtype=torch.float32,
+            force_sidecar_patching=True,
+        ):
+            return model.proj(x)
+
+    assert not torch.allclose(patched_with(in_features), unpatched)
+    assert torch.equal(patched_with(2 * in_features), unpatched)

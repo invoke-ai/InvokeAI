@@ -59,6 +59,10 @@ class LoRALayer(LoRALayerBase):
     def _rank(self) -> int:
         return self.down.shape[0]
 
+    def _weight_elements(self) -> int:
+        kernel = self.mid.shape[2:].numel() if self.mid is not None else 1
+        return self.up.shape[0] * self.down.shape[1:].numel() * kernel
+
     def fuse_weights(self, up: torch.Tensor, down: torch.Tensor) -> torch.Tensor:
         """
         Fuse the weights of the up and down matrices of a LoRA layer with different ranks.

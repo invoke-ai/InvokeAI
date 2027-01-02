@@ -33615,7 +33615,7 @@ export type components = {
              * @description For Wan 2.2 A14B dual-expert LoRAs: 'high' targets the high-noise expert, 'low' targets the low-noise expert. None means the LoRA is expert-agnostic (TI2V-5B, or community LoRAs without explicit tagging) and is applied to both.
              */
             expert: ("high" | "low") | null;
-            /** @description The Wan model family this LoRA targets, detected from its inner-dim (5120 -> A14B, 3072 -> TI2V-5B). A14B LoRAs are incompatible with TI2V-5B mains (and vice versa) — they crash with a shape mismatch in the layer patcher. The linear-view graph builder filters LoRAs on variant when building the LoRA collection. None means the LoRA's inner-dim couldn't be identified. */
+            /** @description The Wan model family this LoRA targets, detected from its inner-dim (5120 -> A14B, 3072 -> TI2V-5B). A14B LoRAs are incompatible with TI2V-5B mains (and vice versa) — the layer patcher skips layers that do not fit, with a warning. The linear-view graph builder filters LoRAs on variant when building the LoRA collection. None means the LoRA's inner-dim couldn't be identified. */
             variant: components["schemas"]["WanLoRAVariantType"] | null;
         };
         /**
@@ -62360,8 +62360,8 @@ export type components = {
          *
          *     Detected from the LoRA's inner attention dim: A14B has ``inner_dim=5120``,
          *     TI2V-5B has ``inner_dim=3072``. A14B and 5B LoRAs are NOT interchangeable —
-         *     applying one against the wrong main model crashes in the layer patcher
-         *     with a tensor-shape error.
+         *     applied to the wrong main model, the layers that do not fit are skipped
+         *     with a warning, so the LoRA has little or no effect.
          * @enum {string}
          */
         WanLoRAVariantType: "a14b" | "5b";

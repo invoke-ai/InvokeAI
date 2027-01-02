@@ -355,7 +355,7 @@ class LoRA_LyCORIS_Wan_Config(LoRA_LyCORIS_Config_Base, Config_Base):
         default=None,
         description="The Wan model family this LoRA targets, detected from its inner-dim "
         "(5120 -> A14B, 3072 -> TI2V-5B). A14B LoRAs are incompatible with TI2V-5B mains "
-        "(and vice versa) — they crash with a shape mismatch in the layer patcher. The "
+        "(and vice versa) — the layer patcher skips layers that do not fit, with a warning. The "
         "linear-view graph builder filters LoRAs on variant when building the LoRA "
         "collection. None means the LoRA's inner-dim couldn't be identified.",
     )

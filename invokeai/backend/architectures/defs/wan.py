@@ -61,8 +61,8 @@ register(
         by_variant={WanVariantType.TI2V_5B: frozenset({VaeCompatibility(BaseModelType.Wan, latent_channels=48)})},
     ),
     # The one architecture whose LoRAs carry a different variant enum from its mains. They are not
-    # interchangeable: an A14B LoRA (inner_dim=5120) against a TI2V-5B main (3072) crashes in the
-    # layer patcher, which is why the LoRA enum exists separately at all.
+    # interchangeable: the layer patcher skips the layers of an A14B LoRA (inner_dim=5120) that do not
+    # fit a TI2V-5B main (3072), which is why the LoRA enum exists separately at all.
     VariantFacet(
         {
             ModelType.Main: WanVariantType,

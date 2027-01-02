@@ -23,6 +23,17 @@ class BaseLayerPatch(ABC):
         """
         ...
 
+    def fits_weight(self, weight_shape: torch.Size) -> bool:
+        """Whether the weight update this patch makes has as many elements as a weight of `weight_shape`.
+
+        `False` means the patch was made for another architecture (a FLUX.1 dev `img_in` LoRA on the wider input layer
+        of FLUX.1 Fill). Elements are counted, not dimensions compared, because `get_parameters` reshapes the update:
+        the factors of a conv layer can be stored flattened. Only the size is judged here: factors that contradict each
+        other are a broken patch and raise when the update is computed. `True` for a patch that derives its update from
+        the weight, or that changes the weight's shape on purpose.
+        """
+        return True
+
     @abstractmethod
     def to(self, device: torch.device | None = None, dtype: torch.dtype | None = None):
         """Move all internal tensors to the specified device and dtype."""

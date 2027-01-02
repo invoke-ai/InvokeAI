@@ -270,8 +270,8 @@ def _make_variant_context(lora_variant, main_variant) -> MagicMock:
 
 
 class TestVariantValidation:
-    """An A14B LoRA against a 5B main (or vice versa) crashes deep in the layer patcher
-    with an opaque shape error — the loaders must reject the mismatch up front."""
+    """The layer patcher only skips the layers of an A14B LoRA that do not fit a 5B main (or
+    vice versa), so it would do nothing — the loaders must reject the mismatch up front."""
 
     @pytest.mark.parametrize(
         "lora_variant, main_variant",

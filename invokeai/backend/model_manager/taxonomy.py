@@ -290,8 +290,8 @@ class WanLoRAVariantType(str, Enum):
 
     Detected from the LoRA's inner attention dim: A14B has ``inner_dim=5120``,
     TI2V-5B has ``inner_dim=3072``. A14B and 5B LoRAs are NOT interchangeable —
-    applying one against the wrong main model crashes in the layer patcher
-    with a tensor-shape error.
+    applied to the wrong main model, the layers that do not fit are skipped
+    with a warning, so the LoRA has little or no effect.
     """
 
     A14B = "a14b"

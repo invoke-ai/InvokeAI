@@ -47,6 +47,11 @@ class LoKRLayer(LoRALayerBase):
         else:
             return None
 
+    def _weight_elements(self) -> int:
+        with_kernel = self.t2 if self.t2 is not None else self.w2
+        kernel = with_kernel.shape[2:].numel() if with_kernel is not None else 1
+        return self.out_features() * self.in_features() * kernel
+
     def out_features(self) -> int:
         """The output rows of the update: those of kron(w1, w2), whose first operand's rows multiply the second's."""
         w1_rows = self.w1.shape[0] if self.w1 is not None else self.w1_a.shape[0]  # type: ignore[union-attr]
