@@ -23,7 +23,7 @@ from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException
 from typing_extensions import Annotated
 
-from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
+from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault, CurrentUserOrRemoteInvoke
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._limits import MAX_MODEL_IDENTIFICATION_BATCH_SIZE
 from invokeai.app.services.model_images.model_images_common import (
@@ -384,7 +384,7 @@ def list_fp8_storage_support(
     operation_id="list_model_records",
 )
 def list_model_records(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     base_models: Optional[List[BaseModelType]] = Query(default=None, description="Base models to include"),
     model_type: Optional[ModelType] = Query(default=None, description="The type of model to get"),
     model_name: Optional[str] = Query(default=None, description="Exact match on the name of the model"),
@@ -497,7 +497,7 @@ def get_model_records_by_attrs(
     response_model=AnyModelConfig,
 )
 def get_model_records_by_hash(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     hash: str = Query(description="The hash of the model"),
     weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:
@@ -525,7 +525,7 @@ def get_model_records_by_hash(
     },
 )
 def get_model_record(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     key: str = Path(description="Key of the model record to fetch."),
     weight_storage_api: WeightStorageApi = None,
 ) -> AnyModelConfig:

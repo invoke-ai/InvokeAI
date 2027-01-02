@@ -166,6 +166,7 @@ class InvokeAIAppConfig(BaseSettings):
         download_proxy: Optional HTTP proxy for model downloads. The proxy must enforce the public-address policy because proxy-side DNS cannot be checked by InvokeAI.
         unsafe_disable_picklescan: UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.
         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.
+        remote_workers_enabled: Let other machines connect to this server with worker tokens, which administrators create.
         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
         remember_me_token_days: Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.
@@ -318,6 +319,9 @@ class InvokeAIAppConfig(BaseSettings):
     download_proxy:                Optional[str] = Field(default=None,      description="Optional HTTP proxy for model downloads. The proxy must enforce the public-address policy because proxy-side DNS cannot be checked by InvokeAI.")
     unsafe_disable_picklescan:     bool = Field(default=False,              description="UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.")
     allow_unknown_models:          bool = Field(default=True,              description="Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.")
+
+    # REMOTE WORKERS
+    remote_workers_enabled:        bool = Field(default=False,              description="Let other machines connect to this server with worker tokens, which administrators create.")
 
     # MULTIUSER
     multiuser:                     bool = Field(default=True,               description="Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.")

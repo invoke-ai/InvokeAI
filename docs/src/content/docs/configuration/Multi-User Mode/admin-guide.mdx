@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator Guide
 description: Set up the first administrator, manage accounts, and keep a shared InvokeAI server safe.
-lastUpdated: 2026-12-14
+lastUpdated: 2027-01-01
 sidebar:
   order: 4
 ---
@@ -335,7 +335,7 @@ The username "System", in any capitalization, belongs to Invoke's internal accou
 ### Deleting a user
 
 :::danger[Deleting a user is permanent]
-**Removed:** the account, its projects, its board shares, wildcards, private fonts and saved interface settings.
+**Removed:** the account, its projects, its board shares, wildcards, private fonts, saved interface settings and [worker tokens](#worker-tokens).
 
 **Kept, without an owner:** the user's boards (moved out of their projects), images, videos, Library workflows, queue items and style presets. Boards keep their general access, so a board open to everyone stays open; the rest of the media is visible only to administrators. The files stay in `outputs/`.
 
@@ -345,6 +345,58 @@ To keep someone's work, move it or share it before you delete them. To remove it
 When someone leaves, deactivate their account first, hand over anything others need, and delete it later, or never: a deactivated account keeps everything and cannot sign in.
 
 Images left behind can be reviewed and deleted from the Gallery. To clean up image files and records that no longer match, see [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
+
+## Worker tokens
+
+A worker token lets another machine connect to this Invoke without an account password. It is for a setup with a second machine. This release can issue and accept worker tokens, but it has no built-in feature that connects with one yet.
+
+Worker tokens are for multi-user mode. [Single-user mode](#single-user-mode) has no accounts and needs no token.
+
+### Create a worker token
+
+<Steps>
+
+1. Add `remote_workers_enabled: true` to `invokeai.yaml` on this Invoke and restart it. The switch is off by default.
+
+2. Make this Invoke reachable from the other machine. By default it listens only on `127.0.0.1`: see **Enable network access** in [Set up multi-user mode](#set-up-multi-user-mode).
+
+3. [Add an account](#manage-users) for the other machine. It must not have the **Administrator** role: a worker token is never for an administrator account.
+
+4. Open the Launchpad's **Preferences** page, or **Settings** inside a project, and choose **Server → Worker tokens**. Select **Create token**.
+
+5. Enter a **Name**, for example of the machine that will use the token, and choose the **Account**.
+
+6. Copy the token and enter it on the other machine. It is shown only once. Invoke stores only a hash of it, so a lost token cannot be shown again: revoke it and create a new one.
+
+</Steps>
+
+### What the holder can do
+
+The holder acts as the token's account. They can:
+
+- queue jobs, and follow, cancel and delete them;
+- upload images and videos, and read and delete those the account can;
+- list the installed models.
+
+The token opens no other part of the API that asks for sign-in.
+
+Jobs queued with the token run as its account, so administrator accounts are not accepted. Give the other machine an account of its own even if a suitable one exists: its images and queue items stay apart from other people's.
+
+Treat a worker token like a password. Use [HTTPS](#https-and-internet-access) when the connection leaves a network you trust.
+
+### End a worker token
+
+| Event | Effect on the token |
+| --- | --- |
+| **Revoke** it in **Worker tokens** | Ends for good. Jobs it already queued stay in the queue |
+| Deactivate its account | Refused while the account is deactivated |
+| Delete its account | Ends for good |
+| Make its account an administrator | Refused until the role is removed. Jobs it already queued run with the new role: cancel them first if that matters |
+| Change its account's password | None: the token keeps working |
+| [Rotate the signing key](#signing-key) | None: the token keeps working |
+| Remove `remote_workers_enabled: true` and restart | Every worker token is refused until the switch is on again |
+
+If an administrator account was compromised, also check **Worker tokens** and revoke what you do not recognize: such tokens survive a password reset and a key rotation.
 
 ## The shared queue
 

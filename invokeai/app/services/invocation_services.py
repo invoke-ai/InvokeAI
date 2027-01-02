@@ -8,6 +8,7 @@ from invokeai.app.services.style_preset_images.style_preset_images_base import S
 from invokeai.app.services.style_preset_records.style_preset_records_base import StylePresetRecordsStorageBase
 from invokeai.app.services.system_prompt_records.system_prompt_records_base import SystemPromptRecordsStorageBase
 from invokeai.app.services.wildcard_records.wildcard_records_base import WildcardRecordsStorageBase
+from invokeai.app.services.worker_tokens.worker_tokens_default import WorkerTokensService
 
 if TYPE_CHECKING:
     from logging import Logger
@@ -124,6 +125,7 @@ class InvocationServices:
         gallery_maintenance: "GalleryMaintenanceService | None" = None,
         working_memory_calibration: "WorkingMemoryCalibrationServiceBase | None" = None,
         board_access: "BoardAccessService | None" = None,
+        worker_tokens: "WorkerTokensService | None" = None,
     ):
         self.board_images = board_images
         self.board_image_records = board_image_records
@@ -181,3 +183,5 @@ class InvocationServices:
         # Stateless over the database, so a real one is the default: no caller should get looser rules by leaving it
         # out.
         self.board_access = board_access or BoardAccessService(database)
+        # Nothing but the database behind it, so a real one is the default.
+        self.worker_tokens = worker_tokens or WorkerTokensService(database)

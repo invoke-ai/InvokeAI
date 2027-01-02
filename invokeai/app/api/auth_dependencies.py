@@ -8,6 +8,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.auth.token_service import TokenData, verify_token
 from invokeai.app.services.users.users_common import SYSTEM_USER_ID
+from invokeai.app.services.worker_tokens.worker_tokens_common import (
+    WORKER_TOKEN_PREFIX,
+    WorkerTokenDTO,
+    WorkerTokenPurpose,
+)
 from invokeai.backend.util.logging import logging
 
 if TYPE_CHECKING:
@@ -24,28 +29,9 @@ MEDIA_TOKEN_COOKIE = "invokeai_media_token"
 TOKEN_REVOKED_DETAIL = "Invalid or expired authentication token"
 
 
-def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
-    """Return the account a verified token still grants access to, or None.
-
-    This is the single place that decides whether a syntactically valid token is still
-    honored, and every authenticated entry point must go through it: the REST
-    dependencies below, the Socket.IO handshake, and the video-upload ASGI gate. Keeping
-    the rules in one function is deliberate — they were previously repeated at each call
-    site, and a check added to some copies but not others is indistinguishable from no
-    check at all on the paths that were missed.
-
-    A token is honored when all four hold:
-
-    - it does not claim the internal ``system`` account,
-    - the account still exists,
-    - it is active,
-    - and the token carries the account's current revocation epoch. Any mismatch counts
-      as revoked: the token was not issued from the record as it now stands. Tokens
-      predating the claim decode to 0 and so remain valid against a record that has never
-      been bumped, which is why upgrading logs nobody out.
-
-    Raises whatever the user service raises; callers that must fail closed should catch.
-    """
+def _usable_account(user_id: str) -> "UserDTO | None":
+    """The account a credential may act for: not the internal `system` one, existing and active. Every kind of token
+    is held to this."""
     # `system` owns everything carried over from before multiuser support, and is not a
     # login account: `UserService.authenticate` refuses it and the migration clears any
     # password left on the row. Neither of those reaches a token that was *already issued*
@@ -60,12 +46,36 @@ def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
     # its dependencies synthesize the TokenData and return before resolving anything (see
     # `get_current_user_or_default`, `get_current_media_user_or_default`, and
     # `_identify_video_upload_user`). So this refuses only real, minted tokens.
-    if token_data.user_id == SYSTEM_USER_ID:
+    if user_id == SYSTEM_USER_ID:
         return None
-    user = ApiDependencies.invoker.services.users.get(token_data.user_id)
+    user = ApiDependencies.invoker.services.users.get(user_id)
     if user is None or not user.is_active:
         return None
-    if token_data.token_epoch != user.token_epoch:
+    return user
+
+
+def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
+    """Return the account a verified JWT still grants access to, or None.
+
+    Every entry point that accepts a JWT must go through this: the REST dependencies below,
+    the Socket.IO handshake, the sliding-window refresh and the upload gate. The rules were
+    once repeated at each call site, and a check missing from one copy is no check at all on
+    that path. Worker tokens are not JWTs; `_authenticate_worker_token` checks those.
+
+    A token is honored when all four hold:
+
+    - it does not claim the internal ``system`` account,
+    - the account still exists,
+    - it is active,
+    - and the token carries the account's current revocation epoch. Any mismatch counts
+      as revoked: the token was not issued from the record as it now stands. Tokens
+      predating the claim decode to 0 and so remain valid against a record that has never
+      been bumped, which is why upgrading logs nobody out.
+
+    Raises whatever the user service raises; callers that must fail closed should catch.
+    """
+    user = _usable_account(token_data.user_id)
+    if user is None or token_data.token_epoch != user.token_epoch:
         return None
     return user
 
@@ -214,6 +224,86 @@ def get_current_media_user_or_default(
     return _validate_token(token, "Invalid or expired token")
 
 
+def _worker_token_refusal(status_code: int, code: str, message: str) -> HTTPException:
+    """Why a worker token is refused. The code lets a client tell a broken connection from a refused request."""
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+def require_remote_workers_enabled() -> None:
+    """Refuse the request unless the server lets other machines connect with worker tokens."""
+    if not ApiDependencies.invoker.services.configuration.remote_workers_enabled:
+        raise _worker_token_refusal(
+            status.HTTP_403_FORBIDDEN, "remote_workers_disabled", "Remote workers are disabled on this server"
+        )
+
+
+def _authenticate_worker_token(
+    token: str, purpose: WorkerTokenPurpose | None
+) -> "tuple[WorkerTokenDTO, UserDTO | None]":
+    """The worker token and, if it is bound to one, its account. Every worker token is honored here or not at all.
+    With `purpose`, only a token for that purpose is."""
+    require_remote_workers_enabled()
+    worker_token = ApiDependencies.invoker.services.worker_tokens.authenticate(token)
+    if worker_token is None:
+        raise _worker_token_refusal(status.HTTP_401_UNAUTHORIZED, "worker_token_invalid", "Invalid worker token")
+    if purpose is not None and worker_token.purpose != purpose:
+        raise _worker_token_refusal(
+            status.HTTP_403_FORBIDDEN, "worker_token_wrong_purpose", f"This worker token is not for {purpose}"
+        )
+    if worker_token.user_id is None:
+        return worker_token, None
+    user = _usable_account(worker_token.user_id)
+    if user is None:
+        raise _worker_token_refusal(
+            status.HTTP_401_UNAUTHORIZED, "worker_token_account_unavailable", "User not found or inactive"
+        )
+    # Not only on creation, since an account can be promoted later. A job the token queues runs as the account, with
+    # whatever the account's administrator flag allows inside a job.
+    if user.is_admin:
+        raise _worker_token_refusal(
+            status.HTTP_403_FORBIDDEN,
+            "worker_token_account_is_admin",
+            "Worker tokens do not work for administrator accounts",
+        )
+    return worker_token, user
+
+
+def get_current_worker_token(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> WorkerTokenDTO:
+    """Authenticate a worker token of either purpose, in single-user mode too."""
+    if credentials is None:
+        raise _worker_token_refusal(status.HTTP_401_UNAUTHORIZED, "worker_token_invalid", "Authentication required")
+    return _authenticate_worker_token(credentials.credentials, purpose=None)[0]
+
+
+def get_current_user_or_remote_invoke(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+) -> TokenData:
+    """`get_current_user_or_default`, for a route that also takes a `remote_invoke` worker token, which acts for its
+    account."""
+    if (
+        credentials is None
+        or not credentials.credentials.startswith(WORKER_TOKEN_PREFIX)
+        or not ApiDependencies.invoker.services.configuration.multiuser
+    ):
+        return get_current_user_or_default(credentials)
+    _, user = _authenticate_worker_token(credentials.credentials, purpose="remote_invoke")
+    assert user is not None  # The database binds every `remote_invoke` token to an account.
+    return TokenData(user_id=user.user_id, email=user.email, is_admin=False)
+
+
+def get_current_media_user_or_remote_invoke(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
+    media_token: Annotated[str | None, Cookie(alias=MEDIA_TOKEN_COOKIE)] = None,
+) -> TokenData:
+    """`get_current_media_user_or_default`, for a route that also takes a `remote_invoke` worker token. It counts
+    as a bearer token only, never as the media cookie."""
+    if credentials is not None and credentials.credentials.startswith(WORKER_TOKEN_PREFIX):
+        return get_current_user_or_remote_invoke(credentials)
+    return get_current_media_user_or_default(credentials, media_token)
+
+
 def require_admin(
     current_user: Annotated[TokenData, Depends(get_current_user)],
 ) -> TokenData:
@@ -268,5 +358,8 @@ def require_admin_or_default(
 CurrentUser = Annotated[TokenData, Depends(get_current_user)]
 CurrentUserOrDefault = Annotated[TokenData, Depends(get_current_user_or_default)]
 CurrentMediaUserOrDefault = Annotated[TokenData, Depends(get_current_media_user_or_default)]
+CurrentUserOrRemoteInvoke = Annotated[TokenData, Depends(get_current_user_or_remote_invoke)]
+CurrentMediaUserOrRemoteInvoke = Annotated[TokenData, Depends(get_current_media_user_or_remote_invoke)]
+CurrentWorkerToken = Annotated[WorkerTokenDTO, Depends(get_current_worker_token)]
 AdminUser = Annotated[TokenData, Depends(require_admin)]
 AdminUserOrDefault = Annotated[TokenData, Depends(require_admin_or_default)]

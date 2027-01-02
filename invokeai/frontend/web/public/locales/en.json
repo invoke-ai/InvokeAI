@@ -2929,7 +2929,11 @@
       },
       "resetLoggingDefaults": "Reset to defaults",
       "loggingDefaultsActive": "Default logging settings are active.",
-      "manageIntermediates": "Manage intermediates…"
+      "manageIntermediates": "Manage intermediates…",
+      "workerTokens": {
+        "description": "Let another machine connect to this Invoke without an account password. This version has no built-in feature that connects with one yet.",
+        "label": "Worker tokens"
+      }
     }
   },
   "shell": {
@@ -7924,5 +7928,46 @@
         "nudge": "Nudge"
       }
     }
+  },
+  "workerTokens": {
+    "account": "Account",
+    "accountDeactivated": "Does not work right now: the account is deactivated.",
+    "accountIsAdmin": "Does not work right now: the account is an administrator.",
+    "accountRequired": "Choose an account.",
+    "accountWarning": "Whoever has the token acts as that account: runs workflows, and sees and deletes its images and videos. Use an account of its own; administrator accounts are not offered.",
+    "chooseAccount": "Choose an account",
+    "copied": "Copied",
+    "copy": "Copy token",
+    "copyByHand": "Select the token above and copy it yourself.",
+    "copyNeedsSecureContext": "Copying needs HTTPS or localhost.",
+    "copyFailed": "Couldn't copy. Select the token and copy it yourself.",
+    "couldNotCreate": "Couldn't create the token.",
+    "couldNotLoad": "Couldn't load worker tokens.",
+    "couldNotRevoke": "Couldn't revoke the token.",
+    "create": "Create token",
+    "createdAt": "Created {{date}}",
+    "createdTitle": "Token created",
+    "disabled": "Worker tokens are switched off. To use them, add this line to invokeai.yaml on the machine that runs this Invoke, then restart it:",
+    "done": "Done",
+    "empty": "No worker tokens yet.",
+    "lastUsedAt": "Last used {{date}}",
+    "listLabel": "Worker tokens",
+    "name": "Name",
+    "nameHelp": "For example, the machine that will use it.",
+    "nameRequired": "Enter a name.",
+    "nameTooLong": "Use 100 characters or fewer.",
+    "neverUsed": "Never used",
+    "noEligibleAccount": "A token needs an active account without admin rights, and there is none yet. Add one on the Users page first.",
+    "noAccount": "No account",
+    "openUsers": "Open Users page",
+    "revoke": "Revoke",
+    "revokeBody": "The machine using \"{{name}}\" loses access to this Invoke right away. This cannot be undone.",
+    "revokeNamed": "Revoke {{name}}",
+    "revokeTitle": "Revoke this token?",
+    "shownOnce": "Copy the token now and paste it into the other machine. It will not be shown again.",
+    "singleUser": "This Invoke is in single-user mode: it has no accounts, and another machine needs no token.",
+    "token": "Token",
+    "typeLeanWorker": "Lean worker",
+    "typeRemoteInvoke": "Remote Invoke"
   }
 }

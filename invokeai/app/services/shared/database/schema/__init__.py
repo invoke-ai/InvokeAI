@@ -27,6 +27,7 @@ from invokeai.app.services.shared.database.schema import (  # noqa: F401
     users,
     videos,
     wildcards,
+    worker_tokens,
     workflows,
 )
 from invokeai.app.services.shared.database.schema.metadata import metadata

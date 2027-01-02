@@ -12,7 +12,7 @@ from fastapi import BackgroundTasks, status
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from invokeai.app.api.auth_dependencies import get_current_user_or_default
+from invokeai.app.api.auth_dependencies import get_current_user_or_default, get_current_user_or_remote_invoke
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE
 from invokeai.app.api_app import app
@@ -144,6 +144,7 @@ def test_image_mutation_checks_access_before_image_move_maintenance(
         return TokenData(user_id="request-user", email="request-user@example.com", is_admin=False)
 
     app.dependency_overrides[get_current_user_or_default] = current_user_override
+    app.dependency_overrides[get_current_user_or_remote_invoke] = current_user_override
     try:
         response = client.delete("/api/v1/images/i/test.png")
 
@@ -151,6 +152,7 @@ def test_image_mutation_checks_access_before_image_move_maintenance(
         mock_invoker.services.image_moves.is_maintenance_active.assert_not_called()
     finally:
         app.dependency_overrides.pop(get_current_user_or_default, None)
+        app.dependency_overrides.pop(get_current_user_or_remote_invoke, None)
 
 
 def test_image_upload_is_blocked_during_image_move_maintenance(
@@ -614,8 +616,10 @@ def non_admin_user():
         return TokenData(user_id="request-user", email="request-user@example.com", is_admin=False)
 
     app.dependency_overrides[get_current_user_or_default] = current_user_override
+    app.dependency_overrides[get_current_user_or_remote_invoke] = current_user_override
     yield
     app.dependency_overrides.pop(get_current_user_or_default, None)
+    app.dependency_overrides.pop(get_current_user_or_remote_invoke, None)
 
 
 @pytest.mark.parametrize(
@@ -1151,7 +1155,10 @@ def test_image_thumbnail_answers_404_when_only_the_thumbnail_is_missing(
 def test_image_media_hides_a_missing_file_from_users_without_read_access(
     monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
 ) -> None:
-    from invokeai.app.api.auth_dependencies import get_current_media_user_or_default
+    from invokeai.app.api.auth_dependencies import (
+        get_current_media_user_or_default,
+        get_current_media_user_or_remote_invoke,
+    )
 
     storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
     _save_deletable_image(mock_invoker, storage, "private.png")
@@ -1162,12 +1169,16 @@ def test_image_media_hides_a_missing_file_from_users_without_read_access(
 
     # The default fixture user ("system") owns the image; the requester owns nothing and shares no board.
     app.dependency_overrides[get_current_media_user_or_default] = current_user_override
+    app.dependency_overrides[get_current_media_user_or_remote_invoke] = current_user_override
     app.dependency_overrides[get_current_user_or_default] = current_user_override
+    app.dependency_overrides[get_current_user_or_remote_invoke] = current_user_override
     try:
         assert client.get(f"/api/v1/images/i/private.png/{suffix}").status_code == 403
     finally:
         app.dependency_overrides.pop(get_current_media_user_or_default, None)
+        app.dependency_overrides.pop(get_current_media_user_or_remote_invoke, None)
         app.dependency_overrides.pop(get_current_user_or_default, None)
+        app.dependency_overrides.pop(get_current_user_or_remote_invoke, None)
 
 
 @pytest.mark.parametrize("thumbnail_left", [True, False])

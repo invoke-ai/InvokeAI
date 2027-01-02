@@ -8,13 +8,14 @@ from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.security.utils import get_authorization_scheme_param
 from fastapi_events.handlers.local import local_handler
 from fastapi_events.middleware import EventHandlerASGIMiddleware
@@ -55,6 +56,7 @@ from invokeai.app.api.routers import (
     videos,
     virtual_boards,
     wildcards,
+    worker_tokens,
     workflows,
     working_memory,
 )
@@ -64,6 +66,7 @@ from invokeai.app.services.shared.database.errors import TransientDatabaseError
 from invokeai.app.services.shared.database.startup import database_environment_variable
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.services.users.users_common import UserDTO
+from invokeai.app.services.worker_tokens.worker_tokens_common import WORKER_TOKEN_PREFIX
 from invokeai.app.util.custom_openapi import get_openapi_func
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.frontend import web
@@ -509,6 +512,16 @@ def _identify_video_upload_user(scope: Scope) -> tuple[bool, str | None]:
     scheme, token = get_authorization_scheme_param(Headers(scope=scope).get("authorization"))
     if scheme.lower() != "bearer":
         return False, None
+    # Of the routes that ask here, a worker token passes video upload only.
+    route_path = scope.get("path", "").removeprefix(scope.get("root_path", ""))
+    if route_path == "/api/v1/videos/upload" and token.startswith(WORKER_TOKEN_PREFIX):
+        from invokeai.app.api.auth_dependencies import get_current_user_or_remote_invoke
+
+        try:
+            user = get_current_user_or_remote_invoke(HTTPAuthorizationCredentials(scheme=scheme, credentials=token))
+        except HTTPException:
+            return False, None
+        return True, user.user_id
     from invokeai.app.services.auth.token_service import verify_token
 
     token_data = verify_token(token)
@@ -937,6 +950,7 @@ app.include_router(projects.projects_router, prefix="/api")
 app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
+app.include_router(worker_tokens.worker_tokens_router, prefix="/api")
 
 _mount_mcp_server(app, getattr(InvokeAIArgs.args, "enable_mcp_server", False))
 

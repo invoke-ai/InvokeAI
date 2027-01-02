@@ -1,7 +1,7 @@
 ---
 title: Guía de administración multiusuario
 description: Configura el primer administrador, gestiona las cuentas y mantén seguro un servidor InvokeAI compartido.
-lastUpdated: 2026-12-14
+lastUpdated: 2027-01-01
 sidebar:
   order: 4
 ---
@@ -335,7 +335,7 @@ El nombre de usuario «System», con cualquier combinación de mayúsculas y min
 ### Eliminar un usuario
 
 :::danger[Eliminar un usuario es permanente]
-**Se elimina:** la cuenta, sus proyectos, los tableros que comparte, los wildcards, las fuentes privadas y los ajustes de interfaz guardados.
+**Se elimina:** la cuenta, sus proyectos, los tableros que comparte, los wildcards, las fuentes privadas, los ajustes de interfaz guardados y los [tokens de worker](#worker-tokens).
 
 **Se conserva, sin propietario:** los tableros del usuario (que salen de sus proyectos), las imágenes, los videos, los workflows de la Library, los elementos de la cola y los presets de estilo. Los tableros conservan su acceso general, así que un tablero abierto a todos sigue abierto; el resto de los medios solo es visible para los administradores. Los archivos permanecen en `outputs/`.
 
@@ -345,6 +345,58 @@ Para conservar el trabajo de alguien, muévelo o compártelo antes de eliminar a
 Cuando alguien se va, desactiva primero su cuenta, transfiere lo que otros necesiten y elimínala más adelante, o nunca: una cuenta desactivada lo conserva todo y no puede iniciar sesión.
 
 Las imágenes que queden se pueden revisar y eliminar desde la galería. Para limpiar los archivos de imagen y los registros que ya no coinciden, consulta [Mantenimiento de la galería](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
+
+## Tokens de worker
+
+Un token de worker permite que otra máquina se conecte a este Invoke sin la contraseña de una cuenta. Sirve para una instalación con una segunda máquina. Esta versión puede emitir y aceptar tokens de worker, pero todavía no incluye ninguna función que se conecte con uno.
+
+Los tokens de worker son para el modo multiusuario. El [modo de un solo usuario](#single-user-mode) no tiene cuentas y no necesita ningún token.
+
+### Crear un token de worker
+
+<Steps>
+
+1. Añade `remote_workers_enabled: true` a `invokeai.yaml` en este Invoke y reinícialo. El interruptor está desactivado de forma predeterminada.
+
+2. Haz que la otra máquina pueda llegar a este Invoke. De forma predeterminada solo escucha en `127.0.0.1`: consulta **Activa el acceso por red si es necesario** en [Configurar el modo multiusuario](#set-up-multi-user-mode).
+
+3. [Añade una cuenta](#manage-users) para la otra máquina. No debe tener el rol **Administrator**: un token de worker nunca es para una cuenta de administrador.
+
+4. Abre la página **Preferences** del Launchpad, o **Settings** dentro de un proyecto, y elige **Server → Worker tokens**. Selecciona **Create token**.
+
+5. Escribe un **Name**, por ejemplo el de la máquina que usará el token, y elige el **Account**.
+
+6. Copia el token e introdúcelo en la otra máquina. Solo se muestra una vez. Invoke guarda únicamente un hash, así que un token perdido no se puede volver a mostrar: revócalo y crea uno nuevo.
+
+</Steps>
+
+### Qué puede hacer quien lo tiene
+
+Quien tiene el token actúa como la cuenta del token. Puede:
+
+- poner trabajos en cola, y seguirlos, cancelarlos y eliminarlos;
+- subir imágenes y videos, y leer y eliminar aquellos que la cuenta pueda;
+- listar los modelos instalados.
+
+El token no abre ninguna otra parte de la API que pida iniciar sesión.
+
+Los trabajos puestos en cola con el token se ejecutan como su cuenta, por eso no se aceptan cuentas de administrador. Da a la otra máquina una cuenta propia aunque ya exista una adecuada: sus imágenes y elementos de la cola quedan separados de los de otras personas.
+
+Trata un token de worker como una contraseña. Usa [HTTPS](#https-and-internet-access) cuando la conexión salga de una red en la que confías.
+
+### Terminar un token de worker
+
+| Evento | Efecto en el token |
+| --- | --- |
+| Revocarlo con **Revoke** en **Worker tokens** | Termina definitivamente. Los trabajos que ya puso en cola siguen en la cola |
+| Desactivar su cuenta | Se rechaza mientras la cuenta esté desactivada |
+| Eliminar su cuenta | Termina definitivamente |
+| Convertir su cuenta en administrador | Se rechaza hasta que se quite el rol. Los trabajos que ya puso en cola se ejecutan con el rol nuevo: cancélalos antes si eso importa |
+| Cambiar la contraseña de su cuenta | Ninguno: el token sigue funcionando |
+| [Rotar la clave de firma](#signing-key) | Ninguno: el token sigue funcionando |
+| Quitar `remote_workers_enabled: true` y reiniciar | Se rechazan todos los tokens de worker hasta que el interruptor vuelva a estar activado |
+
+Si una cuenta de administrador se vio comprometida, revisa también **Worker tokens** y revoca lo que no reconozcas: esos tokens sobreviven a un cambio de contraseña y a la rotación de la clave de firma.
 
 ## La cola compartida
 

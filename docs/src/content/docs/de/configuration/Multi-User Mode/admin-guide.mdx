@@ -1,7 +1,7 @@
 ---
 title: Administratorhandbuch für den Mehrbenutzermodus
 description: Den ersten Administrator einrichten, Konten verwalten und einen gemeinsam genutzten InvokeAI-Server sicher betreiben.
-lastUpdated: 2026-12-14
+lastUpdated: 2027-01-01
 sidebar:
   order: 4
 ---
@@ -335,7 +335,7 @@ Der Benutzername „System“, in beliebiger Schreibweise, gehört dem internen 
 ### Einen Benutzer löschen
 
 :::danger[Das Löschen eines Benutzers ist endgültig]
-**Entfernt:** das Konto, seine Projekte, seine Board-Freigaben, Wildcards, privaten Schriftarten und gespeicherten Oberflächeneinstellungen.
+**Entfernt:** das Konto, seine Projekte, seine Board-Freigaben, Wildcards, privaten Schriftarten, gespeicherten Oberflächeneinstellungen und [Worker-Tokens](#worker-tokens).
 
 **Behalten, ohne Besitzer:** die Boards des Benutzers (aus seinen Projekten verschoben), Bilder, Videos, Bibliotheks-Workflows, Warteschlangeneinträge und Style-Presets. Boards behalten ihren allgemeinen Zugriff, daher bleibt ein für alle offenes Board offen; die übrigen Medien sind nur für Administratoren sichtbar. Die Dateien bleiben in `outputs/`.
 
@@ -345,6 +345,58 @@ Um die Arbeit einer Person zu behalten, verschieben oder teilen Sie sie, bevor S
 Wenn jemand geht, deaktivieren Sie zuerst sein Konto, übergeben Sie alles, was andere benötigen, und löschen Sie es später oder nie: Ein deaktiviertes Konto behält alles und kann sich nicht anmelden.
 
 Zurückgelassene Bilder können in der Galerie geprüft und gelöscht werden. Um Bilddateien und Datensätze aufzuräumen, die nicht mehr zusammenpassen, siehe [Galeriewartung](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
+
+## Worker-Tokens
+
+Mit einem Worker-Token kann sich ein anderer Rechner ohne Kontopasswort mit diesem Invoke verbinden. Gedacht ist das für einen Aufbau mit einem zweiten Rechner. Diese Version kann Worker-Tokens ausstellen und annehmen, enthält selbst aber noch keine Funktion, die sich mit einem verbindet.
+
+Worker-Tokens gibt es für den Mehrbenutzermodus. Der [Einzelbenutzermodus](#single-user-mode) hat keine Konten und braucht kein Token.
+
+### Ein Worker-Token erstellen
+
+<Steps>
+
+1. Tragen Sie auf diesem Invoke `remote_workers_enabled: true` in `invokeai.yaml` ein und starten Sie es neu. Der Schalter ist standardmäßig aus.
+
+2. Machen Sie dieses Invoke für den anderen Rechner erreichbar. Standardmäßig lauscht es nur auf `127.0.0.1`: Siehe **Aktivieren Sie bei Bedarf den Netzwerkzugriff** unter [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode).
+
+3. [Legen Sie ein Konto](#manage-users) für den anderen Rechner an. Es darf nicht die Rolle **Administrator** haben: Ein Worker-Token gibt es nie für ein Administratorkonto.
+
+4. Öffnen Sie im Launchpad die Seite **Preferences** oder innerhalb eines Projekts **Settings** und wählen Sie **Server → Worker tokens** und dann **Create token**.
+
+5. Geben Sie unter **Name** einen Namen ein, zum Beispiel den des Rechners, der das Token verwenden wird, und wählen Sie unter **Account** das Konto.
+
+6. Kopieren Sie das Token und tragen Sie es auf dem anderen Rechner ein. Es wird nur einmal angezeigt. Invoke speichert nur einen Hash davon und kann ein verlorenes Token deshalb nicht erneut anzeigen. Widerrufen Sie es in dem Fall und erstellen Sie ein neues.
+
+</Steps>
+
+### Was mit dem Token möglich ist
+
+Wer das Token hat, handelt im Namen seines Kontos und kann:
+
+- Jobs einreihen, verfolgen, abbrechen und löschen;
+- Bilder und Videos hochladen sowie diejenigen ansehen und löschen, bei denen das Konto das darf;
+- die installierten Modelle auflisten.
+
+Andere Teile der API, die eine Anmeldung verlangen, öffnet das Token nicht.
+
+Jobs, die mit dem Token eingereiht werden, laufen unter dessen Konto. Administratorkonten sind deshalb ausgeschlossen. Geben Sie dem anderen Rechner auch dann ein eigenes Konto, wenn es schon ein passendes gibt: So bleiben seine Bilder und Warteschlangeneinträge von denen anderer getrennt.
+
+Behandeln Sie ein Worker-Token wie ein Passwort. Verwenden Sie [HTTPS](#https-and-internet-access), wenn die Verbindung über ein Netzwerk läuft, dem Sie nicht vertrauen.
+
+### Ein Worker-Token beenden
+
+| Ereignis | Wirkung auf das Token |
+| --- | --- |
+| Sie widerrufen es unter **Worker tokens** mit **Revoke** | Es ist endgültig ungültig. Bereits eingereihte Jobs bleiben in der Warteschlange |
+| Sie deaktivieren sein Konto | Es wird abgelehnt, solange das Konto deaktiviert ist |
+| Sie löschen sein Konto | Es ist endgültig ungültig |
+| Sie machen sein Konto zum Administrator | Es wird abgelehnt, bis Sie die Rolle wieder entfernen. Bereits eingereihte Jobs laufen mit der neuen Rolle: Brechen Sie sie vorher ab, wenn Sie das nicht möchten |
+| Sie ändern das Passwort seines Kontos | Keine: Das Token funktioniert weiter |
+| Sie [wechseln den Signaturschlüssel](#signing-key) | Keine: Das Token funktioniert weiter |
+| Sie entfernen `remote_workers_enabled: true` und starten neu | Jedes Worker-Token wird abgelehnt, bis der Schalter wieder an ist |
+
+War ein Administratorkonto kompromittiert, prüfen Sie auch **Worker tokens** und widerrufen Sie, was Sie nicht kennen: Solche Tokens überstehen ein neues Passwort und einen Wechsel des Signaturschlüssels.
 
 ## Die gemeinsame Warteschlange
 

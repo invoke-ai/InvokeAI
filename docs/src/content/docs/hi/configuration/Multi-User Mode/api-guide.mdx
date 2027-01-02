@@ -161,6 +161,61 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 **Note:** JWT tokens के साथ, logout मुख्य रूप से client-side होता है (token डिलीट करें)। Server-side session invalidation भविष्य की releases में जोड़ा जा सकता है।
 
+### Worker tokens
+
+Administrator किसी दूसरी मशीन के लिए [worker token बना](/configuration/multi-user-mode/admin-guide/#worker-tokens) सकता है, ऐसे account के लिए जिसमें **Administrator** भूमिका न हो। इसे JWT की जगह भेजें:
+
+```http
+GET /api/v1/worker_tokens/self HTTP/1.1
+Host: localhost:9090
+Authorization: Bearer invoke_worker_...
+```
+
+`GET /api/v1/worker_tokens/self` connection को test करता है। यह token का `id`, `name`, `purpose`, `user_id`, `created_at` और `last_used_at` लौटाता है, token खुद कभी नहीं।
+
+Worker token सिर्फ़ इन routes पर स्वीकार होता है, और अपने account के रूप में काम करता है:
+
+```text
+GET    /api/v1/worker_tokens/self
+
+POST   /api/v1/queue/{queue_id}/enqueue_batch
+GET    /api/v1/queue/{queue_id}/enqueue_batch/receipt
+POST   /api/v1/queue/{queue_id}/enqueue_batch/acknowledge
+GET    /api/v1/queue/{queue_id}/i/{item_id}
+DELETE /api/v1/queue/{queue_id}/i/{item_id}
+PUT    /api/v1/queue/{queue_id}/i/{item_id}/cancel
+GET    /api/v1/queue/{queue_id}/current
+GET    /api/v1/queue/{queue_id}/previews
+
+POST   /api/v1/images/upload
+GET    /api/v1/images/i/{image_name}
+DELETE /api/v1/images/i/{image_name}
+GET    /api/v1/images/i/{image_name}/metadata
+GET    /api/v1/images/i/{image_name}/full        (also HEAD)
+
+POST   /api/v1/videos/upload
+GET    /api/v1/videos/i/{video_name}
+DELETE /api/v1/videos/i/{video_name}
+GET    /api/v1/videos/i/{video_name}/metadata
+GET    /api/v1/videos/i/{video_name}/full        (also HEAD)
+
+GET    /api/v2/models/
+GET    /api/v2/models/i/{key}
+GET    /api/v2/models/get_by_hash
+```
+
+| Status | `detail.code` | अर्थ |
+| --- | --- | --- |
+| `401` | `worker_token_invalid` | Token अज्ञात या revoke किया हुआ है, या उसका account डिलीट हो चुका है |
+| `401` | `worker_token_account_unavailable` | उसका account deactivated है |
+| `403` | `worker_token_account_is_admin` | उसका account administrator है |
+| `403` | `worker_token_wrong_purpose` | Token `remote_invoke` token नहीं है |
+| `403` | `remote_workers_disabled` | Remote workers बंद हैं |
+
+ये `detail: {"code", "message"}` के साथ आते हैं। Worker tokens न लेने वाला route अपना सामान्य `401` लौटाता है, और इन codes के बिना `403` का मतलब है कि account को यह करने की अनुमति नहीं है, उदाहरण के लिए किसी दूसरे user की इमेज पढ़ना। वीडियो upload इन सभी मामलों में बिना code वाला `401` लौटाता है; कारण `GET /api/v1/worker_tokens/self` बताता है। किसी दूसरे उद्देश्य का token वहाँ स्वीकार होता है: उसका `purpose` जाँचें।
+
+Worker token renew नहीं होता और expire नहीं होता: यह revoke होने या account डिलीट होने तक काम करता है। यह Socket.IO connection में sign in नहीं करता, इसलिए queue routes को poll करके jobs देखें।
+
 ## Code के उदाहरण
 
 ### Python
@@ -571,6 +626,16 @@ GET    /api/v1/auth/users/{id}      # Get user (admin only)
 PATCH  /api/v1/auth/users/{id}      # Update user (admin only)
 DELETE /api/v1/auth/users/{id}      # Delete user (admin only)
 ```
+
+**Worker tokens:**
+
+```python
+GET    /api/v1/worker_tokens/           # List worker tokens (admin only)
+POST   /api/v1/worker_tokens/           # Create a worker token (admin only)
+DELETE /api/v1/worker_tokens/i/{id}     # Revoke a worker token (admin only)
+```
+
+`remote_workers_enabled: false` होने पर ये `403` लौटाते हैं। Account से जुड़े token का `purpose` `remote_invoke` होता है; `lean_worker` token का कोई account नहीं होता, और अभी कोई दूसरा route उसे स्वीकार नहीं करता।
 
 **Model Management (write operations):**
 

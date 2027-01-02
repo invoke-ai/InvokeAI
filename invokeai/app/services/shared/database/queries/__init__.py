@@ -46,6 +46,7 @@ from invokeai.app.services.shared.database.queries.uploads import UploadQueries
 from invokeai.app.services.shared.database.queries.users import UserQueries
 from invokeai.app.services.shared.database.queries.videos import VideoQueries
 from invokeai.app.services.shared.database.queries.wildcards import WildcardQueries
+from invokeai.app.services.shared.database.queries.worker_tokens import WorkerTokenQueries
 from invokeai.app.services.shared.database.queries.workflows import WorkflowQueries
 
 if TYPE_CHECKING:
@@ -157,6 +158,10 @@ class Queries:
     @cached_property
     def wildcards(self) -> WildcardQueries:
         return WildcardQueries(self._scope)
+
+    @cached_property
+    def worker_tokens(self) -> WorkerTokenQueries:
+        return WorkerTokenQueries(self._scope)
 
     @cached_property
     def workflows(self) -> WorkflowQueries:

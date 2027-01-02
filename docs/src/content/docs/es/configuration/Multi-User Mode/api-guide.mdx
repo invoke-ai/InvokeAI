@@ -161,6 +161,61 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 **Nota:** con tokens JWT, el cierre de sesión se hace principalmente en el cliente (eliminando el token). Es posible que en futuras versiones se añada la invalidación de sesiones en el servidor.
 
+### Tokens de worker
+
+Un administrador puede [crear un token de worker](/configuration/multi-user-mode/admin-guide/#worker-tokens) para otra máquina, para una cuenta sin el rol **Administrator**. Envíalo en lugar de un JWT:
+
+```http
+GET /api/v1/worker_tokens/self HTTP/1.1
+Host: localhost:9090
+Authorization: Bearer invoke_worker_...
+```
+
+`GET /api/v1/worker_tokens/self` prueba la conexión. Devuelve `id`, `name`, `purpose`, `user_id`, `created_at` y `last_used_at` del token, nunca el token en sí.
+
+Un token de worker solo se acepta en estas rutas, y actúa como su cuenta:
+
+```text
+GET    /api/v1/worker_tokens/self
+
+POST   /api/v1/queue/{queue_id}/enqueue_batch
+GET    /api/v1/queue/{queue_id}/enqueue_batch/receipt
+POST   /api/v1/queue/{queue_id}/enqueue_batch/acknowledge
+GET    /api/v1/queue/{queue_id}/i/{item_id}
+DELETE /api/v1/queue/{queue_id}/i/{item_id}
+PUT    /api/v1/queue/{queue_id}/i/{item_id}/cancel
+GET    /api/v1/queue/{queue_id}/current
+GET    /api/v1/queue/{queue_id}/previews
+
+POST   /api/v1/images/upload
+GET    /api/v1/images/i/{image_name}
+DELETE /api/v1/images/i/{image_name}
+GET    /api/v1/images/i/{image_name}/metadata
+GET    /api/v1/images/i/{image_name}/full        (also HEAD)
+
+POST   /api/v1/videos/upload
+GET    /api/v1/videos/i/{video_name}
+DELETE /api/v1/videos/i/{video_name}
+GET    /api/v1/videos/i/{video_name}/metadata
+GET    /api/v1/videos/i/{video_name}/full        (also HEAD)
+
+GET    /api/v2/models/
+GET    /api/v2/models/i/{key}
+GET    /api/v2/models/get_by_hash
+```
+
+| Estado | `detail.code` | Significado |
+| --- | --- | --- |
+| `401` | `worker_token_invalid` | El token es desconocido o está revocado, o su cuenta se eliminó |
+| `401` | `worker_token_account_unavailable` | Su cuenta está desactivada |
+| `403` | `worker_token_account_is_admin` | Su cuenta es de administrador |
+| `403` | `worker_token_wrong_purpose` | El token no es un token `remote_invoke` |
+| `403` | `remote_workers_disabled` | Los workers remotos están desactivados |
+
+Estos llegan con `detail: {"code", "message"}`. Una ruta que no admite tokens de worker responde su `401` habitual, y un `403` sin ninguno de estos códigos significa que la cuenta no puede hacer esto, por ejemplo leer la imagen de otro usuario. La subida de videos responde un `401` sin código en todos estos casos; `GET /api/v1/worker_tokens/self` indica el motivo. Un token con otro propósito se acepta ahí: comprueba su `purpose`.
+
+Un token de worker no se renueva ni caduca: funciona hasta que se revoca o se elimina su cuenta. No inicia sesión en la conexión Socket.IO, así que sigue los trabajos consultando las rutas de la cola.
+
 ## Ejemplos de código
 
 ### Python
@@ -571,6 +626,16 @@ GET    /api/v1/auth/users/{id}      # Get user (admin only)
 PATCH  /api/v1/auth/users/{id}      # Update user (admin only)
 DELETE /api/v1/auth/users/{id}      # Delete user (admin only)
 ```
+
+**Tokens de worker:**
+
+```python
+GET    /api/v1/worker_tokens/           # List worker tokens (admin only)
+POST   /api/v1/worker_tokens/           # Create a worker token (admin only)
+DELETE /api/v1/worker_tokens/i/{id}     # Revoke a worker token (admin only)
+```
+
+Con `remote_workers_enabled: false`, estos responden `403`. `purpose` es `remote_invoke` en un token vinculado a una cuenta; un token `lean_worker` no tiene cuenta, y ninguna otra ruta lo acepta todavía.
 
 **Gestión de modelos (operaciones de escritura):**
 

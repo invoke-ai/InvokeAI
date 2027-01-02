@@ -6,7 +6,7 @@ from fastapi import Body, HTTPException, Path, Query
 from fastapi.routing import APIRouter
 from pydantic import BaseModel
 
-from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
+from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault, CurrentUserOrRemoteInvoke
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._limits import MAX_ORIGIN_PREFIX_LENGTH
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
@@ -273,7 +273,7 @@ def get_queue_item_for_mutation(queue_id: str, item_id: int, current_user: Curre
     },
 )
 async def enqueue_batch(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id to perform this operation on", max_length=255),
     batch: Batch = Body(description="Batch to process"),
     prepend: bool = Body(default=False, description="Whether or not to prepend this batch in the queue"),
@@ -309,7 +309,7 @@ async def enqueue_batch(
     status_code=204,
 )
 def acknowledge_enqueue_batch(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id that accepted the batch"),
     idempotency_key: str = Body(
         description="The acknowledged enqueue retry key", embed=True, min_length=1, max_length=255
@@ -328,7 +328,7 @@ def acknowledge_enqueue_batch(
     response_model=EnqueueBatchReceipt,
 )
 def get_enqueue_batch_receipt(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id that accepted the batch"),
     idempotency_key: str = Query(description="The enqueue retry key", min_length=1, max_length=255),
 ) -> EnqueueBatchReceipt:
@@ -783,7 +783,7 @@ def prune(
     },
 )
 def get_current_queue_item(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     origin_prefix: Optional[str] = Query(
         default=None,
@@ -814,7 +814,7 @@ def get_current_queue_item(
     },
 )
 def get_progress_previews(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id to perform this operation on"),
 ) -> list[ProgressPreviewDTO]:
     """The latest denoising preview frame of each of the caller's running queue items: the same
@@ -928,7 +928,7 @@ def get_batch_status(
     response_model_exclude_none=True,
 )
 def get_queue_item(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     item_id: int = Path(description="The queue item to get"),
 ) -> SessionQueueItem:
@@ -950,7 +950,7 @@ def get_queue_item(
     operation_id="delete_queue_item",
 )
 def delete_queue_item(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     item_id: int = Path(description="The queue item to delete"),
 ) -> None:
@@ -986,7 +986,7 @@ def delete_queue_item(
     },
 )
 def cancel_queue_item(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     item_id: int = Path(description="The queue item to cancel"),
 ) -> SessionQueueItem:

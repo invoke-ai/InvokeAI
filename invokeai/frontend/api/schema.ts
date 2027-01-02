@@ -4992,6 +4992,70 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/worker_tokens/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Worker Tokens
+         * @description Lists every worker token, oldest first.
+         */
+        get: operations["list_worker_tokens"];
+        put?: never;
+        /**
+         * Create Worker Token
+         * @description Creates a worker token. The response is the only place its secret ever appears.
+         */
+        post: operations["create_worker_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker_tokens/i/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Worker Token
+         * @description Revokes a worker token by deleting it.
+         */
+        delete: operations["revoke_worker_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worker_tokens/self": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Own Worker Token
+         * @description Returns the worker token the request is made with, as a test of the connection.
+         */
+        get: operations["get_own_worker_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 };
 export type webhooks = Record<string, never>;
 export type components = {
@@ -25922,6 +25986,7 @@ export type components = {
          *         download_proxy: Optional HTTP proxy for model downloads. The proxy must enforce the public-address policy because proxy-side DNS cannot be checked by InvokeAI.
          *         unsafe_disable_picklescan: UNSAFE. Disable the picklescan security check during model installation. Recommended only for development and testing purposes. This will allow arbitrary code execution during model installation, so should never be used in production.
          *         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation. A folder of loose model files is refused even when this is enabled; install its files one by one.
+         *         remote_workers_enabled: Let other machines connect to this server with worker tokens, which administrators create.
          *         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
          *         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
          *         remember_me_token_days: Session lifetime in days for logins with "Remember me" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.
@@ -26544,6 +26609,12 @@ export type components = {
              * @default true
              */
             allow_unknown_models?: boolean;
+            /**
+             * Remote Workers Enabled
+             * @description Let other machines connect to this server with worker tokens, which administrators create.
+             * @default false
+             */
+            remote_workers_enabled?: boolean;
             /**
              * Multiuser
              * @description Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
@@ -63151,6 +63222,72 @@ export type components = {
              */
             values: string[];
         };
+        /** WorkerTokenCreateRequest */
+        WorkerTokenCreateRequest: {
+            /**
+             * Name
+             * @description A name to tell the token from the others.
+             */
+            name: string;
+            /**
+             * Purpose
+             * @description What the token may be used for.
+             * @enum {string}
+             */
+            purpose: "remote_invoke" | "lean_worker";
+            /**
+             * User Id
+             * @description The account a `remote_invoke` token acts for, which must not be an administrator; null for a `lean_worker` token.
+             */
+            user_id?: string | null;
+        };
+        /** WorkerTokenCreated */
+        WorkerTokenCreated: {
+            /**
+             * Token
+             * @description The secret. It is not stored and cannot be shown again.
+             */
+            token: string;
+            /** @description The token that was created. */
+            worker_token: components["schemas"]["WorkerTokenDTO"];
+        };
+        /**
+         * WorkerTokenDTO
+         * @description A worker token, without its secret.
+         */
+        WorkerTokenDTO: {
+            /**
+             * Id
+             * @description The worker token ID.
+             */
+            id: string;
+            /**
+             * Name
+             * @description The name of the worker token.
+             */
+            name: string;
+            /**
+             * Purpose
+             * @description What the token may be used for.
+             * @enum {string}
+             */
+            purpose: "remote_invoke" | "lean_worker";
+            /**
+             * User Id
+             * @description The account a `remote_invoke` token acts for; null otherwise.
+             */
+            user_id: string | null;
+            /**
+             * Created At
+             * @description When the token was created (UTC).
+             */
+            created_at: string;
+            /**
+             * Last Used At
+             * @description When the token was last used (UTC), accurate to a few minutes.
+             */
+            last_used_at: string | null;
+        };
         /** Workflow */
         Workflow: {
             /**
@@ -75491,6 +75628,109 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    list_worker_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerTokenDTO"][];
+                };
+            };
+        };
+    };
+    create_worker_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerTokenCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerTokenCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_worker_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The worker token ID */
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_own_worker_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerTokenDTO"];
                 };
             };
         };

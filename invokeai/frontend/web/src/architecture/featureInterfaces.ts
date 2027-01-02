@@ -36,7 +36,7 @@ export const FEATURE_PUBLIC_INTERFACES: Readonly<Record<string, readonly string[
     'systemPrompts',
     'widget',
   ],
-  identity: ['launchpad'],
+  identity: ['launchpad', 'workerTokens'],
   intermediates: ['holdLease', 'settingsContribution'],
   models: ['architectures', 'architecturesStore', 'launchpad', 'react'],
   nodes: [],
