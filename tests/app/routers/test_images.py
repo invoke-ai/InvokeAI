@@ -1,4 +1,3 @@
-import os
 import shutil
 import threading
 import time
@@ -31,8 +30,7 @@ from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginat
 
 
 @pytest.fixture(autouse=True, scope="module")
-def client(invokeai_root_dir: Path) -> TestClient:
-    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+def client() -> TestClient:
     return TestClient(app)
 
 
