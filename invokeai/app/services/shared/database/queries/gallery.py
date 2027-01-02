@@ -41,16 +41,15 @@ from invokeai.app.services.image_records.image_records_common import (
     ResourceOrigin,
 )
 from invokeai.app.services.shared.database.dialect import (
-    CaseInsensitiveLike,
     InBoundSet,
     JsonString,
     OrderedJoin,
     bound_set,
     fixed_limit,
-    like_contains,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, day_after, read
 from invokeai.app.services.shared.database.queries.board_access import listed_board
+from invokeai.app.services.shared.database.queries.media_search import MediaSearch, media_search
 from invokeai.app.services.shared.database.schema.boards import board_images, board_videos, boards
 from invokeai.app.services.shared.database.schema.images import images
 from invokeai.app.services.shared.database.schema.videos import videos
@@ -91,8 +90,7 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to one account's items; else everything, as for an administrator.
     scoped: bool
-    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
-    search: Optional[int]
+    search: Optional[MediaSearch]
     created_date: bool
     created_from: bool
     created_to: bool
@@ -117,7 +115,7 @@ class Filters(NamedTuple):
 
     def bound(self, dialect_name: str) -> tuple[_Shape, dict[str, Any]]:
         """The statements' shape for these filters and the values to bind to them."""
-        pattern = like_contains(self.search_term, dialect_name) if self.search_term else None
+        search, search_parameters = media_search(self.search_term, dialect_name)
         shape = _Shape(
             kinds=tuple(_HALVES) if self.media_kind is None else (self.media_kind,),
             origin=self.origin is not None,
@@ -128,7 +126,7 @@ class Filters(NamedTuple):
             starred=self.starred is not None,
             board="any" if self.board_id is None else self.board_id if self.board_id in ("none", "all") else "one",
             scoped=self.user_id is not None and not self.is_admin,
-            search=pattern.globs if pattern is not None else None,
+            search=search,
             created_date=self.created_date is not None,
             created_from=self.created_from is not None,
             created_to=self.created_to is not None,
@@ -139,7 +137,7 @@ class Filters(NamedTuple):
             "starred": self.starred,
             "board_id": self.board_id,
             "user_id": self.user_id,
-            **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
+            **search_parameters,
             "created_date": self.created_date,
             "created_date_before": day_after(self.created_date) if self.created_date is not None else None,
             "created_from": self.created_from,
@@ -208,12 +206,7 @@ def _conditions(kind: str, shape: _Shape, joined: bool) -> list[ColumnElement[bo
         # Without a board, still only the account's own items, so that it cannot list every account's.
         conditions.append(own)
     if shape.search is not None:
-        conditions.append(
-            or_(
-                CaseInsensitiveLike(media.c.metadata, "pattern", shape.search),
-                CaseInsensitiveLike(media.c.created_at, "pattern", shape.search),
-            )
-        )
+        conditions.append(shape.search.condition(media.c.metadata, media.c.created_at))
     return conditions
 
 

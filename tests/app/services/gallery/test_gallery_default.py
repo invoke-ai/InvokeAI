@@ -22,6 +22,7 @@ from typing import Any, TypeVar
 import pytest
 from sqlalchemy import insert, update
 
+from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_image_records.board_image_records_default import BoardImageRecordStorage
 from invokeai.app.services.board_records.board_records_common import BoardChanges, BoardVisibility
 from invokeai.app.services.board_records.board_records_default import BoardRecordStorage
@@ -1022,6 +1023,63 @@ class TestCanvasOwnedImagesAreNotCounted:
 
 
 class TestFilters:
+    @pytest.mark.parametrize(
+        ("term", "expected"),
+        [
+            ('a sign saying "open"', True),
+            (r"colored pencil \(medium\)", True),
+            ('äpfel 中文 😀 "100%_*"\nnext\tline', True),
+            ('"seed":123', True),
+            ('"legacy": 42', True),
+            ("100%_*", True),
+            ("2026-05-02", True),
+            ('"100XYZ"', False),
+            (r"colored pencil \(absent\)", False),
+        ],
+    )
+    def test_metadata_and_date_search_agree_across_media_listings(self, seeded, term, expected) -> None:
+        metadata = MetadataField(
+            {
+                "positive_prompt": 'A sign saying "OPEN"; colored pencil \\(medium\\); ÄPFEL 中文 😀 "100%_*"\nnext\tline',
+                "seed": 123,
+            }
+        ).model_dump_json()
+        metadata = metadata[:-1] + ', "legacy": 42}'
+        for table, name_col, suffix in (("images", "image_name", "png"), ("videos", "video_name", "mp4")):
+            for user in ("alice", "bob"):
+                _update(seeded, table, name_col, f"{user}.{suffix}", metadata=metadata)
+                _backdate(seeded, table, name_col, f"{user}.{suffix}", "2026-05-02 10:00:00")
+
+        filters = {"search_term": term, "user_id": "alice", "starred_first": False}
+        expected_names = {"alice.png", "alice.mp4"} if expected else set()
+        gallery = seeded["gallery"]
+        page = gallery.list_items(**filters)
+        assert (
+            {item.name for item in page.items},
+            set(gallery.get_item_names(**filters).item_names),
+            {item.name for item in gallery.list_item_names(**filters).items},
+            {item.image_name for item in seeded["images"].get_many(**filters).items},
+            set(seeded["images"].get_image_names(**filters).image_names),
+            {item.video_name for item in seeded["videos"].get_many(**filters).items},
+            set(seeded["videos"].get_video_names(**filters).video_names),
+        ) == (
+            expected_names,
+            expected_names,
+            expected_names,
+            expected_names & {"alice.png"},
+            expected_names & {"alice.png"},
+            expected_names & {"alice.mp4"},
+            expected_names & {"alice.mp4"},
+        )
+        assert page.total == len(expected_names)
+        location = gallery.get_item_location(
+            kind=GalleryItemKind.VIDEO, name="alice.mp4", search_term=term, user_id="alice"
+        )
+        if expected:
+            assert location is not None and page.items[location.index].name == location.name
+        else:
+            assert location is None
+
     def test_search_ignores_case_and_matches_percent_and_underscore_literally(self, services) -> None:
         for name, prompt in (("hit.png", "a 100% Cat_Photo"), ("near.png", "a 100x catXphoto")):
             services["images"].save(
