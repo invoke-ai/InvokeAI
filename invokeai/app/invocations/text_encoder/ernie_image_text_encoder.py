@@ -63,7 +63,7 @@ class ErnieImageTextEncoderInvocation(BaseInvocation):
         text_encoder_info = context.models.load(self.text_encoder.text_encoder)
         tokenizer_info = context.models.load(self.text_encoder.tokenizer)
 
-        # A GGUF build dequantizes each Linear per forward, a transient its resident size does not cover;
+        # An nvfp4 build dequantizes each packed Linear per forward, a transient its resident size does not cover;
         # zero for other builds.
         dequant_bytes = peak_dequant_transient_bytes(
             text_encoder_info.model, TorchDevice.choose_bfloat16_safe_dtype(text_encoder_info.compute_device)

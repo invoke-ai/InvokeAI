@@ -197,6 +197,14 @@ def _shape_of(tensor: Any) -> Any:
     return tensor.tensor_shape if isinstance(tensor, GGMLTensor) else tensor.shape
 
 
+def _output_rows(state_dict: dict[str, Any], packed_layers: Mapping[str, NVFP4Payload], path: str) -> int | None:
+    """Output rows of the linear layer at ``path``, from its nvfp4 payload or its weight; None if it has neither."""
+    if path in packed_layers:
+        return packed_layers[path].out_features
+    weight = state_dict.get(f"{path}.weight")
+    return None if weight is None else int(_shape_of(weight)[0])
+
+
 def _mistral_layer_indices(
     state_dict: dict[str, Any], packed_layers: Mapping[str, NVFP4Payload] | None = None
 ) -> set[int]:
@@ -240,14 +248,6 @@ def _build_mistral_config(
     """
     packed_layers = packed_layers or {}
 
-    def output_rows(path: str) -> int | None:
-        if path in packed_layers:
-            return packed_layers[path].out_features
-        weight = state_dict.get(f"{path}.weight")
-        if weight is None:
-            return None
-        return int((weight.tensor_shape if isinstance(weight, GGMLTensor) else weight.shape)[0])
-
     # Vocab and hidden_size come from embed_tokens.
     embed = state_dict.get("model.embed_tokens.weight")
     if embed is None:
@@ -259,9 +259,9 @@ def _build_mistral_config(
     num_hidden_layers = (max(layer_indices) + 1) if layer_indices else _COW_NUM_HIDDEN_LAYERS
 
     # Derive head counts from the first layer's attention projections.
-    q_rows = output_rows("model.layers.0.self_attn.q_proj")
-    k_rows = output_rows("model.layers.0.self_attn.k_proj")
-    gate_rows = output_rows("model.layers.0.mlp.gate_proj")
+    q_rows = _output_rows(state_dict, packed_layers, "model.layers.0.self_attn.q_proj")
+    k_rows = _output_rows(state_dict, packed_layers, "model.layers.0.self_attn.k_proj")
+    gate_rows = _output_rows(state_dict, packed_layers, "model.layers.0.mlp.gate_proj")
     head_dim = _COW_HEAD_DIM
     if q_rows is not None and k_rows is not None and gate_rows is not None:
         num_attention_heads = q_rows // head_dim
@@ -297,40 +297,32 @@ def _build_ministral3_config(
 ) -> Ministral3Config:
     """Build a ``Ministral3Config`` for ERNIE-Image's encoder from its state dict.
 
-    The geometry is read from the weights. The RoPE settings are left to ``Ministral3Config``'s
-    own defaults, which reproduce the released ``text_encoder/config.json`` exactly -- YaRN,
-    theta 1e6, factor 16, original context 16384, ``llama_4_scaling_beta`` 0.1. Restating them
-    here would be a second copy, free to drift from the implementation that consumes it; a test
-    pins the defaults against the released values instead.
+    The geometry is read from the weights; the rows of a projection taken out as an nvfp4 layer come from
+    ``packed_layers``. The RoPE settings are left to ``Ministral3Config``'s own defaults, which
+    reproduce the released ``text_encoder/config.json`` exactly -- YaRN, theta 1e6, factor 16,
+    original context 16384, ``llama_4_scaling_beta`` 0.1. Restating them here would be a second copy,
+    free to drift from the implementation that consumes it; a test pins the defaults against the
+    released values instead.
 
     Unlike ``_build_mistral_config`` this refuses to substitute nominal geometry for shapes it
     cannot find: that builder also serves GGUFs, whose projections it may legitimately miss,
     whereas here a wrong guess yields a model that loads cleanly and encodes garbage. Tensors are
     plain ``torch.Tensor``s -- this path never sees GGUF's quantized wrapper.
     """
-    required = (
-        "model.embed_tokens.weight",
-        "model.layers.0.self_attn.q_proj.weight",
-        "model.layers.0.self_attn.k_proj.weight",
-        "model.layers.0.mlp.gate_proj.weight",
-    )
     packed_layers = packed_layers or {}
-    missing = [key for key in required if key not in state_dict]
-    if missing:
-        # A caller pops nvfp4 layers out of the state dict to keep them packed, so a geometry key
-        # that is missing *because it is packed* is a different situation from one that was never
-        # there. No packed Ministral build exists yet; say which of the two this is rather than
-        # naming a key the file does have.
-        packed = [key for key in missing if key.removesuffix(".weight") in packed_layers]
-        if packed:
-            raise ValueError(
-                f"Ministral 3B state dict holds {', '.join(packed)} nvfp4-packed. This builder reads "
-                "its geometry from dense weights, so a packed Ministral build is not supported."
-            )
+    embed = state_dict.get("model.embed_tokens.weight")
+    q_rows = _output_rows(state_dict, packed_layers, "model.layers.0.self_attn.q_proj")
+    k_rows = _output_rows(state_dict, packed_layers, "model.layers.0.self_attn.k_proj")
+    gate_rows = _output_rows(state_dict, packed_layers, "model.layers.0.mlp.gate_proj")
+    if embed is None or q_rows is None or k_rows is None or gate_rows is None:
+        required = {
+            "model.embed_tokens.weight": embed,
+            "model.layers.0.self_attn.q_proj.weight": q_rows,
+            "model.layers.0.self_attn.k_proj.weight": k_rows,
+            "model.layers.0.mlp.gate_proj.weight": gate_rows,
+        }
+        missing = [key for key, found in required.items() if found is None]
         raise ValueError(f"Ministral 3B state dict is missing {', '.join(missing)}")
-    embed, q_proj, k_proj, gate_proj = (state_dict[key] for key in required)
-    # Only the layer *count* has to account for weights a loader took out to keep packed; the
-    # geometry above is required dense, per the refusal just made.
     layer_indices = _mistral_layer_indices(state_dict, packed_layers)
 
     # hidden_size is 3072 while the 32 heads are 128 wide, so head_dim cannot be inferred from the
@@ -339,10 +331,10 @@ def _build_ministral3_config(
     return Ministral3Config(
         vocab_size=int(_shape_of(embed)[0]),
         hidden_size=int(_shape_of(embed)[1]),
-        intermediate_size=int(_shape_of(gate_proj)[0]),
+        intermediate_size=gate_rows,
         num_hidden_layers=max(layer_indices) + 1,
-        num_attention_heads=int(_shape_of(q_proj)[0]) // head_dim,
-        num_key_value_heads=int(_shape_of(k_proj)[0]) // head_dim,
+        num_attention_heads=q_rows // head_dim,
+        num_key_value_heads=k_rows // head_dim,
         head_dim=head_dim,
         max_position_embeddings=_MINISTRAL_3B_MAX_POSITION_EMBEDDINGS,
         rms_norm_eps=_MINISTRAL_3B_RMS_NORM_EPS,

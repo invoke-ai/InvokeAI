@@ -74,9 +74,12 @@ ERNIE-Image Turbo (8 Schritte): Der Q4_K_M-Transformer belegt 4,8 GB statt 15,3 
 von 21,0 GB auf 17,1 GB, und ein Bild dauert mit beiden etwa 10 s. Beide Spitzen enthalten Modelle, die der Cache nur deshalb
 im VRAM hält, weil sie hineinpassen; keine der beiden ist also das Minimum, das eine ERNIE-Image-Generierung benötigt.
 Andere GGUF-Konvertierungen mit demselben Layout
-(zum Beispiel die von vantagewithai) lassen sich ebenfalls installieren. Quantisierte Safetensors-Single-Files (fp8, int8) werden nicht
-unterstützt. Ein GGUF-Build des Ministral-3B-Encoders wird bei der Installation abgelehnt, mit einer Meldung, welche Datei
-stattdessen zu verwenden ist. Der Encoder bleibt also die 7,7 GB große Safetensors-Datei.
+(zum Beispiel die von vantagewithai) lassen sich ebenfalls installieren. Quantisierte Safetensors-Single-Files des
+Transformers (fp8, int8, int4, nvfp4) werden nicht unterstützt. Ein GGUF-Build des Ministral-3B-Encoders wird bei der
+Installation abgelehnt, mit einer Meldung, welche Datei stattdessen zu verwenden ist. Ein nvfp4-Build des Encoders im
+Format von ComfyUI wird geladen und bleibt gepackt im Speicher, sofern die Datei ihre nvfp4-Schichten benennt, mit
+`comfy_quant`-Markern oder einem `_quantization_metadata`-Eintrag in ihrem Header. Eine Datei, die sie nicht benennt,
+lässt sich installieren, schlägt aber beim Laden des Modells fehl.
 
 Wenn ein Single-File-ERNIE-Image-Modell ausgewählt ist, fragt der Abschnitt **Components** neben dem Modell nach:
 

@@ -75,9 +75,12 @@ ERNIE-Image Turbo (8 pasos): el transformer Q4_K_M ocupa 4.8 GB en lugar de 15.3
 de 21.0 GB a 17.1 GB y una imagen tarda unos 10 s con cualquiera de los dos. Ambos picos incluyen modelos que la caché
 mantiene en la VRAM solo porque caben, así que ninguno es el mínimo que necesita una generación de ERNIE-Image.
 Otras conversiones GGUF con la misma estructura
-(por ejemplo, las de vantagewithai) también se instalan. Los archivos únicos safetensors cuantizados (fp8, int8) no
-son compatibles. Una versión GGUF del codificador Ministral 3B se rechaza al instalarla con un mensaje que indica el archivo que debes usar
-en su lugar, así que el codificador sigue siendo el archivo safetensors de 7.7 GB.
+(por ejemplo, las de vantagewithai) también se instalan. Los archivos únicos safetensors cuantizados del
+transformer (fp8, int8, int4, nvfp4) no son compatibles. Una versión GGUF del codificador Ministral 3B se rechaza al
+instalarla con un mensaje que indica el archivo que debes usar en su lugar. Una versión nvfp4 del codificador en el
+formato de ComfyUI se carga y permanece empaquetada en memoria, siempre que el archivo nombre sus capas nvfp4, con
+marcadores `comfy_quant` o una entrada `_quantization_metadata` en su cabecera. Un archivo que no las nombra se
+instala, pero falla al cargar el modelo.
 
 Cuando se selecciona un modelo ERNIE-Image de archivo único, la sección **Components** junto al modelo pide:
 

@@ -21,7 +21,9 @@ from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import (
     _build_ministral3_config,
 )
 from invokeai.backend.model_manager.taxonomy import MistralVariantType
+from invokeai.backend.quantization.nvfp4 import NVFP4Linear, pop_nvfp4_layers
 from tests.fixtures.loader_seams import admission_cache
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
 
 # The released RoPE settings, from `baidu/ERNIE-Image`'s `text_encoder/config.json`. The loader
 # leaves these to `Ministral3Config`'s defaults rather than restating them; this is the copy that
@@ -119,6 +121,55 @@ def test_the_weights_survive_the_load_and_the_encoder_reproduces_the_reference(t
     assert torch.equal(actual, expected)
 
 
+def _pack_nvfp4(state_dict: dict[str, torch.Tensor], path: str) -> torch.Tensor:
+    """Replace the dense weight at `path` with a ComfyUI nvfp4 layer, and return the weight it decodes to."""
+    positive = torch.rand(state_dict[f"{path}.weight"].shape) > 0.5
+    tensors, decoded = nvfp4_signed_tensors(path, positive)
+    state_dict.update(tensors)
+    state_dict[f"{path}.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
+    return decoded
+
+
+def test_an_nvfp4_encoder_loads_packed_and_reproduces_the_reference(tmp_path: Path) -> None:
+    """The geometry has to come from the packed layers, whose stored weights are half as wide as the logical ones."""
+    torch.manual_seed(0)
+    # nvfp4 needs rows in multiples of 128 and columns in multiples of 64. Columns (192, one head wide) and packed
+    # columns (96) differ from every projection's rows (512, 256, 384), so a count read off the wrong dimension shows.
+    # o_proj and down_proj stay dense: their rows are hidden_size, 192, which is no multiple of 128.
+    geometry = {
+        **_GEOMETRY,
+        "hidden_size": 192,
+        "intermediate_size": 384,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 2,
+    }
+    reference = Ministral3Model(Ministral3Config(**geometry)).eval()
+    state_dict = {f"model.{key}": value.contiguous() for key, value in reference.state_dict().items()}
+    packed = [
+        f"layers.{layer}.{name}"
+        for layer in range(geometry["num_hidden_layers"])
+        for name in ("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "mlp.gate_proj", "mlp.up_proj")
+    ]
+    with torch.no_grad():
+        for path in packed:
+            reference.get_submodule(path).weight.copy_(_pack_nvfp4(state_dict, f"model.{path}"))
+    path = tmp_path / "ministral-3-3b-nvfp4.safetensors"
+    save_file(state_dict, str(path))
+
+    model = _load(path, MistralVariantType.Ministral3B).eval()
+
+    assert isinstance(model, Ministral3Model)
+    for name in ("num_attention_heads", "num_key_value_heads", "intermediate_size", "num_hidden_layers"):
+        assert getattr(model.config, name) == geometry[name], name
+    for name in packed:
+        assert isinstance(model.get_submodule(name), NVFP4Linear), name
+    input_ids = torch.tensor([[1, 7, 23, 99, 4]])
+    with torch.no_grad():
+        expected = reference(input_ids=input_ids, output_hidden_states=True).hidden_states
+        actual = model(input_ids=input_ids, output_hidden_states=True).hidden_states
+    torch.testing.assert_close(actual, expected)
+
+
 def test_the_vision_tower_is_left_behind(tmp_path: Path) -> None:
     """222 tensors and ~0.9GB of the released file are a Pixtral vision tower the encoder-only
     model has no slot for. Carrying them through the cast would cost real memory and then report
@@ -146,7 +197,8 @@ def test_a_flux2_encoder_still_loads_as_a_mistral_model(tmp_path: Path) -> None:
     assert not isinstance(model, Ministral3Model)
 
 
-def test_geometry_that_cannot_be_read_is_refused_rather_than_guessed() -> None:
+@pytest.mark.parametrize("pack_others", [False, True], ids=["dense", "other-layers-nvfp4"])
+def test_geometry_that_cannot_be_read_is_refused_rather_than_guessed(pack_others: bool) -> None:
     """`_build_mistral_config` substitutes nominal geometry when a projection is missing, which
     suits the GGUFs it also serves. Here a guess would build a model that loads and encodes
     garbage, so the shapes are required."""
@@ -155,6 +207,11 @@ def test_geometry_that_cannot_be_read_is_refused_rather_than_guessed() -> None:
         f"model.{key}": value for key, value in Ministral3Model(Ministral3Config(**_GEOMETRY)).state_dict().items()
     }
     without_gate = {key: value for key, value in complete.items() if "mlp.gate_proj" not in key}
+    if pack_others:
+        for name in ("q_proj", "k_proj"):
+            _pack_nvfp4(without_gate, f"model.layers.0.self_attn.{name}")
+    packed_layers = pop_nvfp4_layers(without_gate)
+    assert len(packed_layers) == (2 if pack_others else 0)
 
-    with pytest.raises(ValueError, match="mlp.gate_proj.weight"):
-        _build_ministral3_config(without_gate, torch_dtype=torch.float32)
+    with pytest.raises(ValueError, match=r"is missing model\.layers\.0\.mlp\.gate_proj\.weight$"):
+        _build_ministral3_config(without_gate, torch_dtype=torch.float32, packed_layers=packed_layers)
