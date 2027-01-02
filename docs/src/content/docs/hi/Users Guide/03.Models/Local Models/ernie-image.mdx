@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Baidu के ERNIE-Image और ERNIE-Image Turbo से इमेज जनरेट करें, Diffusers pipelines, single-file transformers या GGUF से।
-lastUpdated: 2026-11-27
+lastUpdated: 2027-01-02
 sidebar:
   order: 3
 ---
@@ -80,6 +80,10 @@ ERNIE-Image Turbo (8 steps) के साथ मापा गया: Q4_K_M tran
 और एक संदेश बताता है कि इसके बजाय कौन सी फ़ाइल उपयोग करनी है। ComfyUI के फ़ॉर्मैट में encoder का nvfp4 build लोड होता है
 और memory में packed रहता है, बशर्ते फ़ाइल अपनी nvfp4 layers का नाम दे, `comfy_quant` markers से या अपने header में
 `_quantization_metadata` entry से। जो फ़ाइल उनका नाम नहीं देती, वह इंस्टॉल तो हो जाती है, लेकिन model लोड होते समय विफल हो जाती है।
+
+अगर आप Ministral 3B encoder को दोबारा पैक करते हैं, तो vision tower (`vision_tower.`) या multimodal projector
+(`multi_modal_projector.`) को फ़ाइल में रखें। दोनों के बिना InvokeAI, encoder और prompt enhancer में फ़र्क नहीं कर पाता
+और फ़ाइल को **Unknown** के रूप में इंस्टॉल करता है, भले ही हर nvfp4 layer का नाम दिया गया हो।
 
 जब कोई single-file ERNIE-Image model चुना जाता है, तो model के बगल में **Components** सेक्शन इनकी माँग करता है:
 

@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Generate images with Baidu's ERNIE-Image and ERNIE-Image Turbo, from the Diffusers pipelines, the single-file transformers or GGUF.
-lastUpdated: 2026-11-27
+lastUpdated: 2027-01-02
 sidebar:
   order: 3
 ---
@@ -81,6 +81,10 @@ transformer (fp8, int8, int4, nvfp4) are not supported. A GGUF build of the Mini
 install with a message naming the file to use instead. An nvfp4 build of the encoder in ComfyUI's format loads and
 stays packed in memory, provided the file names its nvfp4 layers, with `comfy_quant` markers or a
 `_quantization_metadata` entry in its header. A file that does not name them installs, but fails when the model loads.
+
+If you repack the Ministral 3B encoder, keep the vision tower (`vision_tower.`) or the multimodal projector
+(`multi_modal_projector.`). Without either, InvokeAI cannot distinguish the encoder from the prompt enhancer
+and installs the file as **Unknown**, even if every nvfp4 layer is named.
 
 When a single-file ERNIE-Image model is selected, the **Components** section next to the model asks for:
 

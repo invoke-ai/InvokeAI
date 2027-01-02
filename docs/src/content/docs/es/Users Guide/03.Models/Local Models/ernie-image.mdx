@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Genera imágenes con ERNIE-Image y ERNIE-Image Turbo de Baidu, a partir de los pipelines de Diffusers, los transformers de archivo único o GGUF.
-lastUpdated: 2026-11-27
+lastUpdated: 2027-01-02
 sidebar:
   order: 3
 ---
@@ -81,6 +81,10 @@ instalarla con un mensaje que indica el archivo que debes usar en su lugar. Una 
 formato de ComfyUI se carga y permanece empaquetada en memoria, siempre que el archivo nombre sus capas nvfp4, con
 marcadores `comfy_quant` o una entrada `_quantization_metadata` en su cabecera. Un archivo que no las nombra se
 instala, pero falla al cargar el modelo.
+
+Si vuelves a empaquetar el codificador Ministral 3B, conserva la torre de visión (`vision_tower.`) o el proyector
+multimodal (`multi_modal_projector.`). Si faltan ambos, InvokeAI no puede distinguir el codificador del modelo de
+mejora de prompts e instala el archivo como **Unknown**, aunque todas las capas nvfp4 tengan nombre.
 
 Cuando se selecciona un modelo ERNIE-Image de archivo único, la sección **Components** junto al modelo pide:
 

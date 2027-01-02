@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Erzeugen Sie Bilder mit ERNIE-Image und ERNIE-Image Turbo von Baidu, aus den Diffusers-Pipelines, den Single-File-Transformern oder GGUF.
-lastUpdated: 2026-11-27
+lastUpdated: 2027-01-02
 sidebar:
   order: 3
 ---
@@ -80,6 +80,10 @@ Installation abgelehnt, mit einer Meldung, welche Datei stattdessen zu verwenden
 Format von ComfyUI wird geladen und bleibt gepackt im Speicher, sofern die Datei ihre nvfp4-Schichten benennt, mit
 `comfy_quant`-Markern oder einem `_quantization_metadata`-Eintrag in ihrem Header. Eine Datei, die sie nicht benennt,
 lässt sich installieren, schlägt aber beim Laden des Modells fehl.
+
+Wenn Sie den Ministral-3B-Encoder neu verpacken, behalten Sie den Vision Tower (`vision_tower.`) oder den
+multimodalen Projektor (`multi_modal_projector.`) bei. Fehlen beide, kann InvokeAI den Encoder nicht vom
+Prompt-Enhancer unterscheiden und installiert die Datei als **Unknown**, selbst wenn alle nvfp4-Schichten benannt sind.
 
 Wenn ein Single-File-ERNIE-Image-Modell ausgewählt ist, fragt der Abschnitt **Components** neben dem Modell nach:
 
