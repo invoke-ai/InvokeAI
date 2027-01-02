@@ -327,6 +327,9 @@ SAM 3 फ़ोल्डर अपनी `config.json` से पहचाना
 FLUX.1 और FLUX.2 ऐसे ComfyUI/OneTrainer PEFT LoRAs भी स्वीकार करते हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं।
 इन `diffusion_model.` फ़ाइलों में per-layer `.alpha` values LoRA scale सेट करती हैं।
 
+mflux से train किए गए FLUX.2 LoRAs भी लोड होते हैं। वे Diffusers के नाम इस्तेमाल करते हैं, बस double block के output projection
+का नाम `attn.to_out.0` की जगह `attn.to_out` होता है।
+
 FLUX.1 और FLUX.2 kohya LoRAs (`lora_unet_…`) transformer blocks के बाहर की layers भी train कर सकते हैं: `img_in`,
 `txt_in`, time, vector और guidance embedders (`time_in`, `vector_in`, `guidance_in`), आखिरी layer
 (`final_layer_linear`, `final_layer_adaLN_modulation_1`) और FLUX.2 के shared modulations। FLUX.1 OneTrainer LoRAs

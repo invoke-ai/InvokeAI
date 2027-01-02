@@ -215,8 +215,8 @@ eso ocurre.
 Los LoRAs de FLUX.2 están etiquetados con la variante para la que se entrenaron, y la pestaña Generate solo ofrece los LoRAs
 que coinciden con la variante del modelo seleccionado. Los LoRAs modifican el transformer y, cuando incluyen capas del
 codificador de texto, el codificador Qwen3 o Mistral. En los workflows, usa **Apply LoRA - Flux2 Klein** o **Apply LoRA -
-FLUX.2 [dev]** (y sus versiones *Collection*). Los formatos compatibles incluyen LyCORIS, Diffusers/PEFT y
-los archivos PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`. Los valores `.alpha` por capa de
+FLUX.2 [dev]** (y sus versiones *Collection*). Los formatos compatibles incluyen LyCORIS, Diffusers/PEFT (también tal como
+los escribe mflux) y los archivos PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`. Los valores `.alpha` por capa de
 estos archivos `diffusion_model.` definen la escala del LoRA.
 Los archivos LyCORIS LoKr y LoHA son compatibles en los formatos de BFL, kohya y los formatos aplanados `lycoris_` de SimpleTuner; cada operando
 de LoKr puede almacenarse completo o como un par factorizado `_a` / `_b`. Los LoRAs de kohya que también entrenan capas fuera de los

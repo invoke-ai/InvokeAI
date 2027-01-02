@@ -19,6 +19,10 @@ FLUX_NUM_SINGLE_BLOCKS = 38
 
 _BLOCK_INDEX_RE = re.compile(r"(single_transformer_blocks|transformer_blocks)\.(\d+)\.")
 
+# A FLUX.2 double block's `to_out` is a ModuleList in diffusers, with the linear at index 0. mflux's port has the linear
+# itself there and writes the name without the index. (A single block's `to_out` is a linear in both.)
+_FLUX2_DOUBLE_BLOCK_UNINDEXED_TO_OUT_RE = re.compile(r"transformer_blocks\.\d+\.attn\.to_out")
+
 
 def _has_only_flux1_block_indices(state_dict: dict[str | int, torch.Tensor], prefix: str) -> bool:
     """Whether every block a key under `prefix` names is one of FLUX.1's, the blocks the conversion reads.
@@ -345,6 +349,8 @@ def lora_model_from_flux2_diffusers_state_dict(
 
     Some LoRAs use a mix of PEFT format (lora_A.weight/lora_B.weight) and standard format
     (lora.down.weight/lora.up.weight) for different layers. Both are handled here.
+
+    mflux LoRAs name a double block's output projection `attn.to_out`; it is renamed to diffusers' `attn.to_out.0`.
     """
     grouped_state_dict = _group_by_layer_mixed_format(state_dict)
 
@@ -357,6 +363,9 @@ def lora_model_from_flux2_diffusers_state_dict(
 
     layers: dict[str, BaseLayerPatch] = {}
     for layer_key, src_layer_dict in grouped_state_dict.items():
+        if _FLUX2_DOUBLE_BLOCK_UNINDEXED_TO_OUT_RE.fullmatch(layer_key):
+            layer_key = f"{layer_key}.0"
+
         # Normalize to InvokeAI naming (lora_down.weight / lora_up.weight)
         values: dict[str, torch.Tensor] = {}
         if "lora_A.weight" in src_layer_dict:
