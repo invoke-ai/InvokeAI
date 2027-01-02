@@ -5,9 +5,11 @@ import type { InvocationTemplate, ProjectGraphState, WorkflowEdge, WorkflowInvoc
 import {
   buildInvocationNode,
   buildNotesNode,
+  cloneWorkflowGraphElements,
   createProjectGraph,
   getFormChildren,
   getProjectGraphUndoEntry,
+  getWorkflowGraphSelection,
   isFieldExposed,
   projectGraphReducer,
   readPersistedProjectGraph,
@@ -81,12 +83,104 @@ const createEdge = (source: string, target: string): WorkflowEdge => ({
 });
 
 describe('projectGraphReducer', () => {
+  it('copies a complete Branch as an isolated graph fragment with optional outside input wires', () => {
+    const { doc, nodeAId, nodeBId } = createDocWithNodes();
+    const entry = buildInvocationNode({ ...template, type: 'branch' }, { x: 0, y: 200 });
+    const join = buildInvocationNode({ ...template, type: 'branch_return' }, { x: 400, y: 200 });
+    const graph = {
+      ...doc,
+      nodes: [...doc.nodes, entry, join],
+      edges: [createEdge(nodeAId, nodeBId), { ...createEdge(nodeBId, join.id), targetHandle: 'false_input' }],
+      branches: { [entry.id]: { true_members: [], false_members: [nodeBId], return_id: join.id } },
+    };
+    const ids = new Set([entry.id, join.id]);
+    expect(getWorkflowGraphSelection(graph, ids)?.branches).toEqual({
+      [entry.id]: { true_members: [], false_members: [], return_id: join.id },
+    });
+    ids.add(nodeBId);
+    const fragment = getWorkflowGraphSelection(graph, ids)!;
+    const copy = cloneWorkflowGraphElements(fragment, { x: 20, y: -10 }, true);
+    const [member, owner, end] = copy.nodes;
+    expect(copy.branches?.[owner!.id]).toEqual({ true_members: [], false_members: [member!.id], return_id: end!.id });
+    expect(copy.edges).toMatchObject([
+      { source: member!.id, target: end!.id, targetHandle: 'false_input' },
+      { source: nodeAId, target: member!.id },
+    ]);
+    expect(owner!.position).toEqual({ x: 20, y: 190 });
+    expect(entry.position).toEqual({ x: 0, y: 200 });
+    expect(cloneWorkflowGraphElements(fragment, { x: 0, y: 0 }).edges).toHaveLength(1);
+  });
+
+  it('keeps a structured branch linked across moves, changes of arm and partial deletion', () => {
+    const { doc, nodeAId, nodeBId } = createDocWithNodes();
+    const entry = buildInvocationNode({ ...template, type: 'branch' }, { x: 0, y: 200 });
+    const join = buildInvocationNode({ ...template, type: 'branch_return' }, { x: 400, y: 200 });
+    const pair = { false_members: [], return_id: join.id, true_members: [] };
+    const paired = projectGraphReducer(doc, {
+      branches: { [entry.id]: pair },
+      edges: [],
+      nodes: [entry, join],
+      type: 'addGraphElements',
+    });
+    expect(paired.branches?.[entry.id]).toEqual(pair);
+    const assigned = projectGraphReducer(paired, {
+      arm: 'true',
+      nodeIds: [nodeAId, nodeBId],
+      ownerId: entry.id,
+      type: 'setBranchMembership',
+    });
+    const moved = projectGraphReducer(assigned, {
+      nodeId: nodeBId,
+      position: { x: 900, y: -80 },
+      type: 'setNodePosition',
+    });
+    const changed = projectGraphReducer(moved, {
+      arm: 'false',
+      nodeIds: [nodeAId],
+      ownerId: entry.id,
+      type: 'setBranchMembership',
+    });
+    expect(assigned.branches?.[entry.id]?.true_members).toEqual([nodeAId, nodeBId]);
+    expect(
+      projectGraphReducer(assigned, {
+        arm: 'true',
+        nodeIds: [nodeAId],
+        ownerId: entry.id,
+        type: 'setBranchMembership',
+      })
+    ).toBe(assigned);
+    expect(changed.branches?.[entry.id]).toEqual({ ...pair, false_members: [nodeAId], true_members: [nodeBId] });
+    const broken = projectGraphReducer(changed, { nodeIds: [entry.id, join.id, nodeAId], type: 'removeNodes' });
+    expect(broken.branches?.[entry.id]).toEqual({ ...pair, true_members: [nodeBId] });
+    const detached = projectGraphReducer(broken, {
+      arm: 'false',
+      nodeIds: [nodeBId],
+      ownerId: null,
+      type: 'setBranchMembership',
+    });
+    expect(detached.branches).toBeUndefined();
+    expect(detached.nodes.map(({ id }) => id)).toEqual([nodeBId]);
+  });
+
   it('builds nodes from templates with default input values', () => {
     const node = buildInvocationNode(template, { x: 5, y: 6 });
 
     expect(node.data.inputs.a?.value).toBe(1);
     expect(node.data.useCache).toBe(true);
     expect(node.position).toEqual({ x: 5, y: 6 });
+  });
+
+  it('keeps a detached call owned when its branch endpoints are deleted', () => {
+    const { doc, nodeAId, nodeBId } = createDocWithNodes();
+    const call = buildInvocationNode({ ...template, type: 'call_saved_workflow' }, { x: -300, y: 700 });
+    const graph = {
+      ...doc,
+      branches: { [nodeAId]: { false_members: [], return_id: nodeBId, true_members: [call.id] } },
+      nodes: [...doc.nodes, call],
+    };
+    const broken = projectGraphReducer(graph, { type: 'removeNodes', nodeIds: [nodeAId, nodeBId] });
+    expect(broken.branches).toEqual(graph.branches);
+    expect(projectGraphReducer(broken, { type: 'removeNodes', nodeIds: [call.id] }).branches).toBeUndefined();
   });
 
   it('removing nodes drops their edges and exposed form fields', () => {
@@ -117,6 +211,21 @@ describe('projectGraphReducer', () => {
     });
 
     expect(next.edges).toEqual([firstEdge, secondEdge]);
+  });
+
+  it('inserts a Branch pair and replaces the old input wire together, or skips the whole edit on collision', () => {
+    const { doc, nodeAId, nodeBId } = createDocWithNodes();
+    const wired = projectGraphReducer(doc, { edge: createEdge(nodeAId, nodeBId), type: 'addEdge' });
+    const node = buildInvocationNode({ ...template, type: 'branch' }, { x: 0, y: 200 });
+    const pairedReturn = buildInvocationNode({ ...template, type: 'branch_return' }, { x: 400, y: 200 });
+    const edge = { ...createEdge(node.id, nodeBId), id: 'final-edge' };
+    const edit = { edge, node, pairedReturn, type: 'addNodeAndEdge' as const };
+    const next = projectGraphReducer(wired, edit);
+
+    expect(next.nodes).toEqual([...doc.nodes, node, pairedReturn]);
+    expect(next.edges).toEqual([edge]);
+    expect(next.branches?.[node.id]).toEqual({ false_members: [], return_id: pairedReturn.id, true_members: [] });
+    expect(projectGraphReducer(wired, { ...edit, pairedReturn: { ...pairedReturn, id: nodeAId } })).toBe(wired);
   });
 
   it('addGraphElements connects pasted nodes to existing sources but never fills one input twice', () => {

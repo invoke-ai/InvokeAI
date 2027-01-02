@@ -14,24 +14,27 @@ import type {
   WorkflowRect,
 } from '@features/workflow/contracts';
 import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
+import type { TFunction } from 'i18next';
 import type { CSSProperties } from 'react';
 
 import { isExecutableInvocationType } from '@features/workflow/graph';
 import { LOOP_LINKAGE_STROKE } from '@features/workflow/ui/loopLinkage';
 import {
+  BRANCH_LINKAGE_FIELD,
   CONNECTOR_INPUT_HANDLE,
   CONNECTOR_OUTPUT_HANDLE,
   createWorkflowGraphIndex,
-  getBridgingConnectorIds,
   getFieldTypeColor,
   getFieldTypeLabel,
   getEdgesWithLoopLinkageAliases,
-  getForLoopBodyBoundaries,
   getNodeInputTemplates,
+  getWorkflowBranchNodes,
+  getWorkflowBranchPairs,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   judgeWorkflowFields,
   unionWorkflowBounds,
+  type getGroupSelection,
   type WorkflowGraphIndex,
   type WorkflowNodeFieldStates,
 } from '@features/workflow/utility';
@@ -43,6 +46,9 @@ export type InvocationTemplateStatus = 'error' | 'loaded' | 'loading';
 
 export type InvocationFlowNode = FlowNode<
   {
+    branchName?: string;
+    branchArm?: 'true' | 'false';
+    branchPosition?: number;
     canUseCache: boolean;
     documentNode: WorkflowInvocationNode;
     connectedSourceHandles: string[];
@@ -95,7 +101,9 @@ const createInvocationNodeTemplateView = (
   hasImageOutput: hasImageOutput(template),
   inputTemplates: sortByUiOrder(inputs.filter((input) => !input.uiHidden)),
   isExecutable: isExecutableInvocationType(template.type),
-  outputTemplates: Object.values(template.outputs),
+  outputTemplates: Object.values(template.outputs).filter(
+    (output) => !output.uiHidden || (template.type !== 'branch' && template.type !== 'branch_return')
+  ),
   template,
 });
 
@@ -207,6 +215,14 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
 const reuseUnchanged = <T>(next: T[], previous: readonly T[]): T[] =>
   next.length === previous.length && next.every((item, index) => item === previous[index]) ? (previous as T[]) : next;
 
+export const getBranchArmLabel = (t: TFunction, position: number, arm: 'true' | 'false', name?: string) => {
+  const label = t(arm === 'true' ? 'nodes.branchTrue' : 'nodes.branchFalse', {
+    branch: t('nodes.branchNumber', { number: position }),
+  });
+  // Keep the numbered arm visible when space runs out for the custom name.
+  return name ? `${label} · ${name}` : label;
+};
+
 export const toFlowNodes = (
   document: ProjectGraphState,
   previousNodes: WorkflowFlowNode[] = [],
@@ -222,6 +238,7 @@ export const toFlowNodes = (
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);
+  const branchNodes = getWorkflowBranchNodes(document, index);
 
   const nodes = document.nodes.map((documentNode): WorkflowFlowNode => {
     const previous = previousById.get(documentNode.id);
@@ -230,15 +247,22 @@ export const toFlowNodes = (
     const measured = previous?.measured;
 
     if (documentNode.type === 'invocation') {
-      const connectedSourceHandles = connectedSourcesByNode.get(documentNode.id) ?? EMPTY_NAMES;
-      const connectedTargetHandles = judgement.connectedInputs.get(documentNode.id) ?? EMPTY_NAMES;
+      const branch = branchNodes.get(documentNode.id);
+      const sources = connectedSourcesByNode.get(documentNode.id) ?? EMPTY_NAMES;
+      const targets = judgement.connectedInputs.get(documentNode.id) ?? EMPTY_NAMES;
+      const connectedSourceHandles =
+        branch && documentNode.data.type === 'branch' ? [...sources, BRANCH_LINKAGE_FIELD] : sources;
+      const connectedTargetHandles =
+        branch && documentNode.data.type === 'branch_return' ? [...targets, BRANCH_LINKAGE_FIELD] : targets;
       const exposedFieldNames = exposedByNode.get(documentNode.id) ?? EMPTY_NAMES;
       const baseTemplate = templateViews.get(documentNode.data.type);
       const template = baseTemplate ? getInvocationNodeTemplateView(baseTemplate, documentNode) : null;
       const fieldStates = judgement.nodes.get(documentNode.id) ?? null;
-
       if (
         previous?.type === 'invocation' &&
+        previous.data.branchName === branch?.branchName &&
+        previous.data.branchArm === branch?.branchArm &&
+        previous.data.branchPosition === branch?.branchPosition &&
         previous.data.canUseCache === canUseCache &&
         previous.data.documentNode === documentNode &&
         previous.data.fieldStates === fieldStates &&
@@ -254,6 +278,7 @@ export const toFlowNodes = (
 
       return {
         data: {
+          ...branch,
           canUseCache,
           connectedSourceHandles,
           connectedTargetHandles,
@@ -359,7 +384,7 @@ export const withNodeSelection = (nodes: WorkflowFlowNode[], selectedIds: Set<st
 };
 
 export type FlowEdgeType = 'default' | 'step';
-export type WorkflowFlowEdgeType = FlowEdgeType | 'loop_linkage';
+export type WorkflowFlowEdgeType = FlowEdgeType | 'loop_linkage' | 'branch_linkage';
 
 /** The edge component names the edge from these facts, so the copy follows the UI language. */
 export interface WorkflowEdgeData extends Record<string, unknown> {
@@ -401,6 +426,14 @@ const getWorkflowEdgeFieldType = (
   );
 };
 
+const linkageData = (pathType: FlowEdgeType): WorkflowEdgeData => ({
+  fieldTypeLabel: null,
+  pathType,
+  stroke: LOOP_LINKAGE_STROKE,
+  strokeDasharray: '6 4',
+  strokeWidth: 2,
+});
+
 export const getWorkflowEdgeData = (
   document: ProjectGraphState,
   edge: WorkflowEdge,
@@ -409,14 +442,7 @@ export const getWorkflowEdgeData = (
   index: WorkflowGraphIndex = createWorkflowGraphIndex(document.nodes, document.edges)
 ): WorkflowEdgeData => {
   if (edge.type === 'loop_linkage') {
-    return {
-      fieldTypeLabel: null,
-      isLoopLinkage: true,
-      pathType,
-      stroke: LOOP_LINKAGE_STROKE,
-      strokeDasharray: '6 4',
-      strokeWidth: 2,
-    };
+    return { ...linkageData(pathType), isLoopLinkage: true };
   }
 
   const fieldType = getWorkflowEdgeFieldType(document, templates, edge, index);
@@ -601,7 +627,8 @@ export const toFlowEdges = (
   const previousById = new Map(previousEdges.map((edge) => [edge.id, edge]));
   const { collapsedNodeIds, groupByEdge } = getCollapsedEdgeLayout(document);
 
-  const edges = getEdgesWithLoopLinkageAliases(document.nodes, document.edges, index).map((edge) => {
+  const connections = getEdgesWithLoopLinkageAliases(document.nodes, document.edges, index);
+  const edges: WorkflowFlowEdge[] = connections.map((edge) => {
     const previous = previousById.get(edge.id);
     const collapsedGroup = groupByEdge.get(edge.id);
     const hidden = collapsedGroup !== undefined && collapsedGroup[0] !== edge.id ? true : undefined;
@@ -653,105 +680,53 @@ export const toFlowEdges = (
     };
   });
 
+  // The pair owns this wire. It has no independent data, selection or deletion in the document.
+  if (document.branches) {
+    const usedIds = new Set(edges.map(({ id }) => id));
+    for (const {
+      ownerId: source,
+      pair: { return_id: target },
+      complete,
+    } of getWorkflowBranchPairs(document, index)) {
+      if (!complete) {
+        continue;
+      }
+      let id = `branch:${source}`;
+      while (usedIds.has(id)) {
+        id += '-';
+      }
+      usedIds.add(id);
+      const previous = previousById.get(id);
+      if (
+        previous?.type === 'branch_linkage' &&
+        previous.source === source &&
+        previous.target === target &&
+        previous.data?.pathType === edgeType
+      ) {
+        edges.push(previous);
+        continue;
+      }
+      edges.push({
+        id,
+        data: linkageData(edgeType),
+        deletable: false,
+        focusable: false,
+        interactionWidth: 0,
+        reconnectable: false,
+        selectable: false,
+        source,
+        sourceHandle: BRANCH_LINKAGE_FIELD,
+        style: { pointerEvents: 'none' },
+        target,
+        targetHandle: BRANCH_LINKAGE_FIELD,
+        type: 'branch_linkage',
+      });
+    }
+  }
   return reuseUnchanged(edges, previousEdges);
 };
 
 export const BODY_BOUNDARY_PADDING = 24;
-
-// Persisted graphs may carry unvalidated branch metadata.
-type GroupGraph = Pick<ProjectGraphState, 'nodes' | 'edges'> & { branches?: unknown };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const isNodeIds = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((id) => typeof id === 'string');
-
-export const getGroupSelection = ({ nodes, edges, branches }: GroupGraph, selection: string[]) => {
-  if (!selection.length) {
-    return null;
-  }
-  const loops = getForLoopBodyBoundaries(nodes, edges);
-  if (selection.length === 1 && !loops.length && !branches) {
-    return null;
-  }
-  const index = createWorkflowGraphIndex(nodes, edges);
-  const { nodesById } = index;
-  const ids = new Set(selection);
-  const boundaryIds = new Set<string>();
-  const bodies = loops.map(({ bodyNodeIds }) => ({ members: bodyNodeIds, outlined: bodyNodeIds }));
-  // A branch owns both arms, including members with no data edges.
-  for (const [owner, pair] of Object.entries(isRecord(branches) ? branches : {})) {
-    if (
-      !isRecord(pair) ||
-      typeof pair.return_id !== 'string' ||
-      !isNodeIds(pair.true_members) ||
-      !isNodeIds(pair.false_members)
-    ) {
-      continue;
-    }
-    const entry = nodesById.get(owner);
-    const join = nodesById.get(pair.return_id);
-    if (
-      entry?.type !== 'invocation' ||
-      entry.data.type !== 'branch' ||
-      join?.type !== 'invocation' ||
-      join.data.type !== 'branch_return'
-    ) {
-      continue;
-    }
-    const outlined = [...pair.true_members, ...pair.false_members].filter((id) => nodesById.has(id));
-    bodies.push({ members: [owner, pair.return_id, ...outlined], outlined });
-  }
-
-  // Selected connectors can trigger a body even when they lead to an endpoint outside its outline.
-  const connectors = selection.map((id) => nodesById.get(id)).filter((node) => node?.type === 'connector');
-  const byNode = new Map<string, typeof bodies>();
-  for (const body of bodies) {
-    const triggers = connectors.length
-      ? [...body.members, ...getBridgingConnectorIds(connectors, index, new Set(body.members))]
-      : body.members;
-    for (const id of triggers) {
-      const containing = byNode.get(id);
-      if (containing) {
-        containing.push(body);
-      } else {
-        byNode.set(id, [body]);
-      }
-    }
-  }
-  // Follow shared members transitively, including loops inside branch arms.
-  const bodyIds = new Set<string>();
-  const pending = new Set(bodies);
-  for (const id of ids) {
-    const node = nodesById.get(id);
-    if (!node || node.visualGroup) {
-      return null;
-    }
-    for (const body of byNode.get(id) ?? []) {
-      if (pending.delete(body)) {
-        for (const member of body.members) {
-          ids.add(member);
-          bodyIds.add(member);
-        }
-        body.outlined.forEach((member) => boundaryIds.add(member));
-      }
-    }
-  }
-
-  if (ids.size < 2) {
-    return null;
-  }
-  // Include the remaining bridges after all overlapping bodies have expanded.
-  if (bodyIds.size) {
-    for (const id of getBridgingConnectorIds(nodes, index, bodyIds)) {
-      if (nodesById.get(id)?.visualGroup) {
-        return null;
-      }
-      ids.add(id);
-    }
-  }
-  return { nodeIds: [...ids], boundaryIds: [...boundaryIds] };
-};
 
 export const getGroupBounds = (
   { nodeIds, boundaryIds }: NonNullable<ReturnType<typeof getGroupSelection>>,

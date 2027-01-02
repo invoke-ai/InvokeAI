@@ -248,6 +248,39 @@ describe('workflow JSON round-trip', () => {
     expect(compile(moved).edges).toEqual(compile(document).edges);
   });
 
+  it('round-trips a visual group with a Branch pair, an empty arm and a legacy If', () => {
+    const [entry, member, join, legacyIf] = ['branch', template.type, 'branch_return', 'if'].map((type, i) =>
+      buildInvocationNode({ ...template, type }, { x: i * 300, y: 40 })
+    );
+    const branches = { [entry.id]: { return_id: join.id, true_members: [member.id], false_members: [] } };
+    const nodes = [entry, member, join, legacyIf];
+    const grouped = projectGraphReducer(
+      { ...createProjectGraph('branch-group'), branches, nodes },
+      {
+        type: 'groupNodes',
+        bounds: { x: 0, y: 40, width: 1188, height: 160 },
+        groupId: 'frame',
+        label: 'Reference prep',
+        nodeIds: nodes.map(({ id }) => id),
+      }
+    );
+
+    const parsed = parseWorkflowJson(JSON.parse(stringifyWorkflowJson(grouped)));
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.document.branches).toEqual(branches);
+    expect(parsed.document.visualGroups).toEqual([
+      { id: 'frame', label: 'Reference prep', x: -16, y: -8, width: 1220, height: 224 },
+    ]);
+    expect(
+      parsed.document.nodes.map(({ data, id, visualGroup }) => [id, 'type' in data && data.type, visualGroup])
+    ).toEqual([
+      [entry.id, 'branch', { id: 'frame', label: 'Reference prep' }],
+      [member.id, template.type, { id: 'frame', label: 'Reference prep' }],
+      [join.id, 'branch_return', { id: 'frame', label: 'Reference prep' }],
+      [legacyIf.id, 'if', { id: 'frame', label: 'Reference prep' }],
+    ]);
+  });
+
   it('drops using the full card and retains empty frames through project, library and embedded workflow reads', () => {
     const frames = [
       { id: 'a', label: 'References', x: 0, y: 0, width: 100, height: 100 },
@@ -818,4 +851,10 @@ describe('summarizeWorkflowLoadWarnings', () => {
     expect(roundTripped.warnings).toEqual([]);
     expect(roundTripped.document.nodes).toEqual(document.nodes);
   });
+});
+
+it('refuses damaged branch ownership instead of discarding an arm on import', () => {
+  const doc = serializeWorkflowJson(createProjectGraph('damaged'));
+  doc.branches = { entry: { return_id: 'join', false_members: [], typo_members: ['call'] } };
+  expect(() => parseWorkflowJson(doc)).toThrow(/not a recognizable/);
 });

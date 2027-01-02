@@ -26,6 +26,7 @@ const WorkflowEdgeComponent = ({
   targetPosition,
   targetX,
   targetY,
+  type,
 }: EdgeProps) => {
   const { t } = useTranslation();
   const edgeData = (data as WorkflowEdgeData | undefined) ?? FALLBACK_EDGE_DATA;
@@ -33,15 +34,18 @@ const WorkflowEdgeComponent = ({
   // One drawn edge for several fields carries no single type: it draws neutral, as legacy's did.
   const isMergedEdge = collapsedCount > 1;
   // Worded as the handle tooltips word the same type.
-  const tooltip = edgeData.isLoopLinkage
-    ? t('nodes.loopLinkage')
-    : isMergedEdge
-      ? t('nodes.collapsedConnections', { count: collapsedCount })
-      : edgeData.fieldTypeLabel === null
-        ? t('nodes.unknownFieldType')
-        : edgeData.isBatch
-          ? `${edgeData.fieldTypeLabel} ${t('nodes.batch')}`
-          : edgeData.fieldTypeLabel;
+  const tooltip =
+    type === 'branch_linkage'
+      ? t('nodes.branchLinkage')
+      : edgeData.isLoopLinkage
+        ? t('nodes.loopLinkage')
+        : isMergedEdge
+          ? t('nodes.collapsedConnections', { count: collapsedCount })
+          : edgeData.fieldTypeLabel === null
+            ? t('nodes.unknownFieldType')
+            : edgeData.isBatch
+              ? `${edgeData.fieldTypeLabel} ${t('nodes.batch')}`
+              : edgeData.fieldTypeLabel;
   const [edgePath, labelX, labelY] =
     edgeData.pathType === 'step'
       ? getSmoothStepPath({
@@ -84,7 +88,7 @@ const WorkflowEdgeComponent = ({
         markerStart={markerStart}
         style={edgeStyle}
       >
-        <title>{tooltip}</title>
+        {type !== 'branch_linkage' ? <title>{tooltip}</title> : null}
       </path>
       {interactionWidth ? (
         <path

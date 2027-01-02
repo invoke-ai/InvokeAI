@@ -594,6 +594,7 @@ def build_graph_from_workflow(
     return Graph.model_validate(
         {
             "nodes": parsed_nodes,
+            "branches": workflow.get("branches", {}),
             "edges": parsed_edges,
         }
     )

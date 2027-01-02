@@ -44,7 +44,12 @@ from invokeai.app.invocations.baseinvocation import (
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.collections import CollectionConcatInvocation
 from invokeai.app.invocations.fields import Input, InputField, OutputField, OutputScope, UIType  # noqa: F401
-from invokeai.app.invocations.logic import IfInvocation
+from invokeai.app.invocations.logic import (
+    BranchInvocation,
+    BranchOutput,
+    BranchReturnOutput,
+    IfInvocation,
+)
 from invokeai.app.invocations.loops import (
     LOOP_LINKAGE_FIELD,
     ForInvocation,
@@ -1543,6 +1548,10 @@ class GraphExecutionState(BaseModel):
 
     def _can_use_generic_scheduler(self) -> bool:
         """Use generic readiness for static graphs and supported direct control flow."""
+
+        # All Branch graphs need the same admission and join checks, including graphs with a saved call.
+        if self.graph.branches:
+            return False
 
         if any(isinstance(node, IfInvocation) for node in self.graph.nodes.values()):
             if not self._legacy_snapshot_loaded and not self._can_use_fresh_flat_if_activation():
@@ -3046,7 +3055,13 @@ class GraphExecutionState(BaseModel):
         tokens: dict[str, ExecutionToken] = {}
         output_fields = type(output).model_fields
         for port in output_fields:
-            if port in {"type", "output_meta", LOOP_LINKAGE_FIELD}:
+            if port in _RESERVED_EFFECT_PORTS:
+                continue
+            if (
+                port == "value"
+                and isinstance(output, BranchOutput)
+                and not self._materializer().branch_finalized(execution_ref.source_node_id)
+            ):
                 continue
             token_id = f"{execution_ref.reference_id}:{port}"
             tokens[token_id] = ExecutionToken(
@@ -3182,8 +3197,6 @@ class GraphExecutionState(BaseModel):
         pending_resume = persisted_effects is not None and self._is_pending_lifecycle_execution(
             ref.exec_node_id, persisted_effects
         )
-        if ref.exec_node_id in self.executed or (persisted_effects is not None and not pending_resume):
-            raise ValueError(f"Execution reference {ref.reference_id} has already been applied")
         if pending_resume and self.is_waiting_on_workflow_call():
             raise ValueError(f"Execution reference {ref.reference_id} is waiting on a child dependency")
         if isinstance(output, BaseInvocationOutput):
@@ -3196,6 +3209,16 @@ class GraphExecutionState(BaseModel):
                 output = result_output
                 if effects is None:
                     effects = result_effects
+        if ref.exec_node_id in self.executed or (persisted_effects is not None and not pending_resume):
+            existing = self.results.get(ref.exec_node_id)
+            if isinstance(existing, (BranchOutput, BranchReturnOutput)) and not effects and effect_count in (None, 0):
+                # A replay of the original choice has no final value, even after its return has completed.
+                if isinstance(existing, BranchOutput) and isinstance(output, BranchOutput) and output.value is None:
+                    existing = existing.model_copy(update={"value": None})
+                if existing != output:
+                    raise ValueError(f"Conflicting Branch replay for {ref.exec_node_id}")
+                return []
+            raise ValueError(f"Execution reference {ref.reference_id} has already been applied")
         output_value = self._validate_output_owner(ref, output)
         self._validate_for_continuation_output(ref, output_value, allow_return_state_override=_compatibility_completion)
         require_continuation = effects is not None or effect_count is not None
@@ -4381,6 +4404,8 @@ class GraphExecutionState(BaseModel):
         self._rehydrate_prepared_exec_metadata()
         if reconstruct_iteration_axes:
             self._reconstruct_prepared_iteration_axes()
+        if self.graph.branches:
+            self._materializer().validate_branch_state()
         self._rehydrate_resolved_if_exec_branches()
         self._rehydrate_generic_runtime_state()
         if self.has_error():
@@ -4479,6 +4504,8 @@ class GraphExecutionState(BaseModel):
             ):
                 raise ValueError(f"Execution reference for {node_id} does not belong to this state")
             if execution_ref.exec_node_id in self.executed or execution_ref.reference_id in self.execution_effects:
+                if isinstance(self.results.get(node_id), (BranchOutput, BranchReturnOutput)):
+                    return self.apply(execution_ref, output)
                 # Historical callers may replace a result after invoking a node directly. The scheduler has
                 # already applied its transition, so preserve that idempotent result-replacement contract.
                 return self._complete(node_id, output)
@@ -4505,7 +4532,18 @@ class GraphExecutionState(BaseModel):
     ) -> list[tuple[BaseInvocation, BaseInvocationOutput]]:
         """Apply a result after the caller has established the transaction and ledger boundary."""
 
+        if self.graph.branches and isinstance(self.execution_graph.nodes.get(node_id), BranchInvocation):
+            choice = self._materializer().validate_branch_choice(node_id, output)
+            spec = self.graph.branches[self.prepared_source_mapping[node_id]]
+            for member in spec.false_members if choice else spec.true_members:
+                self._materializer()._mark_source_node_empty(member)
         finalized_outputs = self._scheduler().complete(node_id, output)
+        if isinstance(output, BranchReturnOutput):
+            entry_id = self._materializer().validate_branch_return(node_id, output)
+            entry_output = self.results[entry_id].model_copy(update={"value": output.value})
+            self._tx_set_mapping(self.results, entry_id, entry_output)
+            self._refresh_output_tokens(entry_id)
+            finalized_outputs.append((self.execution_graph.get_node(entry_id), entry_output))
         if self._mark_completed_sources():
             self.execution_graph._invalidate_edge_indexes()
             self._tx_set_attr(self, "_ready_queues", {})

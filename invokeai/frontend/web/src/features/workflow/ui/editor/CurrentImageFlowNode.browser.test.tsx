@@ -252,6 +252,24 @@ describe('CurrentImageFlowNode', () => {
 
   const shownImage = () => host.querySelector<HTMLImageElement>('.react-flow__node img')?.src ?? null;
 
+  const dragGalleryMedia = async (source: Element) => {
+    const { left, top, width, height } = source.getBoundingClientRect();
+    const from = { x: left + width / 2, y: top + height / 2 };
+
+    try {
+      await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    } finally {
+      // dnd-kit removes its document click blocker asynchronously after a drop.
+      await vi.waitFor(() => {
+        const reachedHost = vi.fn();
+        host.addEventListener('click', reachedHost);
+        host.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        host.removeEventListener('click', reachedHost);
+        expect(reachedHost).toHaveBeenCalledOnce();
+      });
+    }
+  };
+
   it('updates rendered size, size pill, and separator ARIA values during zoom-aware drag and commits synchronously without snap-back', async () => {
     const { adapter, editGraph } = createStatefulProjectAdapter();
 
@@ -738,10 +756,7 @@ describe('CurrentImageFlowNode', () => {
 
     await renderNode(adapter, { onDragStart });
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-    const frame = host.querySelector('.react-flow__node img')!.getBoundingClientRect();
-    const from = { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 };
-
-    await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    await dragGalleryMedia(host.querySelector('.react-flow__node img')!);
     expect(onDragStart).toHaveBeenCalledOnce();
     expect(onDragStart.mock.calls[0]![0].active.data.current).toEqual({
       items: [{ kind: 'image', name: 'recent.png' }],
@@ -777,6 +792,7 @@ describe('CurrentImageFlowNode', () => {
     expect(openItemContextMenu.mock.lastCall![0].returnFocus()).toBe(menuButton());
 
     await act(() => userEvent.click(menuButton()!));
+    expect(openItemContextMenu).toHaveBeenCalledTimes(2);
     expect(openItemContextMenu.mock.lastCall![0]).toMatchObject({ x: button.left, y: button.bottom });
 
     openItemContextMenu.mockClear();
@@ -923,11 +939,7 @@ describe('CurrentImageFlowNode', () => {
       timeout: 10_000,
     });
 
-    const grip = host.querySelector<HTMLElement>('[data-testid="current-image-media-drag-grip"]')!;
-    const rect = grip.getBoundingClientRect();
-    const from = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-
-    await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    await dragGalleryMedia(host.querySelector('[data-testid="current-image-media-drag-grip"]')!);
     expect(onDragStart).toHaveBeenCalledOnce();
     expect(onDragStart.mock.calls[0]![0].active.data.current).toEqual({
       items: [{ kind: 'video', name: SAMPLE_VIDEO.name }],

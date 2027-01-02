@@ -17,12 +17,19 @@ from invokeai.app.invocations.baseinvocation import (
     invocation,
     invocation_output,
 )
+from invokeai.app.invocations.collections import (
+    CollectionCartesianInvocation,
+    CollectionConcatInvocation,
+    CollectionZipInvocation,
+)
 from invokeai.app.invocations.fields import InputField, OutputField, OutputScope
-from invokeai.app.invocations.logic import IfInvocation
-from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation
+from invokeai.app.invocations.logic import BranchInvocation, BranchReturnInvocation, IfInvocation
+from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation, StateGetInvocation
 from invokeai.app.invocations.math import AddInvocation
 from invokeai.app.invocations.metadata import MetadataInvocation, MetadataItemInvocation
 from invokeai.app.invocations.primitives import (
+    BooleanCollectionInvocation,
+    BooleanInvocation,
     ColorInvocation,
     FloatCollectionInvocation,
     FloatInvocation,
@@ -33,6 +40,7 @@ from invokeai.app.invocations.primitives import (
     StringInvocation,
 )
 from invokeai.app.invocations.upscale import ESRGANInvocation
+from invokeai.app.invocations.workflow_return import WorkflowReturnInvocation
 from invokeai.app.services.session_queue.session_queue_common import Batch
 from invokeai.app.services.shared.graph import (
     CollectInvocation,
@@ -51,6 +59,7 @@ from invokeai.app.services.shared.graph import (
 from tests.test_nodes import (
     AnyTypeTestInvocation,
     DerivedFieldTestInvocation,
+    FixedCollectionTestInvocation,
     ImageToImageTestInvocation,
     ListPassThroughInvocation,
     LiteralTestInvocation,
@@ -112,6 +121,11 @@ class TwoAnyGraphTestInvocation(BaseInvocation):
         return TwoAnyGraphTestInvocationOutput(value=(self.first, self.second))
 
 
+@invocation("test_nullable_integer_collection", version="1.0.0")
+class NullableIntegerCollectionTestInvocation(AnyTypeTestInvocation):
+    value: list[int | None] = InputField(default=[])
+
+
 # Tests
 def test_get_output_field_scope_reads_scoped_output_metadata():
     node = ScopedTestInvocation(id="1")
@@ -131,6 +145,740 @@ def test_connections_are_compatible():
     result = are_connections_compatible(from_node, from_field, to_node, to_field)
 
     assert result is True
+
+
+@pytest.fixture
+def structured_branch() -> Graph:
+    return Graph.model_validate(
+        {
+            "nodes": {
+                "entry": {"id": "entry", "type": "branch", "condition": True},
+                "raw": {"id": "raw", "type": "string", "value": "raw"},
+                "enhance": {"id": "enhance", "type": "string"},
+                "call": {"id": "call", "type": "call_saved_workflow", "workflow_id": "child"},
+                "join": {"id": "join", "type": "branch_return"},
+                "observer": {"id": "observer", "type": "string"},
+            },
+            "edges": [
+                create_edge("raw", "value", "enhance", "value"),
+                create_edge("enhance", "value", "join", "true_input"),
+                create_edge("raw", "value", "join", "false_input"),
+                create_edge("entry", "value", "observer", "value"),
+            ],
+            "branches": {"entry": {"return_id": "join", "true_members": ["enhance", "call"], "false_members": []}},
+        }
+    )
+
+
+def test_structured_branch_choice_is_separate_from_its_final_value(structured_branch: Graph):
+    entry = structured_branch.nodes["entry"]
+    output = entry.invoke(None)
+    assert output.selected is True
+    assert output.value is None
+    assert get_output_field_scope(entry, "value") == OutputScope.Final
+    assert output.branch_linkage == "branch_linkage"
+
+
+def test_structured_branch_graph_only_batch_and_id_changes_preserve_ownership(structured_branch: Graph):
+    batch = Batch.model_validate_json(Batch(graph=structured_branch).model_dump_json())
+    assert batch.workflow is None
+    graph = batch.graph
+    for old, new in (("entry", "choice"), ("call", "leaf"), ("join", "result")):
+        graph.update_node(old, graph.nodes[old].model_copy(update={"id": new}))
+    graph.validate_self()
+    assert graph.model_dump()["branches"] == {
+        "choice": {"return_id": "result", "true_members": ["enhance", "leaf"], "false_members": []}
+    }
+    assert graph.nodes["choice"].condition
+    assert {e.destination.field: e.source.node_id for e in graph.edges if e.destination.node_id == "result"} == {
+        "true_input": "enhance",
+        "false_input": "raw",
+    }
+
+
+def _assert_branch_rejected(graph: Graph, reason: str):
+    with pytest.raises(ValidationError, match=reason):
+        Batch.model_validate({"graph": graph.model_dump(mode="json")})
+    with pytest.raises(ValueError, match=reason):
+        graph.validate_self()
+
+
+def _assert_branch_edge_rejected(graph: Graph, wire: Edge, reason: str):
+    with pytest.raises(InvalidEdgeError, match=reason):
+        graph.add_edge(wire)
+    assert wire not in graph.edges
+    _assert_branch_rejected(Graph(nodes=graph.nodes, branches=graph.branches, edges=[*graph.edges, wire]), reason)
+
+
+@pytest.mark.parametrize("problem", ["missing", "wrong", "orphan", "shared", "two owners"])
+def test_structured_branch_rejects_invalid_pair_or_two_owners(structured_branch: Graph, problem: str):
+    graph = structured_branch
+    if problem == "missing":
+        graph.branches.clear()
+    elif problem == "wrong":
+        graph.branches["entry"].return_id = "raw"
+    elif problem == "orphan":
+        graph.add_node(BranchReturnInvocation(id="orphan"))
+    else:
+        graph.add_node(BranchInvocation(id="second"))
+        second = graph.branches["entry"].model_copy(deep=True)
+        graph.branches["second"] = second
+        if problem == "two owners":
+            second.return_id = "another"
+            graph.add_node(BranchReturnInvocation(id="another"))
+            for field in ("true_input", "false_input"):
+                graph.edges.append(create_edge("raw", "value", "another", field))
+    _assert_branch_rejected(graph, "entry|join|orphan|enhance|call")
+
+
+@pytest.mark.parametrize("member", ["entry", "join", "missing", "call", "terminal"])
+def test_structured_branch_rejects_missing_duplicate_or_boundary_member(structured_branch: Graph, member: str):
+    graph = structured_branch
+    if member == "terminal":
+        graph.add_node(WorkflowReturnInvocation(id=member))
+    graph.branches["entry"].true_members.append(member)
+    _assert_branch_rejected(graph, member)
+
+
+@pytest.mark.parametrize("node_type", ["string_batch", "string_generator"])
+def test_structured_branch_rejects_non_executable_members(structured_branch: Graph, node_type: str):
+    graph = structured_branch.model_dump()
+    graph["nodes"]["call"] = {"id": "call", "type": node_type}
+    with pytest.raises(ValidationError, match="call"):
+        Batch.model_validate({"graph": graph})
+
+
+def test_structured_branch_requires_explicit_both_arms_and_rejects_unknown_keys(structured_branch: Graph):
+    graph = structured_branch.model_dump()
+    graph["branches"]["entry"]["unknown_members"] = graph["branches"]["entry"].pop("false_members")
+    with pytest.raises(ValidationError, match="unknown_members"):
+        Batch.model_validate({"graph": graph})
+    structured_branch.branches["entry"].false_members.append("call")
+    _assert_branch_rejected(structured_branch, "call")
+
+
+@pytest.mark.parametrize("missing", [{"true_input"}, {"false_input"}, {"true_input", "false_input"}])
+def test_structured_branch_accepts_unwired_results(structured_branch: Graph, missing: set[str]):
+    graph = structured_branch
+    graph.nodes["observer"] = UnionCollectionTestInvocation(id="observer")
+    graph.edges = [edge for edge in graph.edges if edge.destination.field not in missing]
+    graph.add_node(AnyTypeTestInvocation(id="any"))
+    graph.add_node(CollectInvocation(id="collect"))
+    graph.add_edge(create_edge("entry", "value", "any", "value"))
+    graph.add_edge(create_edge("entry", "value", "collect", "item"))
+    graph.validate_self()
+    restored = Batch.model_validate({"graph": graph.model_dump(mode="json")}).graph
+    assert restored.branches["entry"].true_members == ["enhance", "call"]
+    assert {e.destination.field for e in restored.edges if e.destination.node_id == "join"} == {
+        "true_input",
+        "false_input",
+    } - missing
+
+
+@pytest.mark.parametrize(
+    ("source", "field", "consumer", "port"),
+    [
+        (IntegerInvocation(id="number"), "value", AddInvocation(id="add"), "a"),
+        (IntegerCollectionInvocation(id="numbers"), "collection", IterateInvocation(id="iterate"), "collection"),
+        (IntegerCollectionInvocation(id="numbers"), "collection", CollectInvocation(id="collect"), "collection"),
+        (None, None, FixedCollectionTestInvocation(id="required_any"), "value"),
+        (None, None, AddInvocation(id="add"), "a"),
+    ],
+    ids=["integer", "iterate", "collect-collection", "required-any", "both-empty"],
+)
+def test_structured_branch_rejects_unwired_result_for_non_nullable_input(
+    structured_branch: Graph, source: BaseInvocation | None, field: str | None, consumer: BaseInvocation, port: str
+):
+    graph = structured_branch
+    graph.edges.clear()
+    graph.add_node(consumer)
+    if source and field:
+        graph.add_node(source)
+        graph.add_edge(create_edge(source.id, field, "join", "true_input"))
+    wire = create_edge("entry", "value", consumer.id, port)
+    with pytest.raises(InvalidEdgeError, match="entry.value"):
+        graph.add_edge(wire)
+    graph.edges.append(wire)
+    _assert_branch_rejected(graph, "entry.value")
+
+
+@pytest.mark.parametrize("relay", ["branch", "if", "if with literal"])
+def test_structured_branch_unwired_result_cannot_bypass_required_input(structured_branch: Graph, relay: str):
+    graph = structured_branch
+    graph.edges = graph.edges[:2]
+    if relay == "branch":
+        graph.add_node(BranchInvocation(id="relay"))
+        graph.add_node(BranchReturnInvocation(id="second"))
+        graph.branches["relay"] = graph.branches["entry"].model_copy(update={"return_id": "second", "true_members": []})
+        target = "second"
+    else:
+        graph.add_node(IfInvocation(id="relay", false_input="fallback"))
+        target = "relay"
+    graph.add_edge(create_edge("entry", "value", target, "true_input"))
+    if relay != "if with literal":
+        graph.add_edge(create_edge("raw", "value", target, "false_input"))
+    graph.edges.append(create_edge("relay", "value", "observer", "value"))
+    _assert_branch_rejected(graph, "relay.value")
+
+
+def test_structured_branch_unwired_arm_does_not_hide_a_known_incompatible_type(structured_branch: Graph):
+    graph = structured_branch
+    graph.nodes["observer"] = UnionCollectionTestInvocation(id="observer")
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.edges[1:3] = [create_edge("image", "image", "join", "false_input")]
+    _assert_branch_rejected(graph, "entry.value")
+
+
+def test_structured_branch_return_rejects_literal_values(structured_branch: Graph):
+    graph = structured_branch
+    graph.edges.pop(1)
+    graph.nodes["join"].true_input = "literal"
+    _assert_branch_rejected(graph, "true_input.*connection")
+
+
+def test_structured_branch_rejects_literal_linkage(structured_branch: Graph):
+    graph = structured_branch.model_dump()
+    graph["edges"].pop()
+    graph["nodes"]["join"]["branch_linkage"] = "entry"
+    _assert_branch_rejected(Graph.model_validate(graph), "branch_linkage")
+
+
+@pytest.mark.parametrize(
+    "wire",
+    [
+        create_edge("join", "value", "observer", "value"),
+        create_edge("entry", "branch_linkage", "join", "branch_linkage"),
+        create_edge("raw", "value", "join", "branch_linkage"),
+        create_edge("entry", "branch_linkage", "observer", "value"),
+    ],
+)
+def test_structured_branch_blocks_return_output_and_linkage_data_wires(structured_branch: Graph, wire: Edge):
+    graph = structured_branch
+    graph.edges.pop()
+    with pytest.raises(InvalidEdgeError, match="join.value|branch_linkage"):
+        graph.add_edge(wire)
+    graph.edges.append(wire)
+    _assert_branch_rejected(graph, "join.value|branch_linkage")
+
+
+@pytest.mark.parametrize(("source", "port"), [("entry", "selected"), ("join", "value")])
+def test_structured_branch_hidden_outputs_cannot_be_wired_before_pairing(
+    structured_branch: Graph, source: str, port: str
+):
+    graph = structured_branch
+    graph.branches.clear()
+    graph.edges.clear()
+    graph.add_node(AnyTypeTestInvocation(id="expose"))
+    with pytest.raises(InvalidEdgeError, match=f"{source}.{port}"):
+        graph.add_edge(create_edge(source, port, "expose", "value"))
+
+
+@pytest.mark.parametrize("problem", ["two", "wrong arm", "bypass", "cross arm", "hidden choice", "two conditions"])
+def test_structured_branch_rejects_invalid_wires(structured_branch: Graph, problem: str):
+    graph = structured_branch
+    if problem == "two":
+        graph.edges.append(create_edge("raw", "value", "join", "true_input"))
+    elif problem == "wrong arm":
+        graph.edges[2] = create_edge("enhance", "value", "join", "false_input")
+    elif problem == "bypass":
+        graph.edges[-1] = create_edge("enhance", "value", "observer", "value")
+    elif problem == "cross arm":
+        graph.branches["entry"].false_members.append("raw")
+    elif problem == "hidden choice":
+        graph.add_node(BooleanInvocation(id="expose"))
+        graph.edges.append(create_edge("entry", "selected", "expose", "value"))
+    else:
+        for key in ("first", "second"):
+            graph.add_node(BooleanInvocation(id=key))
+            graph.edges.append(create_edge(key, "value", "entry", "condition"))
+    _assert_branch_rejected(graph, "true_input|false_input|enhance|entry")
+
+
+@pytest.mark.parametrize("condition", [True, False])
+def test_structured_branch_checks_each_return_type_even_when_unselected(structured_branch: Graph, condition: bool):
+    graph = structured_branch
+    graph.nodes["entry"].condition = condition
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.edges[2] = create_edge("image", "image", "join", "false_input")
+    _assert_branch_rejected(graph, "entry.value")
+    invalid = graph.edges.pop(2)
+    with pytest.raises(InvalidEdgeError, match="entry.value"):
+        graph.add_edge(invalid)
+    assert invalid not in graph.edges
+
+
+def test_structured_branch_dynamic_input_does_not_mask_known_incompatible_sibling(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(IfInvocation(id="dynamic"))
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.edges[1:3] = [
+        create_edge("dynamic", "value", "join", "true_input"),
+        create_edge("image", "image", "join", "false_input"),
+    ]
+    _assert_branch_rejected(graph, "entry.value")
+
+
+def test_structured_branch_dynamic_arm_does_not_hide_other_arm_of_outer_if(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(IfInvocation(id="dynamic"))
+    graph.add_node(IfInvocation(id="relay"))
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.edges[2:] = [
+        create_edge("dynamic", "value", "join", "false_input"),
+        create_edge("entry", "value", "relay", "true_input"),
+        create_edge("image", "image", "relay", "false_input"),
+    ]
+    wire = create_edge("relay", "value", "observer", "value")
+    _assert_branch_edge_rejected(graph, wire, r"types .*relay\.value.*observer\.value")
+
+
+def test_structured_branch_keeps_legacy_if_with_literal_input_dynamic(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(IfInvocation(id="dynamic", condition=False, false_input="literal"))
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.edges[2] = create_edge("dynamic", "value", "join", "false_input")
+    graph.add_edge(create_edge("image", "image", "dynamic", "true_input"))
+    graph.validate_self()
+
+
+def test_structured_branch_checks_collection_shape_and_inferred_elements(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(StringCollectionInvocation(id="strings", collection=["text"]))
+    graph.edges[2] = create_edge("strings", "collection", "join", "false_input")
+    _assert_branch_rejected(graph, "entry.value")
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.add_node(CollectInvocation(id="images"))
+    graph.edges.append(create_edge("image", "image", "images", "item"))
+    graph.edges[1] = create_edge("images", "collection", "join", "true_input")
+    graph.nodes["observer"] = StringCollectionInvocation(id="observer")
+    graph.edges[3] = create_edge("entry", "value", "observer", "collection")
+    _assert_branch_rejected(graph, "entry.value")
+
+
+def test_structured_branch_collection_shape_survives_fully_wired_if_chain(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(IntegerCollectionInvocation(id="numbers", collection=[1]))
+    graph.add_node(IntegerInvocation(id="number", value=2))
+    graph.add_node(IfInvocation(id="inner"))
+    graph.add_node(IfInvocation(id="outer"))
+    graph.add_node(AddInvocation(id="add"))
+    branch_wire = create_edge("entry", "value", "inner", "true_input")
+    graph.edges = [
+        create_edge("numbers", "collection", "join", "true_input"),
+        create_edge("numbers", "collection", "join", "false_input"),
+        branch_wire,
+        create_edge("number", "value", "inner", "false_input"),
+        create_edge("numbers", "collection", "outer", "true_input"),
+        create_edge("inner", "value", "outer", "false_input"),
+    ]
+    wire = create_edge("outer", "value", "add", "a")
+    reason = r"types .*outer\.value.*add\.a"
+    _assert_branch_edge_rejected(graph, wire, reason)
+
+    graph.delete_edge(branch_wire)
+    graph.add_edge(wire)
+    _assert_branch_edge_rejected(graph, branch_wire, reason)
+    graph.add_edge(create_edge("numbers", "collection", "inner", "true_input"))
+    graph.validate_self()
+
+
+@pytest.mark.parametrize("wired_fallback", [False, True], ids=["unwired", "wired"])
+def test_structured_branch_dynamic_arm_does_not_hide_collection_through_if(
+    structured_branch: Graph, wired_fallback: bool
+):
+    graph = structured_branch
+    graph.add_node(IntegerCollectionInvocation(id="numbers", collection=[1]))
+    graph.add_node(IntegerInvocation(id="number", value=2))
+    graph.add_node(IfInvocation(id="dynamic"))
+    graph.add_node(IfInvocation(id="relay", condition=True))
+    graph.add_node(AddInvocation(id="add"))
+    branch_wire = create_edge("entry", "value", "relay", "true_input")
+    graph.edges = [
+        create_edge("numbers", "collection", "join", "true_input"),
+        create_edge("dynamic", "value", "join", "false_input"),
+        branch_wire,
+    ]
+    if wired_fallback:
+        graph.add_edge(create_edge("number", "value", "relay", "false_input"))
+
+    with pytest.raises(InvalidEdgeError, match=r"types .*entry\.value.*add\.a"):
+        graph.add_edge(create_edge("entry", "value", "add", "a"))
+    wire = create_edge("relay", "value", "add", "a")
+    reason = r"types .*relay\.value.*add\.a"
+    _assert_branch_edge_rejected(graph, wire, reason)
+
+    graph.delete_edge(branch_wire)
+    graph.add_edge(wire)
+    _assert_branch_edge_rejected(graph, branch_wire, reason)
+    graph.add_edge(create_edge("number", "value", "relay", "true_input"))
+    graph.validate_self()
+
+
+def test_structured_branch_partial_if_preserves_upstream_branch_collection(structured_branch: Graph):
+    graph = structured_branch
+    graph.nodes["observer"] = AddInvocation(id="observer")
+    graph.add_node(IntegerCollectionInvocation(id="numbers", collection=[1]))
+    graph.add_node(IntegerInvocation(id="number", value=2))
+    graph.add_node(IfInvocation(id="relay", condition=True))
+    graph.add_node(BranchInvocation(id="outer", condition=True))
+    graph.add_node(BranchReturnInvocation(id="outer_return"))
+    graph.branches["outer"] = graph.branches["entry"].model_copy(
+        update={"return_id": "outer_return", "true_members": []}
+    )
+    branch_wire = create_edge("entry", "value", "relay", "true_input")
+    graph.edges = [
+        create_edge("numbers", "collection", "join", "true_input"),
+        create_edge("numbers", "collection", "join", "false_input"),
+        branch_wire,
+        create_edge("relay", "value", "outer_return", "true_input"),
+        create_edge("number", "value", "outer_return", "false_input"),
+    ]
+    _assert_branch_edge_rejected(
+        graph, create_edge("relay", "value", "observer", "a"), r"types .*relay\.value.*observer\.a"
+    )
+    wire = create_edge("outer", "value", "observer", "a")
+    reason = r"types .*outer\.value.*observer\.a"
+    _assert_branch_edge_rejected(graph, wire, reason)
+
+    graph.delete_edge(branch_wire)
+    graph.add_edge(wire)
+    _assert_branch_edge_rejected(graph, branch_wire, reason)
+    graph.add_edge(create_edge("number", "value", "relay", "true_input"))
+    graph.validate_self()
+
+
+@pytest.mark.parametrize("structured", [True, False], ids=["branch", "legacy"])
+def test_structured_branch_partial_if_contributes_known_collector_item_type(structured_branch: Graph, structured: bool):
+    graph = structured_branch
+    graph.nodes["entry"].condition = False
+    graph.nodes["observer"] = CollectInvocation(id="observer")
+    graph.add_node(IfInvocation(id="relay", condition=structured, false_input=None if structured else 2))
+    graph.add_node(IntegerInvocation(id="number", value=1))
+    graph.add_node(IntegerCollectionInvocation(id="result"))
+    relay_input = create_edge("entry" if structured else "raw", "value", "relay", "true_input")
+    graph.edges[-1:] = [
+        relay_input,
+        create_edge("number", "value", "observer", "item"),
+        create_edge("observer", "collection", "result", "collection"),
+    ]
+    wire = create_edge("relay", "value", "observer", "item")
+    if structured:
+        reason = "Collector input collection items must be of a single type"
+        _assert_branch_edge_rejected(graph, wire, reason)
+        graph.delete_edge(relay_input)
+        graph.add_edge(wire)
+        _assert_branch_edge_rejected(graph, relay_input, reason)
+        graph.add_edge(create_edge("number", "value", "relay", "true_input"))
+    else:
+        graph.add_edge(wire)
+    state = GraphExecutionState(graph=graph)
+    run_session_with_mock_context(state)
+    assert sorted(get_single_output_from_session(state, "result").collection) == [1, 1 if structured else 2]
+
+
+def test_structured_branch_revalidates_collector_after_return_input_changes(structured_branch: Graph):
+    graph = structured_branch
+    graph.nodes["observer"] = CollectInvocation(id="observer")
+    graph.add_node(StringCollectionInvocation(id="sink"))
+    graph.add_node(TextToImageTestInvocation(id="image"))
+    graph.edges[-1] = create_edge("entry", "value", "observer", "item")
+    graph.edges.append(create_edge("observer", "collection", "sink", "collection"))
+    graph.validate_self()
+
+    valid = graph.edges.pop(2)
+    _assert_branch_rejected(graph, "observer")
+    invalid = create_edge("image", "image", "join", "false_input")
+    with pytest.raises(InvalidEdgeError, match="observer"):
+        graph.add_edge(invalid)
+    assert invalid not in graph.edges
+    graph.add_edge(valid)
+    graph.validate_self()
+
+
+@pytest.mark.parametrize(
+    ("consumer", "via_if"),
+    [(StringInvocation, False), (FixedCollectionTestInvocation, False), (StringInvocation, True)],
+)
+def test_structured_branch_unwired_item_keeps_its_type_through_collect_and_iterate(
+    structured_branch: Graph, consumer: type[BaseInvocation], via_if: bool
+):
+    graph = structured_branch
+    graph.nodes["observer"] = consumer(id="observer")
+    graph.edges = graph.edges[:2]
+    graph.add_node(CollectInvocation(id="items"))
+    graph.add_node(IterateInvocation(id="each"))
+    graph.add_edge(create_edge("entry", "value", "items", "item"))
+    graph.add_edge(create_edge("items", "collection", "each", "collection"))
+    graph.add_node(UnionCollectionTestInvocation(id="optional"))
+    graph.add_edge(create_edge("each", "item", "optional", "value"))
+    graph.validate_self()
+    if via_if:
+        graph.add_node(IfInvocation(id="relay", condition=True))
+        graph.add_edge(create_edge("raw", "value", "relay", "false_input"))
+        graph.add_edge(create_edge("relay", "value", "observer", "value"))
+        wire = create_edge("each", "item", "relay", "true_input")
+        reason = "relay.value.*observer.value"
+    else:
+        wire = create_edge("each", "item", "observer", "value")
+        reason = "each.item.*observer.value"
+    with pytest.raises(InvalidEdgeError, match=reason):
+        graph.add_edge(wire)
+    graph.edges.append(wire)
+    _assert_branch_rejected(graph, reason)
+
+
+def test_structured_branch_collect_preserves_none_when_numeric_items_widen(structured_branch: Graph):
+    graph = structured_branch
+    graph.nodes["entry"].condition = False
+    graph.add_node(IntegerInvocation(id="integer"))
+    graph.add_node(FloatInvocation(id="float", value=1.5))
+    graph.add_node(CollectInvocation(id="items"))
+    graph.add_node(CollectInvocation(id="combined"))
+    graph.edges = [
+        create_edge("integer", "value", "join", "true_input"),
+        create_edge("entry", "value", "items", "item"),
+        create_edge("items", "collection", "combined", "collection"),
+        create_edge("float", "value", "combined", "item"),
+    ]
+    state = GraphExecutionState(graph=graph)
+    run_session_with_mock_context(state)
+    assert get_single_output_from_session(state, "combined").collection == [None, 1.5]
+
+
+def test_structured_branch_unwired_item_reaches_for_item_only(structured_branch: Graph):
+    graph = structured_branch
+    graph.nodes["entry"].condition = False
+    graph.add_node(CollectInvocation(id="items"))
+    graph.add_node(ForInvocation(id="loop"))
+    graph.add_node(ForReturnInvocation(id="loop_return"))
+    graph.add_node(AddInvocation(id="add"))
+    graph.add_node(StateGetInvocation(id="read_state", default=True))
+    index = create_edge("loop", "index", "add", "a")
+    graph.edges = [
+        *graph.edges[:2],
+        create_edge("entry", "value", "items", "item"),
+        create_edge("items", "collection", "loop", "collection"),
+        create_loop_linkage("loop", "loop_return"),
+        index,
+        create_edge("loop", "total", "add", "b"),
+        create_edge("loop", "state", "read_state", "state"),
+        create_edge("read_state", "value", "loop_return", "continue_condition"),
+        create_edge("add", "value", "loop_return", "output"),
+    ]
+    state = GraphExecutionState(graph=graph)
+    run_session_with_mock_context(state)
+    assert get_single_output_from_session(state, "loop").output_collection == [1]
+
+    graph.delete_edge(index)
+    wire = create_edge("loop", "item", "add", "a")
+    reason = r"Unwired Branch result.*loop\.item.*add\.a"
+    with pytest.raises(InvalidEdgeError, match=reason):
+        graph.add_edge(wire)
+    graph.edges.append(wire)
+    _assert_branch_rejected(graph, reason)
+
+
+def test_structured_branch_unwired_for_return_reaches_final_collection_items(structured_branch: Graph):
+    graph = structured_branch
+    graph.nodes["entry"].condition = False
+    graph.nodes["observer"] = AnyTypeTestInvocation(id="observer")
+    graph.add_node(ForInvocation(id="loop", collection=[0]))
+    graph.add_node(ForReturnInvocation(id="loop_return"))
+    graph.add_node(IterateInvocation(id="each"))
+    graph.add_node(AddInvocation(id="add"))
+    linkage = create_loop_linkage("loop", "loop_return")
+    graph.edges = [
+        *graph.edges[:2],
+        linkage,
+        create_edge("loop", "state", "loop_return", "state"),
+        create_edge("entry", "value", "loop_return", "output"),
+        create_edge("loop", "output_collection", "each", "collection"),
+        create_edge("each", "item", "observer", "value"),
+    ]
+    state = GraphExecutionState(graph=graph)
+    run_session_with_mock_context(state)
+    assert get_single_output_from_session(state, "observer").value is None
+
+    wire = create_edge("each", "item", "add", "a")
+    reason = r"Unwired Branch result.*each\.item.*add\.a"
+    _assert_branch_edge_rejected(graph, wire, reason)
+    graph.delete_edge(linkage)
+    graph.add_edge(wire)
+    _assert_branch_edge_rejected(graph, linkage, reason)
+    graph.delete_edge(wire)
+    graph.add_edge(linkage)
+    graph.validate_self()
+
+
+@pytest.mark.parametrize("port", ["item", "collection"])
+def test_structured_branch_nested_collect_preserves_item_depth(structured_branch: Graph, port: str):
+    graph = structured_branch
+    graph.nodes["entry"].condition = False
+    graph.add_node(CollectInvocation(id="items"))
+    graph.add_node(CollectInvocation(id="combined"))
+    graph.add_node(IterateInvocation(id="each"))
+    graph.add_node(CollectionConcatInvocation(id="concat"))
+    graph.edges = [
+        *graph.edges[:2],
+        create_edge("entry", "value", "items", "item"),
+        create_edge("items", "collection", "combined", port),
+        create_edge("combined", "collection", "each", "collection"),
+    ]
+    wire = create_edge("each", "item", "concat", "first")
+    if port == "collection":
+        reason = r"Unwired Branch result.*each\.item.*concat\.first"
+        with pytest.raises(InvalidEdgeError, match=reason):
+            graph.add_edge(wire)
+        graph.edges.append(wire)
+        _assert_branch_rejected(graph, reason)
+    else:
+        graph.add_edge(wire)
+        state = GraphExecutionState(graph=graph)
+        run_session_with_mock_context(state)
+        assert get_single_output_from_session(state, "concat").collection == [None]
+
+
+@pytest.mark.parametrize("port", ["first", "second"])
+@pytest.mark.parametrize(
+    "combine",
+    [CollectionConcatInvocation, CollectionZipInvocation, CollectionCartesianInvocation],
+    ids=["concat", "zip", "cartesian"],
+)
+def test_structured_branch_unwired_item_passes_through_collection_combiners(
+    structured_branch: Graph, port: str, combine: type[BaseInvocation]
+):
+    graph = structured_branch
+    graph.nodes["entry"].condition = False
+    paired = combine is not CollectionConcatInvocation
+    observer = NullableIntegerCollectionTestInvocation if paired else AnyTypeTestInvocation
+    graph.nodes["observer"] = observer(id="observer")
+    graph.add_node(CollectInvocation(id="items"))
+    other_port = "second" if port == "first" else "first"
+    graph.add_node(combine(id="combine", **({other_port: [1]} if paired else {})))
+    graph.add_node(IterateInvocation(id="each"))
+    consumer = IntegerCollectionInvocation(id="typed") if paired else AddInvocation(id="typed")
+    graph.add_node(consumer)
+    combine_wire = create_edge("items", "collection", "combine", port)
+    graph.edges = [
+        *graph.edges[:2],
+        create_edge("entry", "value", "items", "item"),
+        combine_wire,
+        create_edge("combine", "collection", "each", "collection"),
+        create_edge("each", "item", "observer", "value"),
+    ]
+    state = GraphExecutionState(graph=graph)
+    run_session_with_mock_context(state)
+    pair = [None, 1] if port == "first" else [1, None]
+    assert get_single_output_from_session(state, "observer").value == (pair if paired else None)
+
+    target_port = "collection" if paired else "a"
+    wire = create_edge("each", "item", "typed", target_port)
+    reason = rf"Unwired Branch result.*each\.item.*typed\.{target_port}"
+    _assert_branch_edge_rejected(graph, wire, reason)
+
+    graph.delete_edge(combine_wire)
+    graph.add_edge(wire)
+    _assert_branch_edge_rejected(graph, combine_wire, reason)
+
+
+@pytest.mark.parametrize("cycle", ["condition", "leaf", "empty"])
+def test_structured_branch_checks_implicit_precedence(structured_branch: Graph, cycle: str):
+    graph = structured_branch
+    if cycle == "condition":
+        graph.add_node(BooleanInvocation(id="flag"))
+        graph.branches["entry"].true_members.append("flag")
+        graph.edges.append(create_edge("flag", "value", "entry", "condition"))
+    elif cycle == "leaf":
+        graph.add_node(StringInvocation(id="leaf"))
+        graph.branches["entry"].true_members.append("leaf")
+        graph.edges.append(create_edge("observer", "value", "leaf", "value"))
+    else:
+        graph.branches["entry"].true_members.clear()
+        graph.nodes["raw"] = BooleanInvocation(id="raw")
+        graph.nodes["enhance"] = BooleanInvocation(id="enhance")
+        graph.edges[-1] = create_edge("entry", "value", "entry", "condition")
+    _assert_branch_rejected(graph, "cycle.*(join|entry|leaf)")
+    if cycle == "leaf":
+        final = graph.edges.pop(3)
+        with pytest.raises(InvalidEdgeError, match="cycle"):
+            graph.add_edge(final)
+
+
+@pytest.mark.parametrize("target", ["entry", "join", "enhance"])
+def test_structured_branch_rejects_open_iterate_inputs(structured_branch: Graph, target: str):
+    graph = structured_branch
+    source = BooleanCollectionInvocation(id="source") if target == "entry" else StringCollectionInvocation(id="source")
+    graph.add_node(source)
+    graph.add_node(IterateInvocation(id="stream"))
+    graph.edges.append(create_edge("source", "collection", "stream", "collection"))
+    if target == "entry":
+        graph.edges.append(create_edge("stream", "item", "entry", "condition"))
+    elif target == "join":
+        graph.edges[2] = create_edge("stream", "item", "join", "false_input")
+    else:
+        graph.edges[0] = create_edge("stream", "item", "enhance", "value")
+    _assert_branch_rejected(graph, f"{target}.*root")
+
+
+def test_structured_branch_condition_rejects_a_collection_of_booleans(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(BooleanCollectionInvocation(id="flags", collection=[True]))
+    graph.edges.append(create_edge("flags", "collection", "entry", "condition"))
+    _assert_branch_rejected(graph, "entry.condition")
+
+
+def test_structured_branch_rejects_interactive_wire_reopening_a_frame(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(BooleanCollectionInvocation(id="flags", collection=[True]))
+    graph.add_node(IterateInvocation(id="stream"))
+    graph.add_edge(create_edge("flags", "collection", "stream", "collection"))
+    with pytest.raises(InvalidEdgeError, match="entry.*root"):
+        graph.add_edge(create_edge("stream", "item", "entry", "condition"))
+
+
+def test_structured_branch_rejects_for_body_but_accepts_independent_loop_and_closed_capture(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(ForInvocation(id="for", collection=["raw"]))
+    graph.add_node(ForReturnInvocation(id="end"))
+    graph.edges.extend([create_loop_linkage("for", "end"), create_edge("for", "item", "end", "output")])
+    graph.validate_self()
+    graph.add_node(AnyTypeTestInvocation(id="capture"))
+    graph.branches["entry"].false_members.append("capture")
+    graph.edges.append(create_edge("for", "output_collection", "capture", "value"))
+    graph.validate_self()
+    graph.edges[-1] = create_edge("for", "item", "capture", "value")
+    _assert_branch_rejected(graph, "capture.*root")
+
+
+def test_structured_branch_collect_does_not_close_an_enclosing_for(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(ForInvocation(id="for", collection=["raw"]))
+    graph.add_node(ForReturnInvocation(id="end"))
+    graph.add_node(CollectInvocation(id="items"))
+    graph.edges = [
+        create_loop_linkage("for", "end"),
+        create_edge("for", "item", "items", "item"),
+        create_edge("items", "collection", "join", "true_input"),
+        create_edge("raw", "value", "join", "false_input"),
+        create_edge("entry", "value", "end", "output"),
+    ]
+    _assert_branch_rejected(graph, "join.*root")
+
+
+def test_structured_branch_for_final_cannot_gate_its_own_return_through_a_leaf(structured_branch: Graph):
+    graph = structured_branch
+    graph.add_node(ForInvocation(id="for", collection=["raw"]))
+    graph.add_node(ForReturnInvocation(id="end"))
+    graph.add_node(AnyTypeTestInvocation(id="leaf"))
+    graph.branches["entry"].true_members.append("leaf")
+    graph.nodes["raw"] = BooleanInvocation(id="raw")
+    graph.nodes["enhance"] = BooleanInvocation(id="enhance")
+    graph.edges[-1:] = [
+        create_edge("for", "item", "end", "output"),
+        create_edge("for", "output_collection", "leaf", "value"),
+        create_edge("entry", "value", "end", "continue_condition"),
+    ]
+    _assert_branch_edge_rejected(graph, create_loop_linkage("for", "end"), "cycle.*(join|end|leaf)")
 
 
 def test_graph_validates_direct_for_boundary_pair():

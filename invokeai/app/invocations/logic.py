@@ -1,7 +1,9 @@
 from typing import Any, Literal, Optional
 
+from pydantic import PrivateAttr
+
 from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, invocation, invocation_output
-from invokeai.app.invocations.fields import InputField, OutputField, UIType
+from invokeai.app.invocations.fields import Input, InputField, OutputField, OutputScope, UIType
 from invokeai.app.invocations.primitives import BooleanOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 
@@ -40,6 +42,78 @@ class IfInvocation(BaseInvocation):
         if execution is not None:
             execution.emit(selected_field, selected_field, token_kind="activation")
         return IfInvocationOutput(value=self.true_input if self.condition else self.false_input)
+
+
+BRANCH_LINKAGE_FIELD = "branch_linkage"
+
+
+@invocation_output("branch_output")
+class BranchOutput(BaseInvocationOutput):
+    selected: bool = OutputField(description="The selected arm", ui_hidden=True)
+    branch_linkage: Any = OutputField(
+        default=BRANCH_LINKAGE_FIELD,
+        description="The linkage to the matching Branch Return",
+        title="Branch Linkage",
+        ui_type=UIType.Any,
+    )
+    value: Optional[Any] = OutputField(
+        default=None,
+        description="The selected value after all work in the selected arm succeeds",
+        title="Output",
+        ui_type=UIType.Any,
+        output_scope=OutputScope.Final,
+    )
+
+
+@invocation(
+    "branch", title="Branch", tags=["logic", "conditional"], category="workflow", version="1.0.0", use_cache=False
+)
+class BranchInvocation(BaseInvocation):
+    """Run only the nodes assigned to the selected arm."""
+
+    execution_effects_enabled = True
+
+    condition: bool = InputField(default=False, description="Choose the true or false arm")
+
+    def invoke(self, context: InvocationContext) -> BranchOutput:
+        return BranchOutput(selected=self.condition)
+
+
+@invocation_output("branch_return_output")
+class BranchReturnOutput(BaseInvocationOutput):
+    value: Optional[Any] = OutputField(
+        default=None, description="The selected value", ui_type=UIType.Any, ui_hidden=True
+    )
+
+
+@invocation(
+    "branch_return",
+    title="Branch Return",
+    tags=["logic", "conditional"],
+    category="workflow",
+    version="1.0.0",
+    use_cache=False,
+)
+class BranchReturnInvocation(BaseInvocation):
+    """Publish the chosen value once all work in the selected arm succeeds."""
+
+    execution_effects_enabled = True
+
+    branch_linkage: Optional[Any] = InputField(
+        default=None,
+        description="The linkage from the matching Branch",
+        title="Branch Linkage",
+        input=Input.Connection,
+        ui_type=UIType.Any,
+    )
+    true_input: Any = InputField(default=None, input=Input.Connection, title="True", ui_type=UIType.Any)
+    false_input: Any = InputField(default=None, input=Input.Connection, title="False", ui_type=UIType.Any)
+    _selected: bool | None = PrivateAttr(default=None)
+
+    def invoke(self, context: InvocationContext) -> BranchReturnOutput:
+        if self._selected is None:
+            return BranchReturnOutput(value=None)
+        return BranchReturnOutput(value=self.true_input if self._selected else self.false_input)
 
 
 BOOLEAN_OPERATIONS = Literal["AND", "OR", "XOR", "NAND", "NOR", "XNOR", "NOT"]

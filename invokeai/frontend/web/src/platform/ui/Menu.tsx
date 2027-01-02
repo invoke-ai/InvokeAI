@@ -116,7 +116,10 @@ export const MenuHeadingGroup = ({ children, label, trailing }: MenuHeadingGroup
   </Menu.ItemGroup>
 );
 
-const UNAVAILABLE_REASON_POSITIONING = { placement: 'right' } as const;
+const UNAVAILABLE_REASON_POSITIONING = {
+  placement: 'right',
+  flip: ['left', 'top', 'bottom'],
+} satisfies ComponentProps<typeof Tooltip>['positioning'];
 
 /** Zag highlights via `aria-activedescendant`, so the item never takes focus; the tooltip anchors to an overlay. */
 const UnavailableReason = ({ label, reason }: { label: string | undefined; reason: string }) => {

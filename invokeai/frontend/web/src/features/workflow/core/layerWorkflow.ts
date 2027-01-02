@@ -1,7 +1,7 @@
 import type { WorkflowBackendGraph } from './graphContracts';
 import type {
   FieldInputTemplate,
-  FieldOutputTemplate,
+  FieldType,
   InvocationTemplates,
   InvocationTemplatesSnapshot,
   ProjectGraphState,
@@ -12,8 +12,9 @@ import { compileProjectGraph, getProjectGraphReadiness, type WorkflowSeedAssignm
 import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import { createWorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
-import { formatWorkflowReadinessReason } from './readinessIssues';
+import { formatWorkflowReadinessReason, isWorkflowIssueReason } from './readinessIssues';
 import { isInvocationNode } from './types';
+import { resolveWorkflowBranches } from './validation';
 
 const READINESS_IMAGE_NAME = 'layer-action-readiness.png';
 const SOURCE_NODE_ID = 'layer-workflow-source';
@@ -50,8 +51,8 @@ export interface BuiltLayerWorkflowGraph {
   outputNodeId: string;
 }
 
-const isSingleImageField = (field: FieldInputTemplate | FieldOutputTemplate): boolean =>
-  field.type.name === 'ImageField' && field.type.cardinality === 'SINGLE' && !field.type.batch;
+const isSingleImageField = (type: FieldType): boolean =>
+  type.name === 'ImageField' && type.cardinality === 'SINGLE' && !type.batch;
 
 const getNodeLabel = (node: WorkflowInvocationNode, templates: InvocationTemplates): string =>
   node.data.label || templates[node.data.type]?.title || node.data.type;
@@ -137,7 +138,7 @@ export const getLayerWorkflowInputs = (
     }
 
     for (const field of sortInputFields(getNodeInputTemplates(candidate, template))) {
-      if (!isSingleImageField(field) || connectedInputs.has(`${candidate.id}:${field.name}`)) {
+      if (!isSingleImageField(field.type) || connectedInputs.has(`${candidate.id}:${field.name}`)) {
         continue;
       }
 
@@ -150,15 +151,66 @@ export const getLayerWorkflowInputs = (
   return bindings;
 };
 
-/** Returns scalar ImageField outputs in document/field order, excluding the image echo primitive. */
-export const getLayerWorkflowOutputs = (
+const resolvePairedBranchOutputs = (document: ProjectGraphState, templates: InvocationTemplates) => {
+  const pairs = Object.entries(document.branches ?? {});
+  if (!pairs.length) {
+    return null;
+  }
+
+  const paired = new Set(pairs.flatMap(([entry, pair]) => [entry, pair.return_id]));
+  const unpaired = new Set(
+    document.nodes
+      .filter(
+        (node) =>
+          isInvocationNode(node) &&
+          (node.data.type === 'branch' || node.data.type === 'branch_return') &&
+          !paired.has(node.id)
+      )
+      .map((node) => node.id)
+  );
+  if (!unpaired.size) {
+    return null;
+  }
+
+  // Discover paired output types while the original graph remains blocked by the unpaired nodes.
+  return resolveWorkflowBranches(
+    {
+      branches: document.branches,
+      edges: document.edges.filter(({ source, target }) => !unpaired.has(source) && !unpaired.has(target)),
+      nodes: document.nodes.filter(({ id }) => !unpaired.has(id)),
+    },
+    templates
+  );
+};
+
+export const getLayerWorkflowOutputAvailability = (
   document: ProjectGraphState,
   templates: InvocationTemplates
-): WorkflowImageBinding[] => {
+): { hasOutputBindings: boolean; outputs: WorkflowImageBinding[] } => {
   const bindings: WorkflowImageBinding[] = [];
+  const resolvedBranches = resolveWorkflowBranches(document, templates);
+  const invalidBranches = isWorkflowIssueReason(resolvedBranches);
+  const branchOutputs =
+    invalidBranches && resolvedBranches.workflowIssue.messageKey === 'nodes.readiness.branchPair'
+      ? resolvePairedBranchOutputs(document, templates)
+      : resolvedBranches;
+  const branches = isWorkflowIssueReason(branchOutputs) ? null : branchOutputs;
+  const privateNodes = invalidBranches
+    ? new Set(
+        Object.values(document.branches ?? {}).flatMap(({ true_members, false_members }) => [
+          ...true_members,
+          ...false_members,
+        ])
+      )
+    : branches?.owners;
 
   for (const candidate of document.nodes) {
-    if (!isInvocationNode(candidate) || candidate.data.type === 'image') {
+    if (
+      !isInvocationNode(candidate) ||
+      candidate.data.type === 'image' ||
+      candidate.data.type === 'branch_return' ||
+      privateNodes?.has(candidate.id)
+    ) {
       continue;
     }
 
@@ -168,17 +220,37 @@ export const getLayerWorkflowOutputs = (
       continue;
     }
 
+    const pair = document.branches?.[candidate.id];
+    const result = pair && branches?.merged.get(pair.return_id);
     for (const field of Object.values(template.outputs)) {
-      if (!isSingleImageField(field)) {
+      const imageOutput =
+        candidate.data.type === 'branch'
+          ? field.name === 'value' &&
+            !result?.missingResults?.has(0) &&
+            result?.types?.size &&
+            [...result.types].every((type) => !type.nullable && isSingleImageField(type.originalType ?? type))
+          : isSingleImageField(field.type);
+      if (!imageOutput) {
         continue;
+      }
+
+      // Keep the layer action visible while an invalid Branch graph blocks every binding.
+      if (invalidBranches) {
+        return { hasOutputBindings: true, outputs: [] };
       }
 
       bindings.push(toBinding(candidate, field.name, field.title || field.name, getNodeLabel(candidate, templates)));
     }
   }
 
-  return bindings;
+  return { hasOutputBindings: bindings.length > 0, outputs: bindings };
 };
+
+/** Returns selectable scalar ImageField outputs in document/field order. */
+export const getLayerWorkflowOutputs = (
+  document: ProjectGraphState,
+  templates: InvocationTemplates
+): WorkflowImageBinding[] => getLayerWorkflowOutputAvailability(document, templates).outputs;
 
 const getAvailableBinding = (
   bindings: WorkflowImageBinding[],

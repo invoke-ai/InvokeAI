@@ -45,6 +45,10 @@ export const isWorkflowBatchNodeType = (type: string): type is WorkflowBatchNode
 export const isWorkflowGeneratorNodeType = (type: string): type is WorkflowGeneratorNodeType =>
   Object.hasOwn(GENERATOR_OUTPUT_FIELDS, type);
 
+/** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
+export const isExecutableInvocationType = (type: string): boolean =>
+  !isWorkflowBatchNodeType(type) && !isWorkflowGeneratorNodeType(type);
+
 export const getWorkflowBatchCollectionField = (type: string): string | null =>
   isWorkflowBatchNodeType(type) ? BATCH_COLLECTION_FIELDS[type] : null;
 

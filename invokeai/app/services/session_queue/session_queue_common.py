@@ -10,6 +10,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    StrictBool,
     StrictStr,
     TypeAdapter,
     field_validator,
@@ -18,6 +19,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from invokeai.app.invocations.fields import ImageField, VideoField
+from invokeai.app.invocations.logic import BranchInvocation, BranchReturnInvocation
 from invokeai.app.services.shared.execution_effects import normalize_persisted_execution_effects
 from invokeai.app.services.shared.execution_state_migration import (
     CURRENT_EXECUTION_STATE_VERSION,
@@ -87,13 +89,13 @@ BatchDataType = Union[BatchScalarDataType, list[BatchScalarDataType]]
 class NodeFieldValue(BaseModel):
     node_path: str = Field(description="The node into which this batch data item will be substituted.")
     field_name: str = Field(description="The field into which this batch data item will be substituted.")
-    value: BatchDataType = Field(description="The value to substitute into the node/field.")
+    value: BatchDataType | StrictBool = Field(description="The value to substitute into the node/field.")
 
 
 class BatchDatum(BaseModel):
     node_path: str = Field(description="The node into which this batch data collection will be substituted.")
     field_name: str = Field(description="The field into which this batch data collection will be substituted.")
-    items: list[BatchDataType] = Field(
+    items: list[BatchDataType | StrictBool] = Field(
         default_factory=list, description="The list of items to substitute into the node/field."
     )
 
@@ -179,14 +181,28 @@ class Batch(BaseModel):
 
     @model_validator(mode="after")
     def validate_batch_nodes_and_edges(self):
+        if self.workflow is not None and self.graph.branches != self.workflow.branches:
+            raise ValueError("Branch ownership must match between the graph and workflow")
         if self.data is None:
             return self
         for batch_data_list in self.data:
-            for batch_data in batch_data_list:
+            for index, batch_data in enumerate(batch_data_list):
                 try:
                     node = self.graph.get_node(batch_data.node_path)
                 except NodeNotFoundError:
                     raise NodeNotFoundError(f"Node {batch_data.node_path} not found in graph")
+                # Session expansion substitutes values directly into the already validated graph dict.
+                if self.graph.branches and (
+                    isinstance(node, BranchReturnInvocation) or batch_data.field_name in ("id", "type")
+                ):
+                    raise ValueError(f"Cannot substitute '{node.id}.{batch_data.field_name}' in a Branch graph")
+                if isinstance(node, BranchInvocation) and batch_data.field_name == "condition":
+                    if not all(isinstance(item, bool) for item in batch_data.items):
+                        raise ValueError(f"Branch '{node.id}.condition' requires Boolean values")
+                elif any(isinstance(item, bool) for item in batch_data.items):
+                    # Existing batches and their retry receipts serialize scalar booleans as floats.
+                    items = [float(item) if isinstance(item, bool) else item for item in batch_data.items]
+                    batch_data_list[index] = batch_data.model_copy(update={"items": items})
                 if batch_data.field_name not in type(node).model_fields:
                     raise NodeNotFoundError(f"Field {batch_data.field_name} not found in node {batch_data.node_path}")
         return self

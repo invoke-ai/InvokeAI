@@ -12,10 +12,11 @@ import {
 } from './document';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
-import { isInvocationNode } from './types';
+import { isInvocationNode, isWorkflowBranches } from './types';
 
 /** Use a structural preview shape so core does not import UI contracts. */
 export interface PreviewGraphLike {
+  backendGraph?: unknown;
   label?: string;
   nodes: Array<{ id: string; type: string; inputs: Record<string, unknown> }>;
   edges: Array<{
@@ -151,6 +152,13 @@ export const previewGraphToDocument = (
 
   const document = createProjectGraph(createWorkflowId('workflow'), graph.label || 'Untitled Workflow');
 
+  const backend = graph.backendGraph;
+  if (backend && typeof backend === 'object' && 'branches' in backend && backend.branches !== undefined) {
+    if (!isWorkflowBranches(backend.branches)) {
+      throw new Error('Invalid branch membership in graph.');
+    }
+    document.branches = structuredClone(backend.branches);
+  }
   document.nodes = nodes;
   document.edges = edges;
 
@@ -161,6 +169,7 @@ export const previewGraphToDocument = (
 export const storedGraphToDocument = (raw: unknown, templates: InvocationTemplates): PreviewGraphDocumentResult => {
   const zGraphEndpoint = z.object({ field: z.string().min(1), node_id: z.string().min(1) });
   const zStoredGraph = z.object({
+    branches: z.unknown().optional(),
     nodes: z.record(z.string(), z.looseObject({ id: z.string().min(1), type: z.string().min(1) })),
     edges: z.array(
       z.object({
@@ -174,6 +183,7 @@ export const storedGraphToDocument = (raw: unknown, templates: InvocationTemplat
 
   const result = previewGraphToDocument(
     {
+      backendGraph: graph,
       nodes: Object.values(graph.nodes).map(({ id, type, ...inputs }) => ({ id, inputs, type })),
       edges: graph.edges.map((edge, index) => ({
         id: String(index),

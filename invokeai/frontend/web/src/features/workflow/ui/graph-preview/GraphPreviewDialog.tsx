@@ -7,7 +7,7 @@ import type {
 } from '@features/workflow/ui/contracts';
 
 import { Box, DataList, HStack, Icon, Portal, Stack, type SystemStyleObject, Text } from '@chakra-ui/react';
-import { localizeForLoopValidationReason } from '@features/workflow/core/forLoops';
+import { localizeWorkflowReadinessReason } from '@features/workflow/core/readinessIssues';
 import { buildWorkflowPreviewModel, compiledGraphToPreviewDocument } from '@features/workflow/core/workflowPreview';
 import { useInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { useNodesNeedingModel } from '@features/workflow/ui/modelRequirementStatus';
@@ -251,7 +251,7 @@ export const GraphPreviewDialog = ({
   const blockedReason =
     source.invalidReasons.length > 0
       ? `${t('graphPreview.invalidTitle')} ${source.invalidReasons
-          .map((reason) => localizeForLoopValidationReason(reason, t))
+          .map((reason) => localizeWorkflowReadinessReason(reason, t))
           .join(' ')}`
       : null;
   // A document still draws when it does not compile; a compiled source has nothing to draw.

@@ -47,6 +47,30 @@ def test_records_report_their_revision(client: TestClient, user1_token: str) -> 
     assert next(item["revision"] for item in listed.json()["items"] if item["workflow_id"] == workflow_id) == 2
 
 
+def test_malformed_branch_edit_preserves_saved_ownership(client: TestClient, user1_token: str) -> None:
+    branches = {"entry": {"return_id": "join", "true_members": ["a"], "false_members": ["b"]}}
+    nodes = [
+        {"id": node_id, "type": "invocation", "data": {"id": node_id, "type": kind}}
+        for node_id, kind in [("entry", "branch"), ("join", "branch_return"), ("a", "integer"), ("b", "integer")]
+    ]
+    workflow = {**WORKFLOW_BODY, "nodes": nodes, "branches": branches}
+    workflow_id = create_workflow(client, user1_token, workflow)
+    url = f"/api/v1/workflows/i/{workflow_id}"
+    malformed = {"entry": {**branches["entry"], "false_members": "b"}}
+    response = client.patch(
+        url,
+        json={"workflow": {**workflow, "id": workflow_id, "branches": malformed}, "expected_revision": 1},
+        headers=_auth(user1_token),
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"] == ["body", "workflow", "branches", "entry", "false_members"]
+    saved = client.get(url, headers=_auth(user1_token))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision"] == 1
+    assert saved.json()["workflow"]["branches"] == branches
+
+
 def test_a_stale_update_is_a_structured_conflict(client: TestClient, user1_token: str, mock_invoker: Invoker) -> None:
     workflow_id = create_workflow(client, user1_token)
     assert _update(client, user1_token, workflow_id, "Second", expected_revision=1).status_code == 200

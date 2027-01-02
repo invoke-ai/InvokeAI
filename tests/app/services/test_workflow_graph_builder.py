@@ -4,12 +4,15 @@ from typing import Any
 
 import pytest
 
+from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.graph import Graph, InvalidEdgeError
 from invokeai.app.services.shared.workflow_graph_builder import (
     InvalidWorkflowInputError,
     UnsupportedWorkflowNodeError,
     build_graph_from_workflow,
 )
+from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
 
 
 def _build_workflow_node(
@@ -152,12 +155,65 @@ def test_build_graph_from_workflow_converts_invocation_nodes():
 
     graph = build_graph_from_workflow(workflow)
 
+    # Existing enqueue receipts compare hashes of the serialized workflow and graph.
+    assert "branches" not in WorkflowWithoutID.model_validate(workflow).model_dump()
+    assert "branches" not in graph.model_dump()
     assert isinstance(graph, Graph)
     assert set(graph.nodes.keys()) == {"add-1", "return-1"}
     assert graph.nodes["add-1"].get_type() == "add"
     assert graph.nodes["add-1"].a == 1
     assert graph.nodes["add-1"].b == 2
     assert graph.nodes["return-1"].get_type() == "workflow_return"
+
+
+@pytest.mark.parametrize("workflow_mode", ["root", "callable_child"])
+def test_structured_branch_library_round_trip_compiles_detached_call_and_direct_capture(
+    database: Database, workflow_mode: str
+):
+    model = {"key": "llm", "hash": "x", "name": "LLM", "base": "any", "type": "text_llm"}
+    workflow = _build_workflow(
+        nodes=[
+            _build_workflow_node("raw", "string", {"value": "raw"}),
+            _build_workflow_node("observer", "string", {}),
+            _build_workflow_node("entry", "branch", {"condition": False}),
+            _build_workflow_node("enhance", "text_llm", {"text_llm_model": model}),
+            _build_workflow_node("call", "call_saved_workflow", {"workflow_id": "child"}),
+            _build_workflow_node("join", "branch_return", {}),
+            _build_workflow_node("collect", "collect", {}),
+            _build_workflow_node("legacy", "if", {"condition": True, "false_input": "other"}),
+        ],
+        edges=[
+            _build_edge(source, "value", target, field)
+            for source, target, field in (
+                ("raw", "observer", "value"),
+                ("raw", "enhance", "prompt"),
+                ("raw", "join", "false_input"),
+                ("enhance", "join", "true_input"),
+                ("entry", "collect", "item"),
+                ("entry", "legacy", "true_input"),
+            )
+        ],
+    )
+    if workflow_mode == "callable_child":
+        workflow["nodes"].append(_build_workflow_node("return", "workflow_return", {"values": []}))
+    workflow["branches"] = {"entry": {"return_id": "join", "true_members": ["enhance", "call"], "false_members": []}}
+    library = WorkflowRecordsStorage(database)
+    saved = library.create(WorkflowWithoutID.model_validate(workflow))
+    reopened = library.get(saved.workflow_id).workflow.model_dump()
+    assert reopened.get("branches") == workflow["branches"]
+    graph = Graph.model_validate_json(
+        build_graph_from_workflow(reopened, workflow_mode=workflow_mode).model_dump_json()
+    )
+    graph.validate_self()
+    assert graph.model_dump()["branches"] == workflow["branches"]
+    assert {(e.source.field, e.destination.node_id) for e in graph.edges if e.source.node_id == "entry"} == {
+        ("value", "collect"),
+        ("value", "legacy"),
+    }
+    assert {e.destination.field: e.source.node_id for e in graph.edges if e.destination.node_id == "join"} == {
+        "true_input": "enhance",
+        "false_input": "raw",
+    }
 
 
 def test_build_graph_from_workflow_root_mode_converts_without_workflow_return():

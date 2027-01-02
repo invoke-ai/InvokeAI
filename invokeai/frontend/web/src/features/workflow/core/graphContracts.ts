@@ -1,3 +1,5 @@
+import type { WorkflowBranches } from './types';
+
 export interface WorkflowBackendInvocation {
   id: string;
   type: string;
@@ -5,6 +7,7 @@ export interface WorkflowBackendInvocation {
 }
 
 export interface WorkflowBackendGraph {
+  branches?: WorkflowBranches;
   id: string;
   nodes: Record<string, WorkflowBackendInvocation>;
   edges: Array<{

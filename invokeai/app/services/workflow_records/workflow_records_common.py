@@ -5,6 +5,7 @@ from typing import Any, Optional, Union
 import semver
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, field_validator
 
+from invokeai.app.services.shared.graph_models import BranchSpec
 from invokeai.app.services.shared.workflow_call_compatibility_common import WorkflowCallCompatibility
 from invokeai.app.util.metaenum import MetaEnum
 
@@ -104,6 +105,7 @@ class WorkflowWithoutID(BaseModel):
     # TODO(psyche): nodes, edges and form are very loosely typed - they are strictly modeled and checked on the frontend.
     nodes: list[dict[str, JsonValue]] = Field(description="The nodes of the workflow.")
     edges: list[dict[str, JsonValue]] = Field(description="The edges of the workflow.")
+    branches: dict[str, BranchSpec] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # TODO(psyche): We have a crapload of workflows that have no form, bc it was added after we introduced workflows.
     # This is typed as optional to prevent errors when pulling workflows from the DB. The frontend adds a default form if
     # it is None.

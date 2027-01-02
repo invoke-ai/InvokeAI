@@ -1,13 +1,17 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop */
 import type * as GalleryModule from '@features/gallery';
 import type { GalleryBoard } from '@features/gallery';
+import type * as WorkflowReactModule from '@features/workflow/react';
 import type { CanvasNodeContract } from '@workbench/canvas-engine/api';
 import type { Project } from '@workbench/projectContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
+import openapi from '@api/openapi.json';
 import { ChakraProvider } from '@chakra-ui/react';
 import { getGallerySettings } from '@features/gallery/contracts';
 import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
+import { parseOpenApiToTemplates } from '@features/workflow/react';
+import { buildInvocationNode } from '@features/workflow/utility';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -19,6 +23,7 @@ import {
 } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createEmptyCanvasDocument } from '@workbench/canvasMigration';
 import { applyCanvasProjectMutation } from '@workbench/canvasProjectMutations';
+import { getActiveProjectGraph } from '@workbench/projectWorkflows';
 import { getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createInstance } from 'i18next';
@@ -60,23 +65,23 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   useOptionalWorkbenchCommands: () => mocks.commands,
   useWorkbenchCommands: () => mocks.commands,
 }));
+vi.mock('@features/workflow/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof WorkflowReactModule>()),
+  useInvocationTemplatesSnapshot: () => templatesSnapshot,
+}));
 vi.mock('./RunLayerWorkflowDialog', async (importOriginal) => {
-  const availability = {
-    canRunWorkflow: true,
-    document: { id: 'workflow-1' },
-    getRunnableInputs: () => [],
-    hasWorkflowBindings: true,
-    outputs: [],
-  };
+  const dialog = await importOriginal<typeof RunLayerWorkflowDialogModule>();
   return {
-    ...(await importOriginal<typeof RunLayerWorkflowDialogModule>()),
+    ...dialog,
     useLayerWorkflowAvailability: () => {
       mocks.layerMenuRender();
-      return availability;
+      return dialog.useLayerWorkflowAvailability();
     },
   };
 });
 
+const templates = parseOpenApiToTemplates(openapi);
+const templatesSnapshot = { error: null, status: 'loaded', templates } as const;
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
@@ -88,6 +93,7 @@ const nodes: CanvasNodeContract[] = [
   layerContract('layer', 'raster', { name: 'Layer' }),
   groupContract('group', [layerContract('child', 'raster', { name: 'Child' })], { name: 'Group' }),
 ];
+const WORKFLOW_NOT_READY = 'The active workflow is not ready with this layer input.';
 const quickSwitch = { bookmarkedLayerId: null as string | null, previousLayerId: 'child' as string | null };
 const engine = {
   document: {
@@ -143,6 +149,7 @@ beforeEach(async () => {
     document: { ...createEmptyCanvasDocument(), selectedLayerId: null, stacks: stacksFrom(nodes) },
     type: 'replaceCanvasDocument',
   });
+  getActiveProjectGraph(mocks.project).nodes.push(buildInvocationNode(templates.img_resize!, { x: 0, y: 0 }));
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -188,6 +195,64 @@ it.each([
       expect(frame.text).toContain(title);
     }
     await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+  }
+);
+
+it('shows Run workflow disabled for an image workflow with an unrelated unpaired Branch', async () => {
+  getActiveProjectGraph(mocks.project).nodes.push(buildInvocationNode(templates.branch!, { x: 0, y: 0 }));
+
+  await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+
+  const action = page.getByRole('menuitem', { name: 'Run workflow', exact: true });
+  await expect.element(action).toBeVisible();
+  await expect.element(action).toHaveAttribute('aria-disabled', 'true');
+  await expect.element(action).toHaveAccessibleDescription(WORKFLOW_NOT_READY);
+});
+
+it.each(['image', 'integer'] as const)(
+  'keeps the %s Branch result classified with an unrelated unpaired Branch',
+  async (fallbackType) => {
+    const graph = getActiveProjectGraph(mocks.project);
+    const resize = graph.nodes[0]!;
+    const entry = buildInvocationNode(templates.branch!, { x: 0, y: 0 });
+    const join = buildInvocationNode(templates.branch_return!, { x: 0, y: 0 });
+    const fallback = buildInvocationNode(templates[fallbackType]!, { x: 0, y: 0 });
+    const returnsImage = fallbackType === 'image';
+    const trueSource = returnsImage ? resize : fallback;
+    const sourceHandle = returnsImage ? 'image' : 'value';
+    graph.nodes.push(entry, join, fallback, buildInvocationNode(templates.branch!, { x: 0, y: 0 }));
+    graph.branches = { [entry.id]: { return_id: join.id, true_members: [resize.id], false_members: [] } };
+    graph.edges.push(
+      { id: 'true', type: 'default', source: trueSource.id, sourceHandle, target: join.id, targetHandle: 'true_input' },
+      { id: 'false', type: 'default', source: fallback.id, sourceHandle, target: join.id, targetHandle: 'false_input' }
+    );
+    if (returnsImage) {
+      fallback.data.inputs.image!.value = { image_name: 'fallback.png' };
+    }
+
+    await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+    await expect.element(page.getByRole('menuitem', { name: 'Rename layer', exact: true })).toBeVisible();
+
+    const action = page.getByRole('menuitem', { name: 'Run workflow', exact: true });
+    if (returnsImage) {
+      await expect.element(action).toBeVisible();
+      await expect.element(action).toHaveAttribute('aria-disabled', 'true');
+      await expect.element(action).toHaveAccessibleDescription(WORKFLOW_NOT_READY);
+      await act(() => action.hover());
+      const tooltip = page.getByRole('tooltip');
+      await expect.element(tooltip).toHaveTextContent(WORKFLOW_NOT_READY);
+      await expect
+        .poll(() => {
+          const { left, right } = tooltip.element().getBoundingClientRect();
+          return left >= 0 && right <= window.innerWidth;
+        })
+        .toBe(true);
+      const selectObject = page.getByRole('menuitem', { name: 'Select object', exact: true });
+      await act(() => selectObject.hover());
+      await expect.element(selectObject).toHaveAttribute('data-highlighted');
+    } else {
+      await expect.element(action).not.toBeInTheDocument();
+    }
   }
 );
 

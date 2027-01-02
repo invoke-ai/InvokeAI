@@ -4,7 +4,7 @@ import type { QueueItemStatus, QueueResultVideo } from '@features/queue/core/typ
 export interface QueueNodeFieldValueDTO {
   field_name: string;
   node_path: string;
-  value: string | number | { image_name?: string } | null;
+  value: string | number | boolean | { image_name?: string } | null;
 }
 
 export interface QueueServerItemDTO {

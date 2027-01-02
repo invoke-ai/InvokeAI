@@ -7,7 +7,7 @@ import type {
 } from '@features/workflow/contracts';
 import type { WorkflowPerfSource, WorkflowRuntimeApi } from '@features/workflow/ui/contracts';
 
-import { Box, Flex, HStack, Spinner, Stack, Text } from '@chakra-ui/react';
+import { Box, Flex, HStack, Spinner, Stack, Text, createListCollection } from '@chakra-ui/react';
 import { getArrangedLayout } from '@features/workflow/core/graphLayout';
 import '@xyflow/react/dist/style.css';
 import { ensureInvocationTemplatesLoaded, useInvocationTemplatesSelector } from '@features/workflow/react';
@@ -23,22 +23,29 @@ import {
 import { setAddNodeOpen } from '@features/workflow/ui/workflowUiStore';
 import {
   buildConnectorNode,
+  countBranchAssignableNodes,
   createWorkflowGraphIndex,
   createWorkflowId,
+  getGroupSelection,
   getNodeUpdateStatus,
   getUpdatableNodeIds,
+  getWorkflowBranchPairs,
   getWorkflowSourceFieldType,
   getWorkflowTargetFieldType,
   isNamedAutoBoard,
   LOOP_LINKAGE_FIELD,
   validateConnection,
   withWorkflowGroupBounds,
+  WORKFLOW_BRANCH_ARMS,
 } from '@features/workflow/utility';
 import { createDeferredModule } from '@platform/react/deferredModule';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
+import { Field } from '@platform/ui/Field';
+import { MenuActionItem } from '@platform/ui/Menu';
 import { RenameDialog } from '@platform/ui/RenameDialog';
+import { Select } from '@platform/ui/Select';
 import {
   Background,
   BackgroundVariant,
@@ -61,6 +68,7 @@ import {
   type OnConnectEnd,
   type Viewport,
 } from '@xyflow/react';
+import { WorkflowIcon } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -72,6 +80,7 @@ import {
   useState,
   startTransition,
   type ComponentProps,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -93,8 +102,8 @@ import { CurrentImageFlowNode } from './CurrentImageFlowNode';
 import { EditorToolbar, type EditorTool } from './EditorToolbar';
 import { fitWorkflowBounds } from './fitWorkflowBounds';
 import {
+  getBranchArmLabel,
   getGroupBounds,
-  getGroupSelection,
   toFlowEdges,
   toFlowNodes,
   withCollapsedGroupSelection,
@@ -157,6 +166,7 @@ const nodeTypes: NodeTypes = {
 };
 
 const edgeTypes: EdgeTypes = {
+  branch_linkage: WorkflowEdge,
   default: WorkflowEdge,
   loop_linkage: WorkflowEdge,
   step: WorkflowEdge,
@@ -386,6 +396,93 @@ export const getRenderedFlowModel = (
 ): WorkflowFlowModel | null =>
   model && isLargeGraph && !isFullGraphMounted ? getInitialRenderFlowModel(model, viewport) : model;
 
+const NO_BRANCH_SELECTION: string[] = [];
+
+// React events from the portalled list bubble here before the graph's global shortcuts.
+const stopGraphDelete = (event: ReactKeyboardEvent) => {
+  if (DELETE_KEY_CODES.includes(event.key)) {
+    event.stopPropagation();
+  }
+};
+
+const BranchAssignment = ({
+  disabled,
+  graph,
+  nodeIds,
+  open,
+  onOpenChange,
+}: {
+  disabled: boolean;
+  graph: ProjectGraphState;
+  nodeIds: string[];
+  open: boolean;
+  onOpenChange: (details: { open: boolean }) => void;
+}) => {
+  const { editGraph } = useProjectGraphCommands();
+  const { t } = useTranslation();
+  const { collection, memberships } = useMemo(() => {
+    const memberships = new Map<string, string>();
+    const items = getWorkflowBranchPairs(graph).flatMap(({ ownerId, pair, branchName, position, complete }) => {
+      const arms = WORKFLOW_BRANCH_ARMS.map((arm) => {
+        const value = `${arm}:${ownerId}`;
+        for (const id of pair[`${arm}_members`]) {
+          memberships.set(id, memberships.has(id) ? '' : value);
+        }
+        return { ownerId, arm, value, label: getBranchArmLabel(t, position, arm, branchName) };
+      });
+      return complete ? arms : [];
+    });
+    const collection = createListCollection({
+      items: [...items, { ownerId: null, arm: 'false' as const, value: 'outside', label: t('nodes.branchOutside') }],
+    });
+    return { collection, memberships };
+  }, [graph, t]);
+  const value = useMemo(() => {
+    const membership = (id: string) => memberships.get(id) ?? 'outside';
+    const current = membership(nodeIds[0] ?? '');
+    return !disabled && collection.find(current) && nodeIds.every((id) => membership(id) === current)
+      ? [current]
+      : NO_BRANCH_SELECTION;
+  }, [collection, disabled, memberships, nodeIds]);
+  const assign = useCallback(
+    ({ value }: { value: string }) => {
+      const choice = collection.find(value);
+      if (choice) {
+        editGraph({ type: 'setBranchMembership', nodeIds, ownerId: choice.ownerId, arm: choice.arm });
+      }
+    },
+    [collection, editGraph, nodeIds]
+  );
+
+  return (
+    <Field
+      data-branch-assignment
+      label={t('nodes.assignBranch')}
+      disabled={disabled}
+      helpText={disabled ? t('nodes.branchAssignmentUnavailable') : undefined}
+      p="1"
+      bg="bg.panel"
+      bottom="2"
+      left="50%"
+      transform="translateX(-50%)"
+      position="absolute"
+      rounded="md"
+      w="13rem"
+      maxW="80%"
+      zIndex="5"
+      onKeyDown={stopGraphDelete}
+    >
+      <Select
+        collection={collection}
+        open={open && !disabled}
+        value={value}
+        onOpenChange={onOpenChange}
+        onSelect={assign}
+      />
+    </Field>
+  );
+};
+
 const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const projectGraph = useWorkflowProjectSelector((project) => project.projectGraph);
   const hasAutoBoard = useWorkflowProjectSelector((project) => isNamedAutoBoard(project.autoBoardId));
@@ -515,6 +612,12 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const onExportComplete = useCallback(() => setExportView(null), []);
   const [tool, setTool] = useState<EditorTool>('pan');
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
+  const [branchPickerSelection, setBranchPickerSelection] = useState<string[] | null>(null);
+  const onBranchPickerChange = useCallback(
+    ({ open }: { open: boolean }) =>
+      setBranchPickerSelection(open ? workflowSelectionStore.getSnapshot().selectedNodeIds : null),
+    []
+  );
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
   const frames = projectGraph.visualGroups;
   const [groupMembers, setGroupMembers] = useState<ReturnType<typeof getGroupSelection>>(null);
@@ -851,7 +954,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     (nodeId?: string) => {
       const copiedCount = copyNodesToClipboard(projectGraph, getActionNodeIds(nodeId));
 
-      if (copiedCount > 0) {
+      if (copiedCount === null) {
+        notify.error(t('nodes.branchCopyWhole'));
+      } else if (copiedCount > 0) {
         notify.success(t('widgets.workflow.copiedNodes', { count: copiedCount }));
       }
     },
@@ -882,35 +987,40 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     };
   }, [flowInstance]);
 
-  const pasteNodes = useCallback(
-    (withConnections: boolean, at?: XYPosition) => {
-      const { edges, nodes } = buildPasteElements({
-        placement: at ? { align: 'top-left', point: at } : getPastePlacement(),
-        withConnections,
-      });
-
-      if (nodes.length === 0) {
+  const insertSelection = useCallback(
+    (elements: ReturnType<typeof buildPasteElements>) => {
+      if (elements.nodes.length === 0) {
         return;
       }
-
-      pendingSelectionRef.current = nodes.map((node) => node.id);
-      editGraph({ edges, nodes, type: 'addGraphElements' });
+      pendingSelectionRef.current = elements.nodes.map((node) => node.id);
+      editGraph({ ...elements, type: 'addGraphElements' });
     },
-    [editGraph, getPastePlacement]
+    [editGraph]
+  );
+
+  const pasteNodes = useCallback(
+    (withConnections: boolean, at?: XYPosition) => {
+      insertSelection(
+        buildPasteElements({
+          placement: at ? { align: 'top-left', point: at } : getPastePlacement(),
+          withConnections,
+        })
+      );
+    },
+    [insertSelection, getPastePlacement]
   );
 
   const duplicateNodes = useCallback(
     (nodeId?: string) => {
-      const { edges, nodes } = buildDuplicateElements(projectGraph, getActionNodeIds(nodeId));
+      const elements = buildDuplicateElements(projectGraph, getActionNodeIds(nodeId));
 
-      if (nodes.length === 0) {
+      if (!elements) {
+        notify.error(t('nodes.branchCopyWhole'));
         return;
       }
-
-      pendingSelectionRef.current = nodes.map((node) => node.id);
-      editGraph({ edges, nodes, type: 'addGraphElements' });
+      insertSelection(elements);
     },
-    [editGraph, getActionNodeIds, projectGraph]
+    [insertSelection, getActionNodeIds, notify, projectGraph, t]
   );
 
   const deleteNodes = useCallback(
@@ -1450,6 +1560,17 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     },
     [addConnector]
   );
+  const branchAssignableCount = countBranchAssignableNodes(projectGraph, selectedNodeIds);
+  const menuNodeIds =
+    projectGraph.branches && contextMenu?.kind === 'node' ? getActionNodeIds(contextMenu.nodeId) : null;
+  const menuBranchAssignableCount = countBranchAssignableNodes(projectGraph, menuNodeIds);
+  const onContextMenuAssignBranch = useCallback(() => {
+    if (menuNodeIds) {
+      // Mount a newly selected node's picker closed first, so opening it moves focus into the list.
+      flushSync(() => selectNodes(menuNodeIds));
+      onBranchPickerChange({ open: true });
+    }
+  }, [menuNodeIds, onBranchPickerChange, selectNodes]);
   const onContextMenuClose = useCallback(() => setContextMenu(null), []);
   const onContextMenuCopy = useCallback(() => {
     copyNodes(contextMenu?.kind === 'node' ? contextMenu.nodeId : undefined);
@@ -1564,6 +1685,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     return <Box ref={mountContainerRef} bg="bg.inset" h="full" w="full" />;
   }
 
+  const boundaries = (
+    <LoopBodyBoundaryOverlay branches={projectGraph.branches} edges={projectGraph.edges} nodes={projectGraph.nodes} />
+  );
   return (
     <Box
       ref={attachEditorElement}
@@ -1584,6 +1708,15 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           complete={onExportComplete}
           prepare={onExportPrepare}
           getBounds={getExportBounds}
+        />
+      ) : null}
+      {branchAssignableCount > 0 ? (
+        <BranchAssignment
+          disabled={branchAssignableCount !== selectedNodeIds.length}
+          graph={projectGraph}
+          nodeIds={selectedNodeIds}
+          open={branchPickerSelection === selectedNodeIds}
+          onOpenChange={onBranchPickerChange}
         />
       ) : null}
       <ReactFlow<WorkflowFlowNode, WorkflowFlowEdge>
@@ -1633,7 +1766,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           size={1.5}
           variant={BackgroundVariant.Dots}
         />
-        <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+        {boundaries}
         {frames?.length ? <groupFrames.Deferred fallback={null} render={renderGroupFrames} /> : null}
         <WorkflowEditorToolbar
           arrangeScope={arrangeScope}
@@ -1663,7 +1796,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           nodeTypes={nodeTypes}
           style={flowStyle}
         >
-          <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+          {boundaries}
         </ExportView>
       ) : null}
       {flowInstance ? (
@@ -1704,7 +1837,19 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         onPaste={onContextMenuPaste}
         onToggleOpen={onContextMenuToggleOpen}
         onUpdate={onContextMenuUpdate}
-      />
+      >
+        {menuNodeIds && menuBranchAssignableCount > 0 ? (
+          <MenuActionItem
+            icon={WorkflowIcon}
+            value="assign-branch"
+            label={t('nodes.assignBranch')}
+            unavailableReason={
+              menuBranchAssignableCount === menuNodeIds.length ? undefined : t('nodes.branchAssignmentUnavailable')
+            }
+            onSelect={onContextMenuAssignBranch}
+          />
+        ) : null}
+      </NodeContextMenu>
     </Box>
   );
 };

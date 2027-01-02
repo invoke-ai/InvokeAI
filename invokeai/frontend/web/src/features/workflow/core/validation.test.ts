@@ -423,3 +423,44 @@ describe('validateConnection', () => {
     ).toMatch(/StringField cannot connect to IntegerField/);
   });
 });
+
+it('validates either editing order for a typed Branch final output through a connector', () => {
+  const nodes = [
+    makeNode('entry', 'branch'),
+    makeNode('join', 'branch_return'),
+    makeNode('image', 'image'),
+    makeNode('text', 'string'),
+    makeConnector('pass'),
+  ];
+  const branches = { entry: { return_id: 'join', true_members: ['image'], false_members: [] } };
+  const edges: WorkflowEdge[] = [
+    { id: '1', type: 'default', source: 'image', sourceHandle: 'image', target: 'join', targetHandle: 'true_input' },
+    { id: '2', type: 'default', source: 'entry', sourceHandle: 'value', target: 'pass', targetHandle: 'in' },
+    { id: '3', type: 'default', source: 'pass', sourceHandle: 'out', target: 'text', targetHandle: 'value' },
+  ];
+  for (const edge of edges) {
+    expect
+      .soft(
+        validateConnection(
+          {
+            sourceNodeId: edge.source,
+            sourceHandle: edge.sourceHandle,
+            targetNodeId: edge.target,
+            targetHandle: edge.targetHandle,
+          },
+          { nodes, edges: edges.filter((e) => e !== edge), branches },
+          loopTemplates
+        )
+      )
+      .toMatch(/match every destination/);
+  }
+});
+
+it('offers only data handles for automatic Branch wiring', () => {
+  const entry = loopTemplates.branch!;
+  const join = loopTemplates.branch_return!;
+  expect.soft(getCompatibleInputTemplate(entry, null)?.name).toBe('condition');
+  expect.soft(getCompatibleOutputTemplate(entry, null)).toMatchObject({ name: 'value', outputScope: 'final' });
+  expect.soft(getCompatibleInputTemplate(join, null)?.name).toMatch(/^(true|false)_input$/);
+  expect(getCompatibleOutputTemplate(join, null)).toBeNull();
+});

@@ -1139,6 +1139,8 @@ def _record_activation_dependencies(
 def _get_source_activation_dependencies_for_preparation(
     state: "GraphExecutionState", source_node_id: str, iteration_path: tuple[int, ...]
 ) -> tuple[ActivationDependency, ...]:
+    if state.graph.branches and source_node_id in state._materializer().branch_sources:
+        return ()
     dependencies = state._get_source_activation_dependencies(source_node_id, iteration_path)
     for extra_dependency in _get_static_selected_collect_iterate_dependencies(state, source_node_id, iteration_path):
         if extra_dependency not in dependencies:

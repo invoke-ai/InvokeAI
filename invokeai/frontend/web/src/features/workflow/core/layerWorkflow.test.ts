@@ -1,3 +1,5 @@
+import openapi from '@api/openapi.json';
+import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it } from 'vitest';
 
 import type {
@@ -16,6 +18,7 @@ import {
   buildLayerWorkflowGraph,
   getDefaultLayerWorkflowSelection,
   getLayerWorkflowInputs,
+  getLayerWorkflowOutputAvailability,
   getLayerWorkflowOutputs,
   getRunnableLayerWorkflowInputs,
   reconcileLayerWorkflowSelection,
@@ -113,6 +116,118 @@ const binding = (nodeId: string, fieldName: string, label = ''): WorkflowImageBi
 });
 
 describe('layer workflow binding discovery', () => {
+  it.each(['branch', 'branch_return'])('offers no image outputs with an unpaired %s and no branch map', (type) => {
+    const processor = template('processor', {}, { image: output('image') });
+    const orphan = template(type);
+    const orphanNode = node('orphan', orphan);
+    const templates = { processor, [type]: orphan };
+
+    expect(getLayerWorkflowOutputAvailability(document([orphanNode]), templates)).toEqual({
+      hasOutputBindings: false,
+      outputs: [],
+    });
+    expect(getLayerWorkflowOutputAvailability(document([node('process', processor), orphanNode]), templates)).toEqual({
+      hasOutputBindings: true,
+      outputs: [],
+    });
+  });
+
+  it('does not count private image outputs toward availability when the Branch pair is broken', () => {
+    const processor = template('processor', {}, { image: output('image') });
+    const branch = template('branch');
+    const doc = document([node('branch', branch), node('private', processor)]);
+    doc.branches = { branch: { return_id: 'missing', true_members: ['private'], false_members: [] } };
+
+    expect(getLayerWorkflowOutputAvailability(doc, { branch, processor })).toEqual({
+      hasOutputBindings: false,
+      outputs: [],
+    });
+  });
+
+  it('captures the image guaranteed by both arms, never a member or a stale Branch output', () => {
+    const templates = parseOpenApiToTemplates(openapi);
+    const fallback = node('fallback', templates.image!);
+    fallback.data.inputs.image!.value = { image_name: 'fallback.png' };
+    const doc = document(
+      [
+        node('entry', templates.branch!, { label: 'Select size' }),
+        node('join', templates.branch_return!),
+        node('resize', templates.img_resize!),
+        fallback,
+      ],
+      [
+        { id: 'a', type: 'default', source: 'resize', sourceHandle: 'image', target: 'pass', targetHandle: 'in' },
+        { id: 'b', type: 'default', source: 'pass', sourceHandle: 'out', target: 'join', targetHandle: 'true_input' },
+        {
+          id: 'c',
+          type: 'default',
+          source: 'fallback',
+          sourceHandle: 'image',
+          target: 'join',
+          targetHandle: 'false_input',
+        },
+      ]
+    );
+    doc.nodes.push({ ...buildConnectorNode({ x: 0, y: 0 }), id: 'pass' });
+    doc.branches = { entry: { return_id: 'join', true_members: ['resize'], false_members: [] } };
+    const options = {
+      document: doc,
+      imageName: 'layer.png',
+      input: binding('resize', 'image'),
+      output: binding('entry', 'value', 'Select size → Output'),
+      templatesSnapshot: loaded(templates),
+    };
+    expect.soft(getLayerWorkflowOutputs(doc, templates)).toEqual([options.output]);
+    expect
+      .soft(() => buildLayerWorkflowGraph({ ...options, output: binding('resize', 'image') }))
+      .toThrow(/output binding/);
+    const { graph, outputNodeId } = buildLayerWorkflowGraph(options);
+    expect(graph.edges).toContainEqual({
+      type: 'default',
+      source: { node_id: 'entry', field: 'value' },
+      destination: { node_id: outputNodeId, field: 'image' },
+    });
+    expect(graph.branches).toEqual(doc.branches);
+
+    const blocked = {
+      ...doc,
+      nodes: [...doc.nodes, node('orphan', templates.branch!)],
+      edges: [
+        ...doc.edges,
+        {
+          id: 'orphan-condition',
+          type: 'default' as const,
+          source: 'orphan',
+          sourceHandle: 'value',
+          target: 'entry',
+          targetHandle: 'condition',
+        },
+      ],
+    };
+    expect(getLayerWorkflowOutputAvailability(blocked, templates)).toEqual({ hasOutputBindings: true, outputs: [] });
+
+    const optional = structuredClone(templates.image!);
+    optional.outputs.image!.type = { ...imageType, nullable: true };
+    expect(getLayerWorkflowOutputs(doc, { ...templates, image: optional })).toEqual([]);
+
+    doc.edges = doc.edges.slice(0, 2);
+    expect(getLayerWorkflowOutputs(doc, templates)).toEqual([]);
+    expect(() => buildLayerWorkflowGraph(options)).toThrow(/output binding/);
+    doc.nodes.push(node('empty', templates.collect!));
+    doc.edges = [
+      ...doc.edges,
+      {
+        id: 'd',
+        type: 'default',
+        source: 'empty',
+        sourceHandle: 'collection',
+        target: 'join',
+        targetHandle: 'false_input',
+      },
+    ];
+    expect(getLayerWorkflowOutputs(doc, templates)).toEqual([]);
+  });
+
   it('finds unconnected image inputs across all input modes in document and UI order', () => {
     const sourceTemplate = template('source', {}, { image: output('image', { title: 'Image' }) });
     const sinkTemplate = template('sink', {

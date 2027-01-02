@@ -6,7 +6,7 @@ import { extractGenerationMeta } from './generationMeta';
 
 const item = (fieldValues: QueueNodeFieldValue[]): QueueItemReadModel => ({ fieldValues }) as QueueItemReadModel;
 
-const field = (nodePath: string, value: string | number): QueueNodeFieldValue => ({
+const field = (nodePath: string, value: QueueNodeFieldValue['value']): QueueNodeFieldValue => ({
   fieldName: 'value',
   nodePath,
   value,
@@ -30,9 +30,11 @@ describe('extractGenerationMeta', () => {
     expect(meta).toEqual({ negativePrompt: 'blurry, low quality', positivePrompt: '', seed: 7 });
   });
 
-  it('falls back to value type and order for graphs that name their own nodes', () => {
+  it('skips branch conditions when inferring a seed by value type and order', () => {
     expect(
-      extractGenerationMeta(item([field('noise', 99), field('prompt_a', 'subject'), field('prompt_b', 'avoid')]))
+      extractGenerationMeta(
+        item([field('branch', false), field('noise', 99), field('prompt_a', 'subject'), field('prompt_b', 'avoid')])
+      )
     ).toEqual({ negativePrompt: 'avoid', positivePrompt: 'subject', seed: 99 });
   });
 

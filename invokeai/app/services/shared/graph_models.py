@@ -6,6 +6,16 @@ from pydantic.fields import Field
 from invokeai.app.util.misc import uuid_string
 
 
+class BranchSpec(BaseModel):
+    """The return and explicitly owned nodes for one Branch, by source node ID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    return_id: str
+    true_members: list[str]
+    false_members: list[str]
+
+
 class EdgeConnection(BaseModel):
     model_config = ConfigDict(frozen=True)
 

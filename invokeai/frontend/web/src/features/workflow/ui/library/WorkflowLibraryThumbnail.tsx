@@ -5,7 +5,7 @@ import type { WorkflowPreviewGraph } from '@features/workflow/ui/contracts';
 
 import { Box, Flex, HStack, Icon, Spinner, Stack, Text, type SystemStyleObject } from '@chakra-ui/react';
 import { GalleryPickerPopover } from '@features/gallery/picker';
-import { localizeForLoopValidationReason } from '@features/workflow/core/forLoops';
+import { localizeWorkflowReadinessReason } from '@features/workflow/core/readinessIssues';
 import {
   deleteLibraryWorkflowThumbnail,
   invalidateWorkflowLibraryCache,
@@ -208,7 +208,7 @@ export const WorkflowLibraryThumbnail = ({
 
       if (!source.graph) {
         const [reason] = source.invalidReasons;
-        throw new Error(reason ? localizeForLoopValidationReason(reason, t) : t('common.unknownError'));
+        throw new Error(reason ? localizeWorkflowReadinessReason(reason, t) : t('common.unknownError'));
       }
 
       const graph = source.graph;

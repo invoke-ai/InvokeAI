@@ -11,7 +11,7 @@ import {
   buildLayerWorkflowGraph,
   getDefaultLayerWorkflowSelection,
   getLayerWorkflowInputs,
-  getLayerWorkflowOutputs,
+  getLayerWorkflowOutputAvailability,
   getRunnableLayerWorkflowInputs,
   reconcileLayerWorkflowSelection,
   type GetRunnableLayerWorkflowInputs,
@@ -85,10 +85,11 @@ const getLayerWorkflowAvailability = (
     templatesSnapshot.status === 'loaded'
       ? getLayerWorkflowInputs(document, templatesSnapshot.templates)
       : EMPTY_BINDINGS;
-  const outputs =
+  const outputAvailability =
     templatesSnapshot.status === 'loaded'
-      ? getLayerWorkflowOutputs(document, templatesSnapshot.templates)
-      : EMPTY_BINDINGS;
+      ? getLayerWorkflowOutputAvailability(document, templatesSnapshot.templates)
+      : null;
+  const outputs = outputAvailability?.outputs ?? EMPTY_BINDINGS;
   const runnableByOutput = new Map<string, readonly WorkflowImageBinding[]>();
 
   for (const output of outputs) {
@@ -99,7 +100,7 @@ const getLayerWorkflowAvailability = (
     canRunWorkflow: [...runnableByOutput.values()].some((runnableInputs) => runnableInputs.length > 0),
     document,
     getRunnableInputs: (output) => runnableByOutput.get(bindingKey(output)) ?? EMPTY_BINDINGS,
-    hasWorkflowBindings: inputs.length > 0 && outputs.length > 0,
+    hasWorkflowBindings: inputs.length > 0 && outputAvailability?.hasOutputBindings === true,
     inputs,
     outputs,
     templatesSnapshot,

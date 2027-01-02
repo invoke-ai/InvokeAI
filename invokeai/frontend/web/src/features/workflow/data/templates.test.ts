@@ -375,11 +375,16 @@ describe('parseOpenApiToTemplates', () => {
   });
 
   it('parses the LoRA collection loader input as an inline-editable model collection', () => {
-    // `LoRAField | list[LoRAField] | None`: the null variant drops out, leaving the union the widget edits as a list.
+    // `LoRAField | list[LoRAField] | None`: the widget edits a list and a connected value may be None.
     // `default: null` must not become the field's value.
     const loras = templates.lora_collection_loader?.inputs.loras;
 
-    expect(loras?.type).toEqual({ batch: false, cardinality: 'SINGLE_OR_COLLECTION', name: 'LoRAField' });
+    expect(loras?.type).toEqual({
+      batch: false,
+      cardinality: 'SINGLE_OR_COLLECTION',
+      name: 'LoRAField',
+      nullable: true,
+    });
     expect(loras?.input).toBe('any');
     expect(loras?.default).toBeUndefined();
     expect(loras?.uiModelBase).toEqual(['sd-1', 'sd-2']);

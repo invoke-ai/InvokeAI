@@ -372,7 +372,7 @@ export const AddNodeDialog = ({
   isOpen: boolean;
   onAddCurrentImage: () => void;
   onAddConnector: () => void;
-  onAddNode: (template: InvocationTemplate) => void;
+  onAddNode: (template: InvocationTemplate, pairedReturn?: InvocationTemplate) => void;
   onAddNote: () => void;
   onOpenChange: (isOpen: boolean) => void;
 }) => {
@@ -430,7 +430,7 @@ const AddNodeDialogContent = ({
   connectionFilter: AddNodeConnectionFilter | null;
   onAddCurrentImage: () => void;
   onAddConnector: () => void;
-  onAddNode: (template: InvocationTemplate) => void;
+  onAddNode: (template: InvocationTemplate, pairedReturn?: InvocationTemplate) => void;
   onAddNote: () => void;
   onOpenChange: (isOpen: boolean) => void;
 }) => {
@@ -511,11 +511,17 @@ const AddNodeDialogContent = ({
       const byCategory = new Map<string, NodeRow[]>();
 
       for (const template of Object.values(templates)) {
-        if (template.classification === 'internal' || !isCompatibleConnectionTemplate(template, connectionFilter)) {
+        const pairedReturn = template.type === 'branch' ? templates.branch_return : undefined;
+        if (
+          template.classification === 'internal' ||
+          template.type === 'branch_return' ||
+          (template.type === 'branch' && !pairedReturn) ||
+          !isCompatibleConnectionTemplate(template, connectionFilter)
+        ) {
           continue;
         }
-
-        const rank = getTemplateSearchRank(template, query);
+        const rank =
+          getTemplateSearchRank(template, query) ?? (pairedReturn ? getTemplateSearchRank(pairedReturn, query) : null);
 
         if (rank === null) {
           continue;
@@ -529,11 +535,15 @@ const AddNodeDialogContent = ({
           key: `template:${template.type}`,
           nodePack: template.nodePack,
           onAdd: () => {
-            onAddNode(template);
+            if (pairedReturn) {
+              onAddNode(template, pairedReturn);
+            } else {
+              onAddNode(template);
+            }
             close();
           },
           rank,
-          title: template.title,
+          title: pairedReturn ? `${template.title} + ${pairedReturn.title}` : template.title,
         };
 
         const categoryRows = byCategory.get(label);

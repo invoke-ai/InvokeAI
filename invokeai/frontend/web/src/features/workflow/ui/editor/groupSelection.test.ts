@@ -1,10 +1,15 @@
 import type { WorkflowEdge, WorkflowInvocationNode } from '@features/workflow/contracts';
 
-import { buildConnectorNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
+import {
+  buildConnectorNode,
+  createProjectGraph,
+  getGroupSelection,
+  projectGraphReducer,
+} from '@features/workflow/utility';
 import { getNodesBounds } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 
-import { getGroupBounds, getGroupSelection } from './flowAdapters';
+import { getGroupBounds } from './flowAdapters';
 
 const node = (id: string, type = 'integer'): WorkflowInvocationNode => ({
   id,
@@ -130,11 +135,12 @@ describe('named group selection', () => {
     }
   );
 
-  it('includes both branch arms, their pair and nested loops without absorbing stale references', () => {
+  it('includes both arms and nested loops alongside malformed pairs and stale references', () => {
     const graph = {
       nodes: [...nodes, node('branch', 'branch'), node('join', 'branch_return'), node('disconnected')],
       edges,
       branches: {
+        malformed: null,
         branch: { return_id: 'join', true_members: ['body'], false_members: ['disconnected', 'removed'] },
         stale: { return_id: 'missing', true_members: ['disconnected', 'outside'], false_members: [] },
       },

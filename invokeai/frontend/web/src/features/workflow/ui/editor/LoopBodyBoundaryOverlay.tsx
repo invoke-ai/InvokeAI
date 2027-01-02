@@ -1,17 +1,18 @@
-import type { WorkflowEdge, WorkflowNode } from '@features/workflow/contracts';
-
 import { Box, Text } from '@chakra-ui/react';
 import { useIsWorkflowImageExport } from '@features/workflow/ui/nodeChrome';
 import {
   getForLoopBodyBoundaries,
+  getWorkflowBranchBodies,
   type LoopBodyBoundary,
   type LoopBodyBoundaryStatus,
+  type WorkflowBranchBody,
+  type WorkflowGraphElements,
 } from '@features/workflow/utility';
 import { type ReactFlowState, useStore, ViewportPortal } from '@xyflow/react';
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { BODY_BOUNDARY_PADDING as BOUNDARY_PADDING } from './flowAdapters';
+import { BODY_BOUNDARY_PADDING, getBranchArmLabel } from './flowAdapters';
 
 interface BoundaryRect {
   height: number;
@@ -67,14 +68,20 @@ const areSameRects = (a: (BoundaryRect | null)[], b: (BoundaryRect | null)[]): b
           rect.height === other.height;
   });
 
-/** Boundaries are cached per graph topology; a graph without loops subscribes to nothing. */
-export const LoopBodyBoundaryOverlay = ({ nodes, edges }: { nodes: WorkflowNode[]; edges: WorkflowEdge[] }) => {
-  const boundaries = getForLoopBodyBoundaries(nodes, edges);
+type BodyBoundary = LoopBodyBoundary | WorkflowBranchBody;
 
-  return boundaries.length > 0 ? <LoopBodyBoundaries boundaries={boundaries} /> : null;
+/** Empty arms and ordinary graphs need no subscription to xyflow's live geometry. */
+export const LoopBodyBoundaryOverlay = ({ nodes, edges, branches }: WorkflowGraphElements) => {
+  const loops = getForLoopBodyBoundaries(nodes, edges);
+  const boundaries = useMemo(
+    () => (branches ? [...loops, ...getWorkflowBranchBodies({ branches, edges, nodes })] : loops),
+    [branches, edges, loops, nodes]
+  );
+
+  return boundaries.length > 0 ? <BodyBoundaries boundaries={boundaries} /> : null;
 };
 
-const LoopBodyBoundaries = ({ boundaries }: { boundaries: LoopBodyBoundary[] }) => {
+const BodyBoundaries = memo(({ boundaries }: { boundaries: BodyBoundary[] }) => {
   const isWorkflowImageExport = useIsWorkflowImageExport();
   const { t } = useTranslation();
   const selectBounds = useCallback(
@@ -92,45 +99,63 @@ const LoopBodyBoundaries = ({ boundaries }: { boundaries: LoopBodyBoundary[] }) 
           return null;
         }
 
-        const colors = isWorkflowImageExport
-          ? { border: 'border.emphasized', text: 'fg.subtle' }
-          : getStatusColor(boundary.status);
-        const bodyLabel = t('nodes.forLoopBodyBoundary');
+        const isBranch = 'arm' in boundary;
+        const isFalse = isBranch && boundary.arm === 'false';
+        // True precedes False. Stack their captions only when they share the same anchor.
+        const previous = boundsByIndex[index - 1];
+        const stacked = isFalse && previous?.x === bounds.x && previous.y === bounds.y;
+        const armColor = isFalse ? 'azure.fg' : 'fg.success';
+        const colors = isBranch
+          ? { border: armColor, text: armColor }
+          : isWorkflowImageExport
+            ? { border: 'border.emphasized', text: 'fg.subtle' }
+            : getStatusColor(boundary.status);
+        const bodyLabel = isBranch
+          ? getBranchArmLabel(t, boundary.position, boundary.arm, boundary.branchName)
+          : t('nodes.forLoopBodyBoundary');
         const statusLabel =
-          isWorkflowImageExport || boundary.status === 'complete'
+          isBranch || isWorkflowImageExport || boundary.status === 'complete'
             ? ''
             : t(`nodes.forLoopBodyBoundaryStatus.${boundary.status}`);
         const label = statusLabel ? `${bodyLabel} - ${statusLabel}` : bodyLabel;
 
         return (
           <Box
-            key={`${boundary.forNodeId ?? 'orphan'}-${boundary.returnNodeId ?? 'return'}-${boundary.status}`}
+            key={
+              isBranch
+                ? `${boundary.ownerId}-${boundary.arm}`
+                : `${boundary.forNodeId ?? 'orphan'}-${boundary.returnNodeId ?? 'return'}-${boundary.status}`
+            }
             aria-label={label}
             border="2px dashed"
             borderColor={colors.border}
             borderRadius="base"
-            data-loop-body-boundary={boundary.forNodeId ?? boundary.returnNodeId}
-            data-loop-body-status={isWorkflowImageExport ? undefined : boundary.status}
+            data-branch-arm={isBranch ? boundary.arm : undefined}
+            data-loop-body-boundary={isBranch ? undefined : (boundary.forNodeId ?? boundary.returnNodeId)}
+            data-loop-body-status={isBranch || isWorkflowImageExport ? undefined : boundary.status}
             pointerEvents="none"
             position="absolute"
+            role={isBranch ? 'img' : undefined}
             // Inline, so moving a body node changes no generated class.
             // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- geometry; changes whenever this renders
             style={{
-              height: bounds.height + BOUNDARY_PADDING * 2,
-              transform: `translate(${bounds.x - BOUNDARY_PADDING}px, ${bounds.y - BOUNDARY_PADDING}px)`,
-              width: bounds.width + BOUNDARY_PADDING * 2,
+              height: bounds.height + BODY_BOUNDARY_PADDING * 2,
+              transform: `translate(${bounds.x - BODY_BOUNDARY_PADDING}px, ${bounds.y - BODY_BOUNDARY_PADDING}px)`,
+              width: bounds.width + BODY_BOUNDARY_PADDING * 2,
             }}
             zIndex={0}
           >
             <Text
               position="absolute"
-              top={-6}
+              top={stacked ? -11 : -6}
               left={8}
               px={1}
               bg="bg.canvas"
               color={colors.text}
               fontSize="md"
               lineHeight="short"
+              maxW={isBranch ? 'calc(100% - {spacing.10})' : undefined}
+              truncate={isBranch}
               whiteSpace="nowrap"
             >
               {label}
@@ -140,6 +165,6 @@ const LoopBodyBoundaries = ({ boundaries }: { boundaries: LoopBodyBoundary[] }) 
       })}
     </ViewportPortal>
   );
-};
+});
 
 export default memo(LoopBodyBoundaryOverlay);

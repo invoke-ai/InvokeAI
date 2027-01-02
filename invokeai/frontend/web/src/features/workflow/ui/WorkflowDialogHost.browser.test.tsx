@@ -1,19 +1,27 @@
 import type { ProjectWorkflowEntry } from '@features/workflow/core/types';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
+import openapi from '@api/openapi.json';
 import { ChakraProvider } from '@chakra-ui/react';
+import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
-import { requestWorkflowRename, workflowUiStore } from '@features/workflow/ui/workflowUiStore';
-import { createProjectGraph } from '@features/workflow/utility';
+import { requestWorkflowRename, setAddNodeOpen, workflowUiStore } from '@features/workflow/ui/workflowUiStore';
+import { buildInvocationNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
 import { system } from '@theme/system';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
 import { WorkflowDialogHost } from './WorkflowWidgetChrome';
 
-// The host's other dialogs and runtimes have their own suites; here only the rename dialog is under test.
-vi.mock('./editor/AddNodeDialog', () => ({ AddNodeDialog: () => null }));
+const templates = parseOpenApiToTemplates(openapi);
+vi.mock('@features/workflow/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ensureInvocationTemplatesLoaded: vi.fn(),
+  useInvocationTemplatesSelector: (selector: (snapshot: unknown) => unknown) =>
+    selector({ error: null, status: 'loaded', templates }),
+}));
 vi.mock('./editor/CallSavedWorkflowSyncRuntime', () => ({ CallSavedWorkflowSyncRuntime: () => null }));
 vi.mock('./library/WorkflowLibraryDialog', () => ({ WorkflowLibraryDialog: () => null }));
 vi.mock('./library/WorkflowPublicationHost', () => ({ WorkflowPublicationHost: () => null }));
@@ -25,9 +33,8 @@ const TRANSLATIONS: Record<string, string> = {
   'workflowLibrary.workflowName': 'Workflow name',
 };
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => TRANSLATIONS[key] ?? key }),
-}));
+const t = (key: string) => TRANSLATIONS[key] ?? key;
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t }) }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -70,7 +77,7 @@ const projectSnapshot = (workflows: readonly ProjectWorkflowEntry[], activeWorkf
   };
 };
 
-describe('WorkflowDialogHost rename', () => {
+describe('WorkflowDialogHost', () => {
   let host: HTMLDivElement;
   let root: Root;
   let project: ReturnType<typeof createMutablePort<ReturnType<typeof projectSnapshot>>>;
@@ -101,6 +108,7 @@ describe('WorkflowDialogHost rename', () => {
   afterEach(async () => {
     await act(() => root.unmount());
     host.remove();
+    setAddNodeOpen(false);
     workflowUiStore.patchSnapshot({ renameRequest: null });
   });
 
@@ -111,6 +119,7 @@ describe('WorkflowDialogHost rename', () => {
       commands,
       getProjectGraph: () => project.port.getSnapshot().projectGraph,
       notifications: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
+      preferences: createMutablePort({ workflowGroupNodesByCategory: false }).port,
       project: project.port,
     } as unknown as WorkflowUiAdapter;
 
@@ -157,6 +166,47 @@ describe('WorkflowDialogHost rename', () => {
     });
     await flush();
   };
+
+  it.each(['target', 'source'] as const)('connects a new Branch pair to an existing %s in one edit', async (kind) => {
+    const existing = buildInvocationNode(kind === 'source' ? templates.boolean! : templates.add!, {
+      x: kind === 'source' ? 0 : 880,
+      y: 120,
+    });
+    const position = { x: 440, y: 120 };
+    const graph = { ...ALPHA.document, nodes: [existing] };
+    await renderHost([{ document: graph }]);
+    await act(() =>
+      setAddNodeOpen(
+        true,
+        position,
+        kind === 'source'
+          ? {
+              kind,
+              sourceHandle: 'value',
+              sourceNodeId: existing.id,
+              sourceType: templates.boolean!.outputs.value!.type,
+            }
+          : { kind, targetHandle: 'a', targetNodeId: existing.id, targetType: templates.add!.inputs.a!.type }
+      )
+    );
+    const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    await act(() => userEvent.type(search, 'branch return{Enter}'));
+
+    expect(commands.editGraph).toHaveBeenCalledTimes(1);
+    const updated = projectGraphReducer(graph, commands.editGraph.mock.calls[0]![0]);
+    const [, entry, join] = updated.nodes;
+    expect(entry).toMatchObject({ data: { type: 'branch' }, position });
+    expect(join).toMatchObject({ data: { type: 'branch_return' } });
+    expect(updated.branches?.[entry!.id]?.return_id).toBe(join!.id);
+    if (kind === 'target') {
+      expect(join!.position.y).toBeGreaterThan(position.y);
+    }
+    expect(updated.edges).toMatchObject([
+      kind === 'source'
+        ? { source: existing.id, sourceHandle: 'value', target: entry!.id, targetHandle: 'condition' }
+        : { source: entry!.id, sourceHandle: 'value', target: existing.id, targetHandle: 'a' },
+    ]);
+  });
 
   it('renames the workflow the request named, then closes, and a later request opens again', async () => {
     await renderHost([ALPHA, BETA]);
