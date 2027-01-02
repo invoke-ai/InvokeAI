@@ -46,7 +46,7 @@ legacy `transformer/` and `vae/` copies.
 Pick the **main model**: the single-file transformer or a Diffusers install. A single-file transformer also needs:
 
 - a **component source**: an installed MiniMax-H3-Image Diffusers folder, such as the Components starter, which supplies the VAE, tokenizer and processor;
-- the **Qwen3-VL text encoder**, unless the main model or the component source bundles one.
+- the **Qwen3-VL text encoder** (bf16, `int8_convrot`, or `nvfp4` single file), unless the main model or the component source bundles one.
 
 A Components-only install holds no transformer and cannot be selected as the main model.
 
