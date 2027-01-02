@@ -111,7 +111,7 @@ class HuggingFaceMetadataFetch(ModelMetadataFetchBase):
         except (requests.RequestException, httpx.TransportError, ConnectionError) as e:
             raise ModelMetadataUnavailableError(f"Could not fetch Hugging Face metadata for '{repo_id}'") from e
         except RepositoryNotFoundError as excp:
-            raise UnknownMetadataException(f"'{repo_id}' not found. See trace for details.") from excp
+            raise UnknownMetadataException(f"'{repo_id}' was not found on Hugging Face.") from excp
         except RevisionNotFoundError:
             raise
         except HfHubHTTPError as e:

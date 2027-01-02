@@ -63,6 +63,7 @@ from invokeai.app.services.model_install.model_install_common import (
     InstallRecoveryRequiredError,
     InstallStatus,
     InvalidModelConfigException,
+    InvalidModelSourceError,
     LocalModelSource,
     ModelInstallJob,
     ModelSource,
@@ -109,6 +110,7 @@ from invokeai.backend.model_manager.metadata import (
     ModelMetadataUnavailableError,
     ModelMetadataWithFiles,
     RemoteModelFile,
+    UnknownMetadataException,
 )
 from invokeai.backend.model_manager.metadata.metadata_base import (
     HF_METADATA_REQUEST_TIMEOUT_SECONDS,
@@ -3173,22 +3175,28 @@ class ModelInstallService(ModelInstallServiceBase):
             external_id = source_stripped.removeprefix("external://")
             provider_id, _, provider_model_id = external_id.partition("/")
             if not provider_id or not provider_model_id:
-                raise ValueError(f"Invalid external model source: '{source_stripped}'")
+                raise InvalidModelSourceError(f"Invalid external model source: '{source_stripped}'")
             source_obj = ExternalModelSource(provider_id=provider_id, provider_model_id=provider_model_id)
         elif Path(source_stripped).exists():  # A local file or directory
             source_obj = LocalModelSource(path=Path(source_stripped))
         elif match := re.match(hf_repoid_re, source):
-            source_obj = HFModelSource(
-                repo_id=match.group(1),
-                variant=ModelRepoVariant(match.group(2)) if match.group(2) else None,  # pass None rather than ''
-                subfolder=Path(match.group(3)) if match.group(3) else None,
-            )
+            try:
+                source_obj = HFModelSource(
+                    repo_id=match.group(1),
+                    variant=ModelRepoVariant(match.group(2)) if match.group(2) else None,  # pass None rather than ''
+                    subfolder=Path(match.group(3)) if match.group(3) else None,
+                )
+            except ValueError as e:  # includes pydantic's ValidationError
+                raise InvalidModelSourceError(f"'{source}' is not a valid Hugging Face repo ID.") from e
         elif re.match(r"^https?://[^/]+", source):
-            source_obj = URLModelSource(
-                url=Url(source),
-            )
+            try:
+                source_obj = URLModelSource(
+                    url=Url(source),
+                )
+            except ValueError as e:
+                raise InvalidModelSourceError(f"'{source}' is not a valid URL.") from e
         else:
-            raise ValueError(f"Unsupported model source: '{source}'")
+            raise InvalidModelSourceError(f"Unsupported model source: '{source}'")
         return source_obj
 
     # --------------------------------------------------------------------------------------------
@@ -3897,7 +3905,12 @@ class ModelInstallService(ModelInstallServiceBase):
         config: Optional[ModelRecordChanges] = None,
         weight_storage_if_supported: bool = False,
     ) -> ModelInstallJob:
-        remote_files, metadata = self._remote_files_from_source(source)
+        try:
+            remote_files, metadata = self._remote_files_from_source(source)
+        except ModelRevisionUnavailableError as e:
+            # A first install pins no commit yet, so the only revision that can be missing is the one the URL names.
+            # The error's own text describes a pinned download whose commit vanished.
+            raise UnknownMetadataException(f"{source.url} names a revision that does not exist on Hugging Face.") from e
         return self._import_remote_model(
             source=source,
             config=config,

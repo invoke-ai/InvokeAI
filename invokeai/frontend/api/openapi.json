@@ -5055,7 +5055,7 @@
           {
             "name": "hugging_face_repo",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string",
               "description": "Hugging face repo to search for models",
@@ -5077,6 +5077,9 @@
           },
           "400": {
             "description": "Invalid hugging face repo"
+          },
+          "503": {
+            "description": "Hugging Face could not be reached right now; try again later"
           },
           "422": {
             "description": "Validation Error",
@@ -5536,6 +5539,9 @@
               }
             }
           },
+          "400": {
+            "description": "The source is not a valid model source, or Hugging Face has no such repository or revision"
+          },
           "415": {
             "description": "Unrecognized file/folder format"
           },
@@ -5544,6 +5550,9 @@
           },
           "409": {
             "description": "There is already a model corresponding to this path or repo_id"
+          },
+          "503": {
+            "description": "The model source's metadata could not be fetched right now; try again later"
           },
           "422": {
             "description": "Validation Error",
@@ -5809,6 +5818,9 @@
           },
           "409": {
             "description": "There is already a model corresponding to this path or repo_id"
+          },
+          "503": {
+            "description": "Hugging Face could not be reached right now; try again later"
           },
           "422": {
             "description": "Validation Error",
