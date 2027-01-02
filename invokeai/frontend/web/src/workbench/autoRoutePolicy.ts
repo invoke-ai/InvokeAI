@@ -111,6 +111,7 @@ const GRAPH_EDIT_CONFIDENCE = {
   renameWorkflow: false,
   retryCallSavedWorkflow: false,
   syncCallSavedWorkflowFields: false,
+  syncExternalOptionFields: false,
   unexposeField: false,
   updateNodes: false,
 } satisfies Record<ProjectGraphAction['type'], boolean>;

@@ -39,7 +39,6 @@ DashScope tiene despliegues separados internacional (`dashscope-intl.aliyuncs.co
 | **Qwen Image 2.0 Pro** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | hasta 4 | La mejor calidad, salida 2K, excelente texto bilingüe. |
 | **Qwen Image 2.0** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | hasta 4 | Versión 2K más rápida / más barata de 2.0 Pro. |
 | **Qwen Image Max** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | hasta 4 | Alta calidad a un tamaño nativo de ~1.3K. |
-| **Qwen Image Edit Max** | txt2img (con imágenes de referencia) | 1:1, 4:3, 3:4, 16:9, 9:16 | hasta 4 | Generación guiada por imágenes de referencia con razonamiento industrial / geométrico. Acepta hasta 14 imágenes de referencia. |
 | **Wan 2.6 Text-to-Image** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | hasta 4 | T2I fotorrealista a 1K. |
 
 Todos los modelos admiten **seed**. Los prompts negativos todavía no se transmiten a DashScope, por lo que la entrada de prompt negativo se ignora con estos proveedores. Ninguno de los modelos de Alibaba Cloud admite hoy img2img (ediciones con intensidad de eliminación de ruido) ni inpaint (ediciones basadas en máscaras) en Invoke.
@@ -48,7 +47,7 @@ Todos los modelos admiten **seed**. Los prompts negativos todavía no se transmi
 
 <Steps>
 1. Prompts bilingües. Qwen Image es inusualmente bueno renderizando texto en chino y prompts en varios idiomas: es una buena opción cuando tu prompt o el resultado deseado contiene escritura no latina.
-2. Solo Qwen Image Edit Max acepta imágenes de referencia como entrada: proporciónalas mediante el panel de imágenes de referencia. Ningún modelo de Alibaba Cloud admite máscaras ni intensidad de eliminación de ruido.
+2. Ninguno de los modelos de Alibaba Cloud incluidos admite imágenes de referencia, máscaras ni intensidad de eliminación de ruido.
 3. Los lotes están limitados a 4 imágenes por solicitud. Los lotes más grandes se dividen en varias llamadas a la API.
 4. Los costes varían según el modelo: Qwen Image 2.0 Pro es el más caro y Qwen Image 2.0 el más barato de la familia 2.0. Consulta la página de precios de Alibaba Cloud antes de ejecutar lotes grandes.
 </Steps>
