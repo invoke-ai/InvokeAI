@@ -28,13 +28,20 @@ def test_folder_of_checkpoints_is_refused_with_the_folder_reason(tmp_path: Path)
     assert str(result.invalid_matches[0]) == "it is a folder of model files, not one model Invoke recognizes."
 
 
-@pytest.mark.parametrize(
-    "marker", ["config.json", "learned_embeds.bin", "pytorch_lora_weights.safetensors", "learned_embeds.safetensors"]
-)
+@pytest.mark.parametrize("marker", ["config.json", "pytorch_lora_weights.safetensors"])
 def test_folder_with_an_unrecognized_marker_file_still_falls_back_to_unknown(tmp_path: Path, marker: str) -> None:
     folder = _checkpoint_folder(tmp_path / "unsupported")
     (folder / marker).write_bytes(b"{}")
 
     result = ModelConfigFactory.from_model_on_disk(folder, allow_unknown=True)
+
+    assert isinstance(result.config, Unknown_Config)
+
+
+def test_folder_with_only_an_unrecognized_learned_embeds_bin_still_falls_back_to_unknown(tmp_path: Path) -> None:
+    """Without other weights beside it: an embedding folder holding more weights is refused with its own reason."""
+    (tmp_path / "learned_embeds.bin").write_bytes(b"{}")
+
+    result = ModelConfigFactory.from_model_on_disk(tmp_path, allow_unknown=True)
 
     assert isinstance(result.config, Unknown_Config)
