@@ -67,7 +67,7 @@ Pasa el cursor sobre un círculo numerado, o tócalo en una pantalla táctil, pa
 
 * **Añade un nodo** pulsando **Shift+A** o **Space** en el editor, o con el botón **+** de su cabecera, y búscalo por su nombre.
 * **Conecta nodos** arrastrando desde una salida a la derecha de un nodo hasta una entrada a la izquierda de otro.
-* **Elige qué imágenes se conservan.** Solo los nodos que tienen marcada la opción **Save to Gallery**, en la parte inferior de los nodos de imagen, envían sus imágenes a la galería.
+* **Elige qué imágenes se conservan.** Solo los nodos que tienen activada la opción **Save to Gallery**, en la parte inferior de los nodos de imagen, envían sus imágenes a la galería.
 * **Cambia de workflow** desde el nombre del workflow en la cabecera del editor: su menú muestra los workflows del proyecto. **New workflow**, al final de ese menú, añade uno en blanco, y **Workflow library…** abre la biblioteca **Workflows** para gestionarlos.
 
 La [referencia del editor de workflows](/users-guide/workflows/editor-reference/) explica todo esto en detalle, junto con los conectores, la biblioteca, los patrones de nodos habituales, los nodos de la comunidad y los atajos de teclado.
@@ -104,7 +104,7 @@ Este workflow ya contiene la cadena de texto a imagen de SDXL: el cargador del m
 
 3. En **Image Background**, haz clic en **Choose image** y elige un fondo de la galería, arrastra uno sobre él desde la galería, o sube un archivo con **Upload**.
 
-4. Marca **Save to Gallery** en la parte inferior de **Image Compositor** para que se guarde la composición terminada. Desmárcalo en **Latents to Image**, a menos que también quieras conservar el sujeto sin fondo.
+4. Activa **Save to Gallery** en la parte inferior de **Image Compositor** para que se guarde la composición terminada. Desactívalo en **Latents to Image**, a menos que también quieras conservar el sujeto sin fondo.
 
 </Steps>
 
@@ -133,7 +133,7 @@ En resumen, los ajustes de **Image Compositor** son:
 
 Un workflow con una docena de nodos no es lo más cómodo para usarlo a diario. El **formulario** del panel Workflow, a la izquierda, reúne los ajustes que realmente cambias en un único panel sencillo, como el panel Generate.
 
-Para añadir un ajuste al formulario, apunta a su fila en el nodo (o mueve el foco del teclado a ella) y haz clic en el botón **+** del extremo derecho de la fila (**Add to form**). Solo los ajustes con su propio control pueden ir en el formulario; las entradas conectadas no.
+Para añadir un ajuste al formulario, apunta a su fila en el nodo (o mueve el foco del teclado a ella) y haz clic en el botón **+** del extremo derecho de la fila (**Add to form**). Solo los ajustes con su propio control pueden ir en el formulario; las entradas conectadas no. Las opciones **Save to Gallery** y **Use cache** de un nodo (en la parte inferior de los nodos que producen imágenes) también pueden ir en el formulario; **Use cache** solo se muestra a los administradores.
 
 <Steps>
 

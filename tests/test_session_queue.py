@@ -292,3 +292,13 @@ def test_cannot_create_bad_batch_fields_exist(
                 ],
             ],
         )
+
+
+def test_batch_sessions_keep_the_intermediate_only_rule_of_the_graph(batch_data_collection, batch_graph):
+    batch_graph.intermediate_only = True
+    b = Batch(graph=batch_graph, data=batch_data_collection)
+
+    sessions = [GraphExecutionState.model_validate_json(t[1]) for t in create_session_nfv_tuples(batch=b, maximum=1000)]
+
+    assert sessions
+    assert all(session.graph.intermediate_only for session in sessions)

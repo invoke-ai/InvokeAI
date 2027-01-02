@@ -1,10 +1,11 @@
-import type { ProjectGraphState, WorkflowInvocationNode } from '@features/workflow/contracts';
+import type { InvocationTemplates, ProjectGraphState, WorkflowInvocationNode } from '@features/workflow/contracts';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
 /* eslint-disable react-perf/jsx-no-new-object-as-prop -- each test mounts a fresh editor on purpose */
 import { ChakraProvider } from '@chakra-ui/react';
+import { compileProjectGraph } from '@features/workflow/graph';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
-import { createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
+import { createProjectGraph, getEditorConnectionRefusal, projectGraphReducer } from '@features/workflow/utility';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -65,6 +66,47 @@ const templatesSnapshot = vi.hoisted(() => {
         useCache: true,
         version: '1.0.0',
       },
+      blank_image: {
+        category: 'image',
+        classification: 'stable',
+        description: '',
+        inputs: {},
+        nodePack: 'invokeai',
+        outputType: 'image_output',
+        outputs: {
+          image: { description: '', name: 'image', title: 'Image', type: { ...field, name: 'ImageField' } },
+        },
+        tags: [],
+        title: 'Blank Image',
+        type: 'blank_image',
+        useCache: true,
+        version: '1.0.0',
+      },
+      boolean: {
+        category: 'primitives',
+        classification: 'stable',
+        description: '',
+        inputs: {
+          value: {
+            ...integerInput,
+            default: false,
+            input: 'any',
+            name: 'value',
+            title: 'Value',
+            type: { ...field, name: 'BooleanField' },
+          },
+        },
+        nodePack: 'invokeai',
+        outputType: 'boolean_output',
+        outputs: {
+          value: { description: '', name: 'value', title: 'Value', type: { ...field, name: 'BooleanField' } },
+        },
+        tags: [],
+        title: 'Boolean',
+        type: 'boolean',
+        useCache: true,
+        version: '1.0.0',
+      },
     },
   };
 });
@@ -90,6 +132,8 @@ void i18n.use(initReactI18next).init({
   lng: 'en',
   resources: { en: { translation: {} } },
 });
+
+const templates = templatesSnapshot.templates as unknown as InvocationTemplates;
 
 const PROJECT_ID = 'project-1';
 const INSTANCE_ID = 'workflow:center';
@@ -144,15 +188,16 @@ const createProjectStore = (graph: ProjectGraphState) => {
 const createAdapter = (
   project: ReturnType<typeof createProjectStore>,
   {
+    canUseCache = true,
     nodeExecution,
     showMinimap = false,
-  }: { nodeExecution?: WorkflowUiAdapter['nodeExecution']; showMinimap?: boolean } = {}
+  }: { canUseCache?: boolean; nodeExecution?: WorkflowUiAdapter['nodeExecution']; showMinimap?: boolean } = {}
 ): WorkflowUiAdapter => {
   const subscribe = () => () => {};
 
   return {
     CommandShortcut: () => null,
-    capabilities: { getSnapshot: () => ({ canUseCache: true }), subscribe },
+    capabilities: { getSnapshot: () => ({ canUseCache }), subscribe },
     commands: {
       addWorkflow: vi.fn(),
       createWorkflow: vi.fn(),
@@ -1191,6 +1236,48 @@ describe('WorkflowEditorView edges and minimap', () => {
     await act(() => commandHandlers.get('workflows.deleteSelection')!());
     expect(adapter.commands.editGraph).toHaveBeenCalledWith({ nodeIds: ['a', 'b'], type: 'removeNodes' });
     expect(adapter.commands.editGraph).toHaveBeenCalledWith({ edgeIds: ['e1', 'e2'], type: 'removeEdges' });
+  });
+
+  it('lets a user without the right remove the connection into Use cache, but not make it again', async () => {
+    const node = (id: string, type: string, x: number): WorkflowInvocationNode => {
+      const base = addNode(id, x, 0);
+
+      return { ...base, data: { ...base.data, inputs: {}, type } };
+    };
+    const image = node('image', 'blank_image', 360);
+    const flag = node('flag', 'boolean', 0);
+    const graph = {
+      ...createProjectGraph('use-cache-removal'),
+      edges: [{ ...edge('feed', 'flag', 'image', 'use_cache') }],
+      nodes: [
+        { ...flag, data: { ...flag.data, inputs: { value: { label: '', name: 'value', value: true } } } },
+        { ...image, data: { ...image.data, useCache: false } },
+      ],
+    };
+    const project = createProjectStore(graph);
+    const adapter = await renderEditor(root, project, { canUseCache: false });
+    vi.mocked(adapter.commands.editGraph).mockImplementation((action) =>
+      project.setGraph(projectGraphReducer(project.getSnapshot().projectGraph, action))
+    );
+    const compiled = () => compileProjectGraph(project.getSnapshot().projectGraph, templates).backendGraph;
+    await expect.poll(() => edgeElement('feed')).not.toBeNull();
+    expect(compiled().edges).toHaveLength(1);
+
+    await act(() => userEvent.click(edgeElement('feed')!.querySelector('.react-flow__edge-interaction')!));
+    await expect.poll(() => edgeElement('feed')!.classList.contains('selected')).toBe(true);
+    await act(() => userEvent.keyboard('{Delete}'));
+
+    await expect.poll(() => edgeElement('feed')).toBeNull();
+    expect(compiled().edges).toEqual([]);
+    expect(compiled().nodes.image).toMatchObject({ use_cache: false });
+    expect(
+      getEditorConnectionRefusal(
+        { sourceHandle: 'value', sourceNodeId: 'flag', targetHandle: 'use_cache', targetNodeId: 'image' },
+        project.getSnapshot().projectGraph,
+        templates,
+        { canUseCache: false, validateConnections: true }
+      )
+    ).toMatch(/administrator/);
   });
 
   it('lets only the open end of an edge from a collapsed node be dragged', async () => {

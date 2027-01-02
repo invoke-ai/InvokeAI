@@ -15,6 +15,7 @@ import {
 } from '@features/workflow/core/batch';
 import { updateWorkflowNodes } from '@features/workflow/core/document';
 import { isEditableCollectionFieldType } from '@features/workflow/core/fields';
+import { isNodeSettingName } from '@features/workflow/core/nodeSettings';
 import { createLogger } from '@platform/logging/logger';
 import {
   captureAccountScope,
@@ -45,7 +46,6 @@ const isJsonObject = (value: unknown): value is JsonObject => typeof value === '
 /** Invocations that exist in the schema but are not user-placeable nodes. */
 const INVOCATION_DENYLIST = new Set(['graph', 'linear_ui_output']);
 
-const RESERVED_INPUT_FIELD_NAMES = new Set(['id', 'type', 'use_cache', 'is_intermediate']);
 const RESERVED_FIELD_TYPE_NAMES = new Set(['IsIntermediate']);
 
 const OPENAPI_TO_FIELD_TYPE_MAP: Record<string, string> = {
@@ -341,7 +341,9 @@ const parseInvocationSchema = (schema: JsonObject, schemas: JsonObject): Invocat
 
   for (const [name, rawProperty] of Object.entries(properties)) {
     if (
-      RESERVED_INPUT_FIELD_NAMES.has(name) ||
+      name === 'id' ||
+      name === 'type' ||
+      isNodeSettingName(name) ||
       (type === 'iterate' && name === 'index') ||
       !isJsonObject(rawProperty)
     ) {

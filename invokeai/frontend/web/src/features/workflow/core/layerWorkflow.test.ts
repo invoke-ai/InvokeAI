@@ -11,7 +11,9 @@ import type {
   WorkflowInvocationNode,
 } from './types';
 
+import { compileProjectGraph } from './buildGraph';
 import { buildConnectorNode, buildInvocationNode, createProjectGraph } from './document';
+import { storedGraphToDocument } from './graphToDocument';
 import {
   buildLayerWorkflowGraph,
   getDefaultLayerWorkflowSelection,
@@ -389,7 +391,6 @@ describe('buildLayerWorkflowGraph', () => {
     expect(doc).toEqual(before);
     expect(built.graph.nodes.processor).toMatchObject({
       image: { image_name: 'layer.png' },
-      is_intermediate: true,
       type: 'processor',
     });
     expect(built.graph.nodes[built.outputNodeId]).toMatchObject({
@@ -402,7 +403,112 @@ describe('buildLayerWorkflowGraph', () => {
       source: { field: 'result', node_id: 'processor' },
       type: 'default',
     });
-    expect(Object.values(built.graph.nodes).every((graphNode) => graphNode.is_intermediate === true)).toBe(true);
+    expect(built.graph.intermediate_only).toBe(true);
+  });
+
+  it('leaves edges into Save to Gallery to the server, which keeps the whole layer run intermediate', () => {
+    const flagTemplate = template(
+      'flag',
+      {},
+      { value: output('value', { type: { batch: false, cardinality: 'SINGLE', name: 'BooleanField' } }) }
+    );
+    const processorTemplate = template(
+      'processor',
+      { image: input('image', { input: 'direct', required: true, title: 'Layer image' }) },
+      { result: output('result', { title: 'Result image' }) }
+    );
+    const processor = node('processor', processorTemplate);
+    delete processor.data.inputs.image;
+    const edges: WorkflowEdge[] = [
+      {
+        id: 'to-gallery',
+        source: 'flag',
+        sourceHandle: 'value',
+        target: 'processor',
+        targetHandle: 'is_intermediate',
+        type: 'default',
+      },
+      {
+        id: 'to-cache',
+        source: 'flag',
+        sourceHandle: 'value',
+        target: 'processor',
+        targetHandle: 'use_cache',
+        type: 'default',
+      },
+    ];
+    const built = buildLayerWorkflowGraph({
+      document: document([node('flag', flagTemplate), processor], edges),
+      imageName: 'layer.png',
+      input: binding('processor', 'image'),
+      output: binding('processor', 'result'),
+      templatesSnapshot: loaded({ flag: flagTemplate, processor: processorTemplate }),
+    });
+
+    expect(built.graph.intermediate_only).toBe(true);
+  });
+
+  describe('recalled from the stored graph of a layer result', () => {
+    const booleanType = { batch: false, cardinality: 'SINGLE' as const, name: 'BooleanField' };
+    const flagTemplate = template(
+      'flag',
+      { value: input('value', { default: false, type: booleanType }) },
+      { value: output('value', { type: booleanType }) }
+    );
+    const processorTemplate = template(
+      'processor',
+      { image: input('image', { input: 'direct', required: true, title: 'Layer image' }) },
+      { result: output('result', { title: 'Result image' }) }
+    );
+    const sideTemplate = template('side', {}, { result: output('result') });
+    const templates = { flag: flagTemplate, processor: processorTemplate, side: sideTemplate };
+    const authored = () => {
+      const processor = node('processor', processorTemplate);
+      delete processor.data.inputs.image;
+      processor.data.isIntermediate = false;
+      const side = node('side', sideTemplate);
+      side.data.isIntermediate = false;
+      const edge: WorkflowEdge = {
+        id: 'to-gallery',
+        source: 'flag',
+        sourceHandle: 'value',
+        target: 'side',
+        targetHandle: 'is_intermediate',
+        type: 'default',
+      };
+
+      return document([node('flag', flagTemplate), processor, side], [edge]);
+    };
+    const recall = (withFlag: boolean) => {
+      const { graph } = buildLayerWorkflowGraph({
+        document: authored(),
+        imageName: 'layer.png',
+        input: binding('processor', 'image'),
+        output: binding('processor', 'result'),
+        templatesSnapshot: loaded(templates),
+      });
+      const stored = JSON.parse(JSON.stringify(withFlag ? graph : { ...graph, intermediate_only: undefined }));
+      const { document: recalled } = storedGraphToDocument(stored, templates);
+
+      return { compiled: compileProjectGraph(recalled, templates).backendGraph!, recalled };
+    };
+
+    it('keeps the run intermediate: every node is, and no edge drives the flag', () => {
+      const { compiled, recalled } = recall(true);
+
+      expect(compiled.nodes.processor).toMatchObject({ is_intermediate: true });
+      expect(compiled.nodes.side).toMatchObject({ is_intermediate: true });
+      expect(recalled.edges.some((edge) => edge.targetHandle === 'is_intermediate')).toBe(false);
+      expect(compiled.edges.some((edge) => edge.destination.field === 'is_intermediate')).toBe(false);
+      expect(recalled.nodes.some((entry) => entry.id === 'flag')).toBe(true);
+    });
+
+    it('recalls the settings unchanged from a graph without the flag', () => {
+      const { compiled, recalled } = recall(false);
+
+      expect(compiled.nodes.processor).toMatchObject({ is_intermediate: false });
+      expect(recalled.edges.some((edge) => edge.targetHandle === 'is_intermediate')).toBe(true);
+    });
   });
 
   it('writes planned seeds into the built graph without touching the document', () => {

@@ -6,6 +6,13 @@
 import type { InvocationTemplates, ProjectGraphState, WorkflowInvocationNode } from './types';
 
 import { getCanonicalWorkflowEdges } from './forLoops';
+import {
+  BATCH_COLLECTION_FIELDS,
+  GENERATOR_OUTPUT_FIELDS,
+  isWorkflowBatchNodeType,
+  isWorkflowGeneratorNodeType,
+  type WorkflowBatchNodeType,
+} from './nodeTypes';
 import { createWorkflowIssue, type WorkflowIssueReason } from './readinessIssues';
 import { isInvocationNode } from './types';
 
@@ -15,35 +22,12 @@ export type WorkflowBatchGroupId = (typeof WORKFLOW_BATCH_GROUP_IDS)[number];
 /** The backend truncates a batch to its remaining queue capacity, whose default ceiling this mirrors. */
 export const WORKFLOW_BATCH_MAX_ITEMS = 10_000;
 
-const BATCH_COLLECTION_FIELDS = {
-  float_batch: 'floats',
-  image_batch: 'images',
-  integer_batch: 'integers',
-  string_batch: 'strings',
-} as const;
-
-const GENERATOR_OUTPUT_FIELDS = {
-  float_generator: 'floats',
-  image_generator: 'images',
-  integer_generator: 'integers',
-  string_generator: 'strings',
-} as const;
-
 const GENERATOR_FIELD_TYPE_NAMES = {
   float_generator: 'FloatGeneratorField',
   image_generator: 'ImageGeneratorField',
   integer_generator: 'IntegerGeneratorField',
   string_generator: 'StringGeneratorField',
 } as const;
-
-export type WorkflowBatchNodeType = keyof typeof BATCH_COLLECTION_FIELDS;
-export type WorkflowGeneratorNodeType = keyof typeof GENERATOR_OUTPUT_FIELDS;
-
-export const isWorkflowBatchNodeType = (type: string): type is WorkflowBatchNodeType =>
-  Object.hasOwn(BATCH_COLLECTION_FIELDS, type);
-
-export const isWorkflowGeneratorNodeType = (type: string): type is WorkflowGeneratorNodeType =>
-  Object.hasOwn(GENERATOR_OUTPUT_FIELDS, type);
 
 export const getWorkflowBatchCollectionField = (type: string): string | null =>
   isWorkflowBatchNodeType(type) ? BATCH_COLLECTION_FIELDS[type] : null;

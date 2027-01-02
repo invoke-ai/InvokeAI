@@ -39,7 +39,9 @@ and passed explicitly to the image service for persistence. A client-supplied `m
 over the embedded copy; workflow, graph, and resolved inputs are never client-overridable.
 
 When workflow JSON is absent, the image editor converts `invokeai_graph` into an editable
-workflow. Keeping the source graph preserves original `Iterate`, `If`, and `Collect` nodes
+workflow. A graph with `intermediate_only` set (a canvas layer run, or a workflow it called) loads with
+every node intermediate and without its edges into `is_intermediate`, which that run overrode. Keeping
+the source graph preserves original `Iterate`, `If`, and `Collect` nodes
 and their edges. `invokeai_resolved_inputs` is a separate PNG text chunk, exposed as optional
 `resolved_inputs` stringified Graph JSON in `GET /api/v1/images/i/{image_name}/workflow`. Inspection
 can prefer this record to display actual inputs, while `workflow` and `graph` retain their original

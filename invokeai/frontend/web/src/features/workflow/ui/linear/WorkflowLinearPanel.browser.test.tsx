@@ -6,7 +6,12 @@ import type { ProjectGraphAction } from '@features/workflow/utility';
 import { ChakraProvider } from '@chakra-ui/react';
 import { useDroppable } from '@dnd-kit/core';
 import { WorkflowUiProvider } from '@features/workflow/react';
-import { buildInvocationNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
+import {
+  buildConnectorNode,
+  buildInvocationNode,
+  createProjectGraph,
+  projectGraphReducer,
+} from '@features/workflow/utility';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act, useCallback, useMemo, useState } from 'react';
@@ -88,10 +93,36 @@ const entryTemplate: InvocationTemplate = {
   version: '1.0.0',
 };
 
+const pictureTemplate: InvocationTemplate = {
+  ...entryTemplate,
+  inputs: {},
+  outputs: {
+    image: {
+      description: '',
+      name: 'image',
+      title: 'Image',
+      type: { batch: false, cardinality: 'SINGLE', name: 'ImageField' },
+    },
+  },
+  title: 'Picture',
+  type: 'picture',
+};
+
+const flagTemplate: InvocationTemplate = {
+  ...entryTemplate,
+  inputs: { value: entryInput('value', 'Value', 'BooleanField') },
+  title: 'Flag',
+  type: 'flag',
+};
+
 vi.mock('@features/workflow/react', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useInvocationTemplatesSelector: (selector: (snapshot: unknown) => unknown) =>
-    selector({ error: null, status: 'loaded', templates: { entry: entryTemplate } }),
+    selector({
+      error: null,
+      status: 'loaded',
+      templates: { entry: entryTemplate, flag: flagTemplate, picture: pictureTemplate },
+    }),
 }));
 
 const i18n = createInstance();
@@ -969,5 +1000,379 @@ describe('Form builder field settings', () => {
         (item) => item.textContent
       )
     ).toEqual(['Slow']);
+  });
+});
+
+describe('Node settings in the form', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    host.style.width = '480px';
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    host.remove();
+  });
+
+  const render = async ({
+    canUseCache = true,
+    connected = [],
+    connector = false,
+    exposed = ['use_cache', 'is_intermediate'],
+    exposeFlagValue = false,
+    label,
+    mode = 'view',
+    nodeTemplate = pictureTemplate,
+  }: {
+    canUseCache?: boolean;
+    connected?: string[];
+    /** A connector between a Boolean and Save to Gallery, with buttons that feed or starve it. */
+    connector?: boolean;
+    exposed?: string[];
+    /** Adds the value input of the Boolean that feeds the connected settings to the form. */
+    exposeFlagValue?: boolean;
+    /** Renames every exposed entry. */
+    label?: string;
+    mode?: 'builder' | 'view';
+    nodeTemplate?: InvocationTemplate;
+  } = {}) => {
+    const node = { ...buildInvocationNode(nodeTemplate, { x: 0, y: 0 }), id: 'picture-node' };
+    const flag = { ...buildInvocationNode(flagTemplate, { x: 0, y: 0 }), id: 'flag' };
+
+    node.data.isIntermediate = true;
+
+    let latest = createProjectGraph('node-settings-form');
+
+    for (const added of [flag, node]) {
+      latest = projectGraphReducer(latest, { node: added, type: 'addNode' });
+    }
+
+    for (const targetHandle of connected) {
+      latest = projectGraphReducer(latest, {
+        edge: {
+          id: `e-${targetHandle}`,
+          source: 'flag',
+          sourceHandle: 'value',
+          target: node.id,
+          targetHandle,
+          type: 'default',
+        },
+        type: 'addEdge',
+      });
+    }
+
+    if (connector) {
+      latest = projectGraphReducer(latest, {
+        node: { ...buildConnectorNode({ x: 0, y: 0 }), id: 'conn' },
+        type: 'addNode',
+      });
+      latest = projectGraphReducer(latest, {
+        edge: {
+          id: 'e-conn-out',
+          source: 'conn',
+          sourceHandle: 'out',
+          target: node.id,
+          targetHandle: 'is_intermediate',
+          type: 'default',
+        },
+        type: 'addEdge',
+      });
+    }
+
+    for (const fieldName of exposed) {
+      latest = projectGraphReducer(latest, { fieldIdentifier: { fieldName, nodeId: node.id }, type: 'exposeField' });
+    }
+
+    if (exposeFlagValue) {
+      latest = projectGraphReducer(latest, {
+        fieldIdentifier: { fieldName: 'value', nodeId: flag.id },
+        type: 'exposeField',
+      });
+    }
+
+    if (label) {
+      for (const element of Object.values(latest.form.elements)) {
+        if (element.type === 'node-field') {
+          latest = projectGraphReducer(latest, { elementId: element.id, label, type: 'setNodeFieldLabel' });
+        }
+      }
+    }
+
+    const capabilities = { getSnapshot: () => ({ canUseCache }), subscribe: () => () => undefined };
+    const Harness = () => {
+      const [projectGraph, setProjectGraph] = useState(latest);
+      const editGraph = useCallback((action: ProjectGraphAction) => {
+        setProjectGraph((current) => {
+          latest = projectGraphReducer(current, action);
+
+          return latest;
+        });
+      }, []);
+      const adapter = useMemo(
+        () =>
+          ({
+            capabilities,
+            commands: { editGraph, redo: vi.fn(), undo: vi.fn() },
+            project: TEST_PROJECT_PORT,
+            widgets: { open: vi.fn(), patchValues: vi.fn() },
+          }) as unknown as WorkflowUiAdapter,
+        [editGraph]
+      );
+
+      return (
+        <I18nextProvider i18n={i18n}>
+          <WorkflowUiProvider adapter={adapter}>
+            {connector ? (
+              <>
+                <button
+                  onClick={() =>
+                    editGraph({
+                      edge: {
+                        id: 'e-feed',
+                        source: 'flag',
+                        sourceHandle: 'value',
+                        target: 'conn',
+                        targetHandle: 'in',
+                        type: 'default',
+                      },
+                      type: 'addEdge',
+                    })
+                  }
+                >
+                  feed
+                </button>
+                <button onClick={() => editGraph({ edgeIds: ['e-feed'], type: 'removeEdges' })}>starve</button>
+              </>
+            ) : null}
+            {mode === 'view' ? (
+              <LinearFormView projectGraph={projectGraph} />
+            ) : (
+              <FormBuilderTab projectGraph={projectGraph} />
+            )}
+          </WorkflowUiProvider>
+        </I18nextProvider>
+      );
+    };
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <Harness />
+        </ChakraProvider>
+      );
+    });
+
+    const nodeData = () => {
+      const stored = latest.nodes.find((candidate) => candidate.id === node.id);
+
+      return stored?.type === 'invocation' ? stored.data : undefined;
+    };
+    const switchFor = (name: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`);
+
+    return { getLatest: () => latest, nodeData, switchFor };
+  };
+
+  it('drives the node with the control a boolean field has, Save to Gallery shown as the inverse of the stored flag', async () => {
+    const { nodeData, switchFor } = await render();
+
+    expect(switchFor('Use cache')).toHaveProperty('checked', true);
+    expect(switchFor('Save to Gallery')).toHaveProperty('checked', false);
+
+    await act(() => switchFor('Save to Gallery')!.click());
+    expect(nodeData()?.isIntermediate).toBe(false);
+    await act(() => switchFor('Use cache')!.click());
+    expect(nodeData()?.useCache).toBe(false);
+    // Nothing is connected, so the connection hint would contradict the switch.
+    expect(host.textContent).not.toContain('Intermediate: true');
+  });
+
+  it('says a connected setting comes from its connection, and what true does to Save to Gallery on hover', async () => {
+    await render({ connected: ['is_intermediate'] });
+
+    expect(host.querySelector('input[aria-label="Save to Gallery"]')).toBeNull();
+    expect(host.textContent).toContain('Provided by connection.');
+    // The explanation is only the name's description: not rendered, so neither a visible line nor read on its own.
+    const explanations = [...host.querySelectorAll<HTMLElement>('*')].filter(
+      (element) => element.childElementCount === 0 && element.textContent?.includes('Intermediate: true')
+    );
+    expect(explanations.map((element) => element.checkVisibility())).toEqual([false]);
+    expect(host.querySelector('input[aria-label="Use cache"]')).not.toBeNull();
+
+    const label = [...host.querySelectorAll('span')].find((element) => element.textContent === 'Save to Gallery')!;
+    await act(() => userEvent.hover(label));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-scope="tooltip"][data-part="content"]')?.textContent).toContain(
+        'Intermediate: true keeps the image out of the Gallery.'
+      )
+    );
+  });
+
+  /** Tabs from the top of the page; the elements passed on the way, the reached one last. */
+  const tabThrough = async (isReached: (focused: HTMLElement) => boolean = () => false) => {
+    const passed: HTMLElement[] = [];
+
+    await act(() => (document.activeElement as HTMLElement | null)?.blur());
+    for (let step = 0; step < 30; step += 1) {
+      await act(() => userEvent.tab());
+      passed.push(document.activeElement as HTMLElement);
+
+      if (isReached(passed.at(-1)!)) {
+        break;
+      }
+    }
+
+    return passed;
+  };
+
+  it.each([
+    ['View tab', 'view', undefined],
+    ['View tab, renamed', 'view', 'Keep the draft'],
+    ['Edit tab', 'builder', undefined],
+    ['Edit tab, renamed', 'builder', 'Keep the draft'],
+  ] as const)(
+    'explains a connected Save to Gallery on keyboard focus and as its description in the %s',
+    async (_case, mode, label) => {
+      await render({ connected: ['is_intermediate'], exposed: ['is_intermediate'], label, mode });
+      const name = label ?? 'Save to Gallery';
+      const isName = (focused: HTMLElement) =>
+        focused instanceof HTMLInputElement ? focused.value === name : focused.textContent === name;
+
+      const focused = (await tabThrough(isName)).at(-1)!;
+      const tooltip = () => document.querySelector('[data-scope="tooltip"][data-part="content"]')?.textContent ?? '';
+
+      expect(isName(focused)).toBe(true);
+      await vi.waitFor(() => expect(tooltip()).toContain('Intermediate: true keeps the image out of the Gallery.'));
+
+      // Tabbing to a name out of view scrolls the form after the explanation opened; it has to outlast that.
+      await act(async () => {
+        const scrolled = new Promise((resolve) => {
+          host.addEventListener('scroll', resolve, { once: true });
+        });
+        host.style.height = '24px';
+        host.style.overflow = 'auto';
+        host.scrollTop = host.scrollTop > 0 ? 0 : 8;
+        await scrolled;
+        for (let frame = 0; frame < 2; frame += 1) {
+          await new Promise((resolve) => {
+            requestAnimationFrame(resolve);
+          });
+        }
+      });
+      expect(tooltip()).toContain('Intermediate: true keeps the image out of the Gallery.');
+      await expect
+        .element(focused)
+        .toHaveAccessibleDescription('Intermediate: true keeps the image out of the Gallery.');
+      if (mode === 'builder') {
+        await expect.element(focused).toHaveAccessibleName('Field label');
+      }
+
+      // The description holds with the tooltip shut, too.
+      await act(() => userEvent.keyboard('{Escape}'));
+      await vi.waitFor(() => expect(tooltip()).toBe(''));
+      await expect
+        .element(focused)
+        .toHaveAccessibleDescription('Intermediate: true keeps the image out of the Gallery.');
+    }
+  );
+
+  it.each(['view', 'builder'] as const)(
+    'adds neither a focus stop nor a description to a connected Use cache (%s)',
+    async (mode) => {
+      await render({ connected: ['use_cache'], exposed: ['use_cache'], mode });
+
+      const passed = await tabThrough();
+
+      expect(passed.filter((focused) => focused.textContent === 'Use cache')).toEqual([]);
+      if (mode === 'builder') {
+        await expect
+          .element(host.querySelector<HTMLElement>('input[aria-label="Field label"]')!)
+          .toHaveAccessibleDescription('');
+      }
+    }
+  );
+
+  it('leaves the Boolean that feeds Use cache an ordinary switch for a user without the right', async () => {
+    const { getLatest, switchFor } = await render({
+      canUseCache: false,
+      connected: ['use_cache'],
+      exposed: [],
+      exposeFlagValue: true,
+    });
+
+    expect(switchFor('Value')).toHaveProperty('disabled', false);
+    await act(() => switchFor('Value')!.click());
+
+    const flag = getLatest().nodes.find((candidate) => candidate.id === 'flag');
+
+    expect(flag?.type === 'invocation' && flag.data.inputs.value?.value).toBe(true);
+    expect(getLatest().edges.map((edge) => edge.targetHandle)).toEqual(['use_cache']);
+  });
+
+  it('shows the switch while a connector wired to Save to Gallery has nothing feeding it, and follows its upstream', async () => {
+    const { nodeData, switchFor } = await render({ connector: true });
+    const press = (name: string) =>
+      act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === name)!.click());
+
+    expect(switchFor('Save to Gallery')).toHaveProperty('checked', false);
+    expect(nodeData()?.isIntermediate).toBe(true);
+    expect(host.textContent).not.toContain('Provided by connection.');
+
+    await press('feed');
+    expect(switchFor('Save to Gallery')).toBeNull();
+    expect(host.textContent).toContain('Provided by connection.');
+
+    await press('starve');
+    expect(switchFor('Save to Gallery')).toHaveProperty('checked', false);
+    expect(host.textContent).not.toContain('Provided by connection.');
+  });
+
+  it('shows the unavailable alert once the node no longer offers the setting', async () => {
+    await render({ exposed: ['use_cache'], nodeTemplate: entryTemplate });
+
+    expect(host.textContent).toContain('This field is no longer available.');
+  });
+
+  it('hides Use cache from a user without the right, and keeps its card in the builder, disabled and removable', async () => {
+    const view = await render({ canUseCache: false });
+
+    expect(view.switchFor('Use cache')).toBeNull();
+    expect(view.switchFor('Save to Gallery')).not.toBeNull();
+
+    await act(() => root.unmount());
+    root = createRoot(host);
+
+    const builder = await render({ canUseCache: false, exposed: ['use_cache'], mode: 'builder' });
+
+    expect(builder.switchFor('Use cache')).toHaveProperty('disabled', true);
+    expect(host.textContent).toContain('Only administrators can change Use cache.');
+
+    await act(() => host.querySelector<HTMLElement>('button[aria-label="Remove from form"]')!.click());
+    expect(Object.values(builder.getLatest().form.elements).some((element) => element.type === 'node-field')).toBe(
+      false
+    );
+  });
+
+  it('labels an entry on the element in the builder, offering none of the actions that mean nothing for a setting', async () => {
+    const { getLatest, switchFor } = await render({ exposed: ['is_intermediate'], mode: 'builder' });
+    const label = host.querySelector<HTMLInputElement>('input[aria-label="Field label"]')!;
+
+    expect(label.placeholder).toBe('Save to Gallery');
+    expect(host.querySelector('[aria-label="Show description"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Edit field description"]')).toBeNull();
+
+    await act(() => userEvent.fill(label, 'Keep in gallery'));
+
+    const element = Object.values(getLatest().form.elements).find((candidate) => candidate.type === 'node-field');
+
+    expect(element?.type === 'node-field' && element.data.label).toBe('Keep in gallery');
+    expect(switchFor('Keep in gallery')).not.toBeNull();
+    expect(
+      getLatest().nodes.some((candidate) => candidate.type === 'invocation' && candidate.data.inputs.is_intermediate)
+    ).toBe(false);
   });
 });

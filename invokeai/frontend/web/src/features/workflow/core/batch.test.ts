@@ -17,14 +17,13 @@ import {
   getWorkflowGeneratorKey,
   getWorkflowGeneratorVariantDefaults,
   isRandomWorkflowGeneratorValue,
-  isWorkflowBatchNodeType,
-  isWorkflowGeneratorNodeType,
   parseWorkflowGeneratorValue,
   planWorkflowBatch,
   resolveWorkflowGeneratorValue,
   type WorkflowGeneratorValue,
 } from './batch';
 import { createProjectGraph } from './document';
+import { isWorkflowBatchNodeType, isWorkflowGeneratorNodeType } from './nodeTypes';
 import { formatWorkflowReadinessReason } from './readinessIssues';
 
 const items = (value: WorkflowGeneratorValue, random?: () => number) => {

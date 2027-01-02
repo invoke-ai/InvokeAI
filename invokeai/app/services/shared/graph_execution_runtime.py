@@ -256,14 +256,13 @@ class _ExecutionRuntime:
 
         if isinstance(node, IterateInvocation):
             self._prepare_iterate_inputs(node, input_edges)
-            return
-
-        if isinstance(node, CollectInvocation):
+        elif isinstance(node, CollectInvocation):
             self._prepare_collect_inputs(node, input_edges)
-            return
-
-        if isinstance(node, IfInvocation):
+        elif isinstance(node, IfInvocation):
             self._prepare_if_inputs(node, input_edges)
-            return
+        else:
+            self._prepare_default_inputs(node, input_edges)
 
-        self._prepare_default_inputs(node, input_edges)
+        # Applied after the inputs, because an edge into `is_intermediate` would otherwise override it.
+        if self._state.graph.intermediate_only:
+            node.is_intermediate = True

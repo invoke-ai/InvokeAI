@@ -22,6 +22,7 @@ import {
   projectGraphReducer,
 } from './document';
 import { isNamedAutoBoard } from './fields';
+import { judgeWorkflowFields } from './fieldState';
 import { formatWorkflowReadinessReason } from './readinessIssues';
 
 vi.mock('./connectors', async (importOriginal) => {
@@ -295,6 +296,7 @@ describe('compileProjectGraph', () => {
 
     expect(backendGraph).toBeDefined();
     expect(Object.keys(backendGraph?.nodes ?? {}).sort()).toEqual([sinkId, sourceId].sort());
+    expect(backendGraph).not.toHaveProperty('intermediate_only');
     expect(backendGraph?.nodes[sourceId]).toMatchObject({ type: 'source', use_cache: true, value: 'hello' });
     // The connected input's direct value must not be sent alongside the edge.
     expect(backendGraph?.nodes[sinkId]).not.toHaveProperty('text');
@@ -754,5 +756,108 @@ describe('batch nodes', () => {
     });
     expect(planWorkflowSubmission(build([]).doc, batchTemplates, { batchCount: 1 })).toBeNull();
     expect(planWorkflowSubmission(doc, batchTemplates, { batchCount: 6_000 })).toBeNull();
+  });
+});
+
+describe('node settings in a compiled graph', () => {
+  const real = parseOpenApiToTemplates(openapi);
+  const edge = (id: string, source: string, targetHandle: string) => ({
+    id,
+    source,
+    sourceHandle: 'value',
+    target: 'image',
+    targetHandle,
+    type: 'default' as const,
+  });
+  const buildSettingsDocument = (edges: ProjectGraphState['edges']): ProjectGraphState => {
+    const flag = { ...buildInvocationNode(real.boolean, { x: 0, y: 0 }), id: 'flag' };
+    const image = { ...buildInvocationNode(real.blank_image, { x: 10, y: 0 }), id: 'image' };
+
+    image.data.isIntermediate = false;
+    // A document edited by hand can hold an instance of the same name; the node's own attribute stays authoritative.
+    image.data.inputs.use_cache = { label: '', name: 'use_cache', value: false };
+
+    return { ...createProjectGraph('settings'), edges, nodes: [flag, image] };
+  };
+
+  it('sends a connected setting as an edge and drops the literal beside it', () => {
+    const document = buildSettingsDocument([edge('e1', 'flag', 'use_cache'), edge('e2', 'flag', 'is_intermediate')]);
+    const compiled = compileProjectGraph(document, real);
+    const image = compiled.backendGraph?.nodes.image;
+
+    expect(image).not.toHaveProperty('use_cache');
+    expect(image).not.toHaveProperty('is_intermediate');
+    expect(compiled.backendGraph?.edges.map(({ destination }) => destination.field).sort()).toEqual([
+      'is_intermediate',
+      'use_cache',
+    ]);
+    expect(
+      getProjectGraphReadiness(document, { error: null, status: 'loaded', templates: real }, { hasAutoBoard: false })
+        .canInvoke
+    ).toBe(true);
+  });
+
+  it('sends the node attribute when no edge feeds it, whatever a stray instance holds', () => {
+    const compiled = compileProjectGraph(buildSettingsDocument([]), real);
+
+    expect(compiled.backendGraph?.nodes.image).toMatchObject({ is_intermediate: false, use_cache: true });
+  });
+
+  it('keeps the Boolean that feeds Use cache an ordinary input: exposed, edited, and sent with the edge', () => {
+    let document = buildSettingsDocument([edge('e1', 'flag', 'use_cache')]);
+
+    document = projectGraphReducer(document, {
+      fieldIdentifier: { fieldName: 'value', nodeId: 'flag' },
+      type: 'exposeField',
+    });
+    document = projectGraphReducer(document, {
+      fieldName: 'value',
+      nodeId: 'flag',
+      type: 'setFieldValue',
+      value: true,
+    });
+
+    const field = judgeWorkflowFields(document, real, { hasAutoBoard: false }).nodes.get('flag')?.fields.get('value');
+    const { backendGraph } = compileProjectGraph(document, real);
+
+    expect(field).toMatchObject({ isConnected: false, isLocked: false });
+    expect(Object.values(document.form.elements).filter((element) => element.type === 'node-field')).toHaveLength(1);
+    expect(backendGraph?.nodes.flag).toMatchObject({ value: true });
+    expect(backendGraph?.edges).toEqual([
+      {
+        destination: { field: 'use_cache', node_id: 'image' },
+        source: { field: 'value', node_id: 'flag' },
+        type: 'default',
+      },
+    ]);
+  });
+
+  it('agrees across footer and compiler on a connector that nothing feeds, and follows its upstream', () => {
+    const connector = { ...buildConnectorNode({ x: 5, y: 0 }), id: 'conn' };
+    const base = buildSettingsDocument([edge('c-out', 'conn', 'is_intermediate')]);
+    const withConnector = {
+      ...base,
+      edges: [{ ...base.edges[0]!, sourceHandle: 'out' }],
+      nodes: [...base.nodes, connector],
+    };
+    const fed = {
+      ...withConnector,
+      edges: [...withConnector.edges, { ...edge('c-in', 'flag', 'in'), target: 'conn' }],
+    };
+    const state = (document: ProjectGraphState) => ({
+      compiledEdges: (compileProjectGraph(document, real).backendGraph?.edges ?? []).map(
+        ({ destination }) => destination.field
+      ),
+      compiledValue: compileProjectGraph(document, real).backendGraph?.nodes.image?.is_intermediate,
+      footerConnected: judgeWorkflowFields(document, real, { hasAutoBoard: false }).connectedInputs.get('image') ?? [],
+    });
+
+    expect(state(withConnector)).toEqual({ compiledEdges: [], compiledValue: false, footerConnected: [] });
+    expect(state(fed)).toEqual({
+      compiledEdges: ['is_intermediate'],
+      compiledValue: undefined,
+      footerConnected: ['is_intermediate'],
+    });
+    expect(state({ ...fed, edges: withConnector.edges })).toEqual(state(withConnector));
   });
 });

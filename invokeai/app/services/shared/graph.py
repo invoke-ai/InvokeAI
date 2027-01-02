@@ -4708,6 +4708,8 @@ class GraphExecutionState(BaseModel):
         self.waiting_workflow_call_child_session = None
 
     def create_child_workflow_execution_state(self, graph: Graph, frame: WorkflowCallFrame) -> "GraphExecutionState":
+        if self.graph.intermediate_only:
+            graph.intermediate_only = True
         return GraphExecutionState(
             graph=graph,
             workflow_call_stack=[*self.workflow_call_stack, frame],

@@ -44,7 +44,7 @@ from invokeai.app.invocations.loops import (
     ForInvocation,
     ForReturnInvocation,
 )
-from invokeai.app.services.shared.graph_models import Edge, EdgeConnection
+from invokeai.app.services.shared.graph_models import NODE_SETTING_FIELDS, Edge, EdgeConnection
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.misc import uuid_string
 
@@ -623,6 +623,18 @@ class _GraphEdgeIndexes:
         self.output_edges_by_node: Optional[dict[str, list[Edge]]] = None
 
 
+def fingerprint_graph_dump(dump: dict[str, Any]) -> dict[str, Any]:
+    """A graph dump (`Graph.model_dump(mode="json")`) as an identifier hashes it.
+
+    Identifiers that outlive a restart (the queue's idempotency payload hash, the calibration run id) hash graph dumps.
+    A field added to `Graph` appears in every dump, so a graph that does not use it must hash as it did before the
+    field existed: this drops `intermediate_only` while it is false. Every such field is listed here, and only here.
+    """
+    if dump.get("intermediate_only") is False:
+        return {key: value for key, value in dump.items() if key != "intermediate_only"}
+    return dump
+
+
 class Graph(BaseModel):
     """A validated invocation graph made of nodes and typed edges."""
 
@@ -632,6 +644,13 @@ class Graph(BaseModel):
     edges: list[Edge] = Field(
         description="The connections between nodes and their fields in this graph",
         default_factory=list,
+    )
+    intermediate_only: bool = Field(
+        description=(
+            "Run every node as intermediate, whatever its own is_intermediate or an edge into it says. "
+            "Workflows called from this graph inherit it."
+        ),
+        default=False,
     )
     _edge_indexes: _GraphEdgeIndexes = PrivateAttr(default_factory=_GraphEdgeIndexes)
 
@@ -675,7 +694,12 @@ class Graph(BaseModel):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Graph):
             return NotImplemented
-        return self.id == other.id and self.nodes == other.nodes and self.edges == other.edges
+        return (
+            self.id == other.id
+            and self.nodes == other.nodes
+            and self.edges == other.edges
+            and self.intermediate_only == other.intermediate_only
+        )
 
     def _invalidate_edge_indexes(self) -> None:
         indexes = self.__pydantic_private__["_edge_indexes"]
@@ -1127,6 +1151,10 @@ class Graph(BaseModel):
             raise InvalidEdgeError(f"Field types are incompatible ({edge})")
 
     def _validate_edge_not_to_direct_input(self, edge: Edge, destination_node: BaseInvocation) -> None:
+        # `is_intermediate` is a direct input only so the node's form shows no connector for it; the workflow editor
+        # connects a boolean output to it like it does to `use_cache`, so the settings are the one exception.
+        if edge.destination.field in NODE_SETTING_FIELDS:
+            return
         destination_field = type(destination_node).model_fields.get(edge.destination.field)
         if destination_field is not None:
             json_schema_extra = destination_field.json_schema_extra

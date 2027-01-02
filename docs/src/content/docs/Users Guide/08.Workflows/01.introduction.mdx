@@ -67,7 +67,7 @@ Hover over a numbered circle, or tap it on a touchscreen, for a short descriptio
 
 * **Add a node** by pressing **Shift+A** or **Space** in the editor, or with the **+** button in its header, then search for it by name.
 * **Connect nodes** by dragging from an output on the right of one node to an input on the left of another.
-* **Choose which images are kept.** Only nodes with **Save to Gallery** checked, at the bottom of image nodes, send their images to the Gallery.
+* **Choose which images are kept.** Only nodes with **Save to Gallery** turned on, at the bottom of image nodes, send their images to the Gallery.
 * **Switch workflows** from the workflow's name in the editor's header: its menu lists the project's workflows. **New workflow** at the bottom of that menu adds a blank one, and **Workflow library…** opens the **Workflows** library to manage them.
 
 The [Workflow Editor Reference](/users-guide/workflows/editor-reference/) covers all of this in detail, along with connectors, the library, common node patterns, community nodes and keyboard shortcuts.
@@ -104,7 +104,7 @@ This workflow already contains the SDXL text-to-image chain: the model loader, p
 
 3. In **Image Background**, click **Choose image** and pick a background from the Gallery, drag one onto it from the Gallery, or **Upload** a file.
 
-4. Check **Save to Gallery** at the bottom of **Image Compositor**, so the finished composite is saved. Uncheck it on **Latents to Image**, unless you also want to keep the plain subject.
+4. Turn on **Save to Gallery** at the bottom of **Image Compositor**, so the finished composite is saved. Turn it off on **Latents to Image**, unless you also want to keep the plain subject.
 
 </Steps>
 
@@ -133,7 +133,7 @@ In summary, the **Image Compositor**'s settings are:
 
 A workflow with a dozen nodes is not the most convenient thing to use day to day. The **form** in the Workflow panel on the left gathers the settings you actually change into one simple panel, like the Generate panel.
 
-To add a setting to the form, point at its row in the node (or move keyboard focus into it) and click the **+** button at the right end of the row (**Add to form**). Only settings with their own control can go in the form; connected inputs cannot.
+To add a setting to the form, point at its row in the node (or move keyboard focus into it) and click the **+** button at the right end of the row (**Add to form**). Only settings with their own control can go in the form; connected inputs cannot. A node's **Save to Gallery** and **Use cache** options (shown at the bottom of nodes that produce images) can go in the form too; **Use cache** is shown only to administrators.
 
 <Steps>
 

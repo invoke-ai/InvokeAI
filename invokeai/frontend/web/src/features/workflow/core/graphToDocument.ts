@@ -12,6 +12,7 @@ import {
 } from './document';
 import { isHiDiffusionNode, normalizeHiDiffusionInputs } from './fields';
 import { getLayeredPositions } from './graphLayout';
+import { IS_INTERMEDIATE_SETTING, isNodeSettingName, nodeOffersSetting, USE_CACHE_SETTING } from './nodeSettings';
 import { isInvocationNode } from './types';
 
 /** Use a structural preview shape so core does not import UI contracts. */
@@ -62,20 +63,20 @@ export const previewGraphToDocument = (
 
     node.id = graphNode.id;
 
-    const isIntermediate = graphNode.inputs.is_intermediate;
+    const isIntermediate = graphNode.inputs[IS_INTERMEDIATE_SETTING];
 
     if (typeof isIntermediate === 'boolean') {
       node.data.isIntermediate = isIntermediate;
     }
 
-    const useCache = graphNode.inputs.use_cache;
+    const useCache = graphNode.inputs[USE_CACHE_SETTING];
 
     if (typeof useCache === 'boolean') {
       node.data.useCache = useCache;
     }
 
     for (const [key, value] of Object.entries(graphNode.inputs)) {
-      if (key === 'id' || key === 'type' || key === 'is_intermediate' || key === 'use_cache') {
+      if (key === 'id' || key === 'type' || isNodeSettingName(key)) {
         continue;
       }
 
@@ -120,7 +121,9 @@ export const previewGraphToDocument = (
 
     if (
       !targetTemplate ||
-      (!Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) && !nodeAcceptsExtraInputs(targetTemplate.type))
+      (!Object.hasOwn(targetTemplate.inputs, graphEdge.targetField) &&
+        !nodeOffersSetting(targetTemplate, graphEdge.targetField) &&
+        !nodeAcceptsExtraInputs(targetTemplate.type))
     ) {
       continue;
     }
@@ -157,10 +160,14 @@ export const previewGraphToDocument = (
   return { document, skippedNodeTypes };
 };
 
-/** Images made by Generate store an execution graph instead of an authored workflow. */
+/**
+ * Images made by Generate or a layer run, and the workflows that run calls, store an execution graph instead of an
+ * authored workflow.
+ */
 export const storedGraphToDocument = (raw: unknown, templates: InvocationTemplates): PreviewGraphDocumentResult => {
   const zGraphEndpoint = z.object({ field: z.string().min(1), node_id: z.string().min(1) });
   const zStoredGraph = z.object({
+    intermediate_only: z.boolean().optional(),
     nodes: z.record(z.string(), z.looseObject({ id: z.string().min(1), type: z.string().min(1) })),
     edges: z.array(
       z.object({
@@ -171,18 +178,28 @@ export const storedGraphToDocument = (raw: unknown, templates: InvocationTemplat
     ),
   });
   const graph = zStoredGraph.parse(raw);
+  // The server ran every node of this graph as intermediate whatever its flag or an edge into `is_intermediate` said,
+  // so every node comes back intermediate and those edges are dropped. Workflows it calls keep their own settings: the
+  // document has no place for the run-wide flag.
+  const intermediateOnly = graph.intermediate_only === true;
 
   const result = previewGraphToDocument(
     {
-      nodes: Object.values(graph.nodes).map(({ id, type, ...inputs }) => ({ id, inputs, type })),
-      edges: graph.edges.map((edge, index) => ({
-        id: String(index),
-        sourceField: edge.source.field,
-        sourceNodeId: edge.source.node_id,
-        targetField: edge.destination.field,
-        targetNodeId: edge.destination.node_id,
-        type: edge.type,
+      nodes: Object.values(graph.nodes).map(({ id, type, ...inputs }) => ({
+        id,
+        inputs: intermediateOnly ? { ...inputs, [IS_INTERMEDIATE_SETTING]: true } : inputs,
+        type,
       })),
+      edges: graph.edges
+        .filter((edge) => !intermediateOnly || edge.destination.field !== IS_INTERMEDIATE_SETTING)
+        .map((edge, index) => ({
+          id: String(index),
+          sourceField: edge.source.field,
+          sourceNodeId: edge.source.node_id,
+          targetField: edge.destination.field,
+          targetNodeId: edge.destination.node_id,
+          type: edge.type,
+        })),
     },
     templates
   );

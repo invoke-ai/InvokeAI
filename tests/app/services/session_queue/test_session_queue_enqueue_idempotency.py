@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -780,3 +782,37 @@ def test_enqueued_items_carry_their_project(session_queue: SessionQueue, mock_in
     items = session_queue.list_all_queue_items("default")
     assert sorted(item.project_id for item in items if item.project_id is not None) == ["project-1", "project-1"]
     assert [item.project_id for item in items].count(None) == 2
+
+
+def _pre_intermediate_only_payload_hash(batch: Batch, prepend: bool) -> str:
+    """The hash the server computed before `Graph.intermediate_only` existed: its dump had no such key."""
+    dump = batch.model_dump(mode="json", exclude={"batch_id", "idempotency_key"})
+    del dump["graph"]["intermediate_only"]
+    payload = {"batch": dump, "prepend": prepend}
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+
+
+def test_a_receipt_from_before_intermediate_only_still_settles_the_same_enqueue(
+    session_queue: SessionQueue, database: Database
+) -> None:
+    batch = _batch()
+    first = asyncio.run(session_queue.enqueue_batch("default", batch, False, "user-1"))
+    with database.begin(write=True) as conn:
+        conn.execute(
+            update(session_queue_enqueue_receipts)
+            .where(session_queue_enqueue_receipts.c.idempotency_key == batch.idempotency_key)
+            .values(payload_hash=_pre_intermediate_only_payload_hash(batch, False))
+        )
+
+    retry = asyncio.run(session_queue.enqueue_batch("default", batch, False, "user-1"))
+
+    assert retry.item_ids == first.item_ids
+    assert len(session_queue.list_all_queue_items("default")) == 2
+
+    changed = batch.model_copy(deep=True)
+    changed.graph.intermediate_only = True
+    with pytest.raises(EnqueueIdempotencyConflictError):
+        asyncio.run(session_queue.enqueue_batch("default", changed, False, "user-1"))
+    assert len(session_queue.list_all_queue_items("default")) == 2
