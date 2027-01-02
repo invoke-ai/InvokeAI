@@ -7,7 +7,7 @@ are what tell them apart, and the Qwen3 and Qwen3-VL configs reject them for the
 one requires them.
 """
 
-from collections.abc import Container
+from collections.abc import Container, Iterable
 from pathlib import Path
 from typing import Any, Literal, Optional, Self
 
@@ -68,6 +68,20 @@ def qwen3_5_key_prefix(keys: Container[str | int]) -> Optional[str]:
     for prefix in QWEN3_5_KEY_PREFIXES:
         if f"{prefix}layers.0.linear_attn.in_proj_qkv.weight" in keys and f"{prefix}embed_tokens.weight" in keys:
             return prefix
+    return None
+
+
+def qwen3_5_final_norm_scale_problem(keys: Iterable[str | int], prefix: str) -> str | None:
+    """The encoder reads only the final norm's weight, so it cannot apply scales attached to that norm."""
+    norm_path = f"{prefix}norm"
+    for key in keys:
+        if isinstance(key, str):
+            parent, _, field = key.rpartition(".")
+            if parent == norm_path and "scale" in field:
+                return (
+                    f"unsupported final normalization scale '{key}'. "
+                    "Use a bf16 or int8_convrot build with an unscaled final norm."
+                )
     return None
 
 
@@ -199,12 +213,12 @@ class Qwen35Encoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
         prefix = qwen3_5_key_prefix(state_dict)
         if prefix is None:
             raise NotAMatchError("state dict does not look like a Qwen3.5 language model (no linear_attn layer 0)")
-        # A whole vision-language model is a Text LLM that also serves as this encoder. Only an explicit type files
-        # it here, with the Text LLM role.
+        # Whole vision-language models go through the Text LLM config by default. An explicit encoder request runs
+        # this config's compatibility checks.
         if is_qwen3_5_vision_language_lm(state_dict) and override_fields.get("type") != ModelType.Qwen35Encoder:
             raise NotAMatchError(
-                "state dict is a whole Qwen3.5 vision-language model with an LM head: a TextLLM, which also serves "
-                "as a Qwen3.5 encoder"
+                "state dict is a whole Qwen3.5 vision-language model with an LM head, checked by the Text LLM config "
+                "by default"
             )
         if any(isinstance(v, GGMLTensor) for v in state_dict.values()):
             raise NotAMatchError("state dict looks like GGUF quantized")
@@ -214,6 +228,8 @@ class Qwen35Encoder_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
         if variant is None:
             raise NotAMatchError("hidden size does not match a known Qwen3.5 variant")
         if variant in QWEN3_5_FINAL_NORM_VARIANTS:
+            if problem := qwen3_5_final_norm_scale_problem(state_dict, prefix):
+                raise InvalidMatchError(f"{mod.path.name}: {problem}")
             _raise_if_not_whole(state_dict, prefix, Qwen35VariantType(variant))
         text_llm_file = is_text_llm_qwen3_5_file(mod.path, state_dict)
         roles = [ModelRole(type=ModelType.TextLLM)] if text_llm_file else []

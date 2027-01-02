@@ -1,0 +1,663 @@
+---
+title: Qualify Triton NVFP4
+description: Compare the experimental Triton native NVFP4 strategy with the protected PyTorch strategy.
+lastUpdated: 2026-12-31
+---
+
+Run GPU qualification from the repository root on the exact Blackwell device and software stack you want to
+test, with one visible GPU and no competing generation. See [NVFP4 native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility)
+for the required CUDA, PyTorch and driver builds. The projection benchmark uses resident, unpatched
+synthetic weights and BF16 inputs.
+
+## Check activation packing on CPU
+
+Use the existing locked Linux environment with the `test` and `cuda` extras and `triton==3.8.0`. Run this
+from the repository root in a fresh pytest process to isolate interpreter mode. No GPU is required.
+The `linux-cpu` CI job runs the same check in a dedicated step with the locked CUDA wheels.
+
+```sh
+CUDA_VISIBLE_DEVICES='' TRITON_INTERPRET=1 uv run --no-sync pytest -q tests/backend/quantization/nvfp4_interpreter.py
+```
+
+The interpreter tests check status bits for single and grouped scale guards with dynamic and calibrated
+scales. They cover nonfinite inputs, invalid activation and weight scales, and out-of-range FP32 scale
+products. The grouped calibrated cases also check mismatches between scales one ULP apart and between
+positive and negative zero.
+
+The software packing cases compare packed bytes and the swizzled scale grid with the eager PyTorch
+reference. They cover rounding ties and calibrated E4M3 scale saturation at 448. They check that
+tail stores leave bytes beyond the output untouched and that the packer skips writes after a failed guard.
+
+The native packing case observes both halves of each pair immediately before the inline GPU conversion.
+It uses zero blocks with global scale `g` immediately below, at, and above `2^-141`.
+At the tie, the FP32 product `g * (1 / 512)` rounds to zero. Below and at the tie, the packer replaces the
+resulting NaNs with signed values of magnitude 6. Above the tie, zeros stay zero. The GPU tests verify PTX
+conversion and native device output.
+
+## Run the two-seed sweep
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --model-presets --shared-presets \
+  --bias-control --fixtures 3 --iterations 4 --top 2 --seed 0 --recheck-seed 10728 --output first.json
+```
+
+This screens 61 cases across 49 model presets and 12 shared image groups, then rechecks the top timed
+plans. Both passes run in one Python process with fresh random inputs for each seed. The second pass
+shares the warm allocator, qualification caches and health state with the first.
+
+Choose a fresh `--output` basename in a directory that supports hard links. Both JSON reports (`first.json`
+and `first-rechecked.json`) and both progress files (`first.partial.jsonl` and `first-rechecked.partial.jsonl`)
+must be unused. The runner prints the case name and seed to stderr and records each completed case on a
+separate line in the progress file. When a pass finishes, the runner publishes its report and removes its
+progress file. To restart an interrupted sweep, choose a fresh basename. If the first pass finished, use the
+separate recheck command under [RTX 50-series qualification](#rtx-50-series-qualification) to rerun the
+second pass from its saved report.
+
+The final stderr summary gives `first_timed_plans` and `recheck_timed_plans` for each case. Separate
+commands report `timed_plans`. Positive counts confirm that guarded Triton passed preflight and completed
+timing. A `selected` plan must be more than 2% faster by the median paired ratio and win at least five of
+six pairs. `rechecked_profile` identifies the first pass's selected plan when it also qualifies on the
+second seed. Read `rejected` entries for failed checks. `unqualified` means the first pass selected no plan
+or its selected plan failed to qualify again. An alternative can still qualify on both seeds. If either pass
+times zero plans, the sweep saves the reports and exits with status 1. Before adding a profile, verify parity
+and performance on a real checkpoint through the normal selector. See
+[Qualify a production profile](#qualify-a-production-profile).
+
+## Measure the projection strategies
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --list
+uv run --no-sync python -m scripts.benchmark_nvfp4 --case smoke --case smoke-group --case smoke-cross \
+  --fixtures 2 --iterations 2 --top 1 --output nvfp4-smoke.json
+```
+
+Use `--case` to select individual presets and `--single`, `--group` or `--cross` for a custom shape.
+The runner first compares Triton and PyTorch with identical prepacked operands and checks that Triton
+compiled to native NVFP4 instructions. It checks packed bytes, scales and output against the reference,
+then compares warm projection timings in alternating pairs. The whole projection includes validation,
+packing, multiplication, and normal layout and bias handling. With `--host-control`, both arms run the same
+live scale guard and identical prepacked Triton multiply. Each reads the status on the host once, either
+before or after the multiply.
+
+The report separates compilation or cache lookup, the first synchronized production sweep for each arm
+and repeated warm timings. The protected arm runs its first sweep before prepacked Triton preflight.
+The candidate runs its first sweep after preflight, which can warm compiler caches.
+Preparation timings break out activation extrema,
+scale checks and packing, including immediate and combined status reads. Warm sweep counts record actual
+status reads, scale checks, packs and multiplies. Compare allocated and reserved memory alongside warm
+timings. Use `--recheck` in a separate command to retest from a saved report.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck nvfp4-smoke.json --seed 1 \
+  --fixtures 2 --iterations 2 --top 1 --output nvfp4-rechecked.json
+```
+
+For a single pass, including a separate recheck, `--output` must name a new file in an existing directory.
+Omit `--output` to write the report to standard output. Pass an existing JSON report from the same device
+and software stack to `--recheck`, choose a different seed, and repeat the custom shape arguments for a
+custom case. To run both passes in one command, use `--recheck-seed` with a seed distinct from `--seed`
+and supply `--output`.
+
+## Screen shared activation packing
+
+`--shared-presets` selects 12 groups from Z-Image Turbo and Krea-2 Turbo. The Z-Image cases cover
+Q/K/V and feed-forward `w1` and `w3` in joint blocks and image refiners at 1024×1024 and 2048×2048,
+plus the 512-token context refiner. The Krea-2 cases cover K/V and feed-forward gate/up in the main
+blocks at 1024×1024 with 512 conditioning tokens.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --shared-presets --seed 0 --recheck-seed 10728 \
+  --fixtures 3 --iterations 4 --top 2 --output nvfp4-shared.json
+```
+
+For these dynamic presets, both benchmark arms share activation packing. The protected arm uses
+PyTorch multiplication and the guarded arm uses Triton multiplication. A passing candidate needs exact
+packing and BF16 output, the expected native route and operation counts, and the timing threshold on each
+seed. Benchmark the ungrouped calls separately to determine whether sharing improves on the existing
+selector.
+
+Use `--group ROWS N K COUNT --calibrated` to screen a group with equal synthetic calibration scales.
+Add `--no-bias` for the measured Z-Image shapes.
+The benchmark checks the guarded group's packed bytes and BF16 outputs against separate protected
+projections, then times the two routes. For this comparison, `reference_activation_extrema` reports the
+scans for the individual calls. Use a real checkpoint to verify that the measured projections share an
+input and their live scales match.
+
+In the separate shared-preset screen, 10 of 12 GB10 groups and 9 of 12 N1X groups met the synthetic
+screening criteria on both seeds. The two Z-Image context refiner groups missed the
+threshold on both stacks. The 1024×1024 Z-Image image refiner `w1` and `w3` group also missed it on N1X.
+
+## Trace an installed model
+
+Run `scripts/trace_nvfp4.py` through its `trace_nvfp4` context manager in a dedicated Python process.
+From the repository root, warm up the workload with `nvfp4_compute` enabled. Wrap the existing forward
+or denoising call on the thread that submits it, in its usual inference context and on the same CUDA
+stream throughout.
+
+```python
+from pathlib import Path
+
+from scripts.trace_nvfp4 import trace_nvfp4
+
+with trace_nvfp4(latents.device) as trace:
+    output = model(latents, **conditioning)
+
+trace.write_report(Path("nvfp4-trace.json"))
+trace.write_shapes(Path("nvfp4-shapes.json"))
+```
+
+The report groups observations by the ordered stage signature, weight residency and selected route.
+It records input source slots, bias and calibration flags, rows and widths, and chunk and tail padding.
+Stage `counts` include `scale_checks`, `status_reads`, `host_reads`, `eager_pack_calls`, `fused_pack_calls`,
+`guarded_pack_launches`, `reference_matmul_launches` and `triton_matmul_launches`. These counters include
+provisional work that a retry discards and launches whose device guards skip computation. Native coverage
+uses only published results and divides observed native outputs by the sum of native and decoded outputs.
+Only a returned output tuple records a strategy hit. When a group requests protected replay, the completed
+protected calls count toward coverage and may supply replayable shapes of their own.
+
+Per-stage `fallback:*` counters record reasons observed in that stage. The top-level `health_fallback_counts`
+is the change in process-wide health counters during the trace and includes cached rejections. CUDA event
+spans include idle time and host dispatch gaps between markers. Use the elapsed time and workload share to
+find expensive stages and measure performance in separate, uninstrumented runs.
+
+The shape file contains ordered shape metadata for compatible resident native stages. Export requires
+completed native work and at least one compatible stage. The benchmark builds fresh synthetic
+activations and weights for those shapes. It uses one synthetic scale value across the projections of
+a calibrated group. Use the same shape file for both seeds.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --trace-shapes nvfp4-shapes.json \
+  --bias-control --seed 0 --recheck-seed 10728 --output nvfp4-traced.json
+```
+
+You can add `--trace-shapes` to the preset sweep to test captured stages alongside the presets. For a
+separate `--recheck`, repeat the original case-selection flags and use the same shape file. Use a real
+checkpoint to test output parity and performance on the workload that produced the trace.
+
+## RTX 50-series qualification
+
+Use your existing InvokeAI Python and CUDA environment on a system that meets the
+[native eligibility requirements](/configuration/optimization/nvfp4-compute/#native-eligibility).
+The projection benchmark supplies its own synthetic weights and inputs and runs independently of the UI
+and database. The 49 model presets include the original 46 cases plus one Qwen3 8B and Qwen3-VL 8B
+feed-forward shape and two calibrated Qwen-Image shapes. Use the separate commands below for independent
+Python processes on the same hardware and software stack. `--recheck first.json` uses the case list in the
+report, including when that file comes from an earlier preset run.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --model-presets --shared-presets \
+  --bias-control --host-control --fixtures 3 --iterations 4 --top 2 --seed 0 --output first.json
+uv run --no-sync python -m scripts.benchmark_nvfp4 --recheck first.json \
+  --bias-control --fixtures 3 --iterations 4 --top 2 --seed 10728 --output second.json
+```
+
+For each padded GEMM shape with bias, the untimed `bias_control` compares fused and separate
+rounding against protected PyTorch over the logical output rows. It draws bias independently of the
+other inputs, scales it by `sqrt(K)` and casts it to BF16. It also compares Triton and protected PyTorch
+with bias removed, using the same packed operands and Triton tile as the biased probe. The report
+counts bitwise mismatches for each control. Look for `rechecked_profile` for synthetic timing and parity
+candidates. Qualification runs offline, and generation uses the release profile table.
+
+Keep the run date, InvokeAI revision and OS version alongside both JSON reports. The files record the GPU,
+driver and software builds. Compare different RTX 50-series models on the same OS and builds. For new
+shared profiles, validate the choice on desktop GPUs held out from tuning and qualify Windows and Linux
+separately. The [six shipped Z-Image Turbo profiles](#rtx-50-series-z-image-checkpoint-benchmark) are a
+limited exception to the held-out hardware requirement.
+
+### Targeted RTX 50-series sweep
+
+From the repository root, use the same [fresh report and progress filenames](#run-the-two-seed-sweep)
+and native eligibility checks as the full sweep. The reports record the local GPU and software fingerprint.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4 --rtx50-targets --bias-control \
+  --fixtures 3 --iterations 4 --seed 0 --recheck-seed 10728 --output first.json
+```
+
+Each seed independently attempts the same 29 ordered tile plans across 15 cases, covering 14 LTX-2.5
+cases and one Z-Image context refiner case. This includes alternatives regardless of first-pass rank.
+Fixed plans make the results comparable across GPUs that rank tiles differently. Match results by
+case label and ordered tile plan. The label distinguishes cases that run the same projections in different
+orders. The shorter case list generates a different sequence of synthetic inputs and weights than the full
+sweep, even at the same seed.
+
+In `first.json` and `first-rechecked.json`, inspect each case's `stages` and verify that all 29 plans
+have `timings` in each report. Compare `median_ratio` and `wins`, and read `rejected` entries for failures.
+The sweep exits with a nonzero status if any plan lacks timings. Slower plans count toward coverage when
+they complete timing, even if the case has no `selected` plan. After an interruption, restart
+`--rtx50-targets` with a fresh `--output` basename. Ordinary `--recheck` can skip plans. Generation uses
+the published release profile table.
+
+### RTX 50-series Z-Image checkpoint benchmark
+
+The benchmark compares the profiles chosen by the release selector with protected PyTorch on the same
+resident checkpoint. The single-only comparison at 2048 suppresses grouped profiles to measure the
+individual feed-forward profile in isolation.
+
+Six bias-free Z-Image Turbo profiles with software activation packing passed projection parity and warm
+timing checks on two synthetic seeds on all three stacks below.
+
+| GPU | Platform | Driver | Triton | Synthetic projection reports |
+| --- | --- | --- | --- | --- |
+| RTX 5080 | Linux x86-64 | `620.70.06` | `triton==3.8.0` | [Linux 5080](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8171010770) |
+| RTX 5090 | Linux x86-64 | `620.85.02` | `triton==3.8.0` | [Linux 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8172262243) |
+| RTX 5090 | Windows x64 | `621.47` | `triton-windows==3.8.0.post29` | [Windows 5090](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8187751429) |
+
+The three rows represent three of the 27 supported GPU model and software combinations. The common
+SM 12.0 instruction set and the same six passing plans across these combinations support extrapolating
+the plans to the remaining 24 combinations. Of those, 21 cover seven desktop models with no measurements
+and three cover measured models on a different OS or driver. Real-checkpoint timings for these plans apply
+only to the Linux RTX 5080 workloads measured below.
+
+The benchmark and release selector require a [listed desktop GeForce RTX 50-series model](/configuration/optimization/nvfp4-compute/#native-eligibility),
+one of the three exact OS, driver and Triton stacks in the table, CUDA 13.0, PyTorch `2.14.1+cu130` at commit
+`5c4886908584029761b579af026dcfb627c84070`, and NVFP4 layout revision 1. Exact stage checks, first-use
+validation and protected PyTorch fallback still apply.
+
+From the repository root, use the existing locked InvokeAI CUDA environment with exactly one NVIDIA GPU
+visible to CUDA and close other GPU workloads. Supply a local single-file `.safetensors` checkpoint from a
+Z-Image Turbo release and an unused report path in an existing directory. Check the checkpoint's source
+because Z-Image Base shares Turbo's tensor geometry.
+
+```sh
+uv run --no-sync python -m scripts.benchmark_nvfp4_z_image --checkpoint "/path/to/z-image-turbo.safetensors" --output z-image-1024.json
+```
+
+The benchmark detects the checkpoint format. It reads your local file and uses synthetic latents and
+conditioning, so you can run it without downloading other models or changing Invoke settings.
+
+| Local checkpoint | Size and synthetic text tokens | Candidate projections |
+| --- | --- | --- |
+| Comfy-Org `z_image_turbo_nvfp4.safetensors`, with calibrated activation scales | 1024×1024, 128 tokens | Joint Q/K/V (`trace-001`) and joint `w1`/`w3` (`trace-002`) |
+| Original Z-Image Turbo BF16, converted to dynamic NVFP4 for the run | 1024×1024, 512 tokens | Joint `w1`/`w3` |
+| Original Z-Image Turbo BF16, with `--size 2048` | 2048×2048, 512 tokens | Joint and image refiner `w1`/`w3`, plus a single-only joint `ff-in` diagnostic |
+
+By default the benchmark uses three alternating warm pairs and seed 10728. Change these with `--pairs`
+and `--seed`. Each arm runs eight Euler denoising steps through the resident transformer. The benchmark writes
+the report after the eight step predictions and final latent match the protected PyTorch control bit for bit
+and the untimed trace confirms all expected guarded Triton calls, with zero fallbacks or decoded projections.
+
+Read `dispatch` for the observed routes and per-candidate call counts. In `comparisons`, a median paired
+wall-time ratio below 1 means the candidate was faster in that run. Check the individual pairs and their
+peak allocated and reserved GPU memory. `first_resident_denoise` measures the first call per arm in one
+process with shared caches. Times cover resident denoising and exclude checkpoint loading, text encoding,
+VAE decoding and the rest of generation.
+
+The earlier benchmark with the same six plans in a temporary profile table exercised all six on a Linux
+RTX 5080 using real checkpoint weights and synthetic conditioning. All eight predictions and final latents
+matched protected PyTorch bit for bit, with zero fallbacks or decoded projections and equal warm peak
+allocated and reserved VRAM. Over three alternating warm pairs per comparison, median paired denoising time
+fell 6.98% for calibrated NVFP4 at 1024×1024, 3.06% for BF16 converted to NVFP4 at 1024×1024, and 1.87% for
+the converted groups at 2048×2048. The single-only comparison fell 0.86%. The RTX 5090 results above cover
+synthetic projections. [Linux RTX 5080 checkpoint report](https://github.com/invoke-ai/InvokeAI/issues/10728#issuecomment-8243410702)
+
+## Preliminary synthetic results
+
+On Linux aarch64 with an NVIDIA GB10 (SM 12.1), driver 580.178.04, PyTorch 2.14.1+cu130, CUDA 13.0
+and Triton 3.8.0, 21 of 46 synthetic projection stage signatures met the parity and warm timing criteria
+on seeds 0 and 10728. Those signatures covered 11 LTX-2.5, two Krea-2 and eight Z-Image cases.
+On Windows ARM64 with an NVIDIA RTX Spark N1X (SM 12.1), driver 621.47, PyTorch 2.14.0+cu134,
+CUDA 13.4 and `triton-windows==3.8.0.post29`, 19 of 46 signatures qualified on both seeds. Those
+covered 10 LTX-2.5, three Krea-2 and six Z-Image cases.
+
+Both stacks ran the original 46 model presets with `--fixtures 3 --iterations 4 --top 2` on both seeds and
+`--host-control` on seed 0. Seven joint image and text presets cover projection shapes that depend on text
+token counts. A later GB10 screen combined those 46 cases with the 12 shared groups for 58 cases. The
+N1X group results come from the [separate shared-preset screen](#screen-shared-activation-packing).
+
+Activation packing matched byte for byte in all 46 cases on each stack. With identical prepacked inputs,
+all 642 tile checks matched on GB10. On N1X, 88 of 642 checks differed. All 11 tested tiles differed for
+each of eight prepacked operand comparisons.
+
+On GB10, activation extrema in the nine-frame LTX-2.5 audio-to-text cross-attention case took a mean
+13.98 µs on seed 0. The table reports the other measurements for those three fixtures.
+
+| Measurement | Protected PyTorch | Guarded Triton |
+| --- | ---: | ---: |
+| Scale checks with immediate or combined status reads, mean | 38.08 µs | 44.38 µs |
+| Activation packing, mean | 53.44 µs | 47.79 µs |
+| Prepacked query multiply, median | 17.41 µs | 15.37 µs |
+| Full warm projection stage, median | 389.96 µs | 337.22 µs |
+| Host status reads per three-fixture sweep | 6 | 3 |
+
+The separate prepacked query control used the same Triton multiply in both arms. Its median time was
+33.24 µs with the status read before the multiply and 44.46 µs with the read after it.
+
+Offline compilation with CUDA devices hidden on Linux x86-64 used Triton 3.8.0 and `ptxas` 13.3.33.
+It emitted native NVFP4 PTX in both rounding modes for small, large and tail cases on `sm_120a`
+and `sm_121a`. Runtime measurements here cover SM 12.1.
+
+## LTX-2.5 Dev denoising
+
+On the same GB10 stack, both strategies ran native NVFP4 on a single resident LTX-2.5 Dev model.
+The loader converted 1,344 layers from the BF16 checkpoint. The run used cached conditioning,
+seed 42, 30 denoising steps and four guidance passes. Timings cover denoising and exclude model
+loading, encoding and decoding. The protected strategy ran first, then automatic selection used the
+profiled routes with shared caches.
+Two warm pairs alternated strategy order. Video and audio latents matched bit for bit and there were
+no fallbacks.
+
+Peak warm PyTorch allocation and reservation matched between strategies. Separate untimed dispatch
+runs counted the host status reads.
+
+| Clip | Protected first run | Automatic first run | Protected warm median | Automatic warm median | Peak allocated / reserved | Host status reads, protected → automatic |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9 frames, 512×320 | 39.80 s | 37.26 s | 37.71 s | 35.93 s | 10.684 / 10.713 GiB | 106,560 → 100,800 |
+| 33 frames, 768×512 | 128.26 s | 126.72 s | 128.07 s | 125.65 s | 10.909 / 11.041 GiB | 106,560 → 92,160 |
+
+Automatic selection was faster in both warm pairs for each clip. Its medians were 4.7% lower for
+nine frames and 1.9% lower for 33 frames in the same-process comparison. A separate unchanged
+`weight-storage-compute` build at `20d608d163` took a warm median of 38.32 s for nine frames and
+128.47 s for 33 frames across two runs each. Its video and audio latent digests matched every paired
+run for the corresponding clip. These results are preliminary until the baseline branch merges.
+
+In an earlier two-step GB10 check, protected PyTorch and automatic selection matched video and audio
+latents bit for bit for the 9-, 33- and 17-frame clips. The 17-frame clip at 544×352 used protected PyTorch
+throughout that check. Each traced forward completed all 1,344 NVFP4 projections on native routes.
+
+The newer GB10 profiles add native activation conversion for the 33-frame video feed-forward output
+and software guarded packing for the 18-row Q/K/V and 1,024-row K/V groups reached at 17 frames,
+both with input and output widths of 2,048. In separate two-step comparisons against the prior selector,
+median paired denoising times were about 0.7% lower at 33 frames and 0.5% lower at 17 frames. Video
+and audio latents matched bit for bit.
+
+With seed 43119, the installed release won all three warm pairs at both sizes and matched peak GPU
+memory. Warm medians went from 8.066 s to 8.006 s at 33 frames and from 3.039 s to 3.023 s at 17 frames.
+The separate dispatch runs recorded 384 video feed-forward output calls at 33 frames and 382 Q/K/V
+and 384 K/V calls at 17 frames through the new profiles, with zero fallbacks.
+
+### Windows N1X
+
+The measured bias rounding map made all 510 prepacked LTX checks on seed 0 and all 91 rechecks
+on seed 10728 bitwise exact. The initial 30-step clip runs still differed in both video and audio latents
+with the standalone 9×2048×2048 and 34×2048×2048 audio output projections active. Two-step replay
+with identical inputs found 138 and 194 differing calls, respectively. Of those, 81 and 131 still
+differed with bias removed. Standalone audio output projections use protected PyTorch.
+
+A cross-stack replay of one captured 9×2048×2048 standalone multiply used the same packed inputs,
+tile and Triton code. Its 18,432 BF16 outputs matched across GB10 and N1X separately with fused bias,
+separate rounding and no bias. Protected `aten._scaled_mm_v2` outputs differed across the two systems
+at three values with bias and two without. On GB10, protected PyTorch matched fused Triton with bias
+and matched Triton in the no-bias control. On N1X, protected PyTorch differed from both biased
+variants and the no-bias control. The underlying cause remains undetermined.
+
+With standalone audio projections protected on the nine-frame schedule, an audio self-attention key
+differed by one BF16 value at step five in one of 5,730 grouped calls. This group uses protected
+PyTorch on N1X.
+
+With those projections protected, eight signatures qualified on the N1X stack above. The nine-frame
+clip qualified three perturbed cross-attention signatures and one 320×4096×16384 video feed-forward
+output without bias. The 33-frame clip qualified three perturbed cross-attention signatures and one
+grouped signature. The tests followed the GB10 paired methodology and used fixed cached conditioning
+generated on Windows. Both strategies produced bit-identical video and audio latents in every run,
+with zero fallback. Separate untimed dispatch runs counted host status reads.
+
+| Clip | Protected first run | Automatic first run | Protected warm median | Automatic warm median | Peak warm allocated / reserved, both arms | Host status reads, protected → automatic |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9 frames, 512×320 | 64.110 s | 60.393 s | 61.598 s | 60.539 s | 10.684 / 10.713 GiB | 106,560 → 92,160 |
+| 33 frames, 768×512 | 145.576 s | 139.140 s | 143.048 s | 138.026 s | 10.912 / 11.025 GiB | 106,560 → 92,160 |
+
+Automatic selection was faster in both warm pairs for each clip. The medians were 1.72% lower for
+nine frames and 3.5% lower for 33 frames.
+
+### N1X bias rounding
+
+A synthetic replay reused identical prepacked operands and compared BF16 outputs with protected PyTorch.
+PTX inspection confirmed native NVFP4 MMA in each variant and verified the fused FP32 multiply-add
+(`fma.rn.f32`) or separately rounded product and addition (`mul.rn.f32`, `add.rn.f32`). A second
+separate control disabled compiler fusion and produced the same mismatch counts. Across seeds 0 and
+10728, always fusing differed at 33 of 861,474,816 biased values. Separately rounding differed at 396.
+Both variants matched all 4,755,886,080 values in the no-bias controls.
+
+The stress replay scaled a standard-normal FP32 draw by `sqrt(K) × i` before casting the bias to BF16,
+where `i` is the one-based projection index. It used three fixtures per seed and an independent bias RNG
+seeded at the replay seed plus 1,000,003. On seeds 0 and 10728, the fixed offline map used separate
+rounding for 10 padded GEMM shapes and fused rounding for six. For example, the 912×2048×2048
+chunk matched with fused rounding, while the 112-row tail at the same widths matched with separate
+rounding.
+
+| N | K | Padded M, separate | Padded M, fused |
+| ---: | ---: | ---: | ---: |
+| 2048 | 2048 | 16, 48, 112 | 912 |
+| 2048 | 4096 | 160, 320 | 1760 |
+| 2048 | 8192 | 16, 48 | — |
+| 4096 | 2048 | — | 320, 1920 |
+| 4096 | 4096 | 320 | 1024, 1920 |
+| 8192 | 2048 | 16, 48 | — |
+
+On fresh seeds 20391 and 20392 with four fixtures each, always fusing differed at 3,812 of
+1,148,633,088 biased values and always rounding separately differed at 28,557. Selecting between the
+two recorded outputs offline by the fixed padded GEMM shape map matched every value in that synthetic
+replay.
+
+## Krea-2 Turbo and Z-Image Turbo transformer forwards
+
+On the GB10 stack, both strategies ran one transformer forward per trial using real resident weights, a
+synthetic latent and 512-token conditioning generated with seed 10729, batch size one and no adapters.
+The first forwards shared caches. Automatic selection won all six alternating warm pairs in each case,
+with bit-identical output and zero fallback.
+
+| Model and size | Protected first forward | Automatic first forward | Protected warm median | Automatic warm median | Peak warm allocated / reserved, both arms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Krea-2 Turbo, 1024×1024 | 3.151 s | 2.187 s | 1.651 s | 1.526 s | 7.864 / 8.607 GiB |
+| Z-Image Turbo, 1024×1024 | 2.648 s | 2.427 s | 1.279 s | 1.212 s | 3.988 / 4.828 GiB |
+| Z-Image Turbo, 2048×2048 | 6.070 s | 5.744 s | 5.788 s | 5.465 s | 5.377 / 8.656 GiB |
+
+These single-projection routes kept one host status read per projection. The untimed counts were
+256 per forward on Krea-2 and 238 at either resolution on Z-Image.
+
+### Shared projection benchmarks
+
+The grouped trials used resident NVFP4 weights converted from BF16 checkpoints, synthetic latents
+and 512-token conditioning. Runs used seed 10729, batch size one and no adapters or reference images.
+The control used the automatic single-projection routes from `05bcb4448c`. Each grouped configuration won
+all six alternating warm pairs and matched the protected PyTorch output bit for bit with zero fallbacks. Peak
+allocated and reserved GPU memory and native multiply counts matched the control. Dispatch counts come
+from separate untimed forwards.
+
+| System | Model and grouping | Control warm median | Grouped warm median | Host status reads | Activation packs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| GB10 | Z-Image Turbo, 1024×1024 | 1.214 s | 1.159 s | 238 → 142 | 458 → 268 |
+| GB10 | Z-Image Turbo, 2048×2048 | 5.483 s | 5.315 s | 238 → 142 | 1,258 → 716 |
+| N1X | Z-Image Turbo, 1024×1024 | 1.218 s | 1.103 s | 238 → 144 | 458 → 270 |
+| N1X | Z-Image Turbo, 2048×2048 | 5.671 s | 5.274 s | 238 → 142 | 1,258 → 716 |
+| GB10 | Krea-2 Turbo, 1024×1024, K/V only | 1.534 s | 1.514 s | 256 → 228 | 602 → 518 |
+| GB10 | Krea-2 Turbo, 1024×1024, gate/up only | 1.540 s | 1.515 s | 256 → 228 | 602 → 546 |
+| GB10 | Krea-2 Turbo, 1024×1024, both groups | 1.545 s | 1.494 s | 256 → 200 | 602 → 462 |
+
+Z-Image shared Q/K/V and feed-forward `w1` and `w3` in the joint blocks and eligible image refiners.
+The context refiner used separate calls on both stacks, as did `w1` and `w3` in the 1024×1024 image
+refiner on N1X. The Krea-2 ablation measured K/V and gate/up independently before combining them
+in the 28 main blocks.
+
+### Eight-step denoising with shared projections
+
+Separate trials ran eight Euler steps with the resident Turbo checkpoints converted to NVFP4, seed 19173
+and precomputed 512-token synthetic conditioning. The control used the automatic single-projection routes
+from `05bcb4448c`. GB10 used the release group selector with software guarded packing. N1X ran the
+exact group profiles through a temporary profile table before their inclusion in the release table.
+
+Every grouped run won both alternating warm pairs. Untimed checks matched protected PyTorch latents
+bit for bit at every step, with zero fallbacks. Allocated and reserved GPU memory peaks and native multiply
+counts matched between arms. Timings cover denoising with the model already loaded.
+
+| System | Model and size | Control warm median | Grouped warm median | Host status reads | Activation packs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| GB10 | Krea-2 Turbo, 1024×1024 | 12.535 s | 12.189 s | 2,048 → 1,600 | 4,816 → 3,696 |
+| GB10 | Z-Image Turbo, 1024×1024 | 9.536 s | 9.121 s | 1,904 → 1,136 | 3,664 → 2,144 |
+| N1X | Krea-2 Turbo, 1024×1024 | 13.131 s | 12.268 s | 2,048 → 1,600 | 4,816 → 3,696 |
+| N1X | Z-Image Turbo, 1024×1024 | 9.741 s | 8.838 s | 1,904 → 1,152 | 3,664 → 2,160 |
+| N1X | Z-Image Turbo, 2048×2048 | 45.416 s | 42.188 s | 1,904 → 1,136 | 10,064 → 5,728 |
+
+### Native activation conversion on GB10
+
+On the exact Linux GB10 stack above, the native packing screen compared hardware FP8 and FP4
+conversion with software guarded packing at the same stage shape, chunk partition and multiply tiles.
+Twelve of 20 image stage signatures met the output parity and warm timing criteria on both seeds
+0 and 10728. The grouped model forwards used 10 of those signatures. The other two qualifying signatures
+were individual Z-Image feed-forward inputs handled by shared packing in the model forward.
+
+Native conversion requires an exact release match for the ordered stage and multiply tile plan and
+BF16 activation that meets the packer's four-byte alignment requirement. The offline tile screen uses
+software conversion. Both packers share layout revision 1, with the same packed and scale-grid buffers
+and chunk partition. First-use validation checks each conversion mode separately, with the usual scale
+checks and recovery.
+
+The model comparison used identical release profiles in both arms and switched only the packing conversion.
+With seed 10730, real resident weights and 512-token synthetic conditioning, native conversion won all six
+warm pairs for each single forward. Outputs were bit-identical, allocation and reservation peaks matched,
+and there were no fallbacks. The table reports native conversion launches from separate untimed forwards.
+
+| GB10 model and size | Software warm median | Native warm median | Median paired improvement | Native pack launches |
+| --- | ---: | ---: | ---: | ---: |
+| Krea-2 Turbo, 1024×1024 | 1.570 s | 1.543 s | 1.69% | 252 |
+| Z-Image Turbo, 1024×1024 | 1.107 s | 1.100 s | 0.70% | 120 |
+| Z-Image Turbo, 2048×2048 | 5.148 s | 5.132 s | 0.45% | 684 |
+
+GB10 Krea-2 K/V missed the 2% software packing threshold in the 58-case screen. With native
+conversion enabled, the release group matched output bit for bit and won all six warm pairs on each of
+three seeds. The median paired time fell by 10.01%–11.42% against protected grouping and 39.83%–39.95%
+against automatic single projections.
+
+With fresh seed 32716 and 512-token conditioning, the release selector combined shared projections and
+native conversion and won all six warm pairs against automatic single projections with software packing.
+Single-forward medians went from 1.551 s to 1.501 s for Krea-2 Turbo at 1024×1024, from 1.167 s
+to 1.108 s for Z-Image Turbo at 1024×1024, and from 5.428 s to 5.219 s for Z-Image Turbo at
+2048×2048. Outputs and peak GPU memory matched in each pair, with zero fallbacks.
+
+### Calibrated Z-Image Turbo forwards
+
+The benchmark used the published Comfy-Org Z-Image Turbo NVFP4 checkpoint, seed 32719 and 128-token
+synthetic conditioning. The control ran the same build with the new calibrated Z-Image profiles disabled.
+The release selector won all six alternating warm pairs at each size on both stacks. Outputs matched bit for
+bit, peak allocated and reserved GPU memory matched, and there were zero fallbacks. Dispatch counts come from
+separate untimed forwards.
+
+| System | Size | Control warm median | Release warm median | Median paired improvement | Host status reads | Activation packs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| GB10 | 1024×1024 | 1.172 s | 1.043 s | 10.91% | 240 → 150 | 450 → 270 |
+| GB10 | 1024×768 | 0.834 s | 0.771 s | 7.51% | 240 → 150 | 360 → 210 |
+| N1X | 1024×1024 | 1.122 s | 0.999 s | 10.58% | 240 → 150 | 450 → 270 |
+| N1X | 1024×768 | 0.850 s | 0.783 s | 8.21% | 240 → 150 | 360 → 210 |
+
+## Checkpoint-specific eligibility
+
+Trace the installed checkpoint before evaluating shared packing. Projections can read the same input and
+use different calibrated scales. A qualified calibrated group checks the live FP32 scales for exact equality
+on the GPU before using a shared pack. A mismatch or mixed calibration modes leaves the original individual
+projections in place. Text and vision layers can also use different weight formats.
+
+On GB10, the same Qwen-Image generation checkpoint ran at 1024×1024 and at 1024×768 with a
+512×512 reference. It had calibrated scales in 359 of 360 packed layers. The tested Qwen2.5-VL 7B
+checkpoint had calibrated scales in all 196 packed layers. The tested Qwen2.5-VL 7B and Qwen3-VL 8B
+checkpoints had no packed vision layers.
+Earlier protected PyTorch controls for the published calibrated Z-Image Turbo checkpoint covered 1024×1024
+and 1024×768 forwards at 128 tokens. These workloads supply the matching joint-block shapes for calibrated
+Q/K/V and `w1`/`w3` groups on GB10 and N1X.
+
+Qwen3 4B and 8B, Qwen3-VL 8B and Mistral Small 3 used dynamic scaling in the tested checkpoints.
+The tested Qwen3 4B and Mistral Small 3 prefill calls used protected PyTorch at 128 and 512 tokens
+and matched bit for bit under automatic selection. Qwen2.5-VL also matched on protected routes.
+
+For FLUX.3, qualify on actual NVFP4 checkpoint files and verify the packed weight and scale layouts
+of Q/K/V after the loader splits fused projections.
+
+### Qwen projection profiles on GB10
+
+A separate two-seed screen tested 46 single-projection signatures traced from Qwen and Mistral
+checkpoints. The three signatures that qualified on both seeds are included in `--model-presets`. The
+512×12288×4096 signature (rows × output width × input width) matched individual feed-forward gate
+and up projections in the tested Qwen3 8B and Qwen3-VL 8B checkpoints. Both models reached it through
+their normal module calls. The tested 128-token calls and single-row cached decode used the protected route.
+
+At 512 tokens, the compared hidden states matched bit for bit and the Qwen3-VL first token ID matched.
+Peak allocated and reserved GPU memory matched across the six alternating warm pairs.
+
+| GB10 workload | Prior selector warm median | Profile warm median | Pairs won | Profile calls |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3 8B prefill | 241.479 ms | 231.609 ms | 5 of 6 | 30 |
+| Qwen3-VL 8B prefill | 114.871 ms | 87.752 ms | 6 of 6 | 72 |
+| Qwen3-VL 8B first token | 123.652 ms | 97.060 ms | 6 of 6 | 72 |
+
+A repeat at seed 147517 matched outputs exactly and won all six 512-token prefill pairs for each
+model. Median paired time fell by 4.53% on Qwen3 8B and 23.41% on Qwen3-VL 8B.
+
+Earlier Qwen-Image trials qualified two calibrated single-projection signatures at 4096×3072×3072 and
+4096×12288×3072. Each forward completed 240 calls of the first shape and 60 of the second. The
+profiles won all six warm pairs for each case with bit-identical output. The warm median fell from
+2.081 s to 1.996 s at 1024×1024 with 512 conditioning tokens, and from 1.842 s to 1.749 s at
+1024×768 with 128 tokens and a 512×512 reference. Peak reserved memory matched and peak allocated
+memory fell by 0.75 MiB in both cases.
+
+The GB10 grouped profile covers the built-in Qwen-Image processor's bias-bearing image-attention
+`to_q`, `to_k` and `to_v` at batch size one, 4,096 image rows and widths of 3,072, with 2,144 rows per
+chunk. All three use 128×128×128 multiply tiles with four warps, three stages and native activation conversion.
+The image group requires equal live calibration scales. Text projections and custom processors keep their
+original calls.
+
+With the same checkpoint and seed 43777, the installed selector completed 60 image groups and 120 native
+group packs per forward at both sizes. It won all six alternating warm pairs against the same build with
+the grouped profile disabled. Outputs matched bit for bit, peak GPU memory matched, and there were zero
+fallbacks. With 512 tokens at 1024×1024, the warm median fell from 2.001 s to 1.952 s and the paired median
+improved by 2.45%. With 128 tokens and a 512×512 reference at 1024×768, it fell from 1.786 s to 1.742 s
+and the paired median improved by 2.51%.
+
+## Qualify a production profile
+
+The release profile counts are per matching GPU and software stack.
+
+| Stack | LTX-2.5 Dev | Krea-2 Turbo | Z-Image Turbo | Qwen-Image | Qwen3 and Qwen3-VL | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux aarch64 GB10 | 10 | 4 | 26 | 3 | 1 | 44 |
+| Windows ARM64 N1X | 8 | 2 | 16 | 0 | 0 | 26 |
+| Linux x86-64 and Windows x64 desktop RTX 50-series | 0 | 0 | 6 | 0 | 0 | 6 |
+
+The calibrated Z-Image profiles include four groups per ARM64 stack and six individual signatures on GB10
+or five on N1X. Native activation conversion is enabled for 22 GB10 signatures and nine N1X signatures.
+The [desktop profiles](#rtx-50-series-z-image-checkpoint-benchmark) all use software activation packing.
+The runtime checks device identity and the exact software fingerprint, including the driver and PyTorch commit.
+
+On the exact supported device and build, run this opt-in parity check from the repository root.
+
+```sh
+uv run --no-sync pytest -m slow tests/backend/quantization/test_nvfp4_tuning.py -k shipped_profiles
+```
+
+Adding a profile requires review and a source change. InvokeAI selects Triton only when a profile matches
+the GPU, software stack, layout revision and ordered projection shape, including grouping, chunk sizes
+and tails. A native conversion qualification also fixes the multiply tile plan and checks the packed bytes,
+scale grid and BF16 output against the software packer. Requalify affected profiles when the kernels,
+packing rules, layout or workspace partition change.
+
+For a shared image profile, compare the parent build, the current automatic selector, separate protected
+calls and the proposed shared route on identical weights, conditioning, seed and residency. Measure attention
+and feed-forward groups independently before combining them. Alternate order, repeat in fresh processes and
+include held-out inputs such as another resolution, prompt length or seed. Record cold compilation, warm
+median and spread, total generation time, fallback counts, peak allocated and reserved GPU memory, host
+memory and evictions. Require bit-identical outputs on the same device, a repeatable end-to-end win over
+the current selector, zero unexpected fallbacks and preserved memory savings. Verify that the normal
+selector ran the proposed route. Use the
+[family E2E runner](/development/guides/family-e2e/) for the relevant configured families.
+
+For small timing differences on heterogeneous CPUs, record which cores run the host thread that submits
+GPU work. As a diagnostic, rerun the comparison with that thread on the same core for both builds. Reverse
+the model loading order in fresh workers. Compare counts of grouped calls and activation packs in untimed
+traces to check whether dispatch changed.
+
+Check default-off and decoded runs separately. Test unsupported shapes, streamed weights, adapters,
+hooks and custom processors through the original module calls. For Krea-2, override the attention processor
+after loading the model and verify that the normal attention call forwards the keywords the override accepts.
+A shareable group uses resident, unmodified NVFP4 projections with compatible layouts and the same input.
+A calibrated group also needs an exact profile and live scale equality. Check equal and unequal scales and
+mixed calibration modes. Verify that the group can run again after the equal scales are restored.
+
+Check all input values and scales, including tail rows. On first use, verify the deferred Triton scale
+verdict against an independent FP32 calculation, including dynamic scales at the scale product boundary.
+Invalid data stops execution. Unsafe FP32 scale products use the decoded path for the affected input, and
+the next valid input can still use native multiplication.
+
+Inject recoverable failures in the first, middle and final chunks. For grouped Triton execution, verify that
+provisional outputs are discarded and the original projections replay once in order through the protected
+path. Check eager packing after packer retirement, independent retirement of each strategy and fresh status
+on the next call. Exercise concurrent calls and stream changes. Verify that cancellation, out-of-memory errors
+and fatal backend faults propagate.

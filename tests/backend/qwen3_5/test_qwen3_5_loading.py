@@ -214,8 +214,12 @@ def test_a_checkpoint_without_its_final_norm_is_refused_when_the_norm_is_read(tm
 
 
 def test_a_layer_without_its_mlp_is_refused_when_the_last_hidden_state_is_read(tmp_path: Path, loader) -> None:
-    # Only a reader of intermediate layers may run a layer attention-only; the last hidden state runs it whole.
-    weights = {k: v for k, v in _reference(final_norm=True).state_dict().items() if f"layers.{_LAST}.mlp." not in k}
+    # An otherwise valid attention-only final block is still incomplete for the last hidden state.
+    weights = {
+        k: v
+        for k, v in _reference(final_norm=True).state_dict().items()
+        if not k.startswith((f"layers.{_LAST}.mlp.", f"layers.{_LAST}.post_attention_layernorm."))
+    }
     path = tmp_path / "qwen3_5_9b.safetensors"
     save_file({f"language_model.{k}": v for k, v in weights.items()}, path)
 
@@ -223,7 +227,9 @@ def test_a_layer_without_its_mlp_is_refused_when_the_last_hidden_state_is_read(t
         load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
 
 
-def test_anima_3_8b_s_encoder_runs_its_last_layer_attention_only(tmp_path: Path, loader) -> None:
+def test_anima_3_8b_s_encoder_runs_its_last_layer_attention_only(
+    tmp_path: Path, loader, tensors_read: list[str]
+) -> None:
     """Bare keys, no MLP (or its norm) on the last layer, and a projection head where the final norm would be."""
     reference = _reference(final_norm=False)
     weights = {
@@ -232,18 +238,50 @@ def test_anima_3_8b_s_encoder_runs_its_last_layer_attention_only(tmp_path: Path,
         if not k.startswith((f"layers.{_LAST}.mlp.", f"layers.{_LAST}.post_attention_layernorm."))
     }
     path = tmp_path / "qwen35_4b.safetensors"
-    save_file(weights | _random(_PROJECTION_HEAD), path)
+    head = _random(_PROJECTION_HEAD)
+    head["norm.0.weight"] = head["norm.0.weight"].to(torch.float8_e4m3fn)
+    head["norm.0.weight_scale"] = torch.tensor(0.125)
+    head["norm.weight_scale"] = torch.tensor(0.125)
+    save_file(weights | head, path)
 
     model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=False, keep_fp8=False, what="test")
 
     _assert_loaded(model, weights)
     assert model.norm is None
+    assert not any(key.startswith("norm.") for key in tensors_read)
     input_ids = torch.randint(0, 64, (1, 9))
     (expected,) = reference(input_ids, (_LAST,), last_layer_attention_only=True)
     (output,) = model(input_ids, (_LAST,))
     torch.testing.assert_close(output, expected)
     loader._ram_cache.make_room.assert_called_once()
     assert loader._ram_cache.make_room.call_args.args == (_bytes(weights),)
+
+
+@pytest.mark.parametrize(
+    ("missing", "error_key"),
+    [
+        (
+            (
+                "layers.1.mlp.",
+                "layers.1.post_attention_layernorm.",
+                f"layers.{_LAST}.mlp.",
+                f"layers.{_LAST}.post_attention_layernorm.",
+            ),
+            r"layers\.1\.mlp\.",
+        ),
+        ((f"layers.{_LAST}.mlp.",), rf"layers\.{_LAST}\.mlp\."),
+        ((f"layers.{_LAST}.post_attention_layernorm.",), rf"layers\.{_LAST}\.post_attention_layernorm\."),
+        ((f"layers.{_LAST}.mlp.gate_proj.weight",), rf"layers\.{_LAST}\.mlp\.gate_proj\.weight"),
+    ],
+    ids=["earlier_attention_only", "missing_last_mlp", "missing_last_mlp_norm", "missing_last_projection"],
+)
+def test_anima_refuses_an_incomplete_block(tmp_path: Path, loader, missing: tuple[str, ...], error_key: str) -> None:
+    weights = {k: v for k, v in _reference(final_norm=False).state_dict().items() if not k.startswith(missing)}
+    path = tmp_path / "qwen35_4b.safetensors"
+    save_file(weights | _random(_PROJECTION_HEAD), path)
+
+    with pytest.raises(RuntimeError, match=error_key):
+        load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=False, keep_fp8=False, what="test")
 
 
 @pytest.mark.parametrize(
@@ -488,17 +526,26 @@ def test_a_dense_whole_model_file_loads_the_same_language_model_as_an_encoder_ex
     assert all(key.startswith(_PREFIX) for key in tensors_read)
 
 
-def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(tmp_path: Path, loader) -> None:
+@pytest.mark.parametrize("indexed", [False, True], ids=["missing_marker", "unassigned_marker"])
+def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(
+    tmp_path: Path, loader, tensors_read: list[str], indexed: bool
+) -> None:
     reference = _reference(final_norm=True)
     file = _int8_whole_model_file(reference)
     layer = f"{_PREFIX}layers.0.mlp.gate_proj"
-    del file[f"{layer}.comfy_quant"]
+    marker = f"{layer}.comfy_quant"
     path = tmp_path / "qwen3.5_9b_int8_convrot.safetensors"
+    if indexed:
+        files = {path: [key for key in file if key != marker]}
+    else:
+        del file[marker]
+        files = [path]
     header = {"layers": {layer: {"format": "int8_tensorwise", "convrot": True, "full_precision_matrix_mult": True}}}
     save_file(file, path, metadata={"_quantization_metadata": json.dumps(header)})
 
     with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
-        load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+        load_qwen3_5_text_encoder(loader, files, _config(), final_norm=True, keep_fp8=False, what="test")
+    assert marker not in tensors_read
     loader._ram_cache.make_room.assert_not_called()
 
 

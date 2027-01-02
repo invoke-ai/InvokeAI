@@ -43,6 +43,7 @@ from tests.family_e2e.test_flow import (
     MODEL,
     FakeGpu,
     crash_during_first_measure,
+    fake_export_response,
     isolated_runner,  # noqa: F401 - fixture
     setup,  # noqa: F401 - fixture
 )
@@ -60,8 +61,7 @@ def _export(request: dict, work_dir: Path) -> dict:
         },
         "edges": [],
     }
-    batch = {"graph": graph, "data": [], "origin": "test", "destination": "test"}
-    return {"version": 1, "cases": [{"id": request["cases"][0]["id"], "batch": batch, "components": {}}]}
+    return fake_export_response(request, graph)
 
 
 def _store(run_dir: Path, path: str) -> dict:
@@ -399,7 +399,7 @@ def test_a_server_that_may_outlive_its_kill_keeps_its_scratch_root_and_store_unt
         # What names the server for `stop` and `resume`.
         heartbeat = runner.read_heartbeat(run_dir)
         for role in runner.SERVER_ROLES:
-            assert heartbeat[role] == identities[role]
+            assert runner.same_process(heartbeat[role], identities[role]), (heartbeat[role], identities[role])
             assert runner.is_alive(heartbeat[role]), (role, heartbeat[role], launched.end_status())
         # The store the export saved while the server ran, if it got that far; the root that holds the store stays,
         # and nothing is copied from it.
