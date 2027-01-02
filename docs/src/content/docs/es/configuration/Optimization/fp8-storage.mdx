@@ -120,7 +120,7 @@ Con carga parcial, la ruta de cálculo FP8 depende de qué pesos caben en la GPU
 
 ## Configuraciones medidas
 
-Son mediciones en el hardware indicado, no garantías para otros sistemas, modelos o ajustes. NVFP4 nativo se limita a las plataformas y pilas de software de [Elegibilidad nativa](/configuration/optimization/nvfp4-compute/#native-eligibility), incluidos sus requisitos mínimos de controlador. Las demás configuraciones usan pesos decodificados.
+Son mediciones en el hardware indicado, no garantías para otros sistemas, modelos o ajustes. NVFP4 nativo se limita a las plataformas y pilas de software de [Elegibilidad nativa](/configuration/optimization/nvfp4-compute/#native-eligibility), incluidos los requisitos de controlador indicados. Las demás configuraciones usan pesos decodificados.
 
 **Z-Image Turbo en Windows 11 x64 con una RTX 5090.** La prueba usó copias cuantizadas guardadas, el controlador 621.47, PyTorch 2.14.1+cu130 y nueve pasos de Euler por imagen. La tabla compara los tiempos de ejecución del grafo en caliente para el prompt del perro en ambas resoluciones. El PSNR mide la similitud de píxeles con la imagen BF16 generada con la misma semilla. El prompt de la tetera se probó a 1024×1024 con otra semilla fija. [Prueba de la comunidad](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
 

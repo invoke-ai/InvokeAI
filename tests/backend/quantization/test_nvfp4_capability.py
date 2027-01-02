@@ -9,7 +9,9 @@ import pytest
 import torch
 
 from invokeai.backend.quantization import nvfp4_capability as caps
+from invokeai.backend.quantization import nvfp4_health as health
 from invokeai.backend.quantization import nvfp4_matmul as matmul
+from invokeai.backend.quantization import torch_builds
 from invokeai.backend.quantization.nvfp4 import dequantize_nvfp4_weight
 from invokeai.backend.util import nvml
 
@@ -36,6 +38,8 @@ def hardware(monkeypatch):
     machine = SimpleNamespace(
         system="Linux",
         arch="aarch64",
+        release="6.8.0-52-generic",
+        wsl_gpu_bridge=False,
         driver="580.178.04",
         count=1,
         stream=0,
@@ -43,7 +47,8 @@ def hardware(monkeypatch):
     )
     monkeypatch.setattr(platform, "system", lambda: machine.system)
     monkeypatch.setattr(platform, "machine", lambda: machine.arch)
-    monkeypatch.setattr(platform, "release", lambda: "6.8.0-52-generic")
+    monkeypatch.setattr(platform, "release", lambda: machine.release)
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: machine.wsl_gpu_bridge)
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)
@@ -52,6 +57,7 @@ def hardware(monkeypatch):
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: machine.properties)
     monkeypatch.setattr(torch.cuda, "current_stream", lambda device: machine.stream)
     monkeypatch.setattr(torch.cuda, "default_stream", lambda device: 0)
+    monkeypatch.setattr(torch.cuda, "_lazy_init", lambda: pytest.fail("initialized real CUDA"))
     monkeypatch.setattr(nvml, "driver_version", lambda: machine.driver)
     # Some CPU CI wheels do not ship the packed dtype or recipe API.
     monkeypatch.setattr(torch, "float4_e2m1fn_x2", torch.uint8, raising=False)
@@ -141,9 +147,9 @@ def test_qualified_sm12_probe_is_cached_across_loads(monkeypatch, validated_stac
     assert len(probes) == 2
 
 
-def test_wsl2_refuses_a_windows_driver_that_meets_the_native_linux_floor(monkeypatch, hardware, probes, caplog):
+def test_wsl2_refuses_a_windows_driver_that_meets_the_native_linux_floor(hardware, probes, caplog):
     hardware.arch = "x86_64"
-    hardware.driver = "621.47"
+    hardware.driver = "621.48"
     hardware.properties.name = "NVIDIA GeForce RTX 5090"
     hardware.properties.minor = 0
     device = torch.device("cuda:0")
@@ -151,24 +157,252 @@ def test_wsl2_refuses_a_windows_driver_that_meets_the_native_linux_floor(monkeyp
     assert caps.static_refusal_reason(device) is None
     assert caps.check_launch(_key())
 
-    with monkeypatch.context() as patch:
-        patch.setattr(platform, "release", lambda: "6.18.58.1-microsoft-standard-WSL2")
-        reason = caps.static_refusal_reason(device)
-        assert reason is not None and "WSL2" in reason and "Windows host driver" in reason
+    hardware.release = "6.18.58.1-microsoft-standard-WSL2"
+    reason = caps.static_refusal_reason(device)
+    assert reason is not None and "Windows host driver 621.47" in reason and "621.48" in reason
+    for _ in range(2):
+        key = _key()
+        assert not caps.check_launch(key)
+        assert not caps._native_compute_available(key)
+    assert not probes
+    (message,) = _messages(caplog)
+    assert reason in message
 
-        patch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA on WSL2"))
-        for _ in range(2):
-            key = _key()
-            assert not caps.check_launch(key)
-            assert not caps._native_compute_available(key)
-        assert probes == []
-        (message,) = _messages(caplog)
-        assert reason in message
 
-    assert caps.static_refusal_reason(device) is None
-    key = _key()
-    assert caps._native_compute_available(key)
+@pytest.fixture(
+    params=[
+        pytest.param(("aarch64", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", 1), id="n1x"),
+        pytest.param(("x86_64", "NVIDIA GeForce RTX 5090", 0), id="5090"),
+    ]
+)
+def wsl2_stack(monkeypatch, hardware, request):
+    hardware.release = "6.18.58.1-microsoft-standard-WSL2"
+    hardware.driver = "621.47"
+    hardware.arch, hardware.properties.name, hardware.properties.minor = request.param
+    monkeypatch.setattr(health, "matmul_health", health.NVFP4MatmulHealth())
+    monkeypatch.setattr(
+        matmul, "importlib", SimpleNamespace(import_module=lambda name: SimpleNamespace(__version__="3.8.0"))
+    )
+    matmul._fused_device_qualified.cache_clear()
+    yield hardware
+    matmul._fused_device_qualified.cache_clear()
+
+
+class _SimulatedCudaActivation(torch.Tensor):
+    @property
+    def device(self):
+        return torch.device("cuda:0")
+
+
+@pytest.mark.parametrize(
+    "wsl2_stack",
+    [
+        pytest.param(("x86_64", f"NVIDIA GeForce RTX {model}", 0), id=model.replace(" ", "-"))
+        for model in ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
+    ],
+    indirect=True,
+)
+def test_wsl2_admits_each_listed_desktop_rtx_50_name(monkeypatch, wsl2_stack, probes):
+    monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
+    x = torch.empty((1, 64), dtype=torch.bfloat16, device="meta").as_subclass(_SimulatedCudaActivation)
+
+    assert caps.static_refusal_reason(x.device) is None
+    assert matmul.can_use_nvfp4_matmul(x, 64)
+    (key,) = probes
+    assert caps.check_launch(key)
+
+
+@pytest.mark.parametrize(
+    "release", ["6.18.58.1-microsoft-standard-WSL2", "6.18.58-microsoft-standard-wsl2"], ids=["four", "three"]
+)
+def test_wsl2_native_is_opt_in_and_keeps_live_execution_checks(monkeypatch, wsl2_stack, probes, caplog, release):
+    wsl2_stack.release = release
+    x = torch.empty((1, 64), dtype=torch.bfloat16, device="meta").as_subclass(_SimulatedCudaActivation)
+    monkeypatch.setattr(matmul, "_nvfp4_compute_override", False)
+    assert not matmul.can_use_nvfp4_matmul(x, 64)
+    assert not probes
+
+    matmul.set_nvfp4_compute_enabled(True)
+    assert caps.static_refusal_reason(x.device) is None
+    assert not probes
+    assert matmul.can_use_nvfp4_matmul(x, 64)
+    (key,) = probes
+    assert matmul._fused_activation_qualified(x) is True
+    assert torch_builds.nvfp4_driver_for_build() is None
+    assert not _messages(caplog)
+    assert not matmul.can_use_nvfp4_matmul(x.to(torch.float16), 64)
+
+    wsl2_stack.stream = 1
+    assert not caps.check_launch(key)
+    wsl2_stack.stream = 0
+    wsl2_stack.count = 2
+    assert not caps.check_launch(key)
+    wsl2_stack.count = 1
+    assert matmul.can_use_nvfp4_matmul(x, 64)
     assert probes == [key]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    ["wsl1", "custom-wsl-release", "custom-wsl-dxg", "other-arch", "torch", "torch-normalized", "cuda", "hip"],
+)
+def test_wsl_requires_the_qualified_guest_build_before_cuda_lookup(monkeypatch, wsl2_stack, probes, condition):
+    match condition:
+        case "wsl1":
+            wsl2_stack.release = "4.4.0-19041-Microsoft"
+        case "custom-wsl-release":
+            wsl2_stack.release = "6.18.58.1-custom-WSL2"
+        case "custom-wsl-dxg":
+            wsl2_stack.release = "6.18.58.1-generic"
+            wsl2_stack.wsl_gpu_bridge = True
+        case "other-arch":
+            wsl2_stack.arch = "riscv64"
+        case "torch":
+            monkeypatch.setattr(torch, "__version__", "2.14.1+cu131")
+        case "torch-normalized":
+            monkeypatch.setattr(torch, "__version__", torch.torch_version.TorchVersion("2.14.01+cu130"))
+        case "cuda":
+            monkeypatch.setattr(torch.version, "cuda", "13.4")
+        case "hip":
+            monkeypatch.setattr(torch.version, "hip", "7.0")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA"))
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: pytest.fail("queried GPU"))
+    key = _key()
+    assert not caps.check_launch(key)
+    assert not caps._native_compute_available(key)
+    assert not matmul._fused_device_qualified(0)
+    assert not probes
+    reason = caps.static_refusal_reason(key.device)
+    assert reason is not None and repr(wsl2_stack.release) in reason
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        pytest.param("", id="missing"),
+        pytest.param("-microsoft-standard-WSL2", id="suffix-only"),
+        pytest.param("garbage-microsoft-standard-WSL2", id="text-prefix"),
+        pytest.param("custom6.18.58.1-microsoft-standard-WSL2", id="vendor-text-prefix"),
+        pytest.param("6.18.58.1-custom-microsoft-standard-WSL2", id="custom-prefix"),
+        pytest.param("6x18x58x1-microsoft-standard-WSL2", id="wrong-separators"),
+        pytest.param("6-microsoft-standard-WSL2", id="major-only"),
+        pytest.param("6.18-microsoft-standard-WSL2", id="two-components"),
+        pytest.param("6.18.58.1.1-microsoft-standard-WSL2", id="extra-component"),
+        pytest.param("６.18.58.1-microsoft-standard-WSL2", id="non-ascii-number"),
+        pytest.param("6.18.58.1-microsoft-standard-WSL2\n", id="trailing-newline"),
+    ],
+)
+def test_wsl_requires_the_full_standard_kernel_release_before_cuda_lookup(monkeypatch, wsl2_stack, probes, release):
+    wsl2_stack.release = release
+    wsl2_stack.wsl_gpu_bridge = True
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA"))
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda device: pytest.fail("queried GPU"))
+    key = _key()
+    assert not caps._native_compute_available(key)
+    assert not matmul._fused_device_qualified(0)
+    assert not probes
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("NVIDIA GB10", id="gb10"),
+        pytest.param("NVIDIA RTX Spark N1X", id="short-spark"),
+        pytest.param("NVIDIA GeForce RTX 5090 Laptop GPU", id="laptop"),
+        pytest.param("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", id="workstation"),
+        pytest.param("NVIDIA GeForce RTX 5070 SUPER", id="unlisted-desktop"),
+        pytest.param("NVIDIA GeForce RTX 5090 d v2", id="wrong-case"),
+        pytest.param("NVIDIA GeForce RTX 5090 ", id="trailing-space"),
+        pytest.param("", id="empty"),
+    ],
+)
+def test_wsl2_requires_the_exact_qualified_gpu_name(wsl2_stack, probes, name):
+    wsl2_stack.properties.name = name
+    key = _key()
+    assert not caps.check_launch(key)
+    assert not caps._native_compute_available(key)
+    assert not matmul._fused_device_qualified(0)
+    assert not probes
+
+
+@pytest.mark.parametrize("condition", ["other-sm", "bool-minor", "text-minor", "float-major"])
+def test_wsl2_requires_the_qualified_gpu_compute_capability(wsl2_stack, probes, condition):
+    properties = wsl2_stack.properties
+    match condition:
+        case "other-sm":
+            properties.major = 13
+        case "bool-minor":
+            properties.minor = bool(properties.minor)
+        case "text-minor":
+            properties.minor = str(properties.minor)
+        case "float-major":
+            properties.major = float(properties.major)
+    key = _key()
+    assert not caps.check_launch(key)
+    assert not caps._native_compute_available(key)
+    assert not matmul._fused_device_qualified(0)
+    assert not probes
+
+
+@pytest.mark.parametrize("mismatch", ["architecture", "name", "sm"])
+def test_wsl2_refuses_crossed_qualified_profiles(monkeypatch, wsl2_stack, probes, mismatch):
+    properties = wsl2_stack.properties
+    other_arch, other_name, other_minor = (
+        ("x86_64", "NVIDIA GeForce RTX 5090", 0)
+        if wsl2_stack.arch == "aarch64"
+        else ("aarch64", "NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", 1)
+    )
+    match mismatch:
+        case "architecture":
+            wsl2_stack.arch = other_arch
+        case "name":
+            properties.name = other_name
+        case "sm":
+            properties.minor = other_minor
+
+    monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
+    x = torch.empty((1, 64), dtype=torch.bfloat16, device="meta").as_subclass(_SimulatedCudaActivation)
+    reason = caps.static_refusal_reason(x.device)
+    assert not caps.check_launch(_key())
+    assert not matmul.can_use_nvfp4_matmul(x, 64)
+    assert not matmul._fused_activation_qualified(x)
+    assert not probes
+    expected_device, expected_sm = (
+        ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "12.1")
+        if wsl2_stack.arch == "aarch64"
+        else ("a listed GeForce RTX 50-series desktop GPU", "12.0")
+    )
+    assert reason is not None and f"{expected_device} with SM {expected_sm}" in reason
+    assert f"{properties.name} with capability (12, {properties.minor})" in reason
+
+
+@pytest.mark.parametrize("attribute", ["name", "major", "minor"])
+def test_wsl2_decodes_if_a_required_gpu_property_is_missing(monkeypatch, wsl2_stack, probes, attribute):
+    delattr(wsl2_stack.properties, attribute)
+    monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
+    x = torch.empty((1, 64), dtype=torch.bfloat16, device="meta").as_subclass(_SimulatedCudaActivation)
+    weight = torch.empty((128, 32), dtype=torch.uint8)
+    scale = torch.empty((128, 4), dtype=torch.float8_e4m3fn)
+    decoded = torch.ones((1, 128))
+    assert not matmul.can_use_nvfp4_matmul(x, 64)
+    observed = matmul.nvfp4_native_linear(x, weight, scale, torch.tensor(1.0), None, fallback=lambda inputs: decoded)
+    assert observed is decoded
+    assert not matmul._fused_activation_qualified(x)
+    assert not probes
+
+
+@pytest.mark.parametrize(
+    "driver", [None, "580.178.04", "621.46", "621.48", "621.47.0", "0621.47", " 621.47", "unknown", 62147]
+)
+def test_wsl2_requires_the_exact_qualified_windows_host_driver(wsl2_stack, probes, driver):
+    wsl2_stack.driver = driver
+    key = _key()
+    reason = caps.static_refusal_reason(key.device)
+    assert not caps.check_launch(key)
+    assert not caps._native_compute_available(key)
+    assert not matmul._fused_device_qualified(0)
+    assert not probes
+    assert reason is not None and "Windows host driver 621.47" in reason and f"reported {driver!r}" in reason
 
 
 @pytest.mark.parametrize("condition", ["torch-build", "cuda-runtime", "os", "platform-architecture", "driver"])
@@ -252,7 +486,7 @@ def test_driver_versions_are_strict_and_compared_by_numeric_component(
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
 
-    refusal = caps._device_stack_refusal((12, 1), driver)
+    refusal = caps._device_stack_refusal(hardware.properties.name, (12, 1), driver)
 
     assert (refusal is None) is admitted
 

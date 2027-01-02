@@ -9,6 +9,7 @@ from torch._subclasses.fake_tensor import FakeTensorMode
 from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization import torch_builds
 from invokeai.backend.quantization.nvfp4_capability import _CapabilityKey
 from scripts import benchmark_nvfp4 as bench
 
@@ -71,6 +72,8 @@ _QWEN_SINGLE_PROFILES = (
 def profiled_stack(monkeypatch):
     monkeypatch.setattr(tuning.platform, "system", lambda: "Linux")
     monkeypatch.setattr(tuning.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(tuning.platform, "release", lambda: "6.8.0-52-generic")
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: False)
     monkeypatch.setattr(torch.version, "git_version", "torch-commit")
     monkeypatch.setattr(tuning, "version", lambda name: {"triton": "3.8.0"}[name])
     tuning.stack_fingerprint.cache_clear()
@@ -162,6 +165,42 @@ def gb10_build(monkeypatch, profiled_stack):
     monkeypatch.setattr(torch.version, "git_version", tuning._GB10_STACK.torch_commit)
     tuning.stack_fingerprint.cache_clear()
     return replace(context, identity=("NVIDIA GB10", "uuid"))
+
+
+@pytest.mark.parametrize(
+    ("machine", "native_gpu", "native_sm", "native_driver"),
+    [
+        pytest.param("aarch64", "NVIDIA GB10", (12, 1), "580.178.04", id="spark-n1x"),
+        pytest.param("x86_64", "NVIDIA GeForce RTX 5090", (12, 0), "620.85.02", id="rtx-5090"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("release", "gpu_bridge"),
+    [
+        pytest.param("6.18.58.1-microsoft-standard-WSL2", False, id="standard"),
+        pytest.param("6.18.58.1-custom-WSL2", False, id="custom-marker"),
+        pytest.param("6.18.58.1-custom", True, id="dxg-only"),
+    ],
+)
+def test_wsl2_does_not_inherit_native_release_profiles(
+    monkeypatch, gb10_build, machine, native_gpu, native_sm, native_driver, release, gpu_bridge
+):
+    monkeypatch.setattr(tuning.platform, "machine", lambda: machine)
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: pytest.fail("release profile check queried a device"))
+    native = replace(gb10_build, identity=(native_gpu, "uuid"), capability=native_sm, driver=native_driver)
+    native_profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", native_profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", native_profiles)
+    assert tuning.has_triton_profiles("single", context=native)
+    assert tuning.has_calibrated_qwen_group() is (machine == "aarch64")
+
+    monkeypatch.setattr(tuning.platform, "release", lambda: release)
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: gpu_bridge)
+    wsl_profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", wsl_profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", wsl_profiles)
+    assert not tuning.has_calibrated_qwen_group()
+    assert not any(tuning.has_triton_profiles(stage) for stage in ("single", "group", "cross"))
 
 
 def test_gb10_release_profile_selects_only_the_measured_variant(monkeypatch, gb10_build):

@@ -11,6 +11,7 @@ from invokeai.backend.quantization import nvfp4_capability as caps
 from invokeai.backend.quantization import nvfp4_health as health
 from invokeai.backend.quantization import nvfp4_matmul as matmul
 from invokeai.backend.quantization import nvfp4_tuning as tuning
+from invokeai.backend.quantization import torch_builds
 from scripts import nvfp4_rtx50_profiles
 
 _DESKTOP_MODELS = ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
@@ -48,6 +49,7 @@ def hardware(monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: stack.system)
     monkeypatch.setattr(platform, "machine", lambda: stack.machine)
     monkeypatch.setattr(platform, "release", lambda: stack.release)
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: False)
     monkeypatch.setattr(torch, "__version__", "2.14.1+cu130")
     monkeypatch.setattr(torch.version, "cuda", "13.0")
     monkeypatch.setattr(torch.version, "hip", None)
@@ -230,13 +232,17 @@ def test_cpu_unsupported_torch_and_disabled_compute_refuse_before_cuda(hardware,
         nvfp4_rtx50_profiles.require_stack(device)
 
 
-def test_wsl_has_no_release_table_and_refuses_before_cuda(hardware, monkeypatch):
-    device, _, stack = hardware
-    stack.release = "6.8.0-microsoft-standard-WSL2"
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA on an unsupported platform"))
+@pytest.mark.parametrize("device_name", ["cuda", "cuda:0"], ids=["implicit-index", "explicit-index"])
+def test_wsl_has_no_release_table_and_refuses_before_cuda(hardware, monkeypatch, device_name):
+    device, gpu, stack = hardware
+    gpu.name = "NVIDIA GeForce RTX 5090"
+    stack.release, stack.driver = "6.18.58.1-microsoft-standard-WSL2", "621.47"
+    assert caps.static_refusal_reason(device) is None
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: pytest.fail("queried CUDA without release profiles"))
     assert _install_release_profiles(monkeypatch) == {}
-    with pytest.raises(RuntimeError, match="Native NVFP4 is unavailable"):
-        nvfp4_rtx50_profiles.require_stack(device)
+    with pytest.raises(RuntimeError, match="No desktop RTX 50 release profiles are loaded"):
+        nvfp4_rtx50_profiles.require_stack(torch.device(device_name))
     assert stack.probes == []
 
 

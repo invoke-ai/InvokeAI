@@ -13,7 +13,12 @@ from invokeai.backend.quantization.nvfp4_capability import (
     _device_identity,
     safe_nvfp4_execution_context,
 )
-from invokeai.backend.quantization.torch_builds import is_linux_gb10_build, is_windows_n1x_build
+from invokeai.backend.quantization.torch_builds import (
+    RTX50_DESKTOP_DEVICE_NAMES,
+    is_linux_gb10_build,
+    is_windows_n1x_build,
+    is_wsl,
+)
 from invokeai.backend.util.logging import InvokeAILogger
 
 logger = InvokeAILogger.get_logger(__name__)
@@ -283,7 +288,7 @@ def _rtx50_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Sta
         StackFingerprint(
             system,
             machine,
-            f"NVIDIA GeForce RTX {model}",
+            name,
             (12, 0),
             driver,
             cuda,
@@ -293,13 +298,15 @@ def _rtx50_release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Sta
             triton_build,
             layout_revision,
         )
-        for model in ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
+        for name in RTX50_DESKTOP_DEVICE_NAMES
         for driver in drivers
     ]
     return {"single": dict.fromkeys(stacks, single), "group": dict.fromkeys(stacks, groups)}
 
 
 def _release_profiles() -> dict[StageKind, dict[StackFingerprint, dict[Stage, tuple[Tile, ...]]]]:
+    if is_wsl():
+        return {}
     if is_windows_n1x_build():
         return _n1x_release_profiles()
     if not is_linux_gb10_build():

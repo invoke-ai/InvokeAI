@@ -142,7 +142,7 @@ when the model is fully resident. Native NVFP4 and INT8 compute use the same mat
 
 ## Measured configurations
 
-These are measurements on the stated hardware, not guarantees for other systems, models or settings. Native NVFP4 is limited to the platform and software stacks under [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility), including their minimum driver versions. Other configurations use decoded weights.
+These are measurements on the stated hardware, not guarantees for other systems, models or settings. Native NVFP4 is limited to the platform and software stacks under [Native eligibility](/configuration/optimization/nvfp4-compute/#native-eligibility), including the listed driver requirements. Other configurations use decoded weights.
 
 **Z-Image Turbo on Windows 11 x64 with an RTX 5090.** The test used saved quantized copies, driver 621.47, PyTorch 2.14.1+cu130 and nine Euler steps per image. The table compares warm graph execution times for the dog prompt at both resolutions. PSNR measures pixel similarity to the BF16 image at the same seed. The teapot prompt used a different fixed seed and was tested at 1024×1024. [Community benchmark](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8130089110)
 

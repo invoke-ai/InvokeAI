@@ -25,6 +25,8 @@ def require_stack(device: torch.device) -> StackFingerprint:
         raise RuntimeError("Enable native NVFP4 compute before validating desktop RTX 50 profiles")
     if device.type != "cuda" or not caps.safe_nvfp4_execution_context():
         raise RuntimeError(f"Native NVFP4 is unavailable on {device} with torch {torch.__version__}")
+    if not tuning.has_triton_profiles("group"):
+        raise RuntimeError("No desktop RTX 50 release profiles are loaded for this software stack")
     device = TorchDevice.normalize(device)
     context = caps._capability_key_for(device, torch.bfloat16)
     stack = tuning.stack_fingerprint(context)

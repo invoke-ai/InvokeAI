@@ -2,7 +2,7 @@
 title: Requisitos de hardware
 sidebar:
   order: 1
-lastUpdated: 2026-12-28
+lastUpdated: 2027-01-02
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -144,7 +144,9 @@ Diferencias con Windows x64, todas debidas a que el paquete subyacente no tiene 
 
 Se ha probado la generación con GPU en sistemas Spark Linux y Windows ARM64; la instalación y las rutas de código de CPU también se prueban en CI en runners de Windows ARM64.
 
-La comunidad probó el cálculo nativo NVFP4 en una RTX 5080 con Linux y un perfil de validación temporal, y en una RTX 5090 con Windows 11 y compilaciones sin modificar. La compatibilidad de otras GPU que cumplen los mismos requisitos de arquitectura y software se infiere de esas pruebas. En WSL2, InvokeAI usa pesos NVFP4 decodificados para la inferencia. El cálculo nativo NVFP4 requiere validar el controlador del host específicamente para WSL2. Consulta [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
+La comunidad probó el cálculo nativo NVFP4 en una RTX 5080 con Linux y un perfil de validación temporal, y en una RTX 5090 con Windows 11 y compilaciones sin modificar. En instalaciones nativas de Linux y Windows, la compatibilidad de otras GPU que cumplen los mismos requisitos de arquitectura y software se infiere de esas pruebas.
+
+En WSL2 se puede activar el cálculo nativo NVFP4 en el RTX Spark N1X (ARM64, SM 12.1) y las GPU GeForce RTX serie 50 de escritorio que figuran en la lista (x86_64, SM 12.0). Estas configuraciones requieren la versión exacta `621.47` del controlador del host de Windows. El N1X y la RTX 5090 de escritorio se probaron directamente en WSL2. La compatibilidad de las demás GPU de escritorio incluidas en la lista se infiere de su capacidad de cómputo compartida y está sujeta a comprobaciones en tiempo de ejecución. Las demás configuraciones de WSL2 usan pesos decodificados. Consulta la lista de GPU y los requisitos del sistema invitado en [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility).
 
 #### Windows: DLL de Nvidia cuDNN
 

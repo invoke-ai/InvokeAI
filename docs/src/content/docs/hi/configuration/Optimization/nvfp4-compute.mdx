@@ -1,7 +1,7 @@
 ---
 title: NVFP4 गणना
 description: योग्य हार्डवेयर पर समर्थित NVFP4 layers को native FP4 matrix multiplication से चलाएँ।
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 sidebar:
   order: 8
 ---
@@ -43,9 +43,6 @@ Native compute अलग setting है और केवल Blackwell capability
 InvokeAI केवल default CUDA stream पर BF16 inference और एक visible GPU के साथ native multiplication आज़माता है।
 इसके लिए Blackwell compute capability SM 12.x (अभी SM 12.0 और 12.1) चाहिए।
 
-WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्तेमाल करता है। NVML Windows host का driver बताता है,
-इसलिए native NVFP4 के लिए WSL2 पर अलग से जाँच ज़रूरी है।
-
 | OS | CPU architecture | PyTorch | CUDA | न्यूनतम NVIDIA driver |
 | --- | --- | --- | --- | --- |
 | Linux | aarch64 | `2.14.1+cu130` | 13.0 | 580.178.04 |
@@ -53,10 +50,25 @@ WSL2 पर InvokeAI inference के लिए decoded NVFP4 weights इस्�
 | Windows | ARM64 | `2.14.0+cu134` | 13.4 | 621.47 |
 | Windows | x86_64 | `2.14.1+cu130` | 13.0 | 621.47 |
 
-तालिका में PyTorch के सुरक्षित native `scaled_mm` पथ की शर्तें दी गई हैं। InvokeAI रनटाइम पर जाँचता है कि OS,
+तालिका में native Linux और Windows पर PyTorch के सुरक्षित `scaled_mm` पथ की शर्तें दी गई हैं। InvokeAI रनटाइम पर जाँचता है कि OS,
 CPU architecture, PyTorch और CUDA तालिका से मेल खाते हैं और ड्राइवर का वर्शन दिए गए न्यूनतम वर्शन के बराबर
 या उससे नया है। ड्राइवर का वर्शन पुराना हो, उपलब्ध न हो या उसका फ़ॉर्मैट अमान्य हो, तो InvokeAI decoded weights
 इस्तेमाल करता है।
+
+**WSL2.** `nvfp4_compute: true` होने पर PyTorch का सुरक्षित `scaled_mm` पथ aarch64 Linux guest में NVIDIA
+RTX Spark N1X (6144-कोर Blackwell RTX GPU, SM 12.1) के साथ उपलब्ध है। x86_64 Linux guest में यह desktop
+NVIDIA GeForce RTX 5050, 5060, 5060 Ti, 5070, 5070 Ti, 5080, 5090, 5090 D और 5090 D v2 (SM 12.0)
+के साथ उपलब्ध है।
+
+दोनों के लिए Microsoft के standard WSL2 kernel का वर्शन फ़ॉर्मैट, PyTorch `2.14.1+cu130` और CUDA 13.0
+चाहिए। HIP runtime नहीं होना चाहिए। NVML में Windows host के driver का वही जाँचा गया वर्शन `621.47`
+दिखना चाहिए। N1X और desktop RTX 5090 का सीधे WSL2 में परीक्षण किया गया। बाकी आठ desktop GPU की
+योग्यता उनकी साझा SM 12.0 क्षमता से अनुमानित है और रनटाइम जाँचों पर निर्भर करती है। लैपटॉप GPU, RTX PRO
+और सूची में शामिल न किए गए दूसरे डिवाइस WSL2 में decoded weights इस्तेमाल करते हैं। यही नियम उन सिस्टम
+पर भी लागू है जो guest या driver की शर्तें पूरी नहीं करते। WSL2 में Triton multiplication की ट्यून की गई
+प्रोफ़ाइल इस्तेमाल नहीं होतीं।
+जाँच की प्रक्रिया के लिए
+[WSL2 पर desktop RTX 50 सीरीज़](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2) देखें।
 
 Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम पर सीधे परीक्षण किए। x86_64 पर समुदाय ने SM 12.0 वाले दो कार्ड जाँचे।
 [Linux पर RTX 5080 के परीक्षण](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) में अस्थायी qualification profile इस्तेमाल हुई।
@@ -64,7 +76,7 @@ Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम �
 `531de1bb89` पर हार्डवेयर और कर्नेल के 52 परीक्षण पास हुए। `c96783c30f` पर ड्राइवर 621.47 के साथ
 Z-Image Turbo ने native NVFP4 और fused activation packing का इस्तेमाल किया।
 
-इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
+Native Linux और Windows में इन शर्तों को पूरा करने वाले दूसरे GPU के लिए समर्थन का अनुमान [NVIDIA की GPU आर्किटेक्चर तालिका](https://developer.nvidia.com/cuda/gpus)
 और जाँचे गए सॉफ़्टवेयर संयोजनों से लगाया गया है। सभी नए ड्राइवरों को सीधे नहीं जाँचा गया है। SM 10.x और 11.x, दूसरी software combinations, unsupported layouts और validation memory सीमा से बड़ी layers decoded weights इस्तेमाल करती हैं। एक से अधिक visible GPU होने पर भी decoded weights इस्तेमाल होते हैं। Checkpoint का `full_precision_matrix_mult` संकेत उस layer को decoded path पर रखता है, `fp8_compute_full_precision_hints: false` होने पर भी।
 
 `nvfp4_compute: true` होने पर InvokeAI अपने-आप Triton multiplication चुनता है, यदि प्रोजेक्शन का आकार और डिवाइस
@@ -100,15 +112,16 @@ PyTorch बिल्ड और कमिट, CUDA वर्शन और Triton 
 प्रोजेक्शन का आकार बदल सकता है। ठीक मेल खाने वाली प्रोफ़ाइल के बिना योग्य प्रोजेक्शन PyTorch का सुरक्षित
 `scaled_mm` पथ इस्तेमाल करते हैं।
 
-दोनों ARM64 सिस्टम पर InvokeAI Krea-2 के मुख्य ब्लॉक में K/V और gate/up प्रोजेक्शन को समूह में चलाता है। Z-Image के
+प्रोफ़ाइल वाले native Linux और Windows ARM64 सिस्टम पर InvokeAI Krea-2 के मुख्य ब्लॉक में K/V और gate/up प्रोजेक्शन को समूह में चलाता है। Z-Image के
 joint blocks और image refiners में यह Q/K/V और feed-forward इनपुट प्रोजेक्शन को समूह में चलाता है। Z-Image के
 context refiners में प्रोजेक्शन अलग-अलग चलते हैं। N1X पर 1024×1024 के लिए image refiner के दोनों feed-forward
 प्रोजेक्शन भी अलग-अलग चलते हैं।
 
 N1X पर LTX-2.5 के अलग से चलने वाले ऑडियो आउटपुट और Triton प्रोफ़ाइल के दायरे से बाहर के अन्य योग्य प्रोजेक्शन
-PyTorch का सुरक्षित `scaled_mm` पथ इस्तेमाल करते हैं। इसमें योग्य RTX 50 सीरीज़ लैपटॉप GPU और मेल खाती
-प्रोफ़ाइल के बिना अन्य योग्य Blackwell कॉन्फ़िगरेशन शामिल हैं। RAM से स्ट्रीम की गई या अडैप्टर से बदली गई लेयर भी योग्य
-होने पर यही पथ इस्तेमाल करती हैं। AMD GPU और native NVFP4 की शर्तें पूरी न करने वाले अन्य सिस्टम पर decoded
+PyTorch का सुरक्षित `scaled_mm` पथ इस्तेमाल करते हैं। Native Linux और Windows में इसमें योग्य RTX 50 सीरीज़
+लैपटॉप GPU और मेल खाती प्रोफ़ाइल के बिना अन्य योग्य Blackwell कॉन्फ़िगरेशन शामिल हैं। RAM से स्ट्रीम की गई
+या अडैप्टर से बदली गई लेयर भी योग्य होने पर यही पथ इस्तेमाल करती हैं। AMD GPU और native NVFP4 की शर्तें
+पूरी न करने वाले अन्य सिस्टम पर decoded
 weights इस्तेमाल होते हैं। दोनों native पथों पर पहली बार इस्तेमाल के समय जाँच होती है और स्केल भी जाँचे जाते हैं।
 Triton में सुधार योग्य त्रुटि आने पर InvokeAI सुरक्षित पथ से गणना दोबारा करता है।
 [Triton NVFP4 की जाँच](/development/guides/qualify-nvfp4-triton/) देखें।
@@ -148,6 +161,14 @@ InvokeAI पहले GPU पर एक छोटा multiplication आज़म
 ## मापे गए परिणाम
 
 **Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** Native NVFP4 का समय, छवि की समानता और checkpoint का आकार जानने के लिए [BF16, scaled FP8 और INT8 के साथ तुलना](/configuration/optimization/fp8-storage/#measured-configurations) देखें।
+
+**WSL2 पर RTX 5090 के साथ Z-Image Turbo।** पूरी तुलना में 1024×1024 और 2048×2048 पर जाँचे गए प्रॉम्प्ट
+और रिज़ॉल्यूशन के चार अलग-अलग संयोजनों में से तीन में native और decoded NVFP4, दोनों मूल BF16 छवियों की
+तुलना में PSNR के 20 dB लक्ष्य तक नहीं पहुँचे। मॉडल को कैश से हटाकर दोबारा लोड करने का असर BF16 के मापे गए समय पर पड़ा।
+[पूरी छवि जनरेशन के परिणाम](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
+`b53edceeb9` पर 1024×1024 के अलग परीक्षण में सुरक्षित native execution और त्रुटि से उबरने की पुष्टि हुई।
+उस परीक्षण में decoded और native मोड की एक-एक छवि की तुलना की गई।
+[दोबारा किए गए परीक्षण के परिणाम](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8313408814)
 
 **Linux x86_64 पर RTX 5080 के साथ Z-Image Turbo।** असली चेकपॉइंट वेट और सिंथेटिक कंडीशनिंग के साथ छह
 प्रोफ़ाइल के आउटपुट और वॉर्मअप के बाद GPU मेमोरी का अधिकतम इस्तेमाल PyTorch के सुरक्षित पथ के बराबर रहे।
