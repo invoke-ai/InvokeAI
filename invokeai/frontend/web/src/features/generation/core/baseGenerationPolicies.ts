@@ -35,6 +35,7 @@ import type {
   VaeModelConfig,
 } from './types';
 
+import { getAutoInpaintIssues, supportsAutoInpaint } from './autoInpaint';
 import {
   getCompatibleDiffusersComponentSource,
   isBundledMainForBase,
@@ -519,6 +520,7 @@ export const getGenerationUiPolicy = (model: GenerateModelConfig | undefined) =>
     // Show PiD controls on supported bases even while PiD is disabled.
     pidVisible: getIsPidSupportedBase(model?.base),
     refinerVisible: isRefinerSupported(model),
+    autoInpaintVisible: supportsAutoInpaint(model),
     // Both Qwen-Image text encoders take the quantization choice; no other family's encoder does.
     encoderQuantizationVisible: model?.type === 'main' && model.base === 'qwen-image',
     krea2ReferenceKvCacheVisible: model?.type === 'main' && model.base === 'krea-2',
@@ -686,6 +688,9 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     refinerPositiveAestheticScore: DEFAULT_REFINER_POSITIVE_AESTHETIC_SCORE,
     refinerNegativeAestheticScore: DEFAULT_REFINER_NEGATIVE_AESTHETIC_SCORE,
     refinerStart: DEFAULT_REFINER_START,
+    autoInpaintEnabled: false,
+    autoInpaintRules: [],
+    autoInpaintSaveOriginal: false,
     scheduler: defaults.scheduler,
     seamlessXAxis: false,
     seamlessYAxis: false,
@@ -3860,6 +3865,8 @@ export const getGenerateInvocationIssues = (
           ? 'canvasFrame'
           : 'txt2img'
     ),
+    // Only Generate runs Auto inpaint.
+    ...(canvasFrame ? [] : getAutoInpaintIssues(model, values, models)),
     ...(models ? getGenerationModelAvailabilityIssues(model, values, models) : []),
   ];
 };

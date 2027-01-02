@@ -75,7 +75,7 @@ def get_config_dict_or_raise(config_path: Path | set[Path]) -> dict[str, Any]:
             continue
 
         try:
-            with open(p, "r") as file:
+            with open(p, "r", encoding="utf-8") as file:
                 config = json.load(file)
 
             return config

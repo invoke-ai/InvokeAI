@@ -56,6 +56,12 @@ export const createOperationSection = (form: OperationPropertyForm) => {
         ))}
         <Box pt="1">
           <Actions engine={engine} />
+          {/* Mounted before it says anything, so that the notice is announced when it arrives. */}
+          {status?.notice === undefined ? null : (
+            <Text color="fg.muted" pt={status.notice ? '1' : undefined} role="status">
+              {status.notice}
+            </Text>
+          )}
         </Box>
         {error ? (
           <Flex align="flex-start" color="fg.error" gap="1">

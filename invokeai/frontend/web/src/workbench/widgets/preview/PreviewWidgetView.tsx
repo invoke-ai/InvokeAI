@@ -380,12 +380,13 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     if (selectedItem?.kind === 'image' && compareImage) {
       const compareItem = legacyGeneratedImageToGalleryItem(compareImage);
       const swappedOut = swappedOutRef.current;
+      // The page in the listing Preview navigates, which a ranked filmstrip can hold apart from the stamp's.
+      const shownPage = getNavigatedPage(selectedItem);
 
       swappedOutRef.current = {
         boardId: selectedItem.boardId,
         key: toGalleryItemKey(selectedItem),
-        // The page in the listing Preview navigates, which a ranked filmstrip can hold apart from the stamp's.
-        page: getNavigatedPage(selectedItem),
+        page: shownPage,
         queryKey: navigationQueryKey,
       };
       if (
@@ -396,7 +397,8 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
       ) {
         selectGalleryItemAtPage(compareItem, swappedOut.page);
       } else {
-        selectPreviewItem(compareItem);
+        // An image no listing holds (an intermediate) is then stepped from where its partner stood.
+        selectPreviewItem(compareItem, shownPage);
       }
       gallery.setCompareItem(selectedItem);
     }

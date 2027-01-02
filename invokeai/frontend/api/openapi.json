@@ -2107,6 +2107,9 @@
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                     },
                     {
@@ -2765,6 +2768,9 @@
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                     },
                     {
@@ -3421,6 +3427,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -4123,6 +4132,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -4852,6 +4864,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -6877,6 +6892,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -23383,6 +23401,9 @@
             "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
           },
           {
+            "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+          },
+          {
             "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
           },
           {
@@ -24114,6 +24135,78 @@
         "output": {
           "$ref": "#/components/schemas/ImageCollectionOutput"
         }
+      },
+      "AutoInpaintRuleMetadataField": {
+        "description": "One auto inpaint rule as it ran.",
+        "properties": {
+          "detector": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "The model that found the objects."
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The classes looked for, for a detector with classes.",
+            "title": "Labels"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What was looked for, for a detector that reads text.",
+            "title": "Text"
+          },
+          "prompt": {
+            "default": "",
+            "description": "The rule's own prompt, empty when it has none.",
+            "title": "Prompt",
+            "type": "string"
+          },
+          "use_main_prompt": {
+            "description": "Whether objects were redrawn with the main prompt.",
+            "title": "Use Main Prompt",
+            "type": "boolean"
+          },
+          "strength": {
+            "description": "The denoising strength objects were redrawn with.",
+            "title": "Strength",
+            "type": "number"
+          },
+          "score_threshold": {
+            "description": "The score an object had to reach.",
+            "title": "Score Threshold",
+            "type": "number"
+          },
+          "max_objects": {
+            "description": "How many objects were redrawn at most.",
+            "title": "Max Objects",
+            "type": "integer"
+          },
+          "outline": {
+            "description": "Whether the object's outline was redrawn instead of its box.",
+            "title": "Outline",
+            "type": "boolean"
+          }
+        },
+        "required": ["detector", "use_main_prompt", "strength", "score_threshold", "max_objects", "outline"],
+        "title": "AutoInpaintRuleMetadataField",
+        "type": "object"
       },
       "BaseMetadata": {
         "properties": {
@@ -26036,6 +26129,19 @@
             "default": null,
             "description": "The score associated with the bounding box. In the range [0, 1]. This value is typically set when the bounding box was produced by a detector and has an associated confidence score.",
             "title": "Score"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the detector found in the box.",
+            "title": "Label"
           }
         },
         "required": ["x_min", "x_max", "y_min", "y_max"],
@@ -34720,6 +34826,42 @@
             "orig_required": false,
             "title": "Refiner Start"
           },
+          "auto_inpaint": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AutoInpaintRuleMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The auto inpaint rules that redrew objects in this image",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Auto Inpaint"
+          },
+          "auto_inpaint_original_image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image as it was before auto inpaint; recorded with its width and height",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
           "type": {
             "const": "core_metadata",
             "default": "core_metadata",
@@ -34732,7 +34874,7 @@
         "tags": ["metadata"],
         "title": "Core Metadata",
         "type": "object",
-        "version": "2.12.0",
+        "version": "2.13.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -35143,6 +35285,198 @@
           "$ref": "#/components/schemas/ImageOutput"
         }
       },
+      "CropInpaintRegionInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Cuts one region out of an image, scales it to the redraw size and makes its inpaint mask.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image to cut from.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InpaintRegionField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region to cut out.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "width": {
+            "default": 1024,
+            "description": "The width to redraw at.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1024,
+            "description": "The height to redraw at.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "edge": {
+            "default": 32,
+            "description": "How far around the object is redrawn too, in pixels at the redraw size.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 0,
+            "orig_default": 32,
+            "orig_required": false,
+            "title": "Edge",
+            "type": "integer"
+          },
+          "type": {
+            "const": "crop_inpaint_region",
+            "default": "crop_inpaint_region",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["inpaint", "crop", "mask", "detail"],
+        "title": "Crop Inpaint Region",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/CropInpaintRegionOutput"
+        }
+      },
+      "CropInpaintRegionOutput": {
+        "class": "output",
+        "description": "One region, ready to be redrawn.",
+        "properties": {
+          "image": {
+            "$ref": "#/components/schemas/ImageField",
+            "description": "The cut-out at the redraw size.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "mask": {
+            "$ref": "#/components/schemas/ImageField",
+            "description": "The inpaint mask of the cut-out: black is redrawn, white is kept.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "label": {
+            "description": "What was found in the region.",
+            "field_kind": "output",
+            "title": "Label",
+            "type": "string",
+            "ui_hidden": false
+          },
+          "width": {
+            "description": "The width of the cut-out in pixels.",
+            "field_kind": "output",
+            "title": "Width",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "height": {
+            "description": "The height of the cut-out in pixels.",
+            "field_kind": "output",
+            "title": "Height",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "crop_inpaint_region_output",
+            "default": "crop_inpaint_region_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "image", "mask", "label", "width", "height", "type", "type"],
+        "title": "CropInpaintRegionOutput",
+        "type": "object"
+      },
       "CropLatentsCoreInvocation": {
         "category": "latents",
         "class": "invocation",
@@ -35277,6 +35611,177 @@
         "output": {
           "$ref": "#/components/schemas/LatentsOutput"
         }
+      },
+      "CropMasksInvocation": {
+        "category": "mask",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Cuts each tensor mask to its painted area and saves it as an image. Empty masks are left out.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "masks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TensorField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The masks to cut.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Masks"
+          },
+          "bounding_boxes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BoundingBoxField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The objects the masks belong to, in the same order. Their labels and scores are passed on.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Bounding Boxes"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image the masks were made from. Its transparent pixels are left out of the masks.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "type": {
+            "const": "crop_masks",
+            "default": "crop_masks",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["mask"],
+        "title": "Crop Masks",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/CropMasksOutput"
+        }
+      },
+      "CropMasksOutput": {
+        "class": "output",
+        "description": "Masks cut to their painted areas, and where each one sits.",
+        "properties": {
+          "collection": {
+            "description": "One image per mask, transparent outside the mask. White inside it, or as opaque and bright as the source image is there.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/ImageField"
+            },
+            "title": "Images",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "bounding_boxes": {
+            "description": "Where in its mask each image sits, in the same order.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/BoundingBoxField"
+            },
+            "title": "Bounding Boxes",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "crop_masks_output",
+            "default": "crop_masks_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "collection", "bounding_boxes", "type", "type"],
+        "title": "CropMasksOutput",
+        "type": "object"
       },
       "CvInpaintInvocation": {
         "category": "inpaint",
@@ -36792,6 +37297,195 @@
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
+      },
+      "DetectObjectsInvocation": {
+        "category": "segmentation",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Finds objects in an image and returns their boxes and a mask.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image to search.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "An object detection model, or SAM 3, which finds what a text names.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "ui_model_type": ["object_detector", "sam3"]
+          },
+          "labels": {
+            "default": "",
+            "description": "What to find, separated by commas. Empty finds every class the model knows; Grounding DINO and SAM 3 need text here.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "",
+            "orig_required": false,
+            "title": "Labels",
+            "type": "string"
+          },
+          "score_threshold": {
+            "default": 0.4,
+            "description": "Keep objects that score above this.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "orig_default": 0.4,
+            "orig_required": false,
+            "title": "Score Threshold",
+            "type": "number"
+          },
+          "detection_filter": {
+            "default": "all",
+            "description": "Which of the found objects to keep: all, the largest, or the highest scoring.",
+            "enum": ["all", "largest", "highest_score"],
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "all",
+            "orig_required": false,
+            "title": "Detection Filter",
+            "type": "string"
+          },
+          "max_objects": {
+            "default": 0,
+            "description": "Keep at most this many objects, best score first. 0 keeps all.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 0,
+            "orig_default": 0,
+            "orig_required": false,
+            "title": "Max Objects",
+            "type": "integer"
+          },
+          "separate_masks": {
+            "default": false,
+            "description": "Also return one mask per object in 'masks'.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Separate Masks",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "detect_objects",
+            "default": "detect_objects",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["object detection", "segmentation", "mask", "grounding dino", "rf-detr", "d-fine", "sam3"],
+        "title": "Detect Objects",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/DetectObjectsOutput"
+        }
+      },
+      "DetectObjectsOutput": {
+        "class": "output",
+        "description": "The objects found in an image.",
+        "properties": {
+          "bounding_boxes": {
+            "description": "One box per object, best score first.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/BoundingBoxField"
+            },
+            "title": "Bounding Boxes",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The found objects as one mask: outlines, or boxes if unavailable.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "width": {
+            "description": "The width of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Width",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "height": {
+            "description": "The height of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Height",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "masks": {
+            "description": "One mask per box, in the same order. Empty unless 'separate_masks' is on.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/TensorField"
+            },
+            "title": "Masks",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "detect_objects_output",
+            "default": "detect_objects_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "bounding_boxes", "mask", "width", "height", "masks", "type", "type"],
+        "title": "DetectObjectsOutput",
+        "type": "object"
       },
       "DivideInvocation": {
         "category": "math",
@@ -50064,7 +50758,13 @@
                   "$ref": "#/components/schemas/CropImageToBoundingBoxInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/CropInpaintRegionInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/CropMasksInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -50083,6 +50783,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/DetectObjectsInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/DivideInvocation"
@@ -50392,6 +51095,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/InfillTileInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/InpaintRegionsInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/IntegerBatchInvocation"
@@ -50746,6 +51452,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/PasteImageIntoBoundingBoxInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/PasteInpaintRegionInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/PiDDecoderLoaderInvocation"
@@ -51201,7 +51910,16 @@
                   "$ref": "#/components/schemas/ControlOutput"
                 },
                 {
+                  "$ref": "#/components/schemas/CropInpaintRegionOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/CropMasksOutput"
+                },
+                {
                   "$ref": "#/components/schemas/DenoiseMaskOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/DetectObjectsOutput"
                 },
                 {
                   "$ref": "#/components/schemas/ErnieImageConditioningOutput"
@@ -51328,6 +52046,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/ImagePanelCoordinateOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/InpaintRegionsOutput"
                 },
                 {
                   "$ref": "#/components/schemas/IntegerCollectionOutput"
@@ -51556,6 +52277,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SeamlessModeOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/SegmentAnythingOutput"
                 },
                 {
                   "$ref": "#/components/schemas/SenseNovaConditioningOutput"
@@ -51807,8 +52531,8 @@
       "GroundingDinoInvocation": {
         "category": "segmentation",
         "class": "invocation",
-        "classification": "stable",
-        "description": "Runs a Grounding DINO model. Performs zero-shot bounding-box object detection from a text prompt.",
+        "classification": "deprecated",
+        "description": "Runs a Grounding DINO model. Performs zero-shot bounding-box object detection from a text prompt.\n\nDeprecated: use Detect Objects, which runs an installed model and also returns a mask.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -59303,6 +60027,194 @@
           "$ref": "#/components/schemas/ImageOutput"
         }
       },
+      "InpaintRegionField": {
+        "description": "An object to redraw, and the rectangle around it that is cut out for that.",
+        "properties": {
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The object, as a mask of the whole image with shape [1, H, W]."
+          },
+          "label": {
+            "default": "",
+            "description": "What was found there.",
+            "title": "Label",
+            "type": "string"
+          },
+          "x": {
+            "description": "Left edge of the cut-out in image pixels. Negative when it reaches over the image.",
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Top edge of the cut-out in image pixels. Negative when it reaches over the image.",
+            "title": "Y",
+            "type": "integer"
+          },
+          "width": {
+            "description": "Width of the cut-out in image pixels.",
+            "exclusiveMinimum": 0,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "description": "Height of the cut-out in image pixels.",
+            "exclusiveMinimum": 0,
+            "title": "Height",
+            "type": "integer"
+          }
+        },
+        "required": ["mask", "x", "y", "width", "height"],
+        "title": "InpaintRegionField",
+        "type": "object"
+      },
+      "InpaintRegionsInvocation": {
+        "category": "mask",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Chooses a cut-out around each found object, in the aspect ratio of the size it is redrawn at.\n\nEmpty masks are left out, as are objects too large to be enlarged at that size.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image the objects were found in.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "masks": {
+            "default": [],
+            "description": "One mask per object, as large as the image.",
+            "field_kind": "input",
+            "input": "any",
+            "items": {
+              "$ref": "#/components/schemas/TensorField"
+            },
+            "orig_default": [],
+            "orig_required": false,
+            "title": "Masks",
+            "type": "array"
+          },
+          "bounding_boxes": {
+            "default": [],
+            "description": "The boxes of the same objects, in the same order. Their labels are passed on.",
+            "field_kind": "input",
+            "input": "any",
+            "items": {
+              "$ref": "#/components/schemas/BoundingBoxField"
+            },
+            "orig_default": [],
+            "orig_required": false,
+            "title": "Bounding Boxes",
+            "type": "array"
+          },
+          "width": {
+            "default": 1024,
+            "description": "The width each object is redrawn at.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1024,
+            "description": "The height each object is redrawn at.",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "context": {
+            "default": 2.0,
+            "description": "How large the cut-out is compared to the object. It is narrowed for large objects, so that it is not shrunk to the redraw size.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 1.1,
+            "orig_default": 2.0,
+            "orig_required": false,
+            "title": "Context",
+            "type": "number"
+          },
+          "type": {
+            "const": "inpaint_regions",
+            "default": "inpaint_regions",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["inpaint", "mask", "object detection", "detail"],
+        "title": "Inpaint Regions",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/InpaintRegionsOutput"
+        }
+      },
+      "InpaintRegionsOutput": {
+        "class": "output",
+        "description": "The objects to redraw.",
+        "properties": {
+          "regions": {
+            "description": "One region per object, in the order of the masks. Connect it to a For loop.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/InpaintRegionField"
+            },
+            "title": "Regions",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "inpaint_regions_output",
+            "default": "inpaint_regions_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "regions", "type", "type"],
+        "title": "InpaintRegionsOutput",
+        "type": "object"
+      },
       "Input": {
         "description": "The type of input a field accepts.\n- `Input.Direct`: The field must have its value provided directly, when the invocation and field       are instantiated.\n- `Input.Connection`: The field must have its value provided by a connection.\n- `Input.Any`: The field may have its value provided either directly or by a connection.",
         "enum": ["connection", "direct", "any"],
@@ -61083,7 +61995,13 @@
                 "$ref": "#/components/schemas/CropImageToBoundingBoxInvocation"
               },
               {
+                "$ref": "#/components/schemas/CropInpaintRegionInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -61102,6 +62020,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -61411,6 +62332,9 @@
               },
               {
                 "$ref": "#/components/schemas/InfillTileInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/InpaintRegionsInvocation"
               },
               {
                 "$ref": "#/components/schemas/IntegerBatchInvocation"
@@ -61765,6 +62689,9 @@
               },
               {
                 "$ref": "#/components/schemas/PasteImageIntoBoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/PasteInpaintRegionInvocation"
               },
               {
                 "$ref": "#/components/schemas/PiDDecoderLoaderInvocation"
@@ -62216,7 +63143,16 @@
                 "$ref": "#/components/schemas/ControlOutput"
               },
               {
+                "$ref": "#/components/schemas/CropInpaintRegionOutput"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksOutput"
+              },
+              {
                 "$ref": "#/components/schemas/DenoiseMaskOutput"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsOutput"
               },
               {
                 "$ref": "#/components/schemas/ErnieImageConditioningOutput"
@@ -62343,6 +63279,9 @@
               },
               {
                 "$ref": "#/components/schemas/ImagePanelCoordinateOutput"
+              },
+              {
+                "$ref": "#/components/schemas/InpaintRegionsOutput"
               },
               {
                 "$ref": "#/components/schemas/IntegerCollectionOutput"
@@ -62571,6 +63510,9 @@
               },
               {
                 "$ref": "#/components/schemas/SeamlessModeOutput"
+              },
+              {
+                "$ref": "#/components/schemas/SegmentAnythingOutput"
               },
               {
                 "$ref": "#/components/schemas/SenseNovaConditioningOutput"
@@ -62896,7 +63838,13 @@
                 "$ref": "#/components/schemas/CropImageToBoundingBoxInvocation"
               },
               {
+                "$ref": "#/components/schemas/CropInpaintRegionInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -62915,6 +63863,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -63224,6 +64175,9 @@
               },
               {
                 "$ref": "#/components/schemas/InfillTileInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/InpaintRegionsInvocation"
               },
               {
                 "$ref": "#/components/schemas/IntegerBatchInvocation"
@@ -63578,6 +64532,9 @@
               },
               {
                 "$ref": "#/components/schemas/PasteImageIntoBoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/PasteInpaintRegionInvocation"
               },
               {
                 "$ref": "#/components/schemas/PiDDecoderLoaderInvocation"
@@ -64155,8 +65112,14 @@
           "crop_image_to_bounding_box": {
             "$ref": "#/components/schemas/ImageOutput"
           },
+          "crop_inpaint_region": {
+            "$ref": "#/components/schemas/CropInpaintRegionOutput"
+          },
           "crop_latents": {
             "$ref": "#/components/schemas/LatentsOutput"
+          },
+          "crop_masks": {
+            "$ref": "#/components/schemas/CropMasksOutput"
           },
           "cv_inpaint": {
             "$ref": "#/components/schemas/ImageOutput"
@@ -64172,6 +65135,9 @@
           },
           "depth_anything_depth_estimation": {
             "$ref": "#/components/schemas/ImageOutput"
+          },
+          "detect_objects": {
+            "$ref": "#/components/schemas/DetectObjectsOutput"
           },
           "div": {
             "$ref": "#/components/schemas/IntegerOutput"
@@ -64493,6 +65459,9 @@
           },
           "infill_tile": {
             "$ref": "#/components/schemas/ImageOutput"
+          },
+          "inpaint_regions": {
+            "$ref": "#/components/schemas/InpaintRegionsOutput"
           },
           "integer": {
             "$ref": "#/components/schemas/IntegerOutput"
@@ -64842,6 +65811,9 @@
           "paste_image_into_bounding_box": {
             "$ref": "#/components/schemas/ImageOutput"
           },
+          "paste_inpaint_region": {
+            "$ref": "#/components/schemas/ImageOutput"
+          },
           "pbr_maps": {
             "$ref": "#/components/schemas/PBRMapsOutput"
           },
@@ -64993,7 +65965,7 @@
             "$ref": "#/components/schemas/ImageCollectionOutput"
           },
           "segment_anything": {
-            "$ref": "#/components/schemas/MaskOutput"
+            "$ref": "#/components/schemas/SegmentAnythingOutput"
           },
           "sensenova_denoise": {
             "$ref": "#/components/schemas/LatentsMetaOutput"
@@ -65233,12 +66205,15 @@
           "create_denoise_mask",
           "create_gradient_mask",
           "crop_image_to_bounding_box",
+          "crop_inpaint_region",
           "crop_latents",
+          "crop_masks",
           "cv_inpaint",
           "decode_watermark",
           "denoise_latents",
           "denoise_latents_meta",
           "depth_anything_depth_estimation",
+          "detect_objects",
           "div",
           "dw_openpose_detection",
           "dynamic_prompt",
@@ -65346,6 +66321,7 @@
           "infill_patchmatch",
           "infill_rgba",
           "infill_tile",
+          "inpaint_regions",
           "integer",
           "integer_batch",
           "integer_collection",
@@ -65462,6 +66438,7 @@
           "openai_image_generation",
           "pair_tile_image",
           "paste_image_into_bounding_box",
+          "paste_inpaint_region",
           "pbr_maps",
           "pid_decoder_loader",
           "pid_upscale",
@@ -65808,7 +66785,13 @@
                 "$ref": "#/components/schemas/CropImageToBoundingBoxInvocation"
               },
               {
+                "$ref": "#/components/schemas/CropInpaintRegionInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -65827,6 +66810,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -66136,6 +67122,9 @@
               },
               {
                 "$ref": "#/components/schemas/InfillTileInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/InpaintRegionsInvocation"
               },
               {
                 "$ref": "#/components/schemas/IntegerBatchInvocation"
@@ -66490,6 +67479,9 @@
               },
               {
                 "$ref": "#/components/schemas/PasteImageIntoBoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/PasteInpaintRegionInvocation"
               },
               {
                 "$ref": "#/components/schemas/PiDDecoderLoaderInvocation"
@@ -67182,7 +68174,13 @@
                 "$ref": "#/components/schemas/CropImageToBoundingBoxInvocation"
               },
               {
+                "$ref": "#/components/schemas/CropInpaintRegionInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/CropLatentsCoreInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/CropMasksInvocation"
               },
               {
                 "$ref": "#/components/schemas/CvInpaintInvocation"
@@ -67201,6 +68199,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -67510,6 +68511,9 @@
               },
               {
                 "$ref": "#/components/schemas/InfillTileInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/InpaintRegionsInvocation"
               },
               {
                 "$ref": "#/components/schemas/IntegerBatchInvocation"
@@ -67864,6 +68868,9 @@
               },
               {
                 "$ref": "#/components/schemas/PasteImageIntoBoundingBoxInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/PasteInpaintRegionInvocation"
               },
               {
                 "$ref": "#/components/schemas/PiDDecoderLoaderInvocation"
@@ -97140,6 +98147,8 @@
               "hrf_enabled",
               "hrf_method",
               "hrf_strength",
+              "auto_inpaint",
+              "auto_inpaint_original_image",
               "refiner_model",
               "refiner_cfg_scale",
               "refiner_steps",
@@ -99189,6 +100198,8 @@
               "init_image",
               "dype_preset",
               "hrf_method",
+              "auto_inpaint",
+              "auto_inpaint_original_image",
               "pid_mode",
               "flux3_caption",
               "ideogram4_caption",
@@ -99326,6 +100337,8 @@
               "init_image",
               "dype_preset",
               "hrf_method",
+              "auto_inpaint",
+              "auto_inpaint_original_image",
               "pid_mode",
               "flux3_caption",
               "ideogram4_caption",
@@ -104406,6 +105419,9 @@
                     "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                   },
                   {
@@ -105294,6 +106310,9 @@
               },
               {
                 "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
               },
               {
                 "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -106258,6 +107277,9 @@
                     "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                   },
                   {
@@ -107072,6 +108094,9 @@
                 "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
               },
               {
+                "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+              },
+              {
                 "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
               },
               {
@@ -107695,6 +108720,9 @@
               },
               {
                 "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
               },
               {
                 "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -108329,6 +109357,7 @@
           "ltx2_duration_head",
           "tiny_autoencoder",
           "kandinsky_image_sr",
+          "object_detector",
           "sam3",
           "unknown"
         ],
@@ -108918,6 +109947,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                 },
                 {
                   "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -110231,6 +111263,176 @@
           "$ref": "#/components/schemas/ImageOutput"
         }
       },
+      "ObjectDetector_Diffusers_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "format": {
+            "type": "string",
+            "const": "diffusers",
+            "title": "Format",
+            "default": "diffusers"
+          },
+          "repo_variant": {
+            "$ref": "#/components/schemas/ModelRepoVariant",
+            "default": ""
+          },
+          "type": {
+            "type": "string",
+            "const": "object_detector",
+            "title": "Type",
+            "default": "object_detector"
+          },
+          "base": {
+            "type": "string",
+            "const": "any",
+            "title": "Base",
+            "default": "any"
+          },
+          "detector": {
+            "type": "string",
+            "enum": ["grounding_dino", "rf_detr", "d_fine"],
+            "title": "Detector",
+            "description": "The architecture of the detector."
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels",
+            "description": "The classes the model detects, in its own order. None if it takes any text instead."
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "format",
+          "repo_variant",
+          "type",
+          "base",
+          "detector",
+          "labels"
+        ],
+        "title": "ObjectDetector_Diffusers_Config",
+        "description": "An object detector's Hugging Face folder."
+      },
       "OffsetPaginatedResults_BoardDTO_": {
         "properties": {
           "limit": {
@@ -111361,6 +112563,142 @@
         "required": ["type", "id"],
         "tags": ["image", "crop"],
         "title": "Paste Image into Bounding Box",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/ImageOutput"
+        }
+      },
+      "PasteInpaintRegionInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Puts a redrawn region back: the object in full, fading out around it. Everything else stays as it was.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image the region was cut from.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "painted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The redrawn cut-out.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InpaintRegionField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region the cut-out came from.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "edge": {
+            "default": 32,
+            "description": "Width of the fade around the object, in pixels at the redraw size.",
+            "field_kind": "input",
+            "input": "any",
+            "minimum": 0,
+            "orig_default": 32,
+            "orig_required": false,
+            "title": "Edge",
+            "type": "integer"
+          },
+          "type": {
+            "const": "paste_inpaint_region",
+            "default": "paste_inpaint_region",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["inpaint", "paste", "detail"],
+        "title": "Paste Inpaint Region",
         "type": "object",
         "version": "1.0.0",
         "output": {
@@ -124069,6 +125407,16 @@
             "title": "Mask Filter",
             "type": "string"
           },
+          "separate_masks": {
+            "default": false,
+            "description": "Also return one mask per object in 'masks'.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Separate Masks",
+            "type": "boolean"
+          },
           "type": {
             "const": "segment_anything",
             "default": "segment_anything",
@@ -124081,10 +125429,56 @@
         "tags": ["prompt", "segmentation", "sam", "sam2"],
         "title": "Segment Anything",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "output": {
-          "$ref": "#/components/schemas/MaskOutput"
+          "$ref": "#/components/schemas/SegmentAnythingOutput"
         }
+      },
+      "SegmentAnythingOutput": {
+        "class": "output",
+        "description": "The merged mask of the segmented objects, and optionally one mask for each.",
+        "properties": {
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The mask.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "width": {
+            "description": "The width of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Width",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "height": {
+            "description": "The height of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Height",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "segment_anything_output",
+            "default": "segment_anything_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          },
+          "masks": {
+            "description": "One mask per object kept by 'mask_filter', in input order, empty ones included. Empty unless 'separate_masks' is on.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/TensorField"
+            },
+            "title": "Masks",
+            "type": "array",
+            "ui_hidden": false
+          }
+        },
+        "required": ["output_meta", "mask", "width", "height", "type", "masks", "type"],
+        "title": "SegmentAnythingOutput",
+        "type": "object"
       },
       "SenseNovaConditioningField": {
         "description": "Tokenized SenseNova prompt and the model it was prepared for.",

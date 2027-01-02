@@ -720,6 +720,18 @@ class BoundingBoxField(BoundingBox):
         description="The score associated with the bounding box. In the range [0, 1]. This value is typically set "
         "when the bounding box was produced by a detector and has an associated confidence score.",
     )
+    label: Optional[str] = Field(default=None, description="What the detector found in the box.")
+
+
+class InpaintRegionField(BaseModel):
+    """An object to redraw, and the rectangle around it that is cut out for that."""
+
+    mask: TensorField = Field(description="The object, as a mask of the whole image with shape [1, H, W].")
+    label: str = Field(default="", description="What was found there.")
+    x: int = Field(description="Left edge of the cut-out in image pixels. Negative when it reaches over the image.")
+    y: int = Field(description="Top edge of the cut-out in image pixels. Negative when it reaches over the image.")
+    width: int = Field(gt=0, description="Width of the cut-out in image pixels.")
+    height: int = Field(gt=0, description="Height of the cut-out in image pixels.")
 
 
 class MetadataField(RootModel[dict[str, Any]]):

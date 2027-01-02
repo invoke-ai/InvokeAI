@@ -2,6 +2,8 @@
 
 import type { ResolvedValues } from '@platform/core/resolvedValues';
 
+import { DEFAULT_CANVAS_COHERENCE } from '@features/generation/settings';
+
 /** The infill methods the outpaint graph can request (legacy `zInfillMethod`). */
 export type CanvasInfillMethod = 'patchmatch' | 'lama' | 'cv2' | 'color' | 'tile';
 
@@ -45,9 +47,7 @@ export const CANVAS_COMPOSITING_KEYS = {
 
 /** Legacy-parity compositing and output defaults. */
 export const DEFAULT_CANVAS_COMPOSITING: CanvasCompositingSettings = {
-  coherenceEdgeSize: 16,
-  coherenceMinDenoise: 0,
-  coherenceMode: 'Gaussian Blur',
+  ...DEFAULT_CANVAS_COHERENCE,
   infillColorValue: { a: 1, b: 0, g: 0, r: 0 },
   infillMethod: 'lama',
   infillPatchmatchDownscaleSize: 1,

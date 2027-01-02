@@ -1,7 +1,7 @@
 ---
 title: Intermediates
 description: जनरेशन के बाद बची अस्थायी इमेज और वीडियो को हटाकर, प्रति project और प्रति account, disk space वापस पाएँ।
-lastUpdated: 2026-10-26
+lastUpdated: 2027-01-01
 sidebar:
   order: 7
 ---
@@ -11,6 +11,8 @@ import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
 जनरेशन अस्थायी इमेज और वीडियो पीछे छोड़ता है: canvas composites, filter previews, staging candidates और दूसरी फ़ाइलें जो कभी gallery तक नहीं पहुँचीं। ये **intermediates** disk space घेरते हैं। **Settings › Intermediates** दिखाता है कि हर project कितनी जगह वापस पा सकता है और सिर्फ़ वही हटाता है जिसकी अब किसी को ज़रूरत नहीं।
+
+**Save original image** चालू न हो, तो [Auto inpaint](/users-guide/image-generation/generate-panel/#auto-inpaint) दोबारा बनाने से पहले की इमेज को intermediate के रूप में रखता है। intermediates delete करने पर ये मूल इमेज भी हट जाती हैं, और तब तैयार इमेज के details में **History** बताती है कि मूल इमेज अब उपलब्ध नहीं है।
 
 इसे Settings से खोलें, या यहाँ से:
 

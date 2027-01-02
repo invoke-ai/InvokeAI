@@ -2,7 +2,7 @@
 import type { GenerationModelCatalogItem as ModelConfig } from '@features/generation/contracts';
 import type { GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
 
-import { Stack } from '@chakra-ui/react';
+import { Separator, Stack } from '@chakra-ui/react';
 import { getGenerationUiPolicy, getSchedulerOptions } from '@features/generation/core/baseGenerationPolicies';
 import {
   DEFAULT_REFINER_CFG_SCALE,
@@ -28,8 +28,9 @@ import { ScrubberField } from '@platform/ui/ScrubberField';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { GenerateAutoInpaint, selectAutoInpaintSettings } from './GenerateAutoInpaint';
 import { type GenerateDraft, pickGenerateSettings } from './generateDebounce';
-import { GenerationModelSelect as ModelSelect } from './GenerationUiContext';
+import { GenerationModelSelect as ModelSelect, useGenerationUi } from './GenerationUiContext';
 import { GenerateCollapsibleSection } from './shared/GenerateCollapsibleSection';
 import { GenerateFieldContextMenu } from './shared/GenerateFieldContextMenu';
 import { GenerateIssueNotes } from './shared/GenerateIssues';
@@ -75,6 +76,8 @@ export const GenerateRefinerSection = ({
 }: GenerateRefinerSectionProps) => {
   const { t } = useTranslation();
   const settings = useExternalStoreSelector(draft.subscribe, draft.getSnapshot, selectRefinerSettings);
+  const autoInpaint = useExternalStoreSelector(draft.subscribe, draft.getSnapshot, selectAutoInpaintSettings);
+  const ui = useGenerationUi();
   const commitRefinerModel = useCallback(
     (model: ModelConfig | null) => {
       onCommitImmediate({ refinerModel: isMainModelConfig(model) && isRefinerModel(model) ? model : null });
@@ -82,7 +85,9 @@ export const GenerateRefinerSection = ({
     [onCommitImmediate]
   );
 
-  if (!getGenerationUiPolicy(selectedModel).refinerVisible) {
+  const { autoInpaintVisible, refinerVisible } = getGenerationUiPolicy(selectedModel);
+
+  if (!refinerVisible && !autoInpaintVisible) {
     return null;
   }
 
@@ -137,90 +142,109 @@ export const GenerateRefinerSection = ({
     </GenerateFieldContextMenu>
   );
 
+  const runsAutoInpaint =
+    autoInpaintVisible && autoInpaint.autoInpaintEnabled && ui.project.invocationSourceId !== 'canvas';
+  const summary = [
+    ...(refinerVisible && refiner ? [isActive ? refiner.name : t('commandPalette.settings.off')] : []),
+    ...(runsAutoInpaint
+      ? [t('widgets.generate.autoInpaint.ruleCount', { count: autoInpaint.autoInpaintRules.length })]
+      : []),
+  ];
+
+  const refinerFields = refinerVisible ? (
+    <>
+      <Field hint="refinerModel" label={t('widgets.generate.refinerModel')}>
+        {/* The picker owns the loading and empty states, so no refiner installed reads as one message. */}
+        <ModelSelect
+          filter={refinerFilter}
+          isClearable
+          modelTypes={MAIN_MODEL_TYPES}
+          placeholder={t('widgets.generate.refinerNone')}
+          scopeLabel={t('widgets.generate.refinerModelsScope')}
+          value={refiner?.key ?? null}
+          onChange={commitRefinerModel}
+        />
+      </Field>
+      {numberField({
+        defaultValue: DEFAULT_REFINER_STEPS,
+        hint: 'refinerSteps',
+        inputMax: STEPS_INPUT_MAX,
+        key: 'refinerSteps',
+        label: t('widgets.generate.refinerSteps'),
+        max: STEPS_SLIDER_MAX,
+        min: MIN_REFINER_STEPS,
+        step: 1,
+      })}
+      {numberField({
+        defaultValue: DEFAULT_REFINER_CFG_SCALE,
+        hint: 'refinerCfgScale',
+        inputMax: CFG_INPUT_MAX,
+        key: 'refinerCfgScale',
+        label: t('widgets.generate.refinerCfgScale'),
+        max: CFG_SLIDER_MAX,
+        min: MIN_REFINER_CFG_SCALE,
+        step: 0.5,
+      })}
+      <GenerateFieldContextMenu
+        fieldLabel={t('widgets.generate.refinerScheduler')}
+        copyValue={() => settings.refinerScheduler}
+        isAtDefault={!isActive || settings.refinerScheduler === DEFAULT_REFINER_SCHEDULER}
+        onReset={() => onCommitImmediate({ refinerScheduler: DEFAULT_REFINER_SCHEDULER })}
+      >
+        <Field disabled={!isActive} hint="refinerScheduler" label={t('widgets.generate.refinerScheduler')}>
+          <Combobox
+            aria-label={t('widgets.generate.refinerScheduler')}
+            disabled={!isActive}
+            options={getSchedulerOptions(selectedModel, settings.refinerScheduler)}
+            value={settings.refinerScheduler}
+            onValueChange={(refinerScheduler) => onCommitImmediate({ refinerScheduler })}
+          />
+        </Field>
+      </GenerateFieldContextMenu>
+      {numberField({
+        defaultValue: DEFAULT_REFINER_START,
+        hint: 'refinerStart',
+        key: 'refinerStart',
+        label: t('widgets.generate.refinerStart'),
+        max: MAX_REFINER_START,
+        min: MIN_REFINER_START,
+        step: 0.01,
+      })}
+      {numberField({
+        defaultValue: DEFAULT_REFINER_POSITIVE_AESTHETIC_SCORE,
+        hint: 'refinerAestheticScore',
+        key: 'refinerPositiveAestheticScore',
+        label: t('widgets.generate.refinerPositiveAestheticScore'),
+        max: MAX_REFINER_AESTHETIC_SCORE,
+        min: MIN_REFINER_AESTHETIC_SCORE,
+        step: 0.5,
+      })}
+      {numberField({
+        defaultValue: DEFAULT_REFINER_NEGATIVE_AESTHETIC_SCORE,
+        hint: 'refinerAestheticScore',
+        key: 'refinerNegativeAestheticScore',
+        label: t('widgets.generate.refinerNegativeAestheticScore'),
+        max: MAX_REFINER_AESTHETIC_SCORE,
+        min: MIN_REFINER_AESTHETIC_SCORE,
+        step: 0.5,
+      })}
+    </>
+  ) : null;
+
   return (
     <GenerateCollapsibleSection
       label={t('widgets.generate.refiner')}
       defaultOpen={false}
-      summary={refiner ? [isActive ? refiner.name : t('commandPalette.settings.off')] : undefined}
+      summary={summary.length > 0 ? summary : undefined}
       sectionId="refiner"
     >
       <Stack gap="2.5">
         <GenerateIssueNotes section="refiner" />
-        <Field hint="refinerModel" label={t('widgets.generate.refinerModel')}>
-          {/* The picker owns the loading and empty states, so no refiner installed reads as one message. */}
-          <ModelSelect
-            filter={refinerFilter}
-            isClearable
-            modelTypes={MAIN_MODEL_TYPES}
-            placeholder={t('widgets.generate.refinerNone')}
-            scopeLabel={t('widgets.generate.refinerModelsScope')}
-            value={refiner?.key ?? null}
-            onChange={commitRefinerModel}
-          />
-        </Field>
-        {numberField({
-          defaultValue: DEFAULT_REFINER_STEPS,
-          hint: 'refinerSteps',
-          inputMax: STEPS_INPUT_MAX,
-          key: 'refinerSteps',
-          label: t('widgets.generate.refinerSteps'),
-          max: STEPS_SLIDER_MAX,
-          min: MIN_REFINER_STEPS,
-          step: 1,
-        })}
-        {numberField({
-          defaultValue: DEFAULT_REFINER_CFG_SCALE,
-          hint: 'refinerCfgScale',
-          inputMax: CFG_INPUT_MAX,
-          key: 'refinerCfgScale',
-          label: t('widgets.generate.refinerCfgScale'),
-          max: CFG_SLIDER_MAX,
-          min: MIN_REFINER_CFG_SCALE,
-          step: 0.5,
-        })}
-        <GenerateFieldContextMenu
-          fieldLabel={t('widgets.generate.refinerScheduler')}
-          copyValue={() => settings.refinerScheduler}
-          isAtDefault={!isActive || settings.refinerScheduler === DEFAULT_REFINER_SCHEDULER}
-          onReset={() => onCommitImmediate({ refinerScheduler: DEFAULT_REFINER_SCHEDULER })}
-        >
-          <Field disabled={!isActive} hint="refinerScheduler" label={t('widgets.generate.refinerScheduler')}>
-            <Combobox
-              aria-label={t('widgets.generate.refinerScheduler')}
-              disabled={!isActive}
-              options={getSchedulerOptions(selectedModel, settings.refinerScheduler)}
-              value={settings.refinerScheduler}
-              onValueChange={(refinerScheduler) => onCommitImmediate({ refinerScheduler })}
-            />
-          </Field>
-        </GenerateFieldContextMenu>
-        {numberField({
-          defaultValue: DEFAULT_REFINER_START,
-          hint: 'refinerStart',
-          key: 'refinerStart',
-          label: t('widgets.generate.refinerStart'),
-          max: MAX_REFINER_START,
-          min: MIN_REFINER_START,
-          step: 0.01,
-        })}
-        {numberField({
-          defaultValue: DEFAULT_REFINER_POSITIVE_AESTHETIC_SCORE,
-          hint: 'refinerAestheticScore',
-          key: 'refinerPositiveAestheticScore',
-          label: t('widgets.generate.refinerPositiveAestheticScore'),
-          max: MAX_REFINER_AESTHETIC_SCORE,
-          min: MIN_REFINER_AESTHETIC_SCORE,
-          step: 0.5,
-        })}
-        {numberField({
-          defaultValue: DEFAULT_REFINER_NEGATIVE_AESTHETIC_SCORE,
-          hint: 'refinerAestheticScore',
-          key: 'refinerNegativeAestheticScore',
-          label: t('widgets.generate.refinerNegativeAestheticScore'),
-          max: MAX_REFINER_AESTHETIC_SCORE,
-          min: MIN_REFINER_AESTHETIC_SCORE,
-          step: 0.5,
-        })}
+        {refinerFields}
+        {refinerVisible && autoInpaintVisible ? <Separator /> : null}
+        {autoInpaintVisible ? (
+          <GenerateAutoInpaint draft={draft} onCommit={onCommit} onCommitImmediate={onCommitImmediate} />
+        ) : null}
       </Stack>
     </GenerateCollapsibleSection>
   );

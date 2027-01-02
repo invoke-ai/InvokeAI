@@ -38,6 +38,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
   'anima_ip_adapter.ip_adapter_model': REFERENCE,
   'controlnet.control_model':
     'A Canvas control layer records its model with the layer; the Upscale tile ControlNet is recorded as `tile_controlnet`.',
+  'detect_objects.model': 'Recorded with its rule in `auto_inpaint`, which recall reads.',
   'flux_ip_adapter.ip_adapter_model': REFERENCE,
   'flux_redux.redux_model': REFERENCE,
   'gemini_image_generation.model': PROVIDER,

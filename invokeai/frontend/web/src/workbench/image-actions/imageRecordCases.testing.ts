@@ -9,6 +9,7 @@ import type { CanvasCompileMode } from '@features/generation/core/canvas/types';
 
 import { canvasModesFor, compile as compileCanvas } from '@features/generation/core/canvas/compileCanvasGraph.testing';
 import {
+  autoInpaintRecallCase,
   externalRecallCases,
   flux2DevSourceRecallCase,
   flux3UpsamplerRecallCase,
@@ -72,6 +73,7 @@ export const generateRecordCases = (): GenerateRecordCase[] => [
   flux3UpsamplerRecallCase(),
   fluxReduxRecallCase(),
   krea2EditRecallCase(),
+  autoInpaintRecallCase(),
   ...externalRecallCases(),
 ];
 

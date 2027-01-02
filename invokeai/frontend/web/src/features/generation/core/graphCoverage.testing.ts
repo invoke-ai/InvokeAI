@@ -1,8 +1,11 @@
 /** Settings fixtures that satisfy every base's required components, shared by graph and recall coverage. */
 
+import { toObjectDetectorRef } from '@features/models/objectDetectors';
+
 import type { ComponentSlotPolicy, ReferenceVisionComponents, SupportedGenerateBase } from './baseGenerationPolicies';
 import type { GenerateComponentValueKey } from './componentSlots';
 import type {
+  AutoInpaintRule,
   ComponentModelConfig,
   ExternalImageGeneratorModelConfig,
   ExternalImageSize,
@@ -466,6 +469,7 @@ export const recallCatalogFor = (model: GenerateModelConfig, settings: GenerateS
     }),
     ...settings.loras.map((lora) => lora.model),
     ...(settings.refinerModel ? [settings.refinerModel] : []),
+    ...(settings.autoInpaintRules.length ? AUTO_INPAINT_DETECTORS : []),
     ...settings.referenceImages.flatMap(({ config }): ComponentModelConfig[] =>
       'model' in config && config.model ? [config.model] : []
     ),
@@ -473,6 +477,57 @@ export const recallCatalogFor = (model: GenerateModelConfig, settings: GenerateS
   supportedModels: [model],
   vaeModels: settings.vae ? [settings.vae] : [],
 });
+
+export const AUTO_INPAINT_DETECTORS = [
+  { base: 'any', hash: 'faces-hash', key: 'faces', labels: ['face', 'hand'], name: 'Faces', type: 'object_detector' },
+  { base: 'any', hash: 'sam3-hash', key: 'sam3', name: 'SAM 3', type: 'sam3' },
+];
+
+/** One rule of each kind of detector, every value off its default. */
+export const autoInpaintRules = (): AutoInpaintRule[] => [
+  {
+    detector: toObjectDetectorRef(AUTO_INPAINT_DETECTORS[0]!),
+    id: 'auto_inpaint_rule_0',
+    labels: ['face', 'hand'],
+    maxObjects: 3,
+    outline: true,
+    prompt: 'an old face',
+    scoreThreshold: 0.55,
+    strength: 0.3,
+    text: '',
+    useMainPrompt: false,
+  },
+  {
+    detector: toObjectDetectorRef(AUTO_INPAINT_DETECTORS[1]!),
+    id: 'auto_inpaint_rule_1',
+    labels: [],
+    maxObjects: 2,
+    outline: false,
+    prompt: '',
+    scoreThreshold: 0.45,
+    strength: 0.5,
+    text: 'button',
+    useMainPrompt: true,
+  },
+];
+
+export const autoInpaintRecallCase = () => {
+  const { model, settings } = recallTunedSettingsFor('sdxl', {
+    label: 'diffusers-with-auto-inpaint',
+    overrides: { format: 'diffusers' },
+  });
+
+  return {
+    label: 'sdxl / diffusers-with-auto-inpaint',
+    model,
+    settings: {
+      ...settings,
+      autoInpaintEnabled: true,
+      autoInpaintRules: autoInpaintRules(),
+      autoInpaintSaveOriginal: true,
+    },
+  };
+};
 
 export const sdxlRefinerRecallCase = () => {
   const { model, settings } = recallTunedSettingsFor('sdxl', {

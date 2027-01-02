@@ -13,6 +13,7 @@ from transformers import Sam3Model, Sam3Processor
 from invokeai.backend.image_util.segment_anything.sam3_pipeline import (
     TEXT_TOKEN_LIMIT,
     Sam3Instances,
+    encode_sam3_image,
     find_sam3_instances,
     fit_prompt_to_text_encoder,
     iter_instance_masks,
@@ -69,6 +70,28 @@ def test_a_prompt_finds_instances_whose_masks_have_the_images_size(
     assert all(m.dtype is torch.bool for m in masks)
 
 
+def test_prompts_that_share_one_image_encoding_find_what_full_calls_find(
+    model: Sam3Model, processor: Sam3Processor
+) -> None:
+    image = Image.new("RGB", (40, 24), (200, 30, 90))
+    prompts = ("a cat", "a red car")
+    full = [find(model, processor, image, prompt=prompt) for prompt in prompts]
+
+    runs: list[None] = []
+    hook = model.vision_encoder.register_forward_hook(lambda *_: runs.append(None))
+    try:
+        embeds = encode_sam3_image(model, processor, image, CPU, torch.float32)
+        shared = [find(model, processor, image, prompt=prompt, vision_embeds=embeds) for prompt in prompts]
+    finally:
+        hook.remove()
+
+    assert len(runs) == 1
+    for one, other in zip(shared, full, strict=True):
+        assert torch.equal(one.scores, other.scores)
+        assert torch.equal(one.probabilities, other.probabilities)
+        assert torch.equal(one.boxes, other.boxes)
+
+
 def test_boxes_alone_find_instances(model: Sam3Model, processor: Sam3Processor) -> None:
     instances = find(model, processor, Image.new("RGB", (40, 24)), prompt="", positive_boxes=[box(2, 2, 20, 20)])
     assert len(instances) == 4
@@ -111,6 +134,7 @@ def test_the_largest_instance_is_counted_at_the_mask_threshold(
     outputs = SimpleNamespace(
         pred_logits=torch.logit(torch.tensor([[0.7, 0.9]])),
         pred_masks=torch.logit(probabilities)[None],
+        pred_boxes=torch.zeros(1, 2, 4),
         presence_logits=None,
     )
     instances = find(
@@ -161,10 +185,16 @@ def test_the_instances_are_what_transformers_post_processing_returns(
     masks = torch.stack(list(iter_instance_masks(instances, 37, 53, 0.4)))
     assert torch.allclose(instances.scores, expected["scores"])
     assert torch.equal(masks, expected["masks"].bool())
+    assert torch.allclose(instances.boxes * torch.tensor([53.0, 37.0, 53.0, 37.0]), expected["boxes"])
 
 
 def test_no_presence_head_leaves_the_scores_unscaled(processor: Sam3Processor) -> None:
-    outputs = SimpleNamespace(pred_logits=torch.zeros(1, 2), pred_masks=torch.zeros(1, 2, 4, 4), presence_logits=None)
+    outputs = SimpleNamespace(
+        pred_logits=torch.zeros(1, 2),
+        pred_masks=torch.zeros(1, 2, 4, 4),
+        pred_boxes=torch.zeros(1, 2, 4),
+        presence_logits=None,
+    )
     instances = find(lambda **_: outputs, processor, Image.new("RGB", (8, 8)))
     assert instances.scores.tolist() == [0.5, 0.5]
 
@@ -187,7 +217,12 @@ class FakeModel:
 
     def __call__(self, **kwargs: torch.Tensor) -> SimpleNamespace:
         self.call_kwargs = kwargs
-        return SimpleNamespace(pred_logits=torch.zeros(1, 1), pred_masks=torch.zeros(1, 1, 4, 4), presence_logits=None)
+        return SimpleNamespace(
+            pred_logits=torch.zeros(1, 1),
+            pred_masks=torch.zeros(1, 1, 4, 4),
+            pred_boxes=torch.zeros(1, 1, 4),
+            presence_logits=None,
+        )
 
 
 def test_positive_boxes_come_first_with_label_1_and_negative_boxes_follow_with_label_0() -> None:

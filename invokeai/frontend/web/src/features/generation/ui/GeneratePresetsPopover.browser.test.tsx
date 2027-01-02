@@ -164,11 +164,29 @@ describe('GeneratePresetsPopover', () => {
   it('keeps settings newer than a preset, and an Undo leaves a template chosen after applying it', async () => {
     const olderPreset: Record<string, unknown> = { ...getDefaultGenerateSettings(model), steps: 12 };
     delete olderPreset.dynamicPromptsEnabled;
+    delete olderPreset.autoInpaintEnabled;
+    delete olderPreset.autoInpaintRules;
+    delete olderPreset.autoInpaintSaveOriginal;
+    const rule = {
+      detector: null,
+      id: 'rule',
+      labels: [],
+      maxObjects: 8,
+      outline: false,
+      prompt: 'typed by the user',
+      scoreThreshold: 0.4,
+      strength: 0.4,
+      text: '',
+      useMainPrompt: false,
+    };
     const template = { id: 'cinematic', name: 'Cinematic', negativePrompt: '', positivePrompt: '{prompt}, 35mm' };
     const undoable = vi.fn();
     const values = {
       current: {
         ...getDefaultGenerateSettings(model),
+        autoInpaintEnabled: true,
+        autoInpaintRules: [rule],
+        autoInpaintSaveOriginal: true,
         dynamicPromptsEnabled: false,
         model,
         promptTemplate: template,
@@ -191,6 +209,11 @@ describe('GeneratePresetsPopover', () => {
     await clickPreset('Older preset');
 
     expect(values.current).toMatchObject({ dynamicPromptsEnabled: false, promptTemplate: null, steps: 12 });
+    expect(values.current).toMatchObject({
+      autoInpaintEnabled: true,
+      autoInpaintRules: [rule],
+      autoInpaintSaveOriginal: true,
+    });
 
     const later = { ...template, id: 'noir', name: 'Noir' };
     values.current = { ...values.current, promptTemplate: later };

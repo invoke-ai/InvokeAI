@@ -419,6 +419,22 @@ GENERATION_MODES = Literal[
 ]
 
 
+class AutoInpaintRuleMetadataField(BaseModel):
+    """One auto inpaint rule as it ran."""
+
+    detector: ModelIdentifierField = Field(description="The model that found the objects.")
+    labels: Optional[list[str]] = Field(
+        default=None, description="The classes looked for, for a detector with classes."
+    )
+    text: Optional[str] = Field(default=None, description="What was looked for, for a detector that reads text.")
+    prompt: str = Field(default="", description="The rule's own prompt, empty when it has none.")
+    use_main_prompt: bool = Field(description="Whether objects were redrawn with the main prompt.")
+    strength: float = Field(description="The denoising strength objects were redrawn with.")
+    score_threshold: float = Field(description="The score an object had to reach.")
+    max_objects: int = Field(description="How many objects were redrawn at most.")
+    outline: bool = Field(description="Whether the object's outline was redrawn instead of its box.")
+
+
 class MiniMaxH3ReferenceMetadataField(BaseModel):
     """One recorded Ref2VA reference: names and options only, in conditioning order."""
 
@@ -438,7 +454,7 @@ class MiniMaxH3ReferenceMetadataField(BaseModel):
 # other 1.x, ignoring unknown keys); a major bump renames, removes or retypes one. A record
 # without the key predates versioning and is read with the same rules. Documented, with the
 # field table, in docs/development/Architecture/media-metadata.
-CORE_METADATA_VERSION = "1.6.0"
+CORE_METADATA_VERSION = "1.7.0"
 
 
 def _serialize_lora_entry(
@@ -736,7 +752,7 @@ def build_denoise_metadata(existing: Optional[MetadataField], updates: dict[str,
     title="Core Metadata",
     tags=["metadata"],
     category="metadata",
-    version="2.12.0",
+    version="2.13.0",
     classification=Classification.Internal,
 )
 class CoreMetadataInvocation(BaseInvocation):
@@ -973,12 +989,29 @@ class CoreMetadataInvocation(BaseInvocation):
         description="The start value used for refiner denoising",
     )
 
+    auto_inpaint: Optional[list[AutoInpaintRuleMetadataField]] = InputField(
+        default=None,
+        description="The auto inpaint rules that redrew objects in this image",
+    )
+    # An image field so that an edge can fill it: the original's name is only known once it is saved.
+    auto_inpaint_original_image: Optional[ImageField] = InputField(
+        default=None,
+        description="The image as it was before auto inpaint; recorded with its width and height",
+    )
+
     def invoke(self, context: InvocationContext) -> MetadataOutput:
         """Collects and outputs a CoreMetadata object"""
 
         as_dict = self.model_dump(exclude_none=True, exclude={"id", "type", "is_intermediate", "use_cache"})
         as_dict["app_version"] = __version__
         as_dict["metadata_version"] = CORE_METADATA_VERSION
+        if self.auto_inpaint_original_image is not None:
+            dto = context.images.get_dto(self.auto_inpaint_original_image.image_name)
+            as_dict["auto_inpaint_original_image"] = {
+                "image_name": dto.image_name,
+                "width": dto.width,
+                "height": dto.height,
+            }
 
         return MetadataOutput(metadata=MetadataField.model_validate(as_dict))
 

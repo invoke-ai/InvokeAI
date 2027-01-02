@@ -9,7 +9,7 @@ image size and not with its size times the number of instances. The scores and t
 `Sam3Processor.post_process_instance_segmentation`.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,6 +17,7 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 from transformers import Sam3Model, Sam3Processor
+from transformers.models.sam3.modeling_sam3 import Sam3VisionEncoderOutput
 
 from invokeai.backend.image_util.segment_anything.shared import BoundingBox
 from invokeai.backend.util.logging import InvokeAILogger
@@ -40,13 +41,15 @@ class Sam3Instances:
     """Shape [num_instances, mask_height, mask_width], float32: the probability that a pixel is in the instance."""
     scores: torch.Tensor
     """Shape [num_instances], float32."""
+    boxes: torch.Tensor
+    """Shape [num_instances, 4], float32: the model's `(x_min, y_min, x_max, y_max)`, as fractions of the image."""
 
     def __len__(self) -> int:
         return self.scores.shape[0]
 
 
 def _no_instances() -> Sam3Instances:
-    return Sam3Instances(probabilities=torch.zeros(0, 1, 1), scores=torch.zeros(0))
+    return Sam3Instances(probabilities=torch.zeros(0, 1, 1), scores=torch.zeros(0), boxes=torch.zeros(0, 4))
 
 
 def fit_prompt_to_text_encoder(processor: Sam3Processor, prompt: str) -> str:
@@ -81,6 +84,22 @@ def _clamped_boxes(boxes: list[BoundingBox], image: Image.Image) -> list[Boundin
     return [b for b in clamped if b.x_max > b.x_min and b.y_max > b.y_min]
 
 
+def _to_model(inputs: Mapping[str, torch.Tensor], device: torch.device, dtype: torch.dtype) -> dict[str, torch.Tensor]:
+    return {
+        name: value.to(device=device, dtype=dtype if value.is_floating_point() else None)
+        for name, value in inputs.items()
+    }
+
+
+@torch.no_grad()
+def encode_sam3_image(
+    model: Sam3Model, processor: Sam3Processor, image: Image.Image, device: torch.device, dtype: torch.dtype
+) -> Sam3VisionEncoderOutput:
+    """The vision encoder's output for an image, for `find_sam3_instances` to reuse across prompts of that image."""
+    inputs = _to_model(processor(images=image, return_tensors="pt"), device, dtype)
+    return model.get_vision_features(pixel_values=inputs["pixel_values"])
+
+
 @torch.no_grad()
 def find_sam3_instances(
     model: Sam3Model,
@@ -94,6 +113,7 @@ def find_sam3_instances(
     mask_filter: Sam3MaskFilter,
     device: torch.device,
     dtype: torch.dtype,
+    vision_embeds: Sam3VisionEncoderOutput | None = None,
 ) -> Sam3Instances:
     """Find the instances of what the prompt and the exemplar boxes describe.
 
@@ -113,6 +133,7 @@ def find_sam3_instances(
             full-size, refined masks. The two agree unless instances are nearly the same size.
         device: The device the model's weights compute on.
         dtype: The dtype the model computes in.
+        vision_embeds: What `encode_sam3_image` returned for `image`. Without it, the image is encoded here.
     """
     positive = _clamped_boxes(positive_boxes, image)
     negative = _clamped_boxes(negative_boxes, image)
@@ -123,17 +144,16 @@ def find_sam3_instances(
     labels = [POSITIVE_BOX_LABEL] * len(positive) + [NEGATIVE_BOX_LABEL] * len(negative)
     # Without text, the processor prompts with the boxes alone.
     inputs = processor(
-        images=image,
+        images=image if vision_embeds is None else None,
+        # Without the image, the processor needs its size to place boxes.
+        original_sizes=None if vision_embeds is None else [[image.height, image.width]],
         text=fit_prompt_to_text_encoder(processor, prompt) if prompt else None,
         input_boxes=[[[b.x_min, b.y_min, b.x_max, b.y_max] for b in boxes]] if boxes else None,
         input_boxes_labels=[labels] if boxes else None,
         return_tensors="pt",
     )
-    inputs = {
-        name: value.to(device=device, dtype=dtype if value.is_floating_point() else None)
-        for name, value in inputs.items()
-    }
-    outputs = model(**inputs)
+    inputs = _to_model(inputs, device, dtype)
+    outputs = model(**inputs) if vision_embeds is None else model(vision_embeds=vision_embeds, **inputs)
 
     # One image: the first of the batch. The scores are those of `post_process_instance_segmentation`.
     scores = outputs.pred_logits[0].float().sigmoid()
@@ -142,14 +162,15 @@ def find_sam3_instances(
     keep = scores > score_threshold
     scores = scores[keep]
     probabilities = outputs.pred_masks[0][keep].float().sigmoid()
+    boxes = outputs.pred_boxes[0][keep].float()
 
     if len(scores) > 1 and mask_filter != "all":
         if mask_filter == "largest":
             chosen = (probabilities > mask_threshold).flatten(1).sum(dim=1).argmax()
         else:
             chosen = scores.argmax()
-        scores, probabilities = scores[chosen].unsqueeze(0), probabilities[chosen].unsqueeze(0)
-    return Sam3Instances(probabilities=probabilities.cpu(), scores=scores.cpu())
+        scores, probabilities, boxes = (values[chosen].unsqueeze(0) for values in (scores, probabilities, boxes))
+    return Sam3Instances(probabilities=probabilities.cpu(), scores=scores.cpu(), boxes=boxes.cpu())
 
 
 def iter_instance_masks(
@@ -158,7 +179,10 @@ def iter_instance_masks(
     """The masks of the instances, one at a time: bool, shape [height, width], bilinearly upsampled from the mask
     resolution as `post_process_instance_segmentation` does."""
     for probabilities in instances.probabilities:
-        upsampled = F.interpolate(
-            probabilities[None, None], size=(height, width), mode="bilinear", align_corners=False
-        )[0, 0]
-        yield upsampled > mask_threshold
+        yield upsample_instance_mask(probabilities, height, width, mask_threshold)
+
+
+def upsample_instance_mask(probabilities: torch.Tensor, height: int, width: int, mask_threshold: float) -> torch.Tensor:
+    """One instance's mask from its probabilities at the mask resolution: bool, shape [height, width]."""
+    upsampled = F.interpolate(probabilities[None, None], size=(height, width), mode="bilinear", align_corners=False)
+    return upsampled[0, 0] > mask_threshold

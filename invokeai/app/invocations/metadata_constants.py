@@ -102,6 +102,8 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("hrf_enabled", T.BOOLEAN),
     ("hrf_method", T.STRING),
     ("hrf_strength", T.FLOAT),
+    ("auto_inpaint", T.STRING),
+    ("auto_inpaint_original_image", T.STRING),
     ("refiner_model", T.MODEL),
     ("refiner_cfg_scale", T.FLOAT),
     ("refiner_steps", T.INTEGER),

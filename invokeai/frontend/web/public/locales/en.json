@@ -1035,6 +1035,58 @@
     "title": "Hotkeys"
   },
   "hints": {
+    "autoInpaint": {
+      "heading": "Auto inpaint",
+      "paragraphs": [
+        "Redraws objects such as faces or hands at full resolution after the image is generated, with the same model. Each object adds a pass that takes from a third of the image's own time up to as long again, depending on the model."
+      ]
+    },
+    "autoInpaintClasses": {
+      "heading": "Classes",
+      "paragraphs": ["What the detector looks for. Every object is redrawn by itself, with its own class."]
+    },
+    "autoInpaintDetector": {
+      "heading": "Detector",
+      "paragraphs": ["The model that finds the objects in the finished image."]
+    },
+    "autoInpaintFindText": {
+      "heading": "Find",
+      "paragraphs": ["Describe what the detector should look for. Separate several things with commas."]
+    },
+    "autoInpaintMaxObjects": {
+      "heading": "Max objects",
+      "paragraphs": ["The most objects this rule redraws, best detection score first."]
+    },
+    "autoInpaintOutline": {
+      "heading": "Exact outline",
+      "paragraphs": ["Redraws along the object's outline, traced with Segment Anything, instead of its box."]
+    },
+    "autoInpaintSaveOriginal": {
+      "heading": "Save original image",
+      "paragraphs": [
+        "Off: the image from before Auto inpaint is kept as an intermediate and can be opened until intermediates are cleared.",
+        "On: it is also saved to the gallery, so every run adds two images. With the Canvas as destination, only the finished image becomes a candidate."
+      ]
+    },
+    "autoInpaintScore": {
+      "heading": "Minimum score",
+      "paragraphs": [
+        "How sure the detector must be. Lower it if objects are missed, raise it if other things are picked up."
+      ]
+    },
+    "autoInpaintStrength": {
+      "heading": "Strength",
+      "paragraphs": [
+        "How much of an object is redrawn. 0.3 to 0.5 is the useful range. From about 0.6 the model may replace a person or paint something else."
+      ]
+    },
+    "autoInpaintUseMainPrompt": {
+      "heading": "Use the main prompt",
+      "paragraphs": [
+        "Keeps a style, a person or LoRA trigger words.",
+        "For small objects such as hands leave it off, especially above a strength of 0.45."
+      ]
+    },
     "cfgRescale": {
       "heading": "CFG Rescale Multiplier",
       "paragraphs": [
@@ -2318,6 +2370,7 @@
     },
     "classificationDescriptions": {
       "beta": "This node is in beta. Until it is stable, app updates may change it in breaking ways.",
+      "deprecated": "This node is deprecated and may be removed in a future version.",
       "internal": "This node is used internally by Invoke. App updates may change it in breaking ways or remove it.",
       "prototype": "This node is a prototype. App updates may change it in breaking ways or remove it.",
       "special": "This node gets special handling in the app. For example, batch nodes queue several graphs from one workflow."
@@ -3857,6 +3910,40 @@
       "refinerStart": "Refiner start",
       "refinerPositiveAestheticScore": "Positive aesthetic score",
       "refinerNegativeAestheticScore": "Negative aesthetic score",
+      "autoInpaint": {
+        "addRule": "Add rule",
+        "canvasNotice": "Auto inpaint runs in Generate only so far.",
+        "delete": "Delete rule {{number}}",
+        "description": "Finds objects in the finished image, redraws each one at full resolution and puts it back.",
+        "detector": "Detector",
+        "findText": "Find",
+        "howItWorks": "How it works",
+        "howStep1": "The image is generated as usual.",
+        "howStep2": "Each rule looks for its objects in it, for example faces.",
+        "howStep3": "Every object found is cut out with some of its surroundings, enlarged to the model's working size and redrawn with the same model. Only the object changes. Objects already larger than the working size are left as they are.",
+        "howStep4": "It is shrunk again and put back with a soft edge. The next object, and the next rule, start from that image.",
+        "howStep5": "Each object adds a pass that takes from a third of the image's own time up to as long again, depending on the model. When nothing is found, the image stays as it is.",
+        "maxObjects": "Max objects",
+        "minScore": "Minimum score",
+        "moveDown": "Move rule {{number}} down",
+        "moveUp": "Move rule {{number}} up",
+        "nothingPicked": "Nothing picked",
+        "outline": "Exact outline",
+        "ownPromptWins": "The rule's own prompt is used instead.",
+        "placeholderHitClass": "Each object's class",
+        "placeholderMain": "The main prompt",
+        "prompt": "Prompt",
+        "promptInfo": "Describe what should be there, for example \"face of an old man with a grey beard and freckles\". Left empty, and without the main prompt, each object is redrawn with its class name only, which can lose details such as freckles or eye color.",
+        "promptInfoLabel": "About the prompt",
+        "rule": "Rule {{number}}",
+        "ruleCount_one": "{{count}} rule",
+        "ruleCount_other": "{{count}} rules",
+        "ruleLimit": "Up to {{count}} rules.",
+        "saveOriginal": "Save original image",
+        "strength": "Strength",
+        "title": "Auto inpaint",
+        "useMainPrompt": "Use the main prompt"
+      },
       "animaInpaintAdapterWeight": "Inpaint adapter weight",
       "animaInpaintAdapterEnabled": "Use inpaint adapter",
       "animaInpaintAdapterOffHelp": "Off: inpainting runs without the adapter. Your selection is kept.",
@@ -3906,6 +3993,15 @@
         "referenceImageUnsupported": "{{name}} cannot use {{reference}}. Turn it off, or remove it.",
         "referenceModelNotInstalled": "{{reference}} uses \"{{name}}\", which is not installed. Turn it off, or choose another model for it.",
         "refinerNotInstalled": "Refiner \"{{name}}\" is not installed. Choose another, or clear it.",
+        "autoInpaintNoRule": "Add a rule to Auto inpaint, or turn it off.",
+        "autoInpaintNoDetector": "Auto inpaint rule {{rule}}: choose a detector.",
+        "autoInpaintDetectorNotInstalled": "Auto inpaint rule {{rule}}: detector \"{{name}}\" is not installed.",
+        "autoInpaintNoText": "Auto inpaint rule {{rule}}: describe what to look for.",
+        "autoInpaintNoClass": "Auto inpaint rule {{rule}}: pick at least one class.",
+        "autoInpaintUnknownClass": "Auto inpaint rule {{rule}}: {{name}} has no class \"{{label}}\".",
+        "autoInpaintStrength": "Auto inpaint rule {{rule}}: strength must be between {{min}} and {{max}}.",
+        "autoInpaintScore": "Auto inpaint rule {{rule}}: minimum score must be between {{min}} and {{max}}.",
+        "autoInpaintMaxObjects": "Auto inpaint rule {{rule}}: max objects must be between {{min}} and {{max}}.",
         "widthGrid": "Width must be a multiple of {{grid}}.",
         "widthRange": "Width must be between {{min}} and {{max}}."
       },
@@ -4203,6 +4299,23 @@
       "zoomPercent": "{{percent}}%",
       "zoomFit": "Fit to view",
       "selectForCompare": "Select for compare",
+      "autoInpaintRow": {
+        "mainPrompt": "main prompt",
+        "maxObjects": "max objects {{value}}",
+        "outline": "exact outline",
+        "prompt": "prompt \"{{prompt}}\"",
+        "score": "minimum score {{value}}",
+        "strength": "strength {{value}}"
+      },
+      "history": {
+        "beforeAutoInpaint": "Before auto inpaint",
+        "compare": "Compare",
+        "gone": "The original is no longer available.",
+        "loadFailed": "Could not load the original.",
+        "open": "Open",
+        "retry": "Retry loading the original",
+        "title": "History"
+      },
       "imageActions": "Image actions",
       "starImage": "Star image",
       "unstarImage": "Unstar image",
@@ -4217,6 +4330,7 @@
       "metadataLayerCount_one": "{{count}} layer",
       "metadataLayerCount_other": "{{count}} layers",
       "metadataLabels": {
+        "auto_inpaint": "Auto inpaint {{number}}",
         "app_version": "Created by",
         "generation_mode": "Generation mode",
         "rand_device": "Random device",
@@ -5151,6 +5265,7 @@
         "connectorTitle": "Connector",
         "currentImageDescription": "Show the latest generated image (and live progress) inside the graph.",
         "currentImageTitle": "Current Image",
+        "deprecatedNode": "Deprecated node — may be removed in the future",
         "expandAll": "Expand all",
         "expandAllCategories": "Expand all categories",
         "loadFailed": "Could not load the node list. Check the connection to the server and try again.",
@@ -5404,6 +5519,8 @@
         "enableTransparencyEffect": "Enable transparent preview",
         "exclude": "Exclude layer below",
         "extractMaskedArea": "Extract masked area",
+        "fitFrameToMask": "Fit frame to mask",
+        "fitFrameToMaskEmpty": "The mask is empty.",
         "fitToBbox": "Fit to frame",
         "hideLayer": "Hide layer",
         "showLayer": "Show layer",
@@ -5849,11 +5966,19 @@
         "unsupported": "This layer content cannot be filtered."
       },
       "selectObject": {
+        "addMasks_one": "Add mask",
+        "addMasks_other": "Add {{count}} masks",
         "autoProcess": "Auto-update preview",
         "bbox": "Box",
         "bboxActive": "Set",
         "bboxInactive": "Drag on the canvas",
+        "classes": "Classes",
         "clearBox": "Clear box",
+        "detectMode": "Detect",
+        "detector": "Detector",
+        "detectorModelsScope": "object detectors",
+        "detectText": "Find",
+        "detectTextPlaceholder": "face, hand",
         "errorCommitFailed": "Select Object could not apply or save the result.",
         "errorDecode": "The object preview could not be decoded.",
         "errorEmpty": "The layer has no visible content to select.",
@@ -5863,6 +5988,7 @@
         "errorAdjustment": "Clarity, Texture or Dehaze failed on this layer, so it was not used as the source. Change a setting or disable them, then try again.",
         "errorAdjustmentOverBudget": "Not enough canvas memory to apply this layer’s Clarity, Texture or Dehaze to the source. Delete layers you no longer need, then try again.",
         "errorAdjustmentTooLarge": "Clarity, Texture and Dehaze can’t run on this layer: its content is larger than 16.8 megapixels (4096 × 4096 px). Disable or remove them, or crop the layer, then try again.",
+        "errorNothingFound": "Nothing was found. Lower the minimum score, or look for something else.",
         "errorNotReady": "The layer source is not ready. Try again when it finishes loading.",
         "errorOutputDimension": "The Select Object result dimensions do not match the layer source.",
         "errorQueue": "Select Object processing failed on the backend.",
@@ -5872,15 +5998,24 @@
         "errorUpload": "The layer source could not be uploaded for Select Object.",
         "exclude": "Exclude",
         "excludeCount": "Exclude {{count}}",
+        "filterClasses": "Filter classes",
         "findObject": "Find object",
+        "findObjects": "Find objects",
         "include": "Include",
         "includeCount": "Include {{count}}",
         "invert": "Invert",
         "isolatedPreview": "Show only the object",
+        "minScore": "Minimum score",
+        "noClassesMatch": "No classes match",
         "model": "Model",
         "modelHuge": "SAM Huge",
         "modelSam2Large": "SAM 2 Large",
         "mode": "Select by",
+        "objectsFound_one": "{{count}} object found",
+        "objectsFound_other": "{{count}} objects found",
+        "objectsFoundLimit": "{{count}} objects found, the most one run returns.",
+        "outline": "Exact outline",
+        "pickClass": "Pick at least one class.",
         "prompt": "Prompt",
         "promptGuidance": "Describe the object you want to select.",
         "promptMode": "Prompt",
@@ -5892,17 +6027,20 @@
         "saveAs_raster": "Raster layer",
         "saveAs_regional_guidance": "Regional guidance",
         "saveAs_selection": "Selection",
+        "separateObjects": "One mask per object",
         "sourceLayerLabel": "{{name}} · {{type}} · {{width}} × {{height}}",
         "statusCommitting": "Applying object result…",
         "statusPreparingSource": "Preparing layer source…",
         "statusProcessingSam": "Finding object…",
+        "statusProcessingDetect": "Finding objects…",
         "statusRenderingPreview": "Rendering object preview…",
         "statusScheduled": "Waiting to process object…",
         "statusUploading": "Uploading layer source…",
         "technicalDetails": "Technical details",
         "title": "Select Object",
         "visual": "Points & box",
-        "visualGuidance": "Click to add · drag to move · Shift flips type"
+        "visualGuidance": "Click to add · drag to move · Shift flips type",
+        "unknownClass": "{{name}}, not in this detector"
       },
       "runWorkflow": {
         "aborted": "Workflow run was canceled.",
@@ -6594,6 +6732,12 @@
           "partiallyRecalled": "Some image data was not recalled",
           "recallInProgress": "Another recall is still under way. Try again once it finishes.",
           "unnamedConcept": "unnamed concept",
+          "unnamedDetector": "unnamed detector",
+          "skippedDetector": {
+            "ambiguous": "Auto inpaint rule not restored: {{name}} matches more than one installed detector.",
+            "invalid": "Auto inpaint rule not restored: unreadable metadata.",
+            "unresolved": "Auto inpaint rule not restored: {{name}} is not installed."
+          },
           "unnamedRefiner": "unnamed refiner",
           "videoMetadataUnsupported": "This video does not include supported Video metadata.",
           "videoSizeMediaConflict": "Media in the Video panel sets the output to {{effectiveWidth}}×{{effectiveHeight}}, so this video's {{width}}×{{height}} can't be applied. Remove that media to use this size.",

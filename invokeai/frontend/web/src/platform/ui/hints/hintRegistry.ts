@@ -17,6 +17,16 @@ const SUPPORT_CONCEPTS = 'https://support.invoke.ai/support/solutions/articles/1
 
 /** Keep prose in hints.* and non-translatable metadata here; tests enforce registry/catalog parity. */
 export const FEATURE_HINTS = {
+  autoInpaint: {},
+  autoInpaintClasses: {},
+  autoInpaintDetector: {},
+  autoInpaintFindText: {},
+  autoInpaintMaxObjects: {},
+  autoInpaintOutline: {},
+  autoInpaintSaveOriginal: {},
+  autoInpaintScore: {},
+  autoInpaintStrength: {},
+  autoInpaintUseMainPrompt: {},
   cfgRescale: { href: SUPPORT_ADVANCED_SETTINGS },
   cfgScale: { href: 'https://www.youtube.com/watch?v=1OeHEJrsTpI' },
   clipEmbed: {},

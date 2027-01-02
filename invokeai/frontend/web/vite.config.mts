@@ -160,6 +160,9 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/ui/promptFields/promptAttentionHotkeys.ts',
   // Generate's sections and the on-demand model-defaults chunk share it.
   '/features/generation/ui/shared/modelDefaultSettings.ts',
+  // Generate's Auto inpaint rules and the Canvas's object selection share the detector class toggles.
+  '/features/models/classToggles.ts',
+  '/features/models/ui/components/ClassToggles.tsx',
   '/platform/ui/ResizeHandle.tsx',
   '/platform/ui/SeedInput.tsx',
   '/platform/ui/ScrubberField.tsx',
@@ -440,6 +443,12 @@ const CANVAS_LAYER_SHARED_MODULES = [
   '/workbench/canvas-operations/useCanvasEngine.ts',
   '/workbench/canvasProjectMutationPort.ts',
   '/workbench/useCanvasProjectMutationDispatch.ts',
+  // The canvas header and the layer menu both offer the frame commands; split out, they cost Canvas a request.
+  '/workbench/widgets/canvas/canvasHeaderCommands.ts',
+  '/workbench/widgets/canvas/fitBbox.ts',
+  '/workbench/widgets/canvas/frameIcons.ts',
+  '/workbench/widgets/canvas/useFitFrameSettings.ts',
+  '/workbench/widgets/canvas/zoomOptions.ts',
   '/workbench/widgets/canvas/canvasRestorePoints.ts',
   '/workbench/widgets/canvas/useCanvasRecovery.ts',
   '/workbench/widgets/canvas/canvasToolCommands.ts',

@@ -7,6 +7,8 @@ import type { GenerationCompositeHost } from '@workbench/canvas-operations/gener
 import type { BackendGraphContract } from '@workbench/graphContracts';
 
 import { galleryDurability } from '@features/gallery';
+import { getModelsSnapshot, subscribeModels } from '@features/models';
+import { pickDefaultObjectDetector, resolveObjectDetector } from '@features/models/objectDetectors';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -45,6 +47,7 @@ export interface CanvasEngineOptions extends Omit<
     runGraph(options: {
       graph: BackendGraphContract;
       outputNodeId?: string;
+      resultNodeIds?: readonly string[];
       signal?: AbortSignal;
     }): Promise<CanvasUtilityGraphResult>;
   };
@@ -212,8 +215,15 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
               ? 'copy-raster'
               : 'copy-control',
       }),
-    commitMask: (preview, target, signal) =>
-      host.commitMask({ guard: preview.guard, image: preview.image, rect: preview.rect, signal, target }),
+    commitMask: (preview, images, target, signal) => host.commitMask({ guard: preview.guard, images, signal, target }),
+    cropPreview: async (preview, rect, signal) => {
+      const surface = (options.backend ?? createDomRasterBackend()).createSurface(rect.width, rect.height);
+      surface.ctx.drawImage(preview.data.canvas, preview.rect.x - rect.x, preview.rect.y - rect.y);
+      const blob = await host.encodeSurface(surface);
+      signal.throwIfAborted();
+      const { height, imageName, width } = await uploadImage(blob, { isIntermediate: true, signal });
+      return { height, imageName, width };
+    },
     controller,
     decodePreview: host.decodeSelectObjectPreview,
     exportSource: host.exportBakedLayerBlob,
@@ -237,7 +247,16 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     selectLayer: host.selectLayer,
     setSamTool: host.setSamTool,
     setViewTool: host.setViewTool,
+    resolveDetector: (current) => {
+      const { models, status } = getModelsSnapshot();
+      // Until the library has loaded nothing can be called uninstalled.
+      if (current && status !== 'loaded') {
+        return current;
+      }
+      return (current && resolveObjectDetector(current, models)) ?? pickDefaultObjectDetector(models);
+    },
     stores,
+    subscribeModels,
     uploadIntermediate: async (blob, signal) => {
       if (selectObjectDeps) {
         return selectObjectDeps.uploadIntermediate(blob, signal);

@@ -1,7 +1,7 @@
 ---
 title: Referencia del panel Generate
 description: Cada sección del panel Generate en detalle — tamaño, ajustes de renderizado, prompts negativos, opciones avanzadas, restablecer valores predeterminados, conceptos, imágenes de referencia y las herramientas de prompt.
-lastUpdated: 2026-12-20
+lastUpdated: 2027-01-01
 sidebar:
   order: 1
 ---
@@ -88,7 +88,66 @@ No todos los modelos usan un prompt negativo. SD 1.5, SDXL, SD 3.5 y CogView4 si
 
 ### Refiner
 
-La sección **Refiner** aparece para los modelos SDXL. Elige un modelo **SDXL Refiner** para que termine la última parte de la programación de eliminación de ruido; el modelo base se detiene en **Refiner start** (0.8 de forma predeterminada, así que el refinador se encarga del 20% final) y el refinador continúa desde ahí con sus propios **Refiner steps**, **Refiner CFG** y **Refiner scheduler**. Los valores **Positive** y **Negative aesthetic score** condicionan el refinador con la puntuación estética con la que se entrenó. Un **Refiner start** de 1 pone el refinador en **Off** y desactiva sus controles de ajuste. Baja **Refiner start** para reactivar el refinador seleccionado; el control de inicio y el selector de modelo siguen disponibles mientras está desactivado. Los controles están desactivados hasta que se selecciona un refinador, y los modelos refinadores solo se ofrecen aquí, nunca como modelo principal. El refinador también se ejecuta en las generaciones SDXL desde el Canvas. No se puede combinar con **PiD Decode**. Consulta [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+La sección **Refiner** contiene el refinador SDXL, para los modelos SDXL, y [Auto inpaint](#auto-inpaint), para las familias de modelos que se indican allí. Con un modelo SDXL, elige un modelo **SDXL Refiner** para que termine la última parte de la programación de eliminación de ruido; el modelo base se detiene en **Refiner start** (0.8 de forma predeterminada, así que el refinador se encarga del 20% final) y el refinador continúa desde ahí con sus propios **Refiner steps**, **Refiner CFG** y **Refiner scheduler**. Los valores **Positive** y **Negative aesthetic score** condicionan el refinador con la puntuación estética con la que se entrenó. Un **Refiner start** de 1 pone el refinador en **Off** y desactiva sus controles de ajuste. Baja **Refiner start** para reactivar el refinador seleccionado; el control de inicio y el selector de modelo siguen disponibles mientras está desactivado. Los controles están desactivados hasta que se selecciona un refinador, y los modelos refinadores solo se ofrecen aquí, nunca como modelo principal. El refinador también se ejecuta en las generaciones SDXL desde el Canvas. No se puede combinar con **PiD Decode**. Consulta [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner).
+
+#### Auto inpaint
+
+A los objetos pequeños de una imagen terminada, como las caras de una multitud o las manos, a menudo les falta detalle. **Auto inpaint** los encuentra, vuelve a dibujar cada uno a resolución completa y lo coloca de nuevo en su sitio, todo con una sola pulsación de Invoke:
+
+<Steps>
+
+1. La imagen se genera como siempre.
+
+2. Una regla busca en ella sus objetos, por ejemplo caras, con un [detector de objetos](/users-guide/models/model-format-support/#object-detection).
+
+3. Cada objeto se recorta junto con parte de su entorno.
+
+4. El recorte se amplía al tamaño de trabajo del modelo.
+
+5. El mismo modelo vuelve a dibujar el objeto. El entorno se queda como está.
+
+6. El recorte se reduce de nuevo y se coloca con un borde suave.
+
+7. El siguiente objeto, y después la siguiente regla, continúan a partir de esa imagen.
+
+</Steps>
+
+Activa **Auto inpaint** para obtener una primera regla; **Add rule** añade más, hasta cuatro. **How it works**, en el panel, resume los pasos. Necesitas un detector de objetos instalado; si no hay ninguno, el selector **Detector** ofrece instalar uno. `tinylens/face-hand-person-detector-base` encuentra caras, manos y personas, y SAM 3 encuentra lo que describas.
+
+| Campo | Qué hace | Valor predeterminado |
+|---|---|---|
+| **Detector** | El modelo que encuentra los objetos. | El primer detector instalado con clases fijas (por nombre); si no, SAM 3 u otro detector de texto |
+| Clases, o **Find** | Qué buscar. Un detector con clases fijas las enumera; un detector de texto tiene el campo **Find** para una o varias descripciones, separadas por comas. | `face` si el detector la conoce; si no, su primera clase. **Find** empieza vacío |
+| **Prompt** | Con qué se vuelven a dibujar los objetos (ver más abajo). | Vacío |
+| **Use the main prompt** | Vuelve a dibujar con el prompt del panel en lugar del nombre de la clase. El **Prompt** propio de una regla tiene prioridad. | Desactivado |
+| **Strength** | Cuánto se vuelve a dibujar de un objeto, de 0.05 a 1. | 0.4 |
+| **Minimum score** | Qué seguridad debe tener el detector, de 0.05 a 0.95. Bájalo si se le escapan objetos y súbelo si recoge otras cosas. | 0.4 |
+| **Max objects** | El máximo de objetos que vuelve a dibujar la regla, primero los de mayor puntuación de detección, de 1 a 32. | 8 |
+| **Exact outline** | Vuelve a dibujar siguiendo el contorno del objeto en lugar de su recuadro. El contorno lo traza Segment Anything 2, que se descarga la primera vez que se usa. No aparece con SAM 3, que ya da contornos. | Desactivado |
+
+##### Qué poner en el prompt
+
+Con el **Prompt** vacío y **Use the main prompt** desactivado, cada objeto se vuelve a dibujar solo con el nombre de su clase, como `face` o `hand` (con un detector de texto, la descripción que lo encontró). Así se pueden perder detalles como las pecas, el color de los ojos o una barba, y con SDXL las caras pueden quedar peor que antes. **Una descripción breve de lo que debe haber ahí da mejores resultados**, sobre todo para las caras con SDXL, por ejemplo `face of an old man with a grey beard and freckles`. No pidas un "close-up": el recorte ya lo es. El prompt de una regla se aplica a todos los objetos que encuentra, así que usa reglas separadas para cosas que necesiten descripciones distintas.
+
+**Use the main prompt** ayuda cuando contiene un estilo, una persona o palabras de activación de LoRA que los objetos necesitan. También puede pintar toda la escena dentro de un objeto pequeño, en especial en las manos con una Strength de 0.5 o más, y puede hacer que varias personas se parezcan.
+
+##### Strength
+
+El rango útil va de 0.3 a 0.5, y 0.4 es el valor predeterminado. A partir de 0.6 aproximadamente, el modelo puede sustituir a una persona o pintar otra cosa.
+
+##### Qué esperar
+
+- Cada objeto añade una pasada cuya duración depende del modelo: alrededor de un tercio del tiempo de la propia imagen con SD 1.5, Qwen Image y Krea-2, y hasta aproximadamente lo mismo que la imagen con MOSS-Image. **Max objects** limita cuántas pasadas añade una regla.
+- Cuando no se encuentra nada, la imagen se queda como está, sin ningún error. Un objeto que ya ocupa aproximadamente el tamaño de trabajo del modelo (más de unos 900 píxeles de lado con un modelo de 1024 píxeles) también se deja como está.
+- Los conceptos (LoRAs) del modelo se aplican al volver a dibujar. Las imágenes de referencia, ControlNet y el refinador SDXL no se usan para ello.
+- Disponible para modelos SD 1.5, SDXL, FLUX.1 (no FLUX Fill), FLUX.2, Z-Image, Qwen Image, Anima, Krea-2 y MOSS-Image.
+- Se ejecuta en las generaciones del panel Generate, tanto si los resultados van a la Galería como al Canvas. Las generaciones desde el Canvas no lo usan.
+
+##### La imagen original
+
+La imagen terminada conserva un enlace a la imagen anterior a Auto inpaint. En la pestaña **Details** de Preview, **History** la muestra con **Open** y **Compare**.
+
+Con **Save original image** desactivado (el valor predeterminado), el original es una [imagen intermedia](/users-guide/image-generation/intermediates/): no aparece en la Galería y el enlace funciona hasta que se borran las intermedias. Con la opción activada, el original se guarda además en el mismo tablero, así que cada ejecución añade dos imágenes; queda seleccionada la terminada. Con el Canvas como destino, solo la imagen terminada pasa a ser candidata; el original sigue siendo una imagen intermedia, que se puede abrir desde **History**.
 
 ### Ajustes avanzados
 
@@ -119,9 +178,9 @@ En ambos casos tus prompts y conceptos no se tocan, y una notificación enumera 
 
 Para aplicar los valores predeterminados de un modelo cada vez que cambias de modelo, activa **Apply model defaults when switching models** en los ajustes del widget Generate (el engranaje de su cabecera, o **Settings** › **Generate**). Está desactivado de forma predeterminada. Como con los filtros de salida, un cambio en un proyecto abierto se aplica solo a ese proyecto, y **Use as my default** lo convierte en tu valor predeterminado. Mientras está activado, elegir otro modelo en el panel Generate o en la paleta de comandos también aplica los valores predeterminados de ese modelo, como hace **Apply model defaults**, salvo el tamaño, que se queda como está; la notificación **Switched to …** enumera lo que han cambiado, y su **Undo** devuelve el modelo anterior y tus valores anteriores. Recuperar una imagen, aplicar un preset, abrir un proyecto y deshacer nunca los aplican.
 
-Para volver en su lugar a los ajustes de una imagen anterior, abre **Use** en la cabecera de la Preview, o haz clic derecho en la imagen en la galería o la Preview y abre **Reuse from image**. **All settings** restaura su modelo, conceptos, prompts, semilla, tamaño y ajustes de renderizado y del refinador; **Remix image** hace lo mismo con una semilla nueva; y **Use prompt**, **Use seed** y **Use size** recuperan una cosa cada vez. Los conceptos recuperados sustituyen a los del panel con los pesos que usó la imagen; los que no están instalados o no encajan con el modelo se enumeran en un aviso. Si el modelo de la imagen no está instalado, o la imagen se guardó desde el lienzo, tus conceptos actuales se conservan.
+Para volver en su lugar a los ajustes de una imagen anterior, abre **Use** en la cabecera de la Preview, o haz clic derecho en la imagen en la galería o la Preview y abre **Reuse from image**. **All settings** restaura su modelo, conceptos, prompts, semilla, tamaño y ajustes de renderizado, del refinador y de Auto inpaint (una regla cuyo detector no está instalado se omite, con un aviso); **Remix image** hace lo mismo con una semilla nueva; y **Use prompt**, **Use seed** y **Use size** recuperan una cosa cada vez. Los conceptos recuperados sustituyen a los del panel con los pesos que usó la imagen; los que no están instalados o no encajan con el modelo se enumeran en un aviso. Si el modelo de la imagen no está instalado, o la imagen se guardó desde el lienzo, tus conceptos actuales se conservan.
 
-Para guardar una combinación de ajustes para más adelante, usa **Presets** en la barra de título del panel para guardar los ajustes actuales con un nombre y volver a aplicarlos. Al guardar, **Include prompts** decide si el preset conserva también tus prompts; el panel recuerda tu elección. Aplicar un preset guardado sin prompts conserva los prompts que tienes. Aplicar un preset muestra una notificación con **Undo**, que restaura los ajustes que tenías antes. Después de aplicar o guardar un preset y luego cambiar los ajustes, el botón del disquete junto a **Save preset** sobrescribe ese preset con los ajustes actuales, manteniendo su elección sobre los prompts; una notificación con **Undo** devuelve los ajustes anteriores. Eliminar un preset, o una curva de conditioning rebalance de Krea-2 guardada, surte efecto de inmediato; una notificación con **Undo** lo recupera.
+Para guardar una combinación de ajustes para más adelante, usa **Presets** en la barra de título del panel para guardar los ajustes actuales con un nombre y volver a aplicarlos. Al guardar, **Include prompts** decide si el preset conserva también tus prompts; el panel recuerda tu elección. Aplicar un preset guardado sin prompts conserva los prompts que tienes, y uno guardado antes de que existiera Auto inpaint conserva tus reglas actuales. Aplicar un preset muestra una notificación con **Undo**, que restaura los ajustes que tenías antes. Después de aplicar o guardar un preset y luego cambiar los ajustes, el botón del disquete junto a **Save preset** sobrescribe ese preset con los ajustes actuales, manteniendo su elección sobre los prompts; una notificación con **Undo** devuelve los ajustes anteriores. Eliminar un preset, o una curva de conditioning rebalance de Krea-2 guardada, surte efecto de inmediato; una notificación con **Undo** lo recupera.
 
 ## Añadir conceptos
 

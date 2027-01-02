@@ -73,8 +73,16 @@ import {
   takesReferenceImages,
   getRecallDefaultVae,
   resolveModelDefaultVae,
+  normalizeAutoInpaintRules,
 } from '@features/generation/settings';
 import { hasArchitectureCapabilities } from '@features/models/architectures';
+import {
+  isObjectDetectorModel,
+  spellDetectLabels,
+  toObjectDetectorRef,
+  type ObjectDetectorModel,
+} from '@features/models/objectDetectors';
+import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { SEED_MAX, type SeedMode } from '@platform/core/seed';
 
 import {
@@ -153,6 +161,7 @@ type RecalledField =
   | 'krea2Rebalance'
   | 'externalProvider'
   | 'refiner'
+  | 'autoInpaint'
   | 'krea2SeedVariance'
   | 'mossImageSkipLayers'
   | 'modelTuning'
@@ -170,7 +179,7 @@ export type ImageRecallSkipReason =
 export interface ImageRecallSkip {
   name: string | null;
   reason: ImageRecallSkipReason;
-  subject: 'concept' | 'refiner';
+  subject: 'concept' | 'detector' | 'refiner';
 }
 
 export interface ImageRecallResult {
@@ -1217,6 +1226,74 @@ const getRefinerRecall = (
   };
 };
 
+interface AutoInpaintRecall {
+  patch: Partial<Pick<GenerateWidgetValues, 'autoInpaintEnabled' | 'autoInpaintRules'>>;
+  skipped: ImageRecallSkip[];
+}
+
+/**
+ * Records name Auto inpaint only when it ran, so a stamped record without it turns it off. A rule whose detector is
+ * not installed is dropped; with no rule left the panel keeps its rules, switched off.
+ */
+const getAutoInpaintRecall = (
+  metadata: unknown,
+  model: GenerateModelConfig,
+  models: readonly ComponentModelConfig[]
+): AutoInpaintRecall => {
+  if (!getGenerationUiPolicy(model).autoInpaintVisible || !isRecord(metadata)) {
+    return { patch: {}, skipped: [] };
+  }
+
+  if (!Array.isArray(metadata.auto_inpaint)) {
+    return { patch: isGenerationRecord(metadata) ? { autoInpaintEnabled: false } : {}, skipped: [] };
+  }
+
+  const detectors = (models as unknown as readonly ObjectDetectorModel[]).filter(
+    (candidate) => isObjectDetectorModel(candidate) && !candidate.is_missing
+  );
+  const rules: Record<string, unknown>[] = [];
+  const skipped: ImageRecallSkip[] = [];
+
+  metadata.auto_inpaint.forEach((entry: unknown, index) => {
+    const ref = toRecordedModelRef(getRecord(entry, 'detector'));
+    const detector = ref ? resolveRecordedModel(ref, detectors, IMAGE_RECORDED_MODEL_POLICY) : null;
+
+    if (!isRecord(entry) || detector === null || detector === 'ambiguous') {
+      skipped.push({
+        name: ref?.name ?? null,
+        reason: !ref ? 'invalid' : detector === 'ambiguous' ? 'ambiguous' : 'unresolved',
+        subject: 'detector',
+      });
+      return;
+    }
+
+    rules.push({
+      detector: toObjectDetectorRef(detector),
+      id: `auto_inpaint_rule_${index}`,
+      labels: Array.isArray(entry.labels)
+        ? spellDetectLabels(
+            entry.labels.filter((label): label is string => typeof label === 'string'),
+            toObjectDetectorRef(detector)
+          )
+        : [],
+      maxObjects: entry.max_objects,
+      outline: entry.outline,
+      prompt: entry.prompt,
+      scoreThreshold: entry.score_threshold,
+      strength: entry.strength,
+      text: entry.text,
+      useMainPrompt: entry.use_main_prompt,
+    });
+  });
+
+  return {
+    patch: rules.length
+      ? { autoInpaintEnabled: true, autoInpaintRules: normalizeAutoInpaintRules(rules) }
+      : { autoInpaintEnabled: false },
+    skipped,
+  };
+};
+
 interface ConceptRecall {
   loras: GenerateLora[] | null;
   skipped: ImageRecallSkip[];
@@ -2019,6 +2096,18 @@ export const buildImageRecallSettings = ({
     if (refinerRecall.skipped) {
       skipped.push(refinerRecall.skipped);
     }
+
+    const autoInpaintRecall = getAutoInpaintRecall(metadata, values.model, models);
+
+    if (
+      Object.entries(autoInpaintRecall.patch).some(
+        ([key, value]) => !areJsonValuesStructurallyEqual(values[key as keyof GenerateWidgetValues], value)
+      )
+    ) {
+      values = { ...values, ...autoInpaintRecall.patch };
+      fields.push('autoInpaint');
+    }
+    skipped.push(...autoInpaintRecall.skipped);
   }
 
   if (kind === 'all' || kind === 'remix' || kind === 'clipSkip') {

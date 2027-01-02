@@ -1,9 +1,10 @@
 import type { Rect, Vec2 } from '@workbench/canvas-engine/api';
-import type { SamInput, SamModel } from '@workbench/canvas-operations/api';
-import type { BackendGraphContract } from '@workbench/graphContracts';
+import type { SamDetectInput, SamInput, SamModel } from '@workbench/canvas-operations/api';
+import type { BackendGraphContract, BackendInvocationContract } from '@workbench/graphContracts';
 export type { SamInput, SamModel } from '@workbench/canvas-operations/api';
 
 import { addEdge, addNode } from '@features/generation/graph';
+import { DETECT_MAX_OBJECTS, isSam3Detector, parseDetectPhrases } from '@features/models/objectDetectors';
 import { documentToExportLocalSamPoint } from '@workbench/canvas-engine/api';
 
 export interface BuildSamGraphOptions {
@@ -17,7 +18,20 @@ export interface BuildSamGraphOptions {
 export interface BuiltSamGraph {
   graph: BackendGraphContract;
   outputNodeId: string;
+  /** Nodes whose results the caller needs besides the output image. */
+  resultNodeIds?: readonly string[];
 }
+
+/** Whether Segment Anything takes part in a detection. The switch keeps its value while it has no say. */
+export const usesExactOutline = ({ detector, outline }: SamDetectInput): boolean =>
+  outline && !isSam3Detector(detector);
+
+const hasDetectTarget = ({ detector, labels, scoreThreshold, text }: SamDetectInput): boolean =>
+  detector !== null &&
+  scoreThreshold >= 0 &&
+  scoreThreshold <= 1 &&
+  // An empty class list would ask for every class, so it is never valid.
+  (detector.labels === null ? parseDetectPhrases(text).length > 0 : labels.length > 0);
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
@@ -47,6 +61,9 @@ export const isSamDocumentInputValid = (input: SamInput): boolean => {
   if (input.type === 'prompt') {
     return input.prompt.trim().length > 0;
   }
+  if (input.type === 'detect') {
+    return hasDetectTarget(input);
+  }
   const points = [...input.includePoints, ...input.excludePoints];
   const hasBox = input.bbox !== null && input.bbox !== undefined;
   const boxIsValid = input.bbox === null || input.bbox === undefined || isFiniteBox(input.bbox);
@@ -57,6 +74,9 @@ export const isSamInputValid = (input: SamInput): boolean => {
   if (input.type === 'prompt') {
     return input.prompt.trim().length > 0;
   }
+  if (input.type === 'detect') {
+    return hasDetectTarget(input);
+  }
   const points = [...input.includePoints, ...input.excludePoints];
   const hasBox = input.bbox !== null && input.bbox !== undefined;
   const boxIsValid = input.bbox === null || input.bbox === undefined || isIntegerBox(input.bbox);
@@ -65,7 +85,7 @@ export const isSamInputValid = (input: SamInput): boolean => {
 
 /** Converts document-space visual prompts to the pixel coordinates of a bounded layer export. */
 export const documentToExportLocalSamInput = (input: SamInput, exportRect: Rect): SamInput => {
-  if (input.type === 'prompt') {
+  if (input.type !== 'visual') {
     return input;
   }
 
@@ -104,12 +124,73 @@ export const documentToExportLocalSamInput = (input: SamInput, exportRect: Rect)
   };
 };
 
+const buildDetectGraph = (options: BuildSamGraphOptions, input: SamDetectInput): BuiltSamGraph => {
+  const { detector, scoreThreshold } = input;
+  const outline = usesExactOutline(input);
+  if (!detector) {
+    throw new Error('An object detector is required.');
+  }
+  const graph: BackendGraphContract = { edges: [], id: 'select-object-detect', nodes: {} };
+  const source = addNode(graph, { id: 'sam-source', image: { image_name: options.imageName }, type: 'image' });
+  const detect = addNode(graph, {
+    id: 'sam-detect',
+    labels: detector.labels === null ? input.text.trim() : input.labels.join(', '),
+    max_objects: DETECT_MAX_OBJECTS,
+    model: {
+      base: detector.base,
+      hash: detector.hash,
+      key: detector.key,
+      name: detector.name,
+      type: detector.type,
+    },
+    score_threshold: scoreThreshold,
+    separate_masks: !outline,
+    type: 'detect_objects',
+  });
+  // The cut-out is never inverted: every found object stays visible over the image.
+  const output = addNode(graph, {
+    id: 'sam-output',
+    image: { image_name: options.imageName },
+    invert: false,
+    type: 'apply_tensor_mask_to_image',
+  });
+  const objects = addNode(graph, { id: 'sam-objects', type: 'crop_masks' });
+  addEdge(graph, source, 'image', detect, 'image');
+  let masks: BackendInvocationContract = detect;
+  if (outline) {
+    const segment = addNode(graph, {
+      // Always refined here: stray specks far from an object would be inpainted and stretch its mask's bounds.
+      apply_polygon_refinement: true,
+      id: 'sam-segment',
+      mask_filter: 'all',
+      model: options.model,
+      separate_masks: true,
+      type: 'segment_anything',
+    });
+    addEdge(graph, source, 'image', segment, 'image');
+    addEdge(graph, detect, 'bounding_boxes', segment, 'bounding_boxes');
+    masks = segment;
+  }
+  addEdge(graph, masks, 'mask', output, 'mask');
+  addEdge(graph, masks, 'masks', objects, 'masks');
+  addEdge(graph, detect, 'bounding_boxes', objects, 'bounding_boxes');
+  // Transparent source pixels are left out of each object, as the preview leaves them out.
+  addEdge(graph, source, 'image', objects, 'image');
+
+  return { graph, outputNodeId: output.id, resultNodeIds: [objects.id] };
+};
+
 export const buildSamGraph = (options: BuildSamGraphOptions): BuiltSamGraph => {
+  if (options.input.type === 'detect' && isSamInputValid(options.input)) {
+    return buildDetectGraph(options, options.input);
+  }
   if (!isSamInputValid(options.input)) {
     throw new Error(
       options.input.type === 'prompt'
         ? 'A Segment Anything object prompt is required.'
-        : 'A Segment Anything visual input is required.'
+        : options.input.type === 'detect'
+          ? 'An object detector and something to find are required.'
+          : 'A Segment Anything visual input is required.'
     );
   }
 

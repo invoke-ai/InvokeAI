@@ -1,7 +1,7 @@
 ---
 title: Intermediates
 description: Speicherplatz zurückgewinnen, indem Sie die temporären Bilder und Videos löschen, die bei der Generierung zurückbleiben, pro Projekt und pro Konto.
-lastUpdated: 2026-10-26
+lastUpdated: 2027-01-01
 sidebar:
   order: 7
 ---
@@ -11,6 +11,8 @@ import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
 Bei der Generierung bleiben temporäre Bilder und Videos zurück: Canvas-Kompositionen, Filtervorschauen, Staging-Kandidaten und andere Dateien, die nie in der Galerie angekommen sind. Diese **Intermediates** belegen Speicherplatz. **Settings › Intermediates** zeigt, wie viel Platz jedes Projekt zurückgewinnen könnte, und löscht nur, was nichts mehr benötigt.
+
+[Auto inpaint](/users-guide/image-generation/generate-panel/#auto-inpaint) behält das Bild vor dem Neuzeichnen als Zwischenbild, sofern **Save original image** nicht eingeschaltet ist. Wenn Sie die Zwischenbilder löschen, werden auch diese Originale entfernt, und **History** in den Details des fertigen Bildes meldet dann, dass das Original nicht mehr verfügbar ist.
 
 Öffnen Sie es über die Einstellungen oder über:
 

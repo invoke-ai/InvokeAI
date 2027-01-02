@@ -165,6 +165,25 @@ export {
   MIN_REFINER_STEPS,
 } from './core/sdxlRefiner';
 export {
+  createAutoInpaintRule,
+  DEFAULT_AUTO_INPAINT_MAX_OBJECTS,
+  DEFAULT_AUTO_INPAINT_SCORE,
+  DEFAULT_AUTO_INPAINT_STRENGTH,
+  getAutoInpaintRulePrompt,
+  getAutoInpaintRuleTargets,
+  MAX_AUTO_INPAINT_MAX_OBJECTS,
+  MAX_AUTO_INPAINT_RULES,
+  MAX_AUTO_INPAINT_SCORE,
+  MAX_AUTO_INPAINT_STRENGTH,
+  MIN_AUTO_INPAINT_MAX_OBJECTS,
+  MIN_AUTO_INPAINT_SCORE,
+  MIN_AUTO_INPAINT_STRENGTH,
+  normalizeAutoInpaintRules,
+  supportsAutoInpaint,
+  type AutoInpaintPrompt,
+} from './core/autoInpaint';
+export { DEFAULT_CANVAS_COHERENCE } from './core/canvas/inpaintDenoise';
+export {
   createDynamicPromptsSampleSeed,
   DEFAULT_DYNAMIC_PROMPTS_SETTINGS,
   describeDynamicPromptsFailure,

@@ -51,6 +51,7 @@ export type {
   FilterOperationSessionState,
   FilterSessionErrorCode,
   RetryControlDetectionResult,
+  SamDetectInput,
   SamInput,
   SamModel,
   SamSessionError,
@@ -96,5 +97,11 @@ export {
   type FilterParamSpec,
 } from './filterGraphs';
 export { readLastUsedFilterType, recordLastUsedFilterType } from './filterPreferences';
-export { buildSamGraph, documentToExportLocalSamInput, isSamDocumentInputValid, isSamInputValid } from './samGraph';
+export {
+  buildSamGraph,
+  documentToExportLocalSamInput,
+  isSamDocumentInputValid,
+  isSamInputValid,
+  usesExactOutline,
+} from './samGraph';
 export { isSamRunError } from './selectObjectSession';

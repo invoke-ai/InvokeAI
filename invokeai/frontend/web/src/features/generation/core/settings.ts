@@ -1,9 +1,11 @@
+import { resolveObjectDetector, spellDetectLabels, type ObjectDetectorModel } from '@features/models/objectDetectors';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { isSeedMode } from '@platform/core/seed';
 
 import type { DynamicPromptsConfig } from './dynamicPrompts';
 import type {
   AspectRatioId,
+  AutoInpaintRule,
   ComponentModelConfig,
   ComponentSlotModels,
   ComponentSlotSettings,
@@ -26,6 +28,7 @@ import type {
   WanLoraTarget,
 } from './types';
 
+import { cloneAutoInpaintRules, normalizeAutoInpaintRules } from './autoInpaint';
 import { sanitizeBatchCount } from './batch';
 import { COMPONENT_SLOTS } from './componentSlots';
 import {
@@ -802,6 +805,7 @@ export const cloneGenerateWidgetValues = (
 ): GenerateWidgetValues & Record<string, unknown> => ({
   ...values,
   ...cloneComponentSlots(values),
+  autoInpaintRules: cloneAutoInpaintRules(values.autoInpaintRules),
   loras: values.loras.map((lora) => ({ ...lora, model: { ...lora.model } })),
   model: { ...values.model },
   promptTemplate: values.promptTemplate ? { ...values.promptTemplate } : null,
@@ -875,6 +879,30 @@ export const syncReferenceImagesWithModels = (
   return didSync ? synced : referenceImages;
 };
 
+/** Refreshes each rule's detector from the catalog. One that is gone stays, so the run names it. */
+const syncAutoInpaintRulesWithModels = (rules: AutoInpaintRule[], models: readonly unknown[]): AutoInpaintRule[] => {
+  const detectorModels = models.filter(isModelIdentifierConfig) as unknown as ObjectDetectorModel[];
+  let didSync = false;
+  const synced = rules.map((rule) => {
+    const detector = rule.detector ? resolveObjectDetector(rule.detector, detectorModels) : null;
+
+    if (!detector) {
+      return rule;
+    }
+
+    const labels = spellDetectLabels(rule.labels, detector);
+
+    if (detector === rule.detector && areJsonValuesStructurallyEqual(labels, rule.labels)) {
+      return rule;
+    }
+
+    didSync = true;
+    return { ...rule, detector, labels };
+  });
+
+  return didSync ? synced : rules;
+};
+
 export const syncGenerateWidgetValuesWithModels = (
   values: GenerateWidgetValues,
   models: readonly unknown[]
@@ -909,6 +937,7 @@ export const syncGenerateWidgetValuesWithModels = (
   const nextValues: GenerateWidgetValues = {
     ...values,
     ...(slots as ComponentSlotSettings),
+    autoInpaintRules: syncAutoInpaintRulesWithModels(values.autoInpaintRules, models),
     loras: syncGenerateLorasWithModels(values.loras, models),
     model,
     modelKey: model.key,
@@ -918,6 +947,7 @@ export const syncGenerateWidgetValuesWithModels = (
 
   return !didSyncSlot &&
     nextValues.model === values.model &&
+    nextValues.autoInpaintRules === values.autoInpaintRules &&
     nextValues.loras === values.loras &&
     nextValues.referenceImages === values.referenceImages &&
     nextValues.refinerModel === values.refinerModel &&
@@ -1234,6 +1264,9 @@ export const normalizeGenerateSettings = (values: unknown): GenerateSettings | n
       DEFAULT_REFINER_NEGATIVE_AESTHETIC_SCORE
     ),
     refinerStart: getClampedNumber(values, 'refinerStart', MIN_REFINER_START, MAX_REFINER_START, DEFAULT_REFINER_START),
+    autoInpaintEnabled: values.autoInpaintEnabled === true,
+    autoInpaintRules: normalizeAutoInpaintRules(values.autoInpaintRules),
+    autoInpaintSaveOriginal: values.autoInpaintSaveOriginal === true,
     width,
   };
 };

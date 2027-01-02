@@ -1,7 +1,9 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
+import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { CanvasGroupContract, CanvasLayerContract, CanvasNodeContract } from '@workbench/canvas-engine/api';
 import type { CanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import type { Project } from '@workbench/projectContracts';
+import type { WidgetTypeId } from '@workbench/widgetContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
@@ -21,6 +23,7 @@ import {
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
 import { clearLayerPanelStates, publishLayerPanelSelection } from '@workbench/layerPanelState';
+import { getResolvedProjectWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { createInstance } from 'i18next';
@@ -41,6 +44,8 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   useActiveProjectId: () => activeProject().id,
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(activeProject()),
   useOptionalWorkbenchCommands: () => harness.store!.commands,
+  useWidgetValuesSelector: (widgetId: WidgetTypeId, selector: (values: ResolvedValues) => unknown) =>
+    selector(getResolvedProjectWidgetValues(activeProject(), widgetId, harness.store!.getState().scopedDefaults)),
   useWorkbenchCommands: () => harness.store!.commands,
 }));
 
@@ -299,6 +304,42 @@ describe('Layers context menu over a real engine', () => {
 
     await userEvent.keyboard('{Enter}');
     expect(getDocumentLeaves(engine.document.getDocument()!).map((layer) => layer.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('fits the frame to the selected masks as one undo step', async () => {
+    const at = (id: string, x: number) =>
+      maskLayer(id, {
+        mask: { bitmap: image(id), fill: { color: '#e45050', style: 'solid' }, offset: { x, y: 0 } },
+      } as Partial<CanvasLayerContract>);
+    const { document, engine, openMenu } = await renderMenu([at('m1', 0), at('m2', 512)], ['m1']);
+    await vi.waitFor(() => expect(['m1', 'm2'].every((id) => engine.exports.hasExportableLayerContent(id))).toBe(true));
+    const before = document().bbox;
+
+    await openMenu('m1');
+    await act(() => item('Fit frame to mask').click());
+
+    // Only the opened mask: m2, 512px to the right, stays outside the frame.
+    await vi.waitFor(() => expect(document().bbox).not.toEqual(before));
+    const one = document().bbox;
+    expect(one.x + one.width).toBeLessThan(512);
+    expect(engine.history.getEntries().past).toHaveLength(1);
+    await act(() => engine.history.undo());
+    expect(document().bbox).toEqual(before);
+  });
+
+  it('fits one frame around several selected masks', async () => {
+    const at = (id: string, x: number) =>
+      maskLayer(id, {
+        mask: { bitmap: image(id), fill: { color: '#e45050', style: 'solid' }, offset: { x, y: 0 } },
+      } as Partial<CanvasLayerContract>);
+    const { document, engine, openMenu } = await renderMenu([at('m1', 0), at('m2', 512)], ['m1', 'm2']);
+    await vi.waitFor(() => expect(['m1', 'm2'].every((id) => engine.exports.hasExportableLayerContent(id))).toBe(true));
+
+    await openMenu('m1');
+    await act(() => item('Fit frame to mask').click());
+
+    await vi.waitFor(() => expect(document().bbox.x + document().bbox.width).toBeGreaterThanOrEqual(528));
+    expect(engine.history.getEntries().past).toHaveLength(1);
   });
 });
 

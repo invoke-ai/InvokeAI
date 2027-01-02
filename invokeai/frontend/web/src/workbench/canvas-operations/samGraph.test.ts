@@ -357,3 +357,106 @@ describe('documentToExportLocalSamInput', () => {
     expect(isSamInputValid(converted)).toBe(false);
   });
 });
+
+const detector = {
+  base: 'any',
+  hash: 'h',
+  key: 'k',
+  labels: ['face', 'Hand'],
+  name: 'Faces',
+  type: 'object_detector',
+} as const;
+const detectInput = {
+  detector,
+  labels: ['face', 'Hand'],
+  outline: false,
+  scoreThreshold: 0.4,
+  text: '',
+  type: 'detect',
+} as const;
+const buildDetect = (input: Parameters<typeof buildSamGraph>[0]['input']) =>
+  buildSamGraph({
+    // Off, as the other modes leave it: detect refines its outlines anyway.
+    applyPolygonRefinement: false,
+    imageName: 'source.png',
+    input,
+    invert: true,
+    model: 'segment-anything-huge',
+  });
+
+describe('buildSamGraph in detect mode', () => {
+  const identifier = { base: 'any', hash: 'h', key: 'k', name: 'Faces', type: 'object_detector' };
+
+  it('takes the detector masks without outlines and never inverts', () => {
+    const { graph, outputNodeId, resultNodeIds } = buildDetect(detectInput);
+
+    expect(outputNodeId).toBe('sam-output');
+    expect(resultNodeIds).toEqual(['sam-objects']);
+    expect(graph.nodes['sam-segment']).toBeUndefined();
+    expect(graph.nodes['sam-detect']).toMatchObject({
+      labels: 'face, Hand',
+      max_objects: 32,
+      score_threshold: 0.4,
+      separate_masks: true,
+      type: 'detect_objects',
+    });
+    expect(graph.nodes['sam-detect']!.model).toEqual(identifier);
+    expect(graph.nodes['sam-output']!.invert).toBe(false);
+    expect(graph.edges).toEqual([
+      edge('sam-source', 'image', 'sam-detect', 'image'),
+      edge('sam-detect', 'mask', 'sam-output', 'mask'),
+      edge('sam-detect', 'masks', 'sam-objects', 'masks'),
+      edge('sam-detect', 'bounding_boxes', 'sam-objects', 'bounding_boxes'),
+      edge('sam-source', 'image', 'sam-objects', 'image'),
+    ]);
+  });
+
+  it('traces outlines with Segment Anything from the detected boxes', () => {
+    const { graph } = buildDetect({ ...detectInput, outline: true });
+
+    expect(graph.nodes['sam-detect']!.separate_masks).toBe(false);
+    expect(graph.nodes['sam-segment']).toMatchObject({
+      apply_polygon_refinement: true,
+      mask_filter: 'all',
+      model: 'segment-anything-huge',
+      separate_masks: true,
+    });
+    expect(graph.edges).toEqual([
+      edge('sam-source', 'image', 'sam-detect', 'image'),
+      edge('sam-source', 'image', 'sam-segment', 'image'),
+      edge('sam-detect', 'bounding_boxes', 'sam-segment', 'bounding_boxes'),
+      edge('sam-segment', 'mask', 'sam-output', 'mask'),
+      edge('sam-segment', 'masks', 'sam-objects', 'masks'),
+      edge('sam-detect', 'bounding_boxes', 'sam-objects', 'bounding_boxes'),
+      edge('sam-source', 'image', 'sam-objects', 'image'),
+    ]);
+  });
+
+  it('leaves Segment Anything out for SAM 3, even with exact outlines still switched on', () => {
+    const sam3 = { ...detector, labels: null, type: 'sam3' } as const;
+    const { graph } = buildDetect({ ...detectInput, detector: sam3, labels: [], outline: true, text: 'button' });
+
+    expect(graph.nodes['sam-segment']).toBeUndefined();
+    expect(graph.nodes['sam-detect']).toMatchObject({
+      labels: 'button',
+      model: { type: 'sam3' },
+      separate_masks: true,
+    });
+    expect(graph.edges).toContainEqual(edge('sam-detect', 'masks', 'sam-objects', 'masks'));
+  });
+
+  it('sends the typed text to a text detector', () => {
+    const input = { ...detectInput, detector: { ...detector, labels: null }, labels: [], text: ' face, hand ' };
+
+    expect(buildDetect(input).graph.nodes['sam-detect']!.labels).toBe('face, hand');
+  });
+
+  it.each([
+    ['no detector', { ...detectInput, detector: null }],
+    ['no picked class, which would mean every class', { ...detectInput, labels: [] }],
+    ['blank text', { ...detectInput, detector: { ...detector, labels: null }, text: ' , . ' }],
+  ])('is invalid with %s', (_name, input) => {
+    expect(isSamDocumentInputValid(input)).toBe(false);
+    expect(() => buildDetect(input)).toThrow();
+  });
+});

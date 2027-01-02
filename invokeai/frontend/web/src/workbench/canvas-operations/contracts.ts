@@ -1,3 +1,4 @@
+import type { ObjectDetectorRef } from '@features/models/objectDetectors';
 import type { UtilityGraphExecutionStatus } from '@features/queue/utility';
 import type {
   CommitGeneratedImageResult,
@@ -8,6 +9,7 @@ import type { CanvasDocumentContractV3, CanvasImageRef } from '@workbench/canvas
 import type { CommitRasterFilterResult } from '@workbench/canvas-engine/controllers/filterResultController';
 import type {
   CommitMaskImageResult,
+  CommitMaskImageResultOptions,
   MaskImageResultTarget,
 } from '@workbench/canvas-engine/controllers/maskResultController';
 import type { CanvasEditGate } from '@workbench/canvas-engine/editGate';
@@ -18,6 +20,7 @@ import type {
   ComposeForGenerationOptions,
   ComposeForGenerationResult,
 } from '@workbench/canvas-operations/generationComposite';
+import type { SelectedObject } from '@workbench/canvas-operations/layerImageResult';
 import type {
   ControlDetectionStatus,
   ControlLayerIntent,
@@ -52,7 +55,7 @@ export type SaveSelectObjectSessionResult =
   | ReplaceSelectionFromImageResult;
 export interface SelectObjectSessionUpdate {
   input?: SamInput;
-  /** Switch between visual and prompt input; each type keeps its last input until Reset. */
+  /** Switch between visual, prompt and detect input; each type keeps its last input until Reset. */
   inputType?: SamInput['type'];
   pointLabel?: 'include' | 'exclude';
   model?: SamModel;
@@ -60,6 +63,7 @@ export interface SelectObjectSessionUpdate {
   applyPolygonRefinement?: boolean;
   autoProcess?: boolean;
   isolatedPreview?: boolean;
+  separateObjects?: boolean;
 }
 
 /** Intent-oriented application operations attached to one Canvas engine. */
@@ -90,7 +94,10 @@ export interface CanvasOperationCapability {
   cancelFilterOperation(): void;
   updateSelectObjectSession(changes: SelectObjectSessionUpdate): CanvasOperationMutationResult;
   processSelectObjectSession(): Promise<SelectObjectSessionProcessResult>;
-  applySelectObjectSession(makeImageDurable: (imageName: string) => Promise<void>): Promise<CommitGeneratedImageResult>;
+  /** Replaces the layer with the object; in detect mode, adds inpaint masks for the objects instead. */
+  applySelectObjectSession(
+    makeImageDurable: (imageName: string) => Promise<void>
+  ): Promise<CommitGeneratedImageResult | CommitMaskImageResult>;
   saveSelectObjectSession(
     target: SelectObjectSaveTarget,
     makeImageDurable: (imageName: string) => Promise<void>
@@ -212,6 +219,19 @@ export interface CanvasSelectObjectCoordinatorDeps {
   readonly projectId: string;
   /** Reads the account's auto-update preference when a session starts; absent starts from the account default. */
   readAutoUpdatePreference?(): boolean;
+  /**
+   * The detector a detect session uses: `current` as it is installed now, else the default one; null while none is
+   * installed. `current` stands while the model library has not loaded.
+   */
+  resolveDetector(current: ObjectDetectorRef | null): ObjectDetectorRef | null;
+  /** Fires when the model library changes, so a session picks up a detector that arrives or replaces one that left. */
+  subscribeModels(listener: () => void): () => void;
+  /** Cuts the preview to `rect` (document space) and uploads it, for one mask covering every detected object. */
+  cropPreview(
+    preview: SelectObjectSessionPreview<RasterSurface>,
+    rect: Rect,
+    signal: AbortSignal
+  ): Promise<CanvasImageRef>;
   prepareStart(layerId: string): SelectObjectStartContext;
   selectLayer(layerId: string): void;
   clearOtherOperation(): void;
@@ -226,6 +246,7 @@ export interface CanvasSelectObjectCoordinatorDeps {
   runGraph(options: {
     graph: BackendGraphContract;
     outputNodeId?: string;
+    resultNodeIds?: readonly string[];
     signal?: AbortSignal;
   }): Promise<CanvasUtilityGraphResult>;
   decodePreview(result: SelectObjectReadyResult, signal: AbortSignal): Promise<RasterSurface>;
@@ -238,6 +259,7 @@ export interface CanvasSelectObjectCoordinatorDeps {
   ): Promise<CommitGeneratedImageResult>;
   commitMask(
     preview: SelectObjectSessionPreview<RasterSurface>,
+    images: CommitMaskImageResultOptions['images'],
     target: MaskImageResultTarget,
     signal: AbortSignal
   ): Promise<CommitMaskImageResult>;
@@ -252,7 +274,9 @@ export interface CanvasSelectObjectOperationCoordinator {
   start(layerId: string): StartSelectObjectSessionResult;
   update(changes: SelectObjectSessionUpdate): CanvasOperationMutationResult;
   process(): Promise<SelectObjectSessionProcessResult>;
-  apply(makeImageDurable: (imageName: string) => Promise<void>): Promise<CommitGeneratedImageResult>;
+  apply(
+    makeImageDurable: (imageName: string) => Promise<void>
+  ): Promise<CommitGeneratedImageResult | CommitMaskImageResult>;
   save(
     target: SelectObjectSaveTarget,
     makeImageDurable: (imageName: string) => Promise<void>
@@ -292,6 +316,7 @@ export interface SelectObjectSessionPreview<T> {
   isolated: boolean;
   rect: Rect;
   sourceImageName: string;
+  objects?: readonly SelectedObject[];
 }
 export interface SelectObjectSessionState<T> {
   input: SamInput;
@@ -300,6 +325,7 @@ export interface SelectObjectSessionState<T> {
   applyPolygonRefinement: boolean;
   autoProcess: boolean;
   isolatedPreview: boolean;
+  separateObjects: boolean;
   status: SelectObjectSessionStatus;
   error: SamSessionError | null;
   /** A run asked for after a failed run is still in flight. */
@@ -315,7 +341,7 @@ export interface SelectObjectSession<T> {
     changes: Partial<
       Pick<
         SelectObjectSessionState<T>,
-        'applyPolygonRefinement' | 'autoProcess' | 'input' | 'invert' | 'isolatedPreview' | 'model'
+        'applyPolygonRefinement' | 'autoProcess' | 'input' | 'invert' | 'isolatedPreview' | 'model' | 'separateObjects'
       >
     > & { inputType?: SamInput['type'] }
   ): void;
@@ -330,6 +356,8 @@ export interface CanvasUtilityGraphResult {
   imageName: string;
   width: number;
   height: number;
+  /** Raw results of the requested `resultNodeIds`, by node id. */
+  results?: Readonly<Record<string, unknown>>;
 }
 export interface LayerFilterResult {
   imageName: string;
@@ -380,6 +408,7 @@ export interface SelectObjectReadyResult {
   image: CanvasImageRef;
   rect: Rect;
   guard: LayerExportGuard;
+  objects?: readonly SelectedObject[];
 }
 export interface CreateSelectObjectSessionOptions<T> {
   deps: {
@@ -390,6 +419,7 @@ export interface CreateSelectObjectSessionOptions<T> {
     runGraph(options: {
       graph: BackendGraphContract;
       outputNodeId?: string;
+      resultNodeIds?: readonly string[];
       signal?: AbortSignal;
     }): Promise<CanvasUtilityGraphResult>;
     decodePreview(result: SelectObjectReadyResult, signal: AbortSignal): Promise<T>;
@@ -414,6 +444,7 @@ export interface CanvasApplicationPort {
     prepend?: boolean;
     graph: BackendGraphContract;
     outputNodeId?: string;
+    resultNodeIds?: readonly string[];
     signal?: AbortSignal;
   }): Promise<CanvasUtilityGraphResult>;
   uploadImage(

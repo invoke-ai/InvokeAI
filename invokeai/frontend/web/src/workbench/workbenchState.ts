@@ -155,7 +155,7 @@ import { applyWidgetDefaults, getProjectWidgetValues, getResolvedProjectWidgetVa
 export { nextLayerName } from './canvasProjectMutations';
 import type { ProjectPromptDraftPatch } from '@features/generation/settings';
 
-import { compileGenerateGraph, resolveGenerateSeed } from '@features/generation/graph';
+import { AUTO_INPAINT_ORIGINAL_NODE_ID, compileGenerateGraph, resolveGenerateSeed } from '@features/generation/graph';
 import {
   addPromptHistoryItem,
   applyProjectPromptDraft,
@@ -4235,7 +4235,15 @@ const enqueueCompiledSnapshot = (
         width: presentationDimensions.width,
       },
       sourceId: route.sourceId,
-      ...getQueueSourceResultSelection(route.sourceId),
+      ...getQueueSourceResultSelection(
+        route.sourceId,
+        // On the Canvas every result becomes a staging candidate, which the image before the redraws is not meant to be.
+        route.destination !== 'canvas' &&
+          generateSettings?.autoInpaintSaveOriginal &&
+          backendGraph?.nodes[AUTO_INPAINT_ORIGINAL_NODE_ID]
+          ? [AUTO_INPAINT_ORIGINAL_NODE_ID]
+          : []
+      ),
       submittedAt,
       ...(recall ? { recall } : {}),
       ...(prepend ? { prepend: true } : {}),

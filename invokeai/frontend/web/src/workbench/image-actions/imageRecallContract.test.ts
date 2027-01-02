@@ -222,6 +222,15 @@ const IMAGE_RECALL_CONTRACT = {
   refiner_positive_aesthetic_score: { restores: ['refinerPositiveAestheticScore'] },
   refiner_negative_aesthetic_score: { restores: ['refinerNegativeAestheticScore'] },
 
+  // Auto inpaint.
+  auto_inpaint: {
+    absent: (model) => (getGenerationUiPolicy(model).autoInpaintVisible ? { autoInpaintEnabled: false } : null),
+    restores: ['autoInpaintEnabled', 'autoInpaintRules'],
+  },
+  auto_inpaint_original_image: {
+    consumed: 'Links the image from before the redraws, which the details panel shows; it is no setting.',
+  },
+
   // Family tuning.
   dype_preset: {
     absent: (model) => (model.base === 'flux' ? { fluxDypePreset: 'off' } : null),
@@ -378,6 +387,7 @@ const entryOf = (key: string): Entry | undefined => (Object.hasOwn(CONTRACT, key
 /** Every label recall can report, so G5 cannot miss a new one: an unlisted member fails `tsc`. */
 const RECALLED_FIELDS = {
   animaInpaintAdapterWeight: true,
+  autoInpaint: true,
   cfg: true,
   clipSkip: true,
   components: true,
@@ -471,6 +481,7 @@ const sd1BaselineValues = (): GenerateWidgetValues => ({
 /** The baseline off the default of every setting a generation record resets when it lacks the key (G8). */
 const offDefaultBaselineValues = (): GenerateWidgetValues => ({
   ...baselineValues(),
+  autoInpaintEnabled: true,
   fluxDypePreset: 'manual',
   ideogram4GuidanceScale: 5,
   ideogram4Mu: 1,

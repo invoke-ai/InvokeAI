@@ -4,19 +4,23 @@ from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import (
     BaseInvocation,
+    BaseInvocationOutput,
     InvocationContext,
     invocation,
+    invocation_output,
 )
 from invokeai.app.invocations.fields import (
     BoundingBoxField,
     ColorField,
     ImageField,
     InputField,
+    OutputField,
     TensorField,
     WithBoard,
     WithMetadata,
 )
 from invokeai.app.invocations.primitives import BoundingBoxOutput, ImageOutput, MaskOutput
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.backend.image_util.util import pil_to_np
 
 
@@ -263,3 +267,99 @@ class GetMaskBoundingBoxInvocation(BaseInvocation):
         bounding_box = BoundingBoxField(x_min=left, y_min=upper, x_max=right, y_max=lower)
 
         return BoundingBoxOutput(bounding_box=bounding_box)
+
+
+@invocation_output("crop_masks_output")
+class CropMasksOutput(BaseInvocationOutput):
+    """Masks cut to their painted areas, and where each one sits."""
+
+    collection: list[ImageField] = OutputField(
+        title="Images",
+        description="One image per mask, transparent outside the mask. White inside it, or as opaque and bright as "
+        "the source image is there.",
+    )
+    bounding_boxes: list[BoundingBoxField] = OutputField(
+        title="Bounding Boxes", description="Where in its mask each image sits, in the same order."
+    )
+
+
+@invocation(
+    "crop_masks",
+    title="Crop Masks",
+    tags=["mask"],
+    category="mask",
+    version="1.0.0",
+)
+class CropMasksInvocation(BaseInvocation, WithMetadata, WithBoard):
+    """Cuts each tensor mask to its painted area and saves it as an image. Empty masks are left out."""
+
+    masks: list[TensorField] = InputField(description="The masks to cut.")
+    bounding_boxes: list[BoundingBoxField] | None = InputField(
+        default=None,
+        description="The objects the masks belong to, in the same order. Their labels and scores are passed on.",
+    )
+    image: ImageField | None = InputField(
+        default=None,
+        description="The image the masks were made from. Its transparent pixels are left out of the masks.",
+    )
+
+    def invoke(self, context: InvocationContext) -> CropMasksOutput:
+        if self.bounding_boxes is not None and len(self.bounding_boxes) != len(self.masks):
+            raise ValueError(f"Got {len(self.masks)} masks but {len(self.bounding_boxes)} bounding boxes.")
+
+        alpha: torch.Tensor | None = None
+        if self.image is not None:
+            alpha = torch.from_numpy(
+                np.array(context.images.get_pil(self.image.image_name, mode="RGBA").getchannel("A"))
+            )
+
+        images: list[ImageField] = []
+        boxes: list[BoundingBoxField] = []
+        for index, field in enumerate(self.masks):
+            if context.util.is_canceled():
+                raise CanceledException
+            mask = context.tensors.load(field.tensor_name)
+            if mask.dim() == 3:
+                mask = mask.squeeze(0)
+            if mask.dim() != 2:
+                raise ValueError(f"Expected a mask with shape [1, H, W] or [H, W], got {tuple(mask.shape)}.")
+            if mask.dtype != torch.bool:
+                mask = mask > 0.5
+
+            visible = mask
+            if alpha is not None:
+                if mask.shape != alpha.shape:
+                    raise ValueError(
+                        f"Expected a mask with shape {tuple(alpha.shape)} (height, width) to match the image, "
+                        f"got {tuple(mask.shape)}."
+                    )
+                visible = mask & (alpha > 0)
+
+            rows = visible.any(dim=1).nonzero()
+            if len(rows) == 0:
+                continue
+            columns = visible.any(dim=0).nonzero()
+            y_min, y_max = int(rows[0]), int(rows[-1]) + 1
+            x_min, x_max = int(columns[0]), int(columns[-1]) + 1
+
+            area = (slice(y_min, y_max), slice(x_min, x_max))
+            # With an image, the alpha that `apply_tensor_mask_to_image` gives these pixels.
+            values = mask[area].byte() * 255 if alpha is None else alpha[area] * mask[area]
+            crop = Image.fromarray(values.cpu().numpy(), mode="L")
+            # The same value in all four channels: the image reads as a mask by alpha and by brightness.
+            image_dto = context.images.save(image=Image.merge("RGBA", (crop, crop, crop, crop)))
+
+            source = self.bounding_boxes[index] if self.bounding_boxes is not None else None
+            images.append(ImageField(image_name=image_dto.image_name))
+            boxes.append(
+                BoundingBoxField(
+                    x_min=x_min,
+                    y_min=y_min,
+                    x_max=x_max,
+                    y_max=y_max,
+                    score=source.score if source else None,
+                    label=source.label if source else None,
+                )
+            )
+
+        return CropMasksOutput(collection=images, bounding_boxes=boxes)

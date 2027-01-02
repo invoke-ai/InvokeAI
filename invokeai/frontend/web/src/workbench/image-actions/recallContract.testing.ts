@@ -30,7 +30,14 @@ export const recordOf = (
   batch: Pick<GenerateSettings, 'negativePrompt' | 'positivePrompt' | 'seed'>
 ): Record<string, unknown> => {
   const { backendGraph } = compiled;
-  const node = Object.values(backendGraph.nodes).find((candidate) => candidate.type === 'core_metadata');
+  const records = Object.values(backendGraph.nodes).filter((candidate) => candidate.type === 'core_metadata');
+  // Auto inpaint records the redrawn image beside the original; the run's result is the one `canvas_output` takes.
+  const node =
+    records.find((candidate) =>
+      backendGraph.edges.some(
+        ({ destination, source }) => source.node_id === candidate.id && destination.node_id === 'canvas_output'
+      )
+    ) ?? records[0];
 
   if (!node) {
     throw new Error(`${backendGraph.id} records no metadata.`);

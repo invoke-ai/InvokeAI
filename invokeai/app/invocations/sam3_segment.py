@@ -1,4 +1,6 @@
-import numpy as np
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import torch
 from PIL import Image
 from transformers import Sam3Model, Sam3Processor
@@ -9,7 +11,7 @@ from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.invocations.primitives import MaskOutput
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
-from invokeai.backend.image_util.segment_anything.mask_refinement import mask_to_polygon, polygon_to_mask
+from invokeai.backend.image_util.segment_anything.mask_refinement import refine_mask
 from invokeai.backend.image_util.segment_anything.sam3_pipeline import (
     Sam3Instances,
     Sam3MaskFilter,
@@ -85,7 +87,7 @@ class SAM3SegmentInvocation(BaseInvocation):
                 if context.util.is_canceled():
                     raise CanceledException
                 if self.apply_polygon_refinement:
-                    mask = _refine(mask)
+                    mask = refine_mask(mask)
                 combined |= mask
 
         # Unsqueeze the channel dimension.
@@ -102,22 +104,7 @@ class SAM3SegmentInvocation(BaseInvocation):
         positive: list[BoundingBox],
         negative: list[BoundingBox],
     ) -> Sam3Instances:
-        processor = context.models.load(self.model, SubModelType.Processor).model
-        if not isinstance(processor, Sam3Processor):
-            raise TypeError(f"Expected the SAM 3 processor, got {type(processor).__name__}.")
-        if context.util.is_canceled():
-            raise CanceledException
-        loaded = context.models.load(self.model)
-        # The weights are held in the dtype the model was loaded in, which its config records; `model.dtype` is that of
-        # its first weight.
-        loaded_model = loaded.model
-        if not isinstance(loaded_model, Sam3Model):
-            raise TypeError(f"Expected the SAM 3 model, got {type(loaded_model).__name__}.")
-        dtype = loaded_model.config.dtype if isinstance(loaded_model.config.dtype, torch.dtype) else loaded_model.dtype
-        estimate = estimate_sam3_working_memory(loaded_model.config, loaded.compute_device, dtype)
-        with loaded.model_on_device(working_memory=estimate) as (_, model):
-            if not isinstance(model, Sam3Model):
-                raise TypeError(f"Expected the SAM 3 model, got {type(model).__name__}.")
+        with sam3_on_device(context, self.model) as (model, processor, device, dtype):
             return find_sam3_instances(
                 model,
                 processor,
@@ -128,21 +115,35 @@ class SAM3SegmentInvocation(BaseInvocation):
                 self.score_threshold,
                 self.mask_threshold,
                 self.mask_filter,
-                device=loaded.compute_device,
+                device=device,
                 dtype=dtype,
             )
 
 
+@contextmanager
+def sam3_on_device(
+    context: InvocationContext, identifier: ModelIdentifierField
+) -> Iterator[tuple[Sam3Model, Sam3Processor, torch.device, torch.dtype]]:
+    """An installed SAM 3 model on its compute device, with the forward's working memory reserved, and what
+    `find_sam3_instances` takes with it: the processor, the device and the dtype."""
+    processor = context.models.load(identifier, SubModelType.Processor).model
+    if not isinstance(processor, Sam3Processor):
+        raise TypeError(f"Expected the SAM 3 processor, got {type(processor).__name__}.")
+    if context.util.is_canceled():
+        raise CanceledException
+    loaded = context.models.load(identifier)
+    # The weights are held in the dtype the model was loaded in, which its config records; `model.dtype` is that of
+    # its first weight.
+    loaded_model = loaded.model
+    if not isinstance(loaded_model, Sam3Model):
+        raise TypeError(f"Expected the SAM 3 model, got {type(loaded_model).__name__}.")
+    dtype = loaded_model.config.dtype if isinstance(loaded_model.config.dtype, torch.dtype) else loaded_model.dtype
+    estimate = estimate_sam3_working_memory(loaded_model.config, loaded.compute_device, dtype)
+    with loaded.model_on_device(working_memory=estimate) as (_, model):
+        if not isinstance(model, Sam3Model):
+            raise TypeError(f"Expected the SAM 3 model, got {type(model).__name__}.")
+        yield model, processor, loaded.compute_device, dtype
+
+
 def _to_box(box: BoundingBoxField) -> BoundingBox:
     return BoundingBox(x_min=box.x_min, y_min=box.y_min, x_max=box.x_max, y_max=box.y_max)
-
-
-def _refine(mask: torch.Tensor) -> torch.Tensor:
-    """The mask as its largest polygon: smooths the edges, removes small pieces and holes.
-
-    An empty mask has no polygon, and stays empty."""
-    np_mask = mask.numpy().astype(np.uint8)
-    if not np_mask.any():
-        return mask
-    refined = polygon_to_mask(mask_to_polygon(np_mask), np_mask.shape)
-    return torch.from_numpy(refined.astype(bool))

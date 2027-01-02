@@ -26,15 +26,16 @@ class FakeProcessor:
         self.processed_inputs = processed_inputs
         self.masks = masks
         self.input_kwargs: dict[str, Any] | None = None
-        self.post_process_kwargs: dict[str, Any] | None = None
+        self.post_process_calls: list[dict[str, Any]] = []
 
     def __call__(self, **kwargs: Any) -> FakeProcessedInputs:
         self.input_kwargs = kwargs
         return self.processed_inputs
 
     def post_process_masks(self, *, masks: torch.Tensor, original_sizes: torch.Tensor) -> list[torch.Tensor]:
-        self.post_process_kwargs = {"masks": masks, "original_sizes": original_sizes}
-        return [self.masks]
+        index = len(self.post_process_calls)
+        self.post_process_calls.append({"masks": masks, "original_sizes": original_sizes})
+        return [self.masks[index : index + 1]]
 
 
 class FakeModel:
@@ -95,10 +96,10 @@ def test_segment_uses_current_sam2_processor_contract(
     }
     assert processed_inputs.to_device == model.device
     assert model.call_kwargs == dict(processed_inputs)
-    assert processor.post_process_kwargs == {
-        "masks": pred_masks,
-        "original_sizes": processed_inputs.original_sizes,
-    }
-    assert masks is expected_masks
+    assert len(processor.post_process_calls) == 2
+    for index, call in enumerate(processor.post_process_calls):
+        assert torch.equal(call["masks"], pred_masks[:, index : index + 1])
+        assert call["original_sizes"] is processed_inputs.original_sizes
+    assert torch.equal(masks, expected_masks)
     assert masks.dtype == torch.bool
     assert masks.shape == (2, 3, 5, 4)

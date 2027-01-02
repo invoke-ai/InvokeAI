@@ -80,6 +80,29 @@ def test_core_metadata_records_the_image_profile_fields_by_their_canonical_names
         CoreMetadataInvocation(id="m", vae_precision="bf16")
 
 
+def test_core_metadata_records_auto_inpaint_rules_and_the_original_with_its_size() -> None:
+    detector = {"key": "d", "hash": "h", "name": "Faces", "base": "any", "type": "object_detector"}
+    rule = {
+        "detector": detector,
+        "labels": ["face"],
+        "prompt": "",
+        "use_main_prompt": False,
+        "strength": 0.4,
+        "score_threshold": 0.4,
+        "max_objects": 8,
+        "outline": True,
+    }
+    context = MagicMock()
+    context.images.get_dto.return_value = SimpleNamespace(image_name="original.png", width=832, height=1216)
+    output = CoreMetadataInvocation(
+        id="m", auto_inpaint=[rule], auto_inpaint_original_image=ImageField(image_name="original.png")
+    ).invoke(context)
+
+    record = output.metadata.model_dump(mode="json")
+    assert record["auto_inpaint"] == [rule]
+    assert record["auto_inpaint_original_image"] == {"image_name": "original.png", "width": 832, "height": 1216}
+
+
 def test_core_metadata_registry_uniqueness_and_enum_validation() -> None:
     labels = [label for label, _ in CORE_METADATA_REGISTRY]
     assert len(labels) == len(set(labels)), "Duplicate keys found in CORE_METADATA_REGISTRY"
@@ -436,7 +459,7 @@ def test_core_metadata_cfg_scale_schedule_and_hidiffusion_auto_ratios_parity() -
         MetadataToFloatInvocation,
     )
 
-    assert CORE_METADATA_VERSION == "1.6.0"
+    assert CORE_METADATA_VERSION == "1.7.0"
     assert "hidiffusion_auto_ratios" in get_args(CORE_LABELS_BOOL)
     assert "hidiffusion_auto_ratios" in CORE_BOOL_LABELS
 

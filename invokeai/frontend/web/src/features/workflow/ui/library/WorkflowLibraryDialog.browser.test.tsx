@@ -574,7 +574,7 @@ const OWNER_PUBLIC = { ...PORTRAIT, item: { ...PORTRAIT.item, is_public: true, u
 const LANDSCAPE = entry(
   'wf-landscape',
   'Landscape Pass',
-  readyEnrichment(7, 'flux', [{ base: 'flux', kind: 'slot', label: 'FLUX checkpoint', modelType: 'main' }]),
+  readyEnrichment(7, 'flux', [{ base: 'flux', kind: 'slot', label: 'FLUX checkpoint', modelTypes: ['main'] }]),
   { tags: ['landscape'] }
 );
 const SKETCH = entry('wf-sketch', 'Sketch To Render', { status: 'pending' });

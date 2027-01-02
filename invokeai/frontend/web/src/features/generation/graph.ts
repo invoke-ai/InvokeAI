@@ -9,6 +9,7 @@ export {
   type ImageToImagePipelineBase,
   resolveGenerateSeed,
 } from './core/graph';
+export { AUTO_INPAINT_ORIGINAL_NODE_ID } from './core/autoInpaintGraph';
 export type { FamilyPipelineSettings } from './core/familyGraph';
 export {
   addEdge,

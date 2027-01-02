@@ -18,6 +18,8 @@ import type {
   MainModelConfig,
 } from './types';
 
+import { getAutoInpaintIssues, type ImageToImagePipelineBase } from './autoInpaint';
+import { addAutoInpaint } from './autoInpaintGraph';
 import {
   coerceSchedulerForGraph,
   getExternalModeReason,
@@ -1258,13 +1260,11 @@ const buildErnieImageGraph = (
   };
 };
 
-interface QwenImagePipelineExtras extends PipelineExtras {
-  /** Literal fields each text encoder gains: Generate's encoder quantization. */
-  encoderFields?: Record<string, unknown>;
-}
-
-const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePipelineExtras = {}) => {
+const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: PipelineExtras = {}) => {
   const { model, settings } = input;
+  const { qwenImageEncoderQuantization: quantization = 'none', qwenImageShift: shift = null } = settings;
+  // The encoders default to `none`, so only an actual quantization choice reaches the graph.
+  const encoderFields = quantization === 'none' ? {} : { quantization };
   const sourceModel = getCompatibleComponentSource(settings, model);
   const hasBundledComponents = model.format === 'diffusers' || sourceModel;
   const vaeModel = getCompatibleVae(settings, model);
@@ -1294,16 +1294,15 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
         'qwen_vl_encoder',
       ])
     : modelLoader;
-  const posCond = addNode(graph, { id: 'pos_cond', type: 'qwen_image_text_encoder', ...extras.encoderFields });
-  const negCond = useCfg
-    ? addNode(graph, { id: 'neg_cond', type: 'qwen_image_text_encoder', ...extras.encoderFields })
-    : null;
+  const posCond = addNode(graph, { id: 'pos_cond', type: 'qwen_image_text_encoder', ...encoderFields });
+  const negCond = useCfg ? addNode(graph, { id: 'neg_cond', type: 'qwen_image_text_encoder', ...encoderFields }) : null;
   const denoise = addNode(graph, {
     cfg_scale: settings.cfgScale,
     ...partialDenoisingRange(input),
     height: input.denoiseSize.height,
     id: 'denoise_latents',
-    ...extras.denoiseFields,
+    // Null keeps the node's dynamic shift; a value fixes the schedule (3 for the Lightning LoRAs).
+    ...(shift === null ? {} : { shift }),
     steps: settings.steps,
     type: 'qwen_image_denoise',
     width: input.denoiseSize.width,
@@ -1357,11 +1356,6 @@ const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
     {
       decode: getGenerateDecode(settings, model, outputIsIntermediate),
-      // Null keeps the node's dynamic shift; a value fixes the schedule (3 for the Lightning LoRAs).
-      denoiseFields: settings.qwenImageShift === null ? {} : { shift: settings.qwenImageShift },
-      // The encoders default to `none`, so only an actual quantization choice reaches the graph.
-      encoderFields:
-        settings.qwenImageEncoderQuantization === 'none' ? {} : { quantization: settings.qwenImageEncoderQuantization },
     }
   );
   const { denoise, graph, output, positiveEncoder: posCond } = pipeline;
@@ -1472,7 +1466,8 @@ const buildZImagePipeline = (input: FamilyPipelineInput, extras: ConditionedPipe
     height: input.denoiseSize.height,
     id: 'denoise_latents',
     scheduler,
-    ...extras.denoiseFields,
+    // Null keeps the node's size-derived shift.
+    ...((settings.zImageShift ?? null) === null ? {} : { shift: settings.zImageShift }),
     steps: settings.steps,
     type: 'z_image_denoise',
     width: input.denoiseSize.width,
@@ -1525,8 +1520,6 @@ const buildZImageGraph: GenerateGraphBuilder = (settings, model, outputIsInterme
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
     {
       decode: getGenerateDecode(settings, model, outputIsIntermediate),
-      // Null keeps the node's size-derived shift.
-      denoiseFields: settings.zImageShift === null ? {} : { shift: settings.zImageShift },
       // Zero strength would be a no-op node, so it is left out like Krea-2's enhancer.
       positiveConditioning:
         settings.zImageSeedVarianceEnabled && settings.zImageSeedVarianceStrength > 0
@@ -2155,7 +2148,7 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
     id: 'denoise_latents',
     steps: settings.steps,
     type: 'moss_image_denoise',
-    ...extras.denoiseFields,
+    ...(settings.mossImageUncondSkipLayers && { uncond_skip_layers: [...settings.mossImageUncondSkipLayers] }),
     width: input.denoiseSize.width,
   });
   // MOSS-Image denoises into the FLUX.2 VAE's raw latent layout, so it decodes, and PiD-decodes, as FLUX.2 does.
@@ -2201,7 +2194,6 @@ const buildMossImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, denoiseSize),
     {
       decode: getGenerateDecode(settings, model, outputIsIntermediate),
-      denoiseFields: { uncond_skip_layers: [...settings.mossImageUncondSkipLayers] },
       // Compiles a layout draft and canvas `regions` at run time; batch prompt variation flows via `positive_prompt`.
       positivePromptSource: (graph, positivePrompt) => {
         layoutPrompt = addNode(graph, {
@@ -2671,9 +2663,9 @@ const IMAGE_TO_IMAGE_PIPELINES = {
   'sd-1': buildSdPipeline,
   sdxl: buildSdPipeline,
   'z-image': buildZImagePipeline,
-} satisfies Partial<Record<SupportedGenerateBase, (input: FamilyPipelineInput) => FamilyPipeline>>;
+} satisfies Record<ImageToImagePipelineBase, (input: FamilyPipelineInput) => FamilyPipeline>;
 
-export type ImageToImagePipelineBase = keyof typeof IMAGE_TO_IMAGE_PIPELINES;
+export type { ImageToImagePipelineBase };
 
 /** A family's image pipeline as another feature asks for it; throws for a family that has none. */
 export const buildImageToImagePipeline = (input: FamilyPipelineInput): FamilyPipeline => {
@@ -2697,7 +2689,10 @@ export const compileGenerateGraph = (
   projectSettings: GenerationProjectSettings,
   randDevice = projectSettings.useCpuNoise ? 'cpu' : 'cuda'
 ): CompiledGenerateGraph => {
-  const validationReasons = getGenerationValidationReasons(model, settings);
+  const validationReasons = [
+    ...getGenerationValidationReasons(model, settings),
+    ...getAutoInpaintIssues(model, settings).map(({ message }) => message),
+  ];
 
   if (validationReasons.length > 0) {
     throw new Error(validationReasons[0]);
@@ -2719,6 +2714,14 @@ export const compileGenerateGraph = (
     }
 
     const { graph } = builder(settings, model, outputIsIntermediate, runtimeProjectSettings);
+    addAutoInpaint({
+      buildPipeline: buildImageToImagePipeline,
+      graph,
+      model,
+      outputIsIntermediate,
+      projectSettings: runtimeProjectSettings,
+      settings,
+    });
     // External providers return finished images; the filters apply to every locally decoded family.
     addOutputPostprocessors(graph, runtimeProjectSettings, outputIsIntermediate);
 
