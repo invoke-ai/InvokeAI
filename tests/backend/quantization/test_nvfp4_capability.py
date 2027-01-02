@@ -195,6 +195,24 @@ class _SimulatedCudaActivation(torch.Tensor):
 
 
 @pytest.mark.parametrize(
+    "wsl2_stack",
+    [
+        pytest.param(("x86_64", f"NVIDIA GeForce RTX {model}", 0), id=model.replace(" ", "-"))
+        for model in ("5050", "5060", "5060 Ti", "5070", "5070 Ti", "5080", "5090", "5090 D", "5090 D v2")
+    ],
+    indirect=True,
+)
+def test_wsl2_admits_each_listed_desktop_rtx_50_name(monkeypatch, wsl2_stack, probes):
+    monkeypatch.setattr(matmul, "_nvfp4_compute_override", True)
+    x = torch.empty((1, 64), dtype=torch.bfloat16, device="meta").as_subclass(_SimulatedCudaActivation)
+
+    assert caps.static_refusal_reason(x.device) is None
+    assert matmul.can_use_nvfp4_matmul(x, 64)
+    (key,) = probes
+    assert caps.check_launch(key)
+
+
+@pytest.mark.parametrize(
     "release", ["6.18.58.1-microsoft-standard-WSL2", "6.18.58-microsoft-standard-wsl2"], ids=["four", "three"]
 )
 def test_wsl2_native_is_opt_in_and_keeps_live_execution_checks(monkeypatch, wsl2_stack, probes, caplog, release):
@@ -285,7 +303,19 @@ def test_wsl_requires_the_full_standard_kernel_release_before_cuda_lookup(monkey
     assert not probes
 
 
-@pytest.mark.parametrize("name", ["NVIDIA GB10", "NVIDIA RTX Spark N1X", "NVIDIA GeForce RTX 5090 D", ""])
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("NVIDIA GB10", id="gb10"),
+        pytest.param("NVIDIA RTX Spark N1X", id="short-spark"),
+        pytest.param("NVIDIA GeForce RTX 5090 Laptop GPU", id="laptop"),
+        pytest.param("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", id="workstation"),
+        pytest.param("NVIDIA GeForce RTX 5070 SUPER", id="unlisted-desktop"),
+        pytest.param("NVIDIA GeForce RTX 5090 d v2", id="wrong-case"),
+        pytest.param("NVIDIA GeForce RTX 5090 ", id="trailing-space"),
+        pytest.param("", id="empty"),
+    ],
+)
 def test_wsl2_requires_the_exact_qualified_gpu_name(wsl2_stack, probes, name):
     wsl2_stack.properties.name = name
     key = _key()
@@ -317,7 +347,6 @@ def test_wsl2_requires_the_qualified_gpu_compute_capability(wsl2_stack, probes, 
 @pytest.mark.parametrize("mismatch", ["architecture", "name", "sm"])
 def test_wsl2_refuses_crossed_qualified_profiles(monkeypatch, wsl2_stack, probes, mismatch):
     properties = wsl2_stack.properties
-    original_name, original_minor = properties.name, properties.minor
     other_arch, other_name, other_minor = (
         ("x86_64", "NVIDIA GeForce RTX 5090", 0)
         if wsl2_stack.arch == "aarch64"
@@ -338,10 +367,12 @@ def test_wsl2_refuses_crossed_qualified_profiles(monkeypatch, wsl2_stack, probes
     assert not matmul.can_use_nvfp4_matmul(x, 64)
     assert not matmul._fused_activation_qualified(x)
     assert not probes
-    expected_name, expected_minor = (
-        (other_name, other_minor) if mismatch == "architecture" else (original_name, original_minor)
+    expected_device, expected_sm = (
+        ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", "12.1")
+        if wsl2_stack.arch == "aarch64"
+        else ("a listed GeForce RTX 50-series desktop GPU", "12.0")
     )
-    assert reason is not None and f"{expected_name} with SM 12.{expected_minor}" in reason
+    assert reason is not None and f"{expected_device} with SM {expected_sm}" in reason
     assert f"{properties.name} with capability (12, {properties.minor})" in reason
 
 

@@ -206,11 +206,13 @@ limited exception to the held-out hardware requirement.
 
 ### Desktop RTX 50-series on WSL2
 
-The desktop GeForce RTX 5090 (x86_64, SM 12.0) can use protected PyTorch NVFP4 in WSL2 on the
-[qualified guest and Windows driver](/configuration/optimization/nvfp4-compute/#native-eligibility).
-Other desktop WSL2 configurations use decoded weights. To verify a supported configuration or qualify
-an additional one, start with an idle x86-64 Windows host, one visible SM 12.0 GPU and a Linux guest with
-the standard Microsoft WSL2 kernel release format. The release must have three or four dot-separated ASCII
+The [listed desktop GeForce RTX 50-series GPUs](/configuration/optimization/nvfp4-compute/#native-eligibility)
+can use protected PyTorch NVFP4 on an x86_64 WSL2 guest with the exact Windows host driver `621.47`.
+Only the desktop RTX 5090 has direct WSL2 results among those GPUs. Eligibility for the other eight is
+inferred from the shared SM 12.0 capability and remains subject to runtime checks.
+
+Start with an idle x86-64 Windows host, one visible SM 12.0 GPU and a Linux guest with the standard
+Microsoft WSL2 kernel release format. The release must have three or four dot-separated ASCII
 decimal components followed by `-microsoft-standard-WSL2` (case-insensitive). The N1X and 5090 tests
 both used WSL `3.0.5.0` and kernel `6.18.58.1-microsoft-standard-WSL2`. Eligibility checks the kernel
 release format. The numeric release and the WSL package version are recorded for reproducibility.
@@ -237,6 +239,7 @@ from importlib.metadata import version
 
 import torch
 
+from invokeai.backend.quantization.torch_builds import wsl2_nvfp4_profile_for_build
 from invokeai.backend.util.nvml import driver_version
 
 assert torch.cuda.device_count() == 1
@@ -245,35 +248,42 @@ print("PyTorch", torch.__version__, torch.version.git_version)
 print("CUDA", torch.version.cuda, "HIP", torch.version.hip)
 print("torchvision", version("torchvision"), "Triton", version("triton"))
 print("InvokeAI NVML driver", driver_version())
+print("WSL2 NVFP4 requirements for this guest", wsl2_nvfp4_profile_for_build())
 PY
 ```
 
-Check that the guest GPU identity matches the target, the distribution is registered as WSL version 2 and
-InvokeAI's NVML driver string matches the Windows host's `driver_version` exactly. Keep these readings
-with the results. Check the host for competing work before starting the GPU tests. For a configuration
-already admitted by the release gate, go directly to the native qualifier below on the clean checkout.
-For a new configuration, run the two baseline controls on the clean checkout first.
+Match the guest GPU name, UUID and compute capability with the host and confirm that the distribution
+is registered as WSL version 2. Verify PyTorch `2.14.1+cu130`, CUDA 13.0 and no HIP runtime in the guest.
+InvokeAI's NVML driver string must match the Windows host's `driver_version` exactly. Keep these readings
+with the results and check that the host GPU is idle before running the tests. Stop if the guest
+requirements print as `None`. If the GPU name, SM and host driver match the requirements, run the native
+qualifier below on the clean checkout. Its opt-out checks exercise the decoded baseline. Reserve
+`decoded` and `raw` for combinations the release gate refuses. For a refused GPU name or host driver
+on the same guest build, start with `decoded`.
 
 ```sh
 export PYTHONOPTIMIZE=0
 CUDA_VISIBLE_DEVICES=0 INVOKEAI_NVFP4_QUALIFY=decoded uv run --no-sync pytest -q -m slow -s \
   tests/backend/quantization/test_nvfp4_qualification.py
+```
+
+The decoded control requests native compute and verifies decoded linear with zero `aten::_scaled_mm_v2`
+calls on both streams. Proceed to `raw` once that control passes.
+
+```sh
 CUDA_VISIBLE_DEVICES=0 INVOKEAI_NVFP4_QUALIFY=raw uv run --no-sync pytest -q -m slow -s \
   tests/backend/quantization/test_nvfp4_qualification.py
 ```
 
-The decoded control requests native compute and verifies decoded linear with zero `aten::_scaled_mm_v2`
-calls on both streams. Raw mode repeats the control, then uses isolated raw launches to verify overlapping
-streams against independent expected values. Both modes leave production dispatch in place. Stop if
-either control fails or the GPU resets or hangs. Qualification also requires the protected native,
-recovery and full-generation checks below.
+Raw mode repeats the control, then uses isolated raw launches to verify overlapping streams against independent
+expected values. Both modes leave production dispatch in place. Stop if either control fails or the GPU resets
+or hangs. Qualification also requires the protected native, recovery and full-generation checks below.
 
 After both controls pass, use a separate disposable checkout or worktree at the same revision with its
-own locked environment. In `invokeai/backend/quantization/torch_builds.py`, replace just the `x86_64`
-entry in `_WSL2_NVFP4_DEVICE_PROFILES` with the exact device name reported by PyTorch, `(12, 0)` and the
-corroborated Windows host driver string. Keep the guest build check in `wsl2_nvfp4_device_for_build()`,
-the WSL Triton profile exclusion and all runtime safeguards. Save the local patch with the result so
-others can reproduce the candidate.
+own locked environment. In `invokeai/backend/quantization/torch_builds.py`, replace only the `x86_64` value
+in `_WSL2_NVFP4_DEVICE_PROFILES` with `(("exact PyTorch GPU name",), (12, 0), "exact Windows host driver")`
+using the readings above. Keep `wsl2_nvfp4_profile_for_build()`, the WSL Triton profile exclusion
+and all runtime safeguards in place. Save the local patch with the result so others can reproduce the candidate.
 
 Run these checks from the repository root with assertions enabled, using the clean checkout for an
 already supported configuration or the disposable candidate for a new one.
@@ -321,8 +331,8 @@ Rerun the native qualifier in a fresh process to verify recovery.
 Before proposing support, run a real local checkpoint through full generation with multiple fixed prompts
 and seeds. Use the same weights for decoded and native NVFP4, and include the original BF16 checkpoint
 where available. Fix precision, components, scheduler, resolution, step count and quality criteria before
-running. For Z-Image Turbo, compare 1024×1024 and 2048×2048 if both fit. Report image quality against
-the original BF16 images and differences between decoded and native at each size. The
+running. For Z-Image Turbo, start at 1024×1024 and add 2048×2048 if it fits. Record any limits and skipped
+cases. Report image quality against the original BF16 images and differences between decoded and native at each size. The
 [Family E2E runner](/development/guides/family-e2e/) rejects WSL2 because guest NVML lacks per-process
 GPU memory reporting.
 
@@ -344,11 +354,23 @@ requested. For stronger backend evidence, capture an executed cuBLASLt matmul wi
 
 Report passes, failures, skipped cases and image quality misses for that exact device and stack. Include
 the revision, candidate diff if used, host and guest versions, test logs and workload settings with the
-images and measurements. Qualify new host drivers separately. The measured driver version is an exact
-match for the candidate. The linked WSL2 test used a disposable checkout of `bf369f7cef` with the N1X
-rule replaced by the exact RTX 5090 rule. The public summaries provide full-generation comparisons
-and report recovery status. They omit the raw Stage 2 recovery logs.
-[RTX 5090 Z-Image Turbo results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
+images and measurements. Qualify new host drivers separately. Check that all compared arms retain their
+models in cache before using their warm timings to compare compute paths.
+
+The RTX 5090 full-generation comparison used a disposable checkout of `bf369f7cef` with the exact RTX 5090
+rule in place of the N1X rule. Each NVFP4 mode missed the 20 dB PSNR target against the original BF16 images
+in three of four prompt and resolution cases. BF16 cache evictions and reloads prevented a like-for-like
+warm speed comparison against dense weights. [RTX 5090 full-generation results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
+
+At `b53edceeb9`, the RTX 5090 retest used the unmodified gate. It verified protected execution, decoded
+replay, retirement and fresh-process recovery. The 1024×1024 Z-Image Turbo smoke compared one decoded and
+native image pair with the same packed weights and recorded zero tuned Triton matmuls. [RTX 5090 retest](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8313408814)
+
+The ARM64 RTX Spark N1X retest at the same revision verified protected execution and recovery and completed a
+1024×1024 Krea-2 Turbo queue comparison for one prompt and seed. The first decoded process stopped with
+`SIGSEGV` before producing an image. Both successful arms ran with one CPU math thread by setting
+`OMP_NUM_THREADS`, `MKL_NUM_THREADS` and `OPENBLAS_NUM_THREADS` to `1` for those processes. The cause of
+the crash is unknown. The paired runs used the same packed weights, with zero tuned Triton matmuls.
 
 ### Targeted RTX 50-series sweep
 

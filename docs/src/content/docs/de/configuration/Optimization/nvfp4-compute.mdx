@@ -56,12 +56,17 @@ und der Treiber mindestens die angegebene Version hat. Bei fehlender, fehlerhaft
 verwendet InvokeAI dekodierte Gewichte.
 
 **WSL2.** Mit `nvfp4_compute: true` steht der abgesicherte PyTorch-Pfad `scaled_mm` in einem
-aarch64-Linux-Gast mit NVIDIA RTX Spark N1X (Blackwell-RTX-GPU mit 6144 Kernen, SM 12.1) oder in einem
-x86_64-Linux-Gast mit der Desktop-GPU NVIDIA GeForce RTX 5090 (SM 12.0) zur Verfügung. Beide
-Konfigurationen erfordern das Versionsformat des Microsoft-Standardkernels für WSL2, PyTorch
-`2.14.1+cu130`, CUDA 13.0 und keine HIP-Laufzeit. NVML muss genau die qualifizierte Version `621.47`
-des Windows-Hosttreibers melden. Andere WSL2-Konfigurationen verwenden dekodierte Gewichte. In WSL2
-kommen keine optimierten Triton-Multiplikationsprofile zum Einsatz.
+aarch64-Linux-Gast mit dem NVIDIA RTX Spark N1X (Blackwell-RTX-GPU mit 6144 Kernen, SM 12.1) zur Verfügung.
+In x86_64-Linux-Gastsystemen unterstützt er die Desktop-GPUs NVIDIA GeForce RTX 5050, 5060, 5060 Ti, 5070,
+5070 Ti, 5080, 5090, 5090 D und 5090 D v2 (SM 12.0).
+
+Beide Konfigurationen erfordern das Versionsformat des Microsoft-Standardkernels für WSL2, PyTorch
+`2.14.1+cu130`, CUDA 13.0 und keine HIP-Laufzeit. NVML muss genau die getestete Version `621.47` des
+Windows-Hosttreibers melden. N1X und Desktop-RTX 5090 wurden direkt unter WSL2 getestet. Die Eignung der
+acht weiteren Desktop-GPUs wird aus der gemeinsamen Compute Capability SM 12.0 abgeleitet und zur Laufzeit
+geprüft. Laptop-GPUs, RTX PRO und andere nicht aufgeführte Geräte verwenden unter WSL2 dekodierte Gewichte.
+Das gilt auch für Systeme, die die Anforderungen an Gastsystem oder Treiber verfehlen. In WSL2 kommen keine
+optimierten Triton-Multiplikationsprofile zum Einsatz.
 Das Prüfverfahren steht unter [Desktop-GPUs der RTX-50-Serie in WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2).
 
 Invoke hat Spark-Systeme mit Linux und Windows ARM64 direkt getestet. Unter x86_64 testete die Community zwei Karten mit SM 12.0.
@@ -115,10 +120,11 @@ und den Bild-Refinern. Die Kontext-Refiner von Z-Image verwenden getrennte Proje
 N1X auch für das Feedforward-Paar des Bild-Refiners bei 1024×1024.
 
 Einzelne Audioausgaben von LTX-2.5 auf dem N1X und andere geeignete Projektionen außerhalb eines Triton-Profils
-verwenden den abgesicherten PyTorch-Pfad `scaled_mm`. Das gilt auch für geeignete Laptop-GPUs der RTX-50-Serie
-und andere Blackwell-Konfigurationen ohne passendes Profil sowie für geeignete Schichten, die aus dem RAM
-gestreamt oder durch Adapter verändert werden. GPUs von AMD und andere Konfigurationen, die die Voraussetzungen
-für natives NVFP4 nicht erfüllen, verwenden dekodierte Gewichte. Für beide nativen Pfade gelten die Prüfungen
+verwenden den abgesicherten PyTorch-Pfad `scaled_mm`. Unter nativem Linux und Windows gilt das auch für
+geeignete Laptop-GPUs der RTX-50-Serie und andere Blackwell-Konfigurationen ohne passendes Profil. Geeignete
+Schichten, die aus dem RAM gestreamt oder durch Adapter verändert werden, verwenden ebenfalls diesen Pfad.
+GPUs von AMD und andere Konfigurationen, die die Voraussetzungen für natives NVFP4 nicht erfüllen, verwenden
+dekodierte Gewichte. Für beide nativen Pfade gelten die Prüfungen
 bei der ersten Nutzung und die Skalenprüfungen. Nach einem behebbaren Triton-Fehler wiederholt InvokeAI die
 Berechnung über den abgesicherten Pfad. Siehe [Triton NVFP4 qualifizieren](/development/guides/qualify-nvfp4-triton/).
 
@@ -162,10 +168,14 @@ optionale Triton-Kompilierung können bei einer neuen Größe die erste Generier
 
 **Z-Image Turbo unter Windows 11 x64 mit der RTX 5090.** Der [Vergleich mit BF16, skaliertem FP8 und INT8](/configuration/optimization/fp8-storage/#measured-configurations) zeigt Laufzeiten, Bildähnlichkeit und Checkpoint-Größen für natives NVFP4.
 
-**Z-Image Turbo unter WSL2 mit der RTX 5090.** Natives und dekodiertes NVFP4 verfehlten in
-jeweils drei von vier Kombinationen aus Prompt und Auflösung den PSNR-Zielwert von 20 dB für die Ähnlichkeit
-mit den ursprünglichen BF16-Bildern. Getestet wurden 1024×1024 und 2048×2048.
+**Z-Image Turbo unter WSL2 mit der RTX 5090.** Im vollständigen Vergleich verfehlten natives und dekodiertes
+NVFP4 in jeweils drei von vier Kombinationen aus Prompt und Auflösung den PSNR-Zielwert von 20 dB gegenüber
+den ursprünglichen BF16-Bildern. Getestet wurden 1024×1024 und 2048×2048. Modelle wurden aus dem Cache verdrängt
+und erneut geladen, was die BF16-Laufzeiten beeinflusste.
 [Ergebnisse der vollständigen Bildgenerierung](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
+Ein separater Wiederholungstest mit `b53edceeb9` bei 1024×1024 bestätigte die abgesicherte native Ausführung
+und Wiederherstellung. Er verglich ein Bildpaar aus dekodiertem und nativem NVFP4.
+[Ergebnisse des Wiederholungstests](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8313408814)
 
 **Z-Image Turbo unter Linux x86_64 mit der RTX 5080.** Mit echten Checkpoint-Gewichten und synthetischer
 Konditionierung lieferten die sechs Profile dieselben Ausgaben und denselben GPU-Spitzenspeicher nach dem

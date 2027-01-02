@@ -54,11 +54,15 @@ the OS, CPU architecture, PyTorch and CUDA match the table and that the driver m
 minimum. InvokeAI uses decoded weights if the driver version is older, missing or malformed.
 
 **WSL2.** With `nvfp4_compute: true`, protected PyTorch `scaled_mm` is available on an aarch64 Linux guest
-with the NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU, SM 12.1) or an x86_64 Linux guest with the
-desktop NVIDIA GeForce RTX 5090 (SM 12.0). Both require the standard Microsoft WSL2 kernel release
-format, PyTorch `2.14.1+cu130`, CUDA 13.0 and no HIP runtime. NVML must report the exact qualified
-Windows host driver `621.47`. Other WSL2 configurations use decoded weights. WSL2 uses no tuned
-Triton multiplication profiles.
+with the NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU, SM 12.1). On x86_64 Linux guests, it supports the
+desktop NVIDIA GeForce RTX 5050, 5060, 5060 Ti, 5070, 5070 Ti, 5080, 5090, 5090 D and 5090 D v2 (SM 12.0).
+
+Both require the standard Microsoft WSL2 kernel release format, PyTorch `2.14.1+cu130`, CUDA 13.0 and no
+HIP runtime. NVML must report the exact tested Windows host driver `621.47`. The N1X and desktop RTX 5090
+were tested directly on WSL2. Eligibility for the other eight desktop GPUs is inferred from the shared
+SM 12.0 capability and still subject to runtime checks. Laptop GPUs, RTX PRO and other unlisted devices use
+decoded weights on WSL2, as do systems outside these guest and driver requirements. WSL2 uses no tuned Triton
+multiplication profiles.
 See [Desktop RTX 50-series on WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2)
 for the qualification procedure.
 
@@ -109,8 +113,9 @@ feed-forward input projections in joint blocks and image refiners. Z-Image conte
 projections, as does the 1024×1024 image refiner feed-forward pair on N1X.
 
 Standalone LTX-2.5 audio outputs on N1X and other eligible projections outside a Triton profile use protected
-PyTorch `scaled_mm`. This includes eligible RTX 50-series laptop GPUs and other Blackwell configurations
-without a matching profile. Layers streamed from RAM or modified by adapters also use that path when eligible.
+PyTorch `scaled_mm`. On native Linux and Windows, this includes eligible RTX 50-series laptop GPUs and other
+Blackwell configurations without a matching profile. Layers streamed from RAM or modified by adapters also use
+that path when eligible.
 AMD GPUs and other configurations outside native NVFP4 requirements use decoded weights. First-use and
 scale checks apply to both native paths. Recoverable Triton failures retry through the protected path.
 See [Triton NVFP4 qualification](/development/guides/qualify-nvfp4-triton/).
@@ -157,9 +162,12 @@ successful GPU test alone confirms native execution or a speedup. See
 
 **Z-Image Turbo on Windows 11 x64, RTX 5090.** See the [comparison with BF16, scaled FP8 and INT8](/configuration/optimization/fp8-storage/#measured-configurations) for native NVFP4 timings, image similarity and checkpoint sizes.
 
-**Z-Image Turbo on WSL2, RTX 5090.** Native and decoded NVFP4 each missed the 20 dB PSNR
-target against the original BF16 images in three of four distinct prompt and resolution cases at
-1024×1024 and 2048×2048. [Full generation results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
+**Z-Image Turbo on WSL2, RTX 5090.** In the full comparison, native and decoded NVFP4 each missed the 20 dB
+PSNR target against the original BF16 images in three of four distinct prompt and resolution cases at
+1024×1024 and 2048×2048. Cache evictions and model reloads affected the BF16 timings.
+[Full generation results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
+The separate 1024×1024 retest at `b53edceeb9` verified protected native execution and recovery and compared
+one decoded and native image pair. [Retest results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8313408814)
 
 **Z-Image Turbo on Linux x86_64, RTX 5080.** With real checkpoint weights and synthetic conditioning,
 the six profiles matched protected PyTorch outputs and peak warm GPU memory with zero fallbacks.

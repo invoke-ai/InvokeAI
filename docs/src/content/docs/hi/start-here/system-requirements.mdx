@@ -144,7 +144,9 @@ Windows x64 से अंतर, ये सभी इसलिए क्यो�
 
 Linux और Windows ARM64 Spark systems पर GPU generation का परीक्षण हुआ है; installation और CPU code paths भी Windows ARM64 runners पर CI में जाँचे जाते हैं।
 
-समुदाय ने Linux पर RTX 5080 के साथ एक अस्थायी qualification profile में और Windows 11 पर RTX 5090 के साथ बिना बदले हुए builds में native NVFP4 का परीक्षण किया। Native Linux और Windows में समान architecture और software की शर्तें पूरी करने वाले अन्य GPU के लिए समर्थन का अनुमान इन परीक्षणों से लगाया गया है। WSL2 में RTX Spark N1X (ARM64, SM 12.1) और desktop GeForce RTX 5090 (x86_64, SM 12.0) के जाँचे गए कॉन्फ़िगरेशन के लिए native NVFP4 चालू किया जा सकता है। दोनों के लिए Windows host के driver का ठीक `621.47` वर्शन चाहिए। दूसरे WSL2 कॉन्फ़िगरेशन decoded weights इस्तेमाल करते हैं। Linux guest की शर्तों के लिए [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility) देखें।
+समुदाय ने Linux पर RTX 5080 के साथ एक अस्थायी qualification profile में और Windows 11 पर RTX 5090 के साथ बिना बदले हुए builds में native NVFP4 का परीक्षण किया। Native Linux और Windows में समान architecture और software की शर्तें पूरी करने वाले अन्य GPU के लिए समर्थन का अनुमान इन परीक्षणों से लगाया गया है।
+
+WSL2 में RTX Spark N1X (ARM64, SM 12.1) और सूची में शामिल desktop GeForce RTX 50 सीरीज़ GPU (x86_64, SM 12.0) के लिए native NVFP4 चालू किया जा सकता है। इन कॉन्फ़िगरेशन के लिए Windows host के driver का ठीक `621.47` वर्शन चाहिए। N1X और desktop RTX 5090 का सीधे WSL2 में परीक्षण किया गया। सूची में शामिल बाकी desktop GPU का समर्थन उनकी साझा compute capability से अनुमानित है और रनटाइम जाँचों पर निर्भर करता है। दूसरे WSL2 कॉन्फ़िगरेशन decoded weights इस्तेमाल करते हैं। GPU की सूची और Linux guest की शर्तों के लिए [NVFP4 Compute](/configuration/optimization/nvfp4-compute/#native-eligibility) देखें।
 
 #### Windows के लिए Nvidia cuDNN DLL
 

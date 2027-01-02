@@ -10,10 +10,22 @@ import torch
 LINUX_GB10_DEVICE_PROFILE = ("NVIDIA GB10", (12, 1), "580.178.04")
 WINDOWS_N1X_DEVICE_PROFILE = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
 
+RTX50_DESKTOP_DEVICE_NAMES = (
+    "NVIDIA GeForce RTX 5050",
+    "NVIDIA GeForce RTX 5060",
+    "NVIDIA GeForce RTX 5060 Ti",
+    "NVIDIA GeForce RTX 5070",
+    "NVIDIA GeForce RTX 5070 Ti",
+    "NVIDIA GeForce RTX 5080",
+    "NVIDIA GeForce RTX 5090",
+    "NVIDIA GeForce RTX 5090 D",
+    "NVIDIA GeForce RTX 5090 D v2",
+)
+
 _STANDARD_WSL2_RELEASE = re.compile(r"\d+(?:\.\d+){2,3}-microsoft-standard-wsl2", re.IGNORECASE | re.ASCII)
 _WSL2_NVFP4_DEVICE_PROFILES = {
-    "aarch64": ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47"),
-    "x86_64": ("NVIDIA GeForce RTX 5090", (12, 0), "621.47"),
+    "aarch64": (("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)",), (12, 1), "621.47"),
+    "x86_64": (RTX50_DESKTOP_DEVICE_NAMES, (12, 0), "621.47"),
 }
 
 _NVFP4_X64_BUILD_DRIVERS = {
@@ -36,8 +48,8 @@ def is_wsl() -> bool:
     return "microsoft" in release or "wsl" in release or _has_wsl_gpu_bridge()
 
 
-def wsl2_nvfp4_device_for_build() -> tuple[str, tuple[int, int], str] | None:
-    """Return the exact GPU and Windows host driver required for this WSL2 guest."""
+def wsl2_nvfp4_profile_for_build() -> tuple[tuple[str, ...], tuple[int, int], str] | None:
+    """Return the allowed GPU names, exact SM and Windows host driver for this WSL2 guest."""
     if (
         platform.system() == "Linux"
         and _STANDARD_WSL2_RELEASE.fullmatch(platform.release()) is not None

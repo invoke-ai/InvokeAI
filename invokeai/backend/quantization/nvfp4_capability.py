@@ -16,7 +16,7 @@ from invokeai.backend.quantization.torch_builds import (
     is_wsl,
     nvfp4_driver_comparison,
     nvfp4_driver_for_build,
-    wsl2_nvfp4_device_for_build,
+    wsl2_nvfp4_profile_for_build,
 )
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
@@ -119,7 +119,7 @@ def _scaled_mm_v2_recipe() -> tuple[list[int], list[int]] | None:
 
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return nvfp4_driver_for_build() is not None or wsl2_nvfp4_device_for_build() is not None
+    return nvfp4_driver_for_build() is not None or wsl2_nvfp4_profile_for_build() is not None
 
 
 def _build_gate_reason() -> str | None:
@@ -164,14 +164,16 @@ def _device_identity(device: torch.device) -> tuple[tuple[str, str], tuple[int, 
 
 def _device_stack_refusal(name: str, capability: tuple[int, int], driver: str | None) -> str | None:
     if is_wsl():
-        expected = wsl2_nvfp4_device_for_build()
-        if expected is None:
+        profile = wsl2_nvfp4_profile_for_build()
+        if profile is None:
             return "the WSL2 guest build is unqualified for native NVFP4"
-        if (name, capability, driver) == expected:
+        allowed_names, expected_sm, expected_driver = profile
+        if name in allowed_names and capability == expected_sm and driver == expected_driver:
             return None
-        expected_name, (major, minor), expected_driver = expected
+        expected_gpu = allowed_names[0] if len(allowed_names) == 1 else "a listed GeForce RTX 50-series desktop GPU"
+        major, minor = expected_sm
         return (
-            f"WSL2 on {platform.machine()} requires {expected_name} with SM {major}.{minor} and "
+            f"WSL2 on {platform.machine()} requires {expected_gpu} with SM {major}.{minor} and "
             f"Windows host driver {expected_driver} (reported {driver!r})"
         )
     if capability[0] != 12:
