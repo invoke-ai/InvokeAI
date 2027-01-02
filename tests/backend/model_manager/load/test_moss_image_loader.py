@@ -500,64 +500,117 @@ class TestDiffusersLoader:
         torch.testing.assert_close(projection(torch.ones(1, 32)), torch.full((1, 48), 8.0), rtol=0, atol=0)
         assert all(reads.events.count(("read", key)) == 1 for key in projection_tensors)
 
-    @pytest.mark.parametrize("suffix", [".weight", ".weight_scale", ".comfy_quant"], ids=["weight", "scale", "marker"])
+    @pytest.mark.parametrize(
+        "missing",
+        [
+            "language_model.layers.0.mlp.gate_proj.weight",
+            "language_model.layers.0.mlp.gate_proj.weight_scale",
+            "language_model.layers.0.mlp.gate_proj.comfy_quant",
+            "language_model.embed_tokens.weight",
+            "visual.blocks.0.attn.qkv.weight",
+        ],
+        ids=["weight", "scale", "marker", "embedding", "unused_vision"],
+    )
     def test_the_text_encoder_refuses_a_tensor_missing_from_its_assigned_shard(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, suffix: str
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, missing: str
     ) -> None:
         directory, weights = self._text_encoder_checkpoint(tmp_path)
         layer = "language_model.layers.0.mlp.gate_proj"
-        projection_tensors = {
+        embedding = weights["language_model.embed_tokens.weight"]
+        weights["visual.blocks.0.attn.qkv.weight"] = torch.zeros(48, 16)
+        assigned = {
             f"{layer}.weight": torch.ones_like(weights.pop(f"{layer}.weight"), dtype=torch.int8),
             f"{layer}.weight_scale": torch.tensor(0.125),
             f"{layer}.comfy_quant": comfy_quant_marker({"format": "int8_tensorwise"}),
         }
+        if missing in weights:
+            assigned[missing] = weights.pop(missing)
         _write_index(
             directory / "model.safetensors.index.json",
-            {"a.safetensors": list(weights), "b.safetensors": list(projection_tensors)},
+            {"a.safetensors": list(weights), "b.safetensors": list(assigned)},
         )
-        missing = f"{layer}{suffix}"
-        weights[missing] = projection_tensors.pop(missing)
+        weights[missing] = assigned.pop(missing)
         save_file(weights, directory / "a.safetensors")
-        save_file(projection_tensors, directory / "b.safetensors")
+        save_file(assigned, directory / "b.safetensors")
         loader = _loader(MossImageDiffusersModel, monkeypatch)
         reads = record_reads(monkeypatch, "invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder")
 
         config = self._config(tmp_path)
-        with pytest.raises(ValueError, match=rf"b\.safetensors.*{re.escape(missing)}"):
+        with pytest.raises(ValueError, match=rf"b\.safetensors.*{re.escape(missing)}") as error:
             loader._load_model(config, SubModelType.TextEncoder)
 
+        assert "matching index and shards" in str(error.value)
         assert reads.events == []
         loader._ram_cache.make_room.assert_not_called()
 
-        projection_tensors[missing] = weights.pop(missing)
+        assigned[missing] = weights.pop(missing)
         save_file(weights, directory / "a.safetensors")
-        save_file(projection_tensors, directory / "b.safetensors")
+        save_file(assigned, directory / "b.safetensors")
         encoder = loader._load_model(config, SubModelType.TextEncoder)
+        torch.testing.assert_close(encoder.embed_tokens.weight, embedding)
+        assert ("read", "visual.blocks.0.attn.qkv.weight") not in reads.events
         torch.testing.assert_close(encoder.layers[0].mlp.gate_proj(torch.ones(1, 32)), torch.full((1, 48), 4.0))
         loader._ram_cache.make_room.assert_called_once()
 
+    def test_the_text_encoder_requires_an_index_assignment_even_if_the_tensor_is_present(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        directory, weights = self._text_encoder_checkpoint(tmp_path)
+        key = "language_model.layers.0.mlp.gate_proj.weight"
+        shard = "model.safetensors"
+        index = directory / "model.safetensors.index.json"
+        save_file(weights, directory / shard)
+        _write_index(index, {shard: [name for name in weights if name != key]})
+        loader = _loader(MossImageDiffusersModel, monkeypatch)
+        reads = record_reads(monkeypatch, "invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder")
+        config = self._config(tmp_path)
+
+        with pytest.raises(RuntimeError, match=re.escape(key.removeprefix("language_model."))):
+            loader._load_model(config, SubModelType.TextEncoder)
+
+        assert ("read", key) not in reads.events
+
+        _write_index(index, {shard: list(weights)})
+        encoder = loader._load_model(config, SubModelType.TextEncoder)
+        torch.testing.assert_close(encoder.layers[0].mlp.gate_proj.weight, weights[key])
+
     @pytest.mark.parametrize(
-        ("scale_suffix", "with_int8"),
-        [("weight_scale", False), ("scale_weight", True), ("weight_scale_inv", False), ("weight_scale_2", False)],
-        ids=["scaled_fp8", "mixed_int8_scaled_fp8", "inverse_scale", "unknown_scale"],
+        ("scale_suffix", "norm_dtype", "with_int8_projection"),
+        [
+            ("weight_scale", torch.float8_e4m3fn, False),
+            ("scale_weight", torch.float8_e4m3fn, True),
+            ("weight_scale_inv", torch.float8_e4m3fn, False),
+            ("weight_scale_2", torch.float8_e4m3fn, False),
+            ("weight_scale", torch.int8, False),
+        ],
+        ids=["scaled_fp8", "mixed_int8_scaled_fp8", "inverse_scale", "unknown_scale", "marked_int8_norm"],
     )
     def test_the_text_encoder_refuses_a_scaled_final_norm_before_reserving(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scale_suffix: str, with_int8: bool
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        scale_suffix: str,
+        norm_dtype: torch.dtype,
+        with_int8_projection: bool,
     ) -> None:
         directory, weights = self._text_encoder_checkpoint(tmp_path)
         norm = "language_model.norm"
-        weights[f"{norm}.weight"] = torch.full((32,), 2.0).to(torch.float8_e4m3fn)
-        if with_int8:
+        unscaled_norm = torch.full((32,), 2.0)
+        weights[f"{norm}.weight"] = unscaled_norm.to(norm_dtype)
+        if with_int8_projection:
             layer = "language_model.layers.0.mlp.gate_proj"
             weights[f"{layer}.weight"] = torch.ones_like(weights[f"{layer}.weight"], dtype=torch.int8)
             weights[f"{layer}.weight_scale"] = torch.tensor(0.125)
             weights[f"{layer}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
-        scale = {f"{norm}.{scale_suffix}": torch.tensor(0.125)}
+        sidecars = {f"{norm}.{scale_suffix}": torch.tensor(0.125)}
+        if norm_dtype is torch.int8:
+            sidecars[f"{norm}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
         _write_index(
-            directory / "model.safetensors.index.json", {"a.safetensors": list(weights), "b.safetensors": list(scale)}
+            directory / "model.safetensors.index.json",
+            {"a.safetensors": list(weights), "b.safetensors": list(sidecars)},
         )
         save_file(weights, directory / "a.safetensors")
-        save_file(scale, directory / "b.safetensors")
+        save_file(sidecars, directory / "b.safetensors")
         loader = _loader(MossImageDiffusersModel, monkeypatch)
 
         reads = record_reads(monkeypatch, "invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder")
@@ -565,15 +618,20 @@ class TestDiffusersLoader:
         config = self._config(tmp_path)
         with pytest.raises(
             ValueError, match=rf"unsupported final normalization scale.*language_model\.norm\.{scale_suffix}"
-        ):
+        ) as error:
             loader._load_model(config, SubModelType.TextEncoder)
 
+        assert "with an unscaled final norm" in str(error.value)
         assert reads.events == []
         loader._ram_cache.make_room.assert_not_called()
 
+        if norm_dtype is torch.int8:
+            unscaled_norm = torch.full((32,), 0.25)
+            weights[f"{norm}.weight"] = unscaled_norm
+            save_file(weights, directory / "a.safetensors")
         _write_index(directory / "model.safetensors.index.json", {"a.safetensors": list(weights)})
         encoder = loader._load_model(config, SubModelType.TextEncoder)
-        torch.testing.assert_close(encoder.norm.weight, torch.full((32,), 2.0))
+        torch.testing.assert_close(encoder.norm.weight, unscaled_norm)
         loader._ram_cache.make_room.assert_called_once()
 
     def test_the_vae_never_loads_in_float16(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

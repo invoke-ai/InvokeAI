@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import (
     QWEN3_5_FINAL_NORM_VARIANTS,
     Qwen35Encoder_Checkpoint_Config,
+    qwen3_5_final_norm_scale_problem,
     qwen3_5_key_prefix,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
@@ -108,20 +109,18 @@ def load_qwen3_5_text_encoder(
         if assigned is not None:
             missing = next((key for key in assigned if key not in header), None)
             if missing is not None:
-                raise ValueError(f"{what}: shard '{path}' is missing tensor '{missing}' assigned by its index.")
+                raise ValueError(
+                    f"{what}: shard '{path}' is missing tensor '{missing}' assigned by its index. "
+                    "Re-download the complete model repository or restore a matching index and shards."
+                )
         keys_by_file[path] = list(header) if assigned is None else assigned
         metadata_by_file.append(parse_quantization_metadata(metadata))
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:
         raise ValueError(f"{what} is not a Qwen3.5 language model checkpoint.")
-    if final_norm:
-        # The key filter below would hide a norm scale from the checkpoint's quantization checks.
-        norm_path = f"{prefix}norm"
-        for key in all_keys:
-            parent, _, field = key.rpartition(".")
-            if parent == norm_path and "scale" in field:
-                raise ValueError(f"{what} has an unsupported final normalization scale '{key}'.")
+    if final_norm and (problem := qwen3_5_final_norm_scale_problem(all_keys, prefix)):
+        raise ValueError(f"{what}: {problem}")
     names = _encoder_names(all_keys, prefix, final_norm=final_norm)
     encoder_paths = {name.removesuffix(".weight") for name in names.values() if name.endswith(".weight")}
     hints: dict[str, dict[str, bool]] = {}
