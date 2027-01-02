@@ -68,7 +68,7 @@ def encode_qwen3vl_prompt(
         config=language_model.config,
         inputs_embeds=inputs_embeds,
         attention_mask=attention_mask,
-        past_key_values=None,
+        cache=None,
         position_ids=text_position_ids,
     )
     position_embeddings = language_model.rotary_emb(inputs_embeds, mrope_position_ids)
@@ -81,7 +81,6 @@ def encode_qwen3vl_prompt(
             hidden_states,
             attention_mask=causal_mask,
             position_ids=text_position_ids,
-            past_key_values=None,
             position_embeddings=position_embeddings,
         )
         if layer_idx in tap_set:
