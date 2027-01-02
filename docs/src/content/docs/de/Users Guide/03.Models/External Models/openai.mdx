@@ -20,16 +20,17 @@ DALL·E 2 wurde von OpenAI abgekündigt und soll am 2026-05-12 abgeschaltet werd
 
 ## Konfiguration
 
-Fügen Sie Ihren Schlüssel zu `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
+Tragen Sie Ihren Schlüssel im Modell-Manager unter **API-Schlüssel** ein oder fügen Sie ihn in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
 
 ```yaml
-external_openai_api_key: "sk-..."
-
-# Optional — use this to point at a compatible proxy or Azure OpenAI deployment
-external_openai_base_url: "https://api.openai.com"
+external_providers:
+  openai:
+    api_key: "sk-..."
+    # Optional — use this to point at a compatible proxy or Azure OpenAI deployment
+    base_url: "https://api.openai.com"
 ```
 
-Starten Sie Invoke neu, damit die Änderung wirksam wird.
+Starten Sie Invoke nach dem Bearbeiten der Datei von Hand neu. [Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt Umgebungsvariablen und die Reihenfolge, in der Einstellungen gelten.
 
 ## Verfügbare Modelle
 

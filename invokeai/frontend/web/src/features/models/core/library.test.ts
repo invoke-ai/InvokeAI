@@ -183,6 +183,21 @@ describe('getModelPickerGroups', () => {
     expect(result.groups.map((group) => group.base)).toEqual(['sd-1', 'sdxl']);
   });
 
+  it('never offers a hosted model without a definition or one that needs a newer Invoke', () => {
+    const hosted = (key: string, overrides: Partial<ModelConfig> = {}) =>
+      createModel({ base: 'external', format: 'external_api', key, type: 'external_image_generator', ...overrides });
+    const result = getModelPickerGroups(
+      [
+        hosted('ok'),
+        hosted('no-definition', { definition_missing: true }),
+        hosted('too-new', { locked_version: '9.0.0' }),
+      ],
+      { modelTypes: ['external_image_generator'] }
+    );
+
+    expect(result.candidates.map((m) => m.key)).toEqual(['ok']);
+  });
+
   it('groups by base alone, in base display order', () => {
     const result = getModelPickerGroups(library, {
       modelTypes: ['main', 'lora', 'vae'],

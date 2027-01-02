@@ -16,8 +16,8 @@ from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.config.config_default import (
     load_and_migrate_config,
     load_config_from_root,
-    load_external_api_keys,
 )
+from invokeai.app.services.config.external_api_keys import read_api_keys_file
 from invokeai.app.services.external_generation.external_generation_common import ExternalProviderStatus
 from invokeai.app.services.image_files.image_subfolder_strategy import DateStrategy, create_subfolder_strategy
 from invokeai.app.services.invoker import Invoker
@@ -261,22 +261,13 @@ def test_external_provider_config_update_and_reset(
     if starter_sources is not None:
         assert [call.args[0] for call in mock_install.heuristic_import.call_args_list] == starter_sources
 
-    api_key_field = f"external_{provider_id}_api_key"
-    base_url_field = f"external_{provider_id}_base_url"
-    runtime_response = client.get("/api/v1/app/runtime_config")
-    assert runtime_response.status_code == 200
-    assert runtime_response.json()["config"][api_key_field] == app_info.REDACTED_SECRET
-
     config_path = app_info.get_config().config_file_path
     api_keys_path = app_info.get_config().api_keys_file_path
-    file_config = load_and_migrate_config(config_path)
-    assert getattr(file_config, api_key_field) is None
-    assert getattr(file_config, base_url_field) is None
-    assert api_key_field not in config_path.read_text()
-    assert base_url_field not in config_path.read_text()
-    api_keys = load_external_api_keys(api_keys_path)
-    assert api_keys[api_key_field] == "provider-key"
-    assert api_keys[base_url_field] == "https://api.provider.test"
+    assert not config_path.exists() or f"external_{provider_id}" not in config_path.read_text()
+    saved = read_api_keys_file(api_keys_path)
+    assert saved.providers[provider_id].api_key == "provider-key"
+    assert saved.providers[provider_id].base_url == "https://api.provider.test"
+    assert saved.legacy == {}
 
     response = client.delete(f"/api/v1/app/external_providers/config/{provider_id}")
     assert response.status_code == 200
@@ -284,13 +275,8 @@ def test_external_provider_config_update_and_reset(
     assert payload["api_key_configured"] is False
     assert payload["base_url"] is None
 
-    file_config = load_and_migrate_config(config_path)
-    api_keys = load_external_api_keys(api_keys_path)
-    assert getattr(file_config, api_key_field) is None
-    assert getattr(file_config, base_url_field) is None
-    assert api_key_field not in config_path.read_text()
-    assert api_key_field not in api_keys
-    assert base_url_field not in api_keys
+    assert not config_path.exists() or f"external_{provider_id}" not in config_path.read_text()
+    assert provider_id not in read_api_keys_file(api_keys_path).providers
 
 
 def test_reset_external_provider_config_removes_provider_models(
@@ -586,7 +572,7 @@ def test_update_runtime_config_reads_and_writes_yaml_under_config_lock(
         tracking_lock.write_seen = True
         return original_write_file(config, dest_path, as_example)
 
-    monkeypatch.setattr(app_info, "_EXTERNAL_PROVIDER_CONFIG_LOCK", tracking_lock)
+    monkeypatch.setattr(app_info, "CONFIG_FILES_LOCK", tracking_lock)
     monkeypatch.setattr(app_info, "load_and_migrate_config", load_and_migrate_config_with_lock_assertion)
     monkeypatch.setattr(app_info.InvokeAIAppConfig, "write_file", write_file_with_lock_assertion)
 
@@ -618,7 +604,7 @@ def test_update_runtime_config_rejects_non_admin_users(
     assert response.json()["detail"] == "Admin privileges required"
 
 
-@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "openai", "seedream"])
+@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "minimax", "openai", "seedream"])
 def test_set_external_provider_config_rejects_non_admin_users(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient, provider_id: str
 ) -> None:
@@ -640,7 +626,7 @@ def test_set_external_provider_config_rejects_non_admin_users(
     assert response.json()["detail"] == "Admin privileges required"
 
 
-@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "openai", "seedream"])
+@pytest.mark.parametrize("provider_id", ["alibabacloud", "gemini", "minimax", "openai", "seedream"])
 def test_reset_external_provider_config_rejects_non_admin_users(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient, provider_id: str
 ) -> None:

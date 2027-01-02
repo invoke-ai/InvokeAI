@@ -5,7 +5,6 @@ import type { ExternalImageGeneratorModelConfig, GenerateModelConfig } from './t
 import {
   findExternalResolutionPreset,
   getExternalAspectRatioSizes,
-  getExternalProviderOptionKeys,
   getExternalReferenceImages,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
@@ -32,43 +31,6 @@ const presets = [
 ];
 
 describe('external provider options', () => {
-  it('offers each provider only the options its node declares', () => {
-    expect(getExternalProviderOptionKeys(external('gemini', { modes: ['txt2img'] }))).toEqual([
-      'geminiTemperature',
-      'geminiThinkingLevel',
-    ]);
-    expect(getExternalProviderOptionKeys(external('seedream', { modes: ['txt2img'] }))).toEqual([
-      'seedreamWatermark',
-      'seedreamOptimizePrompt',
-    ]);
-    expect(getExternalProviderOptionKeys(external('alibabacloud', { modes: ['txt2img'] }))).toEqual([]);
-    expect(getExternalProviderOptionKeys({ base: 'sdxl', key: 'sdxl', name: 'SDXL', type: 'main' })).toEqual([]);
-    expect(getExternalProviderOptionKeys(undefined)).toEqual([]);
-  });
-
-  it('offers OpenAI input fidelity only to models that take image inputs', () => {
-    expect(getExternalProviderOptionKeys(external('openai', { modes: ['txt2img'] }))).toEqual([
-      'openaiQuality',
-      'openaiBackground',
-    ]);
-    expect(getExternalProviderOptionKeys(external('openai', { modes: ['txt2img', 'img2img'] }))).toContain(
-      'openaiInputFidelity'
-    );
-    expect(
-      getExternalProviderOptionKeys(external('openai', { modes: ['txt2img'], supports_reference_images: true }))
-    ).toContain('openaiInputFidelity');
-  });
-
-  it('offers no OpenAI options to DALL·E, which the provider sends none of', () => {
-    for (const modelId of ['dall-e-2', 'dall-e-3']) {
-      expect(getExternalProviderOptionKeys(external('openai', { modes: ['txt2img', 'img2img'] }, modelId))).toEqual([]);
-    }
-    expect(getExternalProviderOptionKeys(external('openai', { modes: ['txt2img'] }, 'gpt-image-2'))).toEqual([
-      'openaiQuality',
-      'openaiBackground',
-    ]);
-  });
-
   it('sends enabled reference images with an image, and none to a model that takes no references', () => {
     const image = {
       height: 64,

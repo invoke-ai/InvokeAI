@@ -1,6 +1,6 @@
 import type { ModelConfig, ModelTaxonomyType } from './types';
 
-import { getModelBaseLabel, KNOWN_MODEL_BASES } from './baseIdentity';
+import { getModelBaseLabel, isLockedExternalModel, KNOWN_MODEL_BASES } from './baseIdentity';
 import { getModelCategoryRank, getModelTypePluralLabel } from './taxonomy';
 
 export type ModelSortField = 'default' | 'name' | 'base' | 'size' | 'added' | 'format' | 'type' | 'path';
@@ -181,7 +181,10 @@ export const getQualifyingType = (model: WithRoles, allowedTypes: readonly strin
     ? model.type
     : ((model.roles ?? []).find((role) => allowedTypes.includes(role.type))?.type ?? model.type);
 
-/** Candidate, sort, and grouping rules shared by every model picker instance. */
+/**
+ * Candidate, sort, and grouping rules shared by every model picker instance. A locked hosted model is never offered:
+ * it cannot generate, and the Picker has no disabled rows.
+ */
 const isModelPickerCandidate = (
   model: ModelConfig,
   allowedTypes: ReadonlySet<string>,
@@ -189,6 +192,7 @@ const isModelPickerCandidate = (
 ): boolean =>
   (allowedTypes.has(model.type) || (model.roles ?? []).some((role) => allowedTypes.has(role.type))) &&
   !options.excludeKeys?.has(model.key) &&
+  !isLockedExternalModel(model) &&
   (options.filter ? options.filter(model) : true);
 
 /** Whether the picker would list anything at all — the base filter aside, which only narrows a non-empty list. */
