@@ -25,10 +25,10 @@ const [challenge] = sortChallenges(await getCollection('challenges'));
       tagline: 'Artwork from the Invoke community, shown with permission and credited to the artists who made it.',
       actions: [
         {
-          text: 'Submit your artwork',
-          link: SHOWCASE_SUBMIT_URL,
+          text: 'Download Invoke',
+          link: withBase('/download/', base),
           variant: 'primary',
-          icon: 'external',
+          icon: 'download',
           attrs: { class: 'docs-button docs-button--primary docs-button--xl' },
         },
       ],
@@ -74,23 +74,24 @@ const [challenge] = sortChallenges(await getCollection('challenges'));
   }
   {challenge && entries.length > 0 && <h2 class="wide grid-heading">From the community</h2>}
   {
-    entries.length > 0 ? (
+    entries.length > 0 && (
       <div class="wide">
         <ShowcaseGrid entries={entries} />
       </div>
-    ) : (
-      <div class="empty not-content">
-        <h2>Be the first</h2>
-        <p>
-          No submitted artwork here yet. Made something with Invoke you are proud of? Send it in with the submission
-          form, and once a maintainer has reviewed it, it appears here with your name and a link to your work.
-        </p>
-        <a class="docs-button docs-button--primary docs-button--lg" href={SHOWCASE_SUBMIT_URL}>
-          Submit your artwork
-        </a>
-      </div>
     )
   }
+  {/* Below the artwork, not in the hero, where new visitors can take it for a way to make images. */}
+  <div class="submit not-content">
+    <h2>{entries.length > 0 ? 'Share your artwork' : 'Be the first'}</h2>
+    <p>
+      {entries.length === 0 && 'No submitted artwork here yet. '}Made something with Invoke you are proud of? Send in the
+      finished image with the submission form on GitHub. Once a maintainer has reviewed it, it appears here with your
+      name and a link to your work.
+    </p>
+    <a class="docs-button docs-button--secondary docs-button--lg" href={SHOWCASE_SUBMIT_URL}>
+      Submit a finished image
+    </a>
+  </div>
 </StarlightPage>
 
 <style>
@@ -183,17 +184,13 @@ const [challenge] = sortChallenges(await getCollection('challenges'));
     letter-spacing: -0.02em;
   }
 
-  .challenge + .empty {
-    margin-top: clamp(2.5rem, 1.5rem + 3vw, 4rem);
-  }
-
-  .empty {
+  .submit {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 1rem;
     max-width: 36rem;
-    margin-inline: auto;
+    margin: clamp(2.5rem, 1.5rem + 3vw, 4rem) auto 0;
     padding: clamp(1.5rem, 1rem + 3vw, 3rem);
     border: 1px solid var(--docs-border);
     border-radius: var(--docs-radius-container);

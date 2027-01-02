@@ -9,8 +9,8 @@ Winners of the weekly Discord art challenges are published separately, from `src
 ## Before you add an entry
 
 Add only artwork submitted through the [showcase issue form](https://github.com/invoke-ai/InvokeAI/issues/new?template=SHOWCASE.yml)
-with both of its checkboxes ticked: the submitter made the image, and they let Invoke show it on the docs site with
-credit. Link that issue in your pull request. If an artist asks for removal, delete both files.
+with a finished image attached and both checkboxes ticked: the submitter made the image, and they let Invoke show it on
+the docs site with credit. Link that issue in your pull request. If an artist asks for removal, delete both files.
 
 Credit the artist exactly as they wrote it in the form.
 

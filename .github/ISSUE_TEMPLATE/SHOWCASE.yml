@@ -1,20 +1,23 @@
 name: Showcase submission
-description: Submit artwork you made with Invoke for the showcase on the docs site
+description: Submit a finished image you made with Invoke for the showcase on the docs site. This form does not create images.
 title: '[showcase]: '
 
 body:
   - type: markdown
     attributes:
       value: |
+        **This form does not create or edit images.** It is only for sharing a finished image you already made with Invoke. To make images, [download Invoke](https://invoke.ai/download/) and run it on your own computer.
+
         Thanks for sharing your work. A maintainer reviews each submission before it appears on the [showcase](https://invoke.ai/showcase/), credited to you.
 
-  - type: textarea
+  - type: upload
     id: artwork
     attributes:
-      label: Artwork
-      description: Drag your image into this box, or paste it. PNG, JPEG or WebP, ideally at least 2000 px on the long side. Upload the original, not a screenshot.
+      label: Your finished image
+      description: PNG, JPEG or WebP, up to 10 MB, ideally at least 2000 px on the long side. Upload the original, not a screenshot.
     validations:
       required: true
+      accept: '.png,.jpg,.jpeg,.webp'
 
   - type: input
     id: title
