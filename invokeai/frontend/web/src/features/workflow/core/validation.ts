@@ -225,7 +225,7 @@ const indexBranchOwners = (
 const isKnownBranchType = (type: FieldType): boolean =>
   !['AnyField', 'CollectionField', 'CollectionItemField', 'EnumField'].includes(type.originalType?.name ?? type.name);
 
-// Collect requires one item type even without a typed consumer. Unknown values add no constraint.
+// Simultaneous Collect inputs need one item type. Unknown values add no constraint.
 const hasMixedCollectorTypes = (types: ReadonlySet<FieldType>): boolean => {
   const names = new Set<string>();
   for (const type of types) {
@@ -395,6 +395,7 @@ export const resolveWorkflowBranches = (
     let branchId = type === 'branch_return' ? id : undefined;
     let missingResults =
       mode === 'execution' && type === 'branch_return' && armInputs.length < 2 ? new Map([[0, id]]) : undefined;
+    let singleIteratorStream = false;
     let depth = 0;
     for (const { source, destination } of inputs) {
       const upstream = byId.get(source.node_id)!;
@@ -402,6 +403,9 @@ export const resolveWorkflowBranches = (
       const field = destination.field;
       const collectsItem = type === 'collect' && field === 'item';
       const iteratesCollection = type === 'iterate' && field === 'collection';
+      if (collectsItem) {
+        singleIteratorStream = inputs.length === 1 && sourceType === 'iterate' && source.field === 'item';
+      }
       const output = templates[sourceType]?.outputs[source.field];
       if (type === 'branch_return' && (!output || !isExecutableInvocationType(sourceType))) {
         return issue('branchResult', id);
@@ -467,6 +471,10 @@ export const resolveWorkflowBranches = (
           }
         } else if (type === 'collect' || field === 'true_input' || field === 'false_input') {
           branchId ??= origin?.branchId;
+          if (type === 'if' && origin?.branchId && !types) {
+            const fallback = templates[type]?.outputs.value?.type;
+            types = new Set(fallback ? [normalizeType(fallback)] : []);
+          }
           types?.add(collectsItem ? collectType(value) : value);
         }
       }
@@ -474,7 +482,11 @@ export const resolveWorkflowBranches = (
         continue;
       }
       let depthChange: number | undefined;
-      if (collectsItem || (type === 'for_return' && field === 'output')) {
+      if (
+        collectsItem ||
+        (type === 'for_return' && field === 'output') ||
+        ((type === 'collection_zip' || type === 'collection_cartesian') && (field === 'first' || field === 'second'))
+      ) {
         depthChange = 1;
       } else if (iteratesCollection || (type === 'for' && field === 'collection')) {
         depthChange = -1;
@@ -490,7 +502,8 @@ export const resolveWorkflowBranches = (
           target &&
           (missingDepth === 0
             ? target.type.nullable !== true
-            : !collectsItem && !['AnyField', 'CollectionField'].includes(target.type.name))
+            : target.objectOnly === true ||
+              (!collectsItem && !['AnyField', 'CollectionField'].includes(target.type.name)))
         ) {
           return issue('branchMissingResult', branchReturn);
         }
@@ -509,7 +522,8 @@ export const resolveWorkflowBranches = (
       return issue('branchFrame', id);
     }
     if (types || missingResults) {
-      if (type === 'collect' && branchId && types && hasMixedCollectorTypes(types)) {
+      // A single Iterate stream only emits items from the collection chosen by the Branch.
+      if (type === 'collect' && branchId && types && !singleIteratorStream && hasMixedCollectorTypes(types)) {
         return issue('branchResult', branchId);
       }
       merged.set(id, { types, branchId, missingResults });

@@ -200,12 +200,14 @@ Runs a sequence of checks:
 
 1. **Type compatibility** `get_output_field_type` vs `get_input_field_type` and `are_connection_types_compatible`.
 
-   - For `Branch.value`, check every possible result against every consumer, including through another `Branch` or
-     `If`. Either or both return sockets may be unwired. An unwired result is `None`, so a consumer must accept
-     `None` at invocation time. Optional inputs, non-required `Any` inputs and `Collect.item` can accept it.
+   - For `Branch.value`, check the types of each wired result against its receiving inputs, following `Branch` and
+     `If` result sockets. Either or both return sockets may be unwired. An unwired result is `None`, so a consumer
+     must accept `None` at invocation time. Optional inputs, non-required `Any` inputs and `Collect.item` can accept it.
      `Iterate.collection`, `For.collection`, and `Collect.collection` require lists. `Collect.item` and
-     `ForReturn.output` each add one list level, and `Collect.collection` preserves the existing nesting.
-     `Iterate.item` and `For.item` remove one list level. The receiving input type must accept `None` at that depth.
+     `ForReturn.output` each add one list level. `Collect.collection` and `CollectionConcat` preserve the existing
+     nesting. `CollectionZip` and `CollectionCartesian` add one list level because their items are pairs. `Iterate.item`
+     and `For.item` remove one list level. Graph validation checks whether receiving inputs accept `None` at the
+     resulting depth. Values carried through loop state or saved-workflow inputs are validated at runtime.
    - For `IfInvocation.value`, resolve both branch inputs to their source ports, following nested `If` outputs and
      deduplicating shared sources. Check every resolved source against the destination using the existing compatibility
      hooks; the current condition value does not narrow the possible types.
@@ -219,9 +221,10 @@ Runs a sequence of checks:
      collector input. For example, `If(Collect[int], StringCollection) -> Collect.collection` is rejected.
    - Iterators over collectors validate their item consumers against the same inferred collector root type. Mixed
      `int` and `float` items therefore require consumers compatible with `float`.
-   - If an `If` input is unresolved, retain the declared output compatibility behavior (`Any` for collector type
-     inference) and stop downstream incremental type revalidation at that unresolved `If`. The separate unwired
-     `Branch` check still follows its connected input. The graph's DAG check rejects cycles before projection.
+   - An unresolved `If` contributes its declared dynamic output type. Known structured `Branch` sources on its
+     connected paths still inform type compatibility and collector item inference. An unresolved `If` without those
+     sources stops downstream incremental type revalidation. The unwired `Branch` check follows connected inputs
+     independently. The graph's DAG check rejects cycles before projection.
    - This widens compatibility: a direct collector with both `int` and `float` items, previously rejected, now resolves
      to `float`. Its downstream consumers must accept floats; unrelated mixed item types remain invalid.
    - Ordinary source ports use the direct compatibility path with already resolved nodes, without If traversal or
@@ -254,6 +257,7 @@ Checks a single prospective edge before insertion:
 - Destination port is not already occupied unless it's a collector `item`.
 - Adding the edge to the flat DAG must keep it acyclic.
 - Iterator/collector constraints re-checked when the edge creates relevant patterns.
+- A `For` linkage added to a structured branch graph checks the new final-output paths for cycles and unwired results.
 
 After inserting an edge into `If.true_input` or `If.false_input`, or into a collector's `item` or `collection`,
 `add_edge` revalidates affected connections in both directions. Candidate collector checks validate local roots before

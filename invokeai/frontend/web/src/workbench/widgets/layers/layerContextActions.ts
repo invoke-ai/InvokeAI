@@ -751,6 +751,14 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   },
   {
     defaultLabel: 'Run workflow',
+    getUnavailableReasonKey: (context) =>
+      !context.canRunWorkflow
+        ? 'widgets.layers.runWorkflow.notReady'
+        : !context.hasEngine
+          ? CANVAS_NOT_READY_REASON
+          : isLayerFrozen(context)
+            ? 'widgets.layers.runWorkflow.locked'
+            : OPERATION_LOCKED_REASON,
     handler: ({ effects }) => effects.openRunWorkflow(),
     icon: WorkflowIcon,
     id: 'run-workflow',

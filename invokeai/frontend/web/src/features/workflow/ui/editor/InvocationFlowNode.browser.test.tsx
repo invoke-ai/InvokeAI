@@ -360,11 +360,11 @@ describe('InvocationFlowNode chrome and export', () => {
       toFlowNodes(graph, [], { preview: template }, undefined, isCompact)
     );
     for (const arm of ['True', 'False']) {
-      const badge = [...host.querySelectorAll('p')].find((p) => p.textContent === `${label} · ${arm}`)!;
-      const suffix = document.createTreeWalker(badge, NodeFilter.SHOW_TEXT).lastChild()!;
+      const caption = `Branch 1 · ${arm}`;
+      const badge = [...host.querySelectorAll('p')].find((p) => p.textContent === `${caption} · ${label}`)!;
       const range = document.createRange();
-      range.setStart(suffix, suffix.textContent!.length - arm.length);
-      range.setEnd(suffix, suffix.textContent!.length);
+      range.setStart(badge.firstChild!, 0);
+      range.setEnd(badge.firstChild!, caption.length);
       const visible = range.getBoundingClientRect();
       const bounds = badge.getBoundingClientRect();
       expect(visible.width).toBeGreaterThan(0);

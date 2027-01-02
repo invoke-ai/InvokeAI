@@ -286,6 +286,7 @@ const buildInputTemplate = (
     minimum: getNumberOrNull(constraints.minimum),
     multipleOf: getNumberOrNull(constraints.multipleOf),
     name,
+    ...(property.type === 'object' ? { objectOnly: true } : {}),
     options,
     required,
     ...(arraySchema

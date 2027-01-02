@@ -46,8 +46,9 @@ export type InvocationTemplateStatus = 'error' | 'loaded' | 'loading';
 
 export type InvocationFlowNode = FlowNode<
   {
-    branchName?: number | string;
+    branchName?: string;
     branchArm?: 'true' | 'false';
+    branchPosition?: number;
     canUseCache: boolean;
     documentNode: WorkflowInvocationNode;
     connectedSourceHandles: string[];
@@ -214,10 +215,13 @@ const getExposedFieldsByNode = (document: ProjectGraphState): Map<string, string
 const reuseUnchanged = <T>(next: T[], previous: readonly T[]): T[] =>
   next.length === previous.length && next.every((item, index) => item === previous[index]) ? (previous as T[]) : next;
 
-export const getBranchArmLabel = (t: TFunction, name: number | string, arm: 'true' | 'false') =>
-  t(arm === 'true' ? 'nodes.branchTrue' : 'nodes.branchFalse', {
-    branch: typeof name === 'string' ? name : t('nodes.branchNumber', { number: name }),
+export const getBranchArmLabel = (t: TFunction, position: number, arm: 'true' | 'false', name?: string) => {
+  const label = t(arm === 'true' ? 'nodes.branchTrue' : 'nodes.branchFalse', {
+    branch: t('nodes.branchNumber', { number: position }),
   });
+  // Keep the numbered arm visible when space runs out for the custom name.
+  return name ? `${label} · ${name}` : label;
+};
 
 export const toFlowNodes = (
   document: ProjectGraphState,
@@ -258,6 +262,7 @@ export const toFlowNodes = (
         previous?.type === 'invocation' &&
         previous.data.branchName === branch?.branchName &&
         previous.data.branchArm === branch?.branchArm &&
+        previous.data.branchPosition === branch?.branchPosition &&
         previous.data.canUseCache === canUseCache &&
         previous.data.documentNode === documentNode &&
         previous.data.fieldStates === fieldStates &&

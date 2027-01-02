@@ -120,19 +120,19 @@ export const getWorkflowBranchPairs = (
       ownerId,
       pair,
       position,
-      branchName: entry?.data.label.trim() || position,
+      branchName: entry?.data.label.trim(),
       complete: isBranchPair(entry, join),
     };
   });
 };
 
 export const getWorkflowBranchNodes = (document: WorkflowGraphElements, index: WorkflowGraphIndex) => {
-  const branchNodes = new Map<string, { branchName: number | string; branchArm?: WorkflowBranchArm }>();
-  for (const { ownerId, pair, branchName, position } of getWorkflowBranchPairs(document, index)) {
-    branchNodes.set(ownerId, { branchName: position });
-    branchNodes.set(pair.return_id, { branchName });
+  const branchNodes = new Map<string, { branchPosition: number; branchName?: string; branchArm?: WorkflowBranchArm }>();
+  for (const { ownerId, pair, branchName, position: branchPosition } of getWorkflowBranchPairs(document, index)) {
+    branchNodes.set(ownerId, { branchPosition });
+    branchNodes.set(pair.return_id, { branchName, branchPosition });
     for (const branchArm of WORKFLOW_BRANCH_ARMS) {
-      const member = { branchName, branchArm };
+      const member = { branchName, branchArm, branchPosition };
       for (const id of pair[`${branchArm}_members`]) {
         branchNodes.set(id, member);
       }
@@ -144,17 +144,18 @@ export const getWorkflowBranchNodes = (document: WorkflowGraphElements, index: W
 export interface WorkflowBranchBody {
   arm: WorkflowBranchArm;
   bodyNodeIds: string[];
-  branchName: number | string;
+  branchName?: string;
   ownerId: string;
+  position: number;
 }
 
 export const getWorkflowBranchBodies = (document: WorkflowGraphElements): WorkflowBranchBody[] => {
   const bodies: WorkflowBranchBody[] = [];
-  for (const { ownerId, pair, branchName } of getWorkflowBranchPairs(document)) {
+  for (const { ownerId, pair, branchName, position } of getWorkflowBranchPairs(document)) {
     for (const arm of WORKFLOW_BRANCH_ARMS) {
       const bodyNodeIds = pair[`${arm}_members`];
       if (bodyNodeIds.length) {
-        bodies.push({ arm, bodyNodeIds, branchName, ownerId });
+        bodies.push({ arm, bodyNodeIds, branchName, ownerId, position });
       }
     }
   }

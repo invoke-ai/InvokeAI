@@ -420,23 +420,30 @@ const BranchAssignment = ({
 }) => {
   const { editGraph } = useProjectGraphCommands();
   const { t } = useTranslation();
-  const collection = useMemo(() => {
-    const items = getWorkflowBranchPairs(graph).flatMap(({ ownerId, branchName, position, complete }) => {
-      if (!complete) {
-        return [];
-      }
-      const name = typeof branchName === 'string' ? `${branchName} (#${position})` : branchName;
-      return WORKFLOW_BRANCH_ARMS.map((arm) => ({
-        ownerId,
-        arm,
-        value: `${arm}:${ownerId}`,
-        label: getBranchArmLabel(t, name, arm),
-      }));
+  const { collection, memberships } = useMemo(() => {
+    const memberships = new Map<string, string>();
+    const items = getWorkflowBranchPairs(graph).flatMap(({ ownerId, pair, branchName, position, complete }) => {
+      const arms = WORKFLOW_BRANCH_ARMS.map((arm) => {
+        const value = `${arm}:${ownerId}`;
+        for (const id of pair[`${arm}_members`]) {
+          memberships.set(id, memberships.has(id) ? '' : value);
+        }
+        return { ownerId, arm, value, label: getBranchArmLabel(t, position, arm, branchName) };
+      });
+      return complete ? arms : [];
     });
-    return createListCollection({
+    const collection = createListCollection({
       items: [...items, { ownerId: null, arm: 'false' as const, value: 'outside', label: t('nodes.branchOutside') }],
     });
+    return { collection, memberships };
   }, [graph, t]);
+  const value = useMemo(() => {
+    const membership = (id: string) => memberships.get(id) ?? 'outside';
+    const current = membership(nodeIds[0] ?? '');
+    return !disabled && collection.find(current) && nodeIds.every((id) => membership(id) === current)
+      ? [current]
+      : NO_BRANCH_SELECTION;
+  }, [collection, disabled, memberships, nodeIds]);
   const assign = useCallback(
     ({ value }: { value: string }) => {
       const choice = collection.find(value);
@@ -451,10 +458,9 @@ const BranchAssignment = ({
     <Field
       data-branch-assignment
       label={t('nodes.assignBranch')}
-      labelPlacement="inside"
       disabled={disabled}
       helpText={disabled ? t('nodes.branchAssignmentUnavailable') : undefined}
-      p={disabled ? '1' : undefined}
+      p="1"
       bg="bg.panel"
       bottom="2"
       left="50%"
@@ -469,7 +475,7 @@ const BranchAssignment = ({
       <Select
         collection={collection}
         open={open && !disabled}
-        value={NO_BRANCH_SELECTION}
+        value={value}
         onOpenChange={onOpenChange}
         onSelect={assign}
       />

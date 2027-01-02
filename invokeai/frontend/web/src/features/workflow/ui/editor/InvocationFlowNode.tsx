@@ -1266,40 +1266,28 @@ const MissingNodeTypeAction = () => {
   );
 };
 
-const BRANCH_LABEL_CSS = {
-  '& > span': WORKFLOW_NODE_LABEL_TEXT_CSS,
-  '& > span:not([data-branch-name])': { flexShrink: 0, whiteSpace: 'pre' },
-} as const;
-
 const BranchLabel = ({ data }: { data: InvocationFlowNodeType['data'] }) => {
   const { t } = useTranslation();
-  const { branchArm, branchName } = data;
-  if (!branchName || (!branchArm && branchName === data.documentNode.data.label.trim())) {
+  const { branchArm, branchName, branchPosition } = data;
+  if (!branchPosition) {
     return null;
   }
-  // Keep the translated arm on either side of the only text that can shrink.
-  const [before, after] = branchArm ? getBranchArmLabel(t, '\0', branchArm).split('\0') : [];
-  const name =
-    typeof branchName === 'string'
-      ? branchName
-      : branchArm
-        ? t('nodes.branchNumber', { number: branchName })
-        : `#${branchName}`;
+  const label = branchArm
+    ? getBranchArmLabel(t, branchPosition, branchArm, branchName)
+    : branchName && branchName !== data.documentNode.data.label.trim()
+      ? `#${branchPosition} · ${branchName}`
+      : `#${branchPosition}`;
   return (
     <Text
-      alignItems="baseline"
       color="fg.muted"
-      css={BRANCH_LABEL_CSS}
-      display="flex"
+      css={WORKFLOW_NODE_LABEL_TEXT_CSS}
       flexShrink={0}
       fontSize="sm"
       fontWeight="600"
       ms="1"
       maxW="50%"
     >
-      {before && <span>{before}</span>}
-      <span data-branch-name>{name}</span>
-      {after && <span>{after}</span>}
+      {label}
     </Text>
   );
 };
@@ -1335,7 +1323,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
         {templateView ? <NodeClassificationIcon classification={templateView.template.classification} isPlain /> : null}
         <MiddleTruncate {...WORKFLOW_NODE_SPLIT_LABEL_TEXT_PROPS} fontWeight="600" minW="0" text={title} />
         <BatchGroupSuffix node={node} />
-        {data.branchName ? <BranchLabel data={data} /> : null}
+        {data.branchPosition ? <BranchLabel data={data} /> : null}
         <Box flex="1" />
         {templateView ? (
           <NodeStatusButton isPlain issues={fieldIssues} node={node} status={status} template={templateView.template} />
@@ -1478,7 +1466,7 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
             <BatchGroupSuffix node={node} />
           </>
         )}
-        {data.branchName ? <BranchLabel data={data} /> : null}
+        {data.branchPosition ? <BranchLabel data={data} /> : null}
         {!isZoomedOut && !isWorkflowImageExport ? (
           <>
             <Box flex="1" />

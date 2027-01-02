@@ -37,7 +37,11 @@ from invokeai.app.invocations.call_saved_workflow import (
     CallSavedWorkflowInvocation,
     is_call_saved_workflow_dynamic_input,
 )
-from invokeai.app.invocations.collections import CollectionConcatInvocation
+from invokeai.app.invocations.collections import (
+    CollectionCartesianInvocation,
+    CollectionConcatInvocation,
+    CollectionZipInvocation,
+)
 from invokeai.app.invocations.fields import Input, InputField, OutputField, OutputScope, UIType
 from invokeai.app.invocations.logic import BRANCH_LINKAGE_FIELD, BranchInvocation, BranchReturnInvocation, IfInvocation
 from invokeai.app.invocations.loops import (
@@ -1049,7 +1053,10 @@ class Graph(BaseModel):
 
         # A For's final values also depend on its ForReturn, even when the path back is a detached branch leaf.
         for_by_return: dict[str, str] = {}
-        for link in self._get_loop_linkage_edges():
+        linkages = self._get_loop_linkage_edges()
+        if new_edge is not None and new_edge.type == "loop_linkage":
+            linkages.append(new_edge)
+        for link in linkages:
             loop = self.nodes[link.source.node_id]
             for_by_return[link.destination.node_id] = loop.id
             outputs = self._get_for_final_output_edges(loop.id)
@@ -1078,6 +1085,9 @@ class Graph(BaseModel):
         self, entry_by_return: dict[str, str], for_by_return: dict[str, str], new_edge: Edge | None
     ) -> None:
         """Follow an unwired result, tracking how many collections enclose it along each path."""
+        linked_return = (
+            new_edge.destination.node_id if new_edge is not None and new_edge.type == "loop_linkage" else None
+        )
         pending = [
             (entry, "value", 0, new_edge is None)
             for return_id, entry in entry_by_return.items()
@@ -1106,12 +1116,22 @@ class Graph(BaseModel):
                     port == ITEM_FIELD or (port == COLLECTION_FIELD and depth)
                 ):
                     pending.append((node.id, COLLECTION_FIELD, depth + (port == ITEM_FIELD), check))
-                elif isinstance(node, CollectionConcatInvocation) and port in ("first", "second") and depth:
-                    pending.append((node.id, COLLECTION_FIELD, depth, check))
+                elif (
+                    depth
+                    and port in ("first", "second")
+                    and isinstance(
+                        node, (CollectionConcatInvocation, CollectionZipInvocation, CollectionCartesianInvocation)
+                    )
+                ):
+                    pending.append(
+                        (node.id, COLLECTION_FIELD, depth + (not isinstance(node, CollectionConcatInvocation)), check)
+                    )
                 elif isinstance(node, (IterateInvocation, ForInvocation)) and port == COLLECTION_FIELD and depth:
                     pending.append((node.id, ITEM_FIELD, depth - 1, check))
                 elif isinstance(node, ForReturnInvocation) and port == "output" and node.id in for_by_return:
-                    pending.append((for_by_return[node.id], "output_collection", depth + 1, check))
+                    pending.append(
+                        (for_by_return[node.id], "output_collection", depth + 1, check or node.id == linked_return)
+                    )
 
     def _validate_branch_frames(self, graph: "nx.DiGraph", scoped: set[str], new_edge: Edge | None) -> None:
         # Collect.item closes one Iterate stream. Only a For's final outputs leave its body.
@@ -1119,7 +1139,7 @@ class Graph(BaseModel):
         depths: dict[str, int] = {}
         for node_id in nx.topological_sort(graph):
             inputs = self._get_input_edges(node_id)
-            if new_edge is not None and new_edge.destination.node_id == node_id:
+            if new_edge is not None and new_edge.type == "default" and new_edge.destination.node_id == node_id:
                 inputs.append(new_edge)
             depth = 0
             for edge in inputs:
@@ -1422,6 +1442,8 @@ class Graph(BaseModel):
         self._validate_reserved_edge_fields(edge, source_node, destination_node)
         if edge.type == "loop_linkage":
             self._validate_loop_linkage_edge(edge, source_node, destination_node)
+            if self.branches:
+                self._validate_branches(self.nx_graph_flat(), edge)
             return destination_node
         self._validate_edge_destination_uniqueness(edge, destination_node)
         self._validate_edge_would_not_create_cycle(edge)
@@ -1826,9 +1848,12 @@ class Graph(BaseModel):
 
         Return None to fall back to the declared port type. Callers validate acyclicity before resolving connections.
         """
-        pending = [(EdgeConnection(node_id=node_id, field=field), False)]
-        visited: set[tuple[EdgeConnection, bool]] = set()
+        output = EdgeConnection(node_id=node_id, field=field)
+        # A None flag seeks an upstream Branch without inferring ordinary types through a partial If.
+        pending: list[tuple[EdgeConnection, bool | None]] = [(output, False)]
+        visited: set[tuple[EdgeConnection, bool | None]] = set()
         sources: dict[EdgeConnection, bool] = {}
+        unresolved_if = False
         while pending:
             state = pending.pop()
             if state in visited:
@@ -1838,7 +1863,8 @@ class Graph(BaseModel):
 
             node = self.get_node(source.node_id)
             if not isinstance(node, _ConditionalValue) or source.field != "value":
-                sources[source] = from_branch or sources.get(source, False)
+                if from_branch is not None:
+                    sources[source] = from_branch or sources.get(source, False)
                 continue
 
             input_id = source.node_id
@@ -1850,19 +1876,28 @@ class Graph(BaseModel):
             arm_sources: list[EdgeConnection] = []
             for branch_field in ("true_input", "false_input"):
                 branch_edges = self._get_input_edges(input_id, branch_field)
-                if not branch_edges and isinstance(node, BranchInvocation):
-                    continue
-                if len(branch_edges) != 1:
-                    if isinstance(self.nodes[node_id], BranchInvocation) and isinstance(node, IfInvocation):
-                        # A dynamic legacy If must not hide the other arm's concrete type.
-                        sources[source] = True
-                        arm_sources.clear()
-                        break
+                if len(branch_edges) == 1:
+                    arm_sources.append(branch_edges[0].source)
+                elif isinstance(node, BranchInvocation):
+                    if branch_edges:
+                        return None
+                elif not self.branches:
                     return None
-                arm_sources.append(branch_edges[0].source)
+                else:
+                    if from_branch is True:
+                        sources[source] = True
+                    elif from_branch is False:
+                        unresolved_if = True
+                    from_branch = None
 
             pending.extend((arm_source, from_branch) for arm_source in reversed(arm_sources))
 
+        if unresolved_if:
+            # Preserve the declared If type, alongside known sources that passed through a Branch.
+            sources = {source: True for source, from_branch in sources.items() if from_branch}
+            if not sources:
+                return None
+            sources[output] = False
         return sources
 
     def _get_effective_output_field_types(self, node_id: str, field: str) -> set[Any]:
@@ -1874,10 +1909,13 @@ class Graph(BaseModel):
         if sources is None:
             return {Any}
 
-        source_types = {get_output_field_type(self.get_node(source.node_id), source.field) for source in sources}
-        if isinstance(node, IfInvocation) and any(is_any(source_type) for source_type in source_types):
-            return {Any}
-        return source_types or {Any}
+        source_types = {
+            (get_output_field_type(self.get_node(source.node_id), source.field), from_branch)
+            for source, from_branch in sources.items()
+        }
+        if isinstance(node, IfInvocation) and any(is_any(source_type) for source_type, _ in source_types):
+            return {Any} | {source_type for source_type, from_branch in source_types if from_branch}
+        return {source_type for source_type, _ in source_types} or {Any}
 
     def _are_effective_connections_compatible(
         self,

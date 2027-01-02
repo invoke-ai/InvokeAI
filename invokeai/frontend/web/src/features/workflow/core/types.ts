@@ -19,6 +19,8 @@ export interface FieldInputTemplate {
   title: string;
   description: string;
   type: FieldType;
+  /** The schema declares an object, including when its UI type is AnyField. */
+  objectOnly?: boolean;
   required: boolean;
   /** Internal inputs are backend-provided but connectable; skip them when guessing an authored primary input. */
   fieldKind: 'input' | 'internal';

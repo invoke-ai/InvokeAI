@@ -151,6 +151,38 @@ export const getLayerWorkflowInputs = (
   return bindings;
 };
 
+const resolvePairedBranchOutputs = (document: ProjectGraphState, templates: InvocationTemplates) => {
+  const pairs = Object.entries(document.branches ?? {});
+  if (!pairs.length) {
+    return null;
+  }
+
+  const paired = new Set(pairs.flatMap(([entry, pair]) => [entry, pair.return_id]));
+  const unpaired = new Set(
+    document.nodes
+      .filter(
+        (node) =>
+          isInvocationNode(node) &&
+          (node.data.type === 'branch' || node.data.type === 'branch_return') &&
+          !paired.has(node.id)
+      )
+      .map((node) => node.id)
+  );
+  if (!unpaired.size) {
+    return null;
+  }
+
+  // Discover paired output types while the original graph remains blocked by the unpaired nodes.
+  return resolveWorkflowBranches(
+    {
+      branches: document.branches,
+      edges: document.edges.filter(({ source, target }) => !unpaired.has(source) && !unpaired.has(target)),
+      nodes: document.nodes.filter(({ id }) => !unpaired.has(id)),
+    },
+    templates
+  );
+};
+
 export const getLayerWorkflowOutputAvailability = (
   document: ProjectGraphState,
   templates: InvocationTemplates
@@ -158,7 +190,11 @@ export const getLayerWorkflowOutputAvailability = (
   const bindings: WorkflowImageBinding[] = [];
   const resolvedBranches = resolveWorkflowBranches(document, templates);
   const invalidBranches = isWorkflowIssueReason(resolvedBranches);
-  const branches = invalidBranches ? null : resolvedBranches;
+  const branchOutputs =
+    invalidBranches && resolvedBranches.workflowIssue.messageKey === 'nodes.readiness.branchPair'
+      ? resolvePairedBranchOutputs(document, templates)
+      : resolvedBranches;
+  const branches = isWorkflowIssueReason(branchOutputs) ? null : branchOutputs;
   const privateNodes = invalidBranches
     ? new Set(
         Object.values(document.branches ?? {}).flatMap(({ true_members, false_members }) => [

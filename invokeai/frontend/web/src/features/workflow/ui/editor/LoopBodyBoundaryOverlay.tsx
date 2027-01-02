@@ -111,7 +111,7 @@ const BodyBoundaries = memo(({ boundaries }: { boundaries: BodyBoundary[] }) => 
             ? { border: 'border.emphasized', text: 'fg.subtle' }
             : getStatusColor(boundary.status);
         const bodyLabel = isBranch
-          ? getBranchArmLabel(t, boundary.branchName, boundary.arm)
+          ? getBranchArmLabel(t, boundary.position, boundary.arm, boundary.branchName)
           : t('nodes.forLoopBodyBoundary');
         const statusLabel =
           isBranch || isWorkflowImageExport || boundary.status === 'complete'

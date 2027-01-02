@@ -93,6 +93,7 @@ const nodes: CanvasNodeContract[] = [
   layerContract('layer', 'raster', { name: 'Layer' }),
   groupContract('group', [layerContract('child', 'raster', { name: 'Child' })], { name: 'Group' }),
 ];
+const WORKFLOW_NOT_READY = 'The active workflow is not ready with this layer input.';
 const quickSwitch = { bookmarkedLayerId: null as string | null, previousLayerId: 'child' as string | null };
 const engine = {
   document: {
@@ -205,7 +206,55 @@ it('shows Run workflow disabled for an image workflow with an unrelated unpaired
   const action = page.getByRole('menuitem', { name: 'Run workflow', exact: true });
   await expect.element(action).toBeVisible();
   await expect.element(action).toHaveAttribute('aria-disabled', 'true');
+  await expect.element(action).toHaveAccessibleDescription(WORKFLOW_NOT_READY);
 });
+
+it.each(['image', 'integer'] as const)(
+  'keeps the %s Branch result classified with an unrelated unpaired Branch',
+  async (fallbackType) => {
+    const graph = getActiveProjectGraph(mocks.project);
+    const resize = graph.nodes[0]!;
+    const entry = buildInvocationNode(templates.branch!, { x: 0, y: 0 });
+    const join = buildInvocationNode(templates.branch_return!, { x: 0, y: 0 });
+    const fallback = buildInvocationNode(templates[fallbackType]!, { x: 0, y: 0 });
+    const returnsImage = fallbackType === 'image';
+    const trueSource = returnsImage ? resize : fallback;
+    const sourceHandle = returnsImage ? 'image' : 'value';
+    graph.nodes.push(entry, join, fallback, buildInvocationNode(templates.branch!, { x: 0, y: 0 }));
+    graph.branches = { [entry.id]: { return_id: join.id, true_members: [resize.id], false_members: [] } };
+    graph.edges.push(
+      { id: 'true', type: 'default', source: trueSource.id, sourceHandle, target: join.id, targetHandle: 'true_input' },
+      { id: 'false', type: 'default', source: fallback.id, sourceHandle, target: join.id, targetHandle: 'false_input' }
+    );
+    if (returnsImage) {
+      fallback.data.inputs.image!.value = { image_name: 'fallback.png' };
+    }
+
+    await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+    await expect.element(page.getByRole('menuitem', { name: 'Rename layer', exact: true })).toBeVisible();
+
+    const action = page.getByRole('menuitem', { name: 'Run workflow', exact: true });
+    if (returnsImage) {
+      await expect.element(action).toBeVisible();
+      await expect.element(action).toHaveAttribute('aria-disabled', 'true');
+      await expect.element(action).toHaveAccessibleDescription(WORKFLOW_NOT_READY);
+      await act(() => action.hover());
+      const tooltip = page.getByRole('tooltip');
+      await expect.element(tooltip).toHaveTextContent(WORKFLOW_NOT_READY);
+      await expect
+        .poll(() => {
+          const { left, right } = tooltip.element().getBoundingClientRect();
+          return left >= 0 && right <= window.innerWidth;
+        })
+        .toBe(true);
+      const selectObject = page.getByRole('menuitem', { name: 'Select object', exact: true });
+      await act(() => selectObject.hover());
+      await expect.element(selectObject).toHaveAttribute('data-highlighted');
+    } else {
+      await expect.element(action).not.toBeInTheDocument();
+    }
+  }
+);
 
 // A closed menu stays in the DOM until its own exit animation ends.
 const openMenu = () => document.querySelector('[role="menu"][data-state="open"]');

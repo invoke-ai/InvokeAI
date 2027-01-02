@@ -119,9 +119,17 @@ describe('layer workflow binding discovery', () => {
   it.each(['branch', 'branch_return'])('offers no image outputs with an unpaired %s and no branch map', (type) => {
     const processor = template('processor', {}, { image: output('image') });
     const orphan = template(type);
-    const doc = document([node('process', processor), node('orphan', orphan)]);
+    const orphanNode = node('orphan', orphan);
+    const templates = { processor, [type]: orphan };
 
-    expect(getLayerWorkflowOutputs(doc, { processor, [type]: orphan })).toEqual([]);
+    expect(getLayerWorkflowOutputAvailability(document([orphanNode]), templates)).toEqual({
+      hasOutputBindings: false,
+      outputs: [],
+    });
+    expect(getLayerWorkflowOutputAvailability(document([node('process', processor), orphanNode]), templates)).toEqual({
+      hasOutputBindings: true,
+      outputs: [],
+    });
   });
 
   it('does not count private image outputs toward availability when the Branch pair is broken', () => {
@@ -180,6 +188,23 @@ describe('layer workflow binding discovery', () => {
       destination: { node_id: outputNodeId, field: 'image' },
     });
     expect(graph.branches).toEqual(doc.branches);
+
+    const blocked = {
+      ...doc,
+      nodes: [...doc.nodes, node('orphan', templates.branch!)],
+      edges: [
+        ...doc.edges,
+        {
+          id: 'orphan-condition',
+          type: 'default' as const,
+          source: 'orphan',
+          sourceHandle: 'value',
+          target: 'entry',
+          targetHandle: 'condition',
+        },
+      ],
+    };
+    expect(getLayerWorkflowOutputAvailability(blocked, templates)).toEqual({ hasOutputBindings: true, outputs: [] });
 
     const optional = structuredClone(templates.image!);
     optional.outputs.image!.type = { ...imageType, nullable: true };
