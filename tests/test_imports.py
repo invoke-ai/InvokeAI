@@ -16,12 +16,12 @@ KNOWN_IMPORT_ERRORS = {
     "invokeai.backend.quantization.bnb_llm_int8",
 }
 if importlib.util.find_spec("triton") is None:
-    # The int8 and NVFP4 compute kernels import Triton at the top and are loaded lazily, only where Triton is installed
-    # (not on macOS). Where it is installed, either module failing to import is a real regression.
+    # These optional compute kernels import Triton at module scope and are loaded lazily.
     KNOWN_IMPORT_ERRORS.update(
         {
             "invokeai.backend.quantization.int8_matmul_kernels",
             "invokeai.backend.quantization.nvfp4_matmul_kernels",
+            "invokeai.backend.quantization.nvfp4_triton_matmul",
         }
     )
 

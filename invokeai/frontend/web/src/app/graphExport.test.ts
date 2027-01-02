@@ -43,11 +43,13 @@ const sdxlCase = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const reference = (imageName: string, width = 1024, height = 1024) => ({ height, image_name: imageName, width });
+
 const request = (cases: unknown[], models: unknown[] = MODELS) => ({
   capabilities: architectureCapabilitiesFixture,
   cases,
   models,
-  version: 1,
+  version: 2,
 });
 
 const exportOne = (testCase: Record<string, unknown>, models?: unknown[]) => {
@@ -91,7 +93,9 @@ describe('graph export', () => {
   });
 
   it('adds SDXL reference images as full-strength IP-Adapter references with the installed adapter', () => {
-    const { graph } = exportOne(sdxlCase('sdxl-refs', { reference_images: ['first.png', 'second.png'] })).batch;
+    const { graph } = exportOne(
+      sdxlCase('sdxl-refs', { reference_images: [reference('first.png'), reference('second.png')] })
+    ).batch;
 
     expect(nodesOfType(graph, 'ip_adapter')).toMatchObject(
       ['first.png', 'second.png'].map((imageName) => ({
@@ -104,6 +108,35 @@ describe('graph export', () => {
         weight: 1,
       }))
     );
+  });
+
+  it('sizes a Qwen Image Edit reference by its own dimensions, whatever the output shape', () => {
+    const models = [...MODELS, model('qwen-edit', 'qwen-image', 'main', { format: 'diffusers', variant: 'edit' })];
+    const modes = [{ mode: 'txt2img' }, { init_image: { image_name: 'init.png', strength: 0.5 }, mode: 'img2img' }];
+    const outputs = [
+      { height: 1024, width: 1024 },
+      { height: 1024, width: 768 },
+    ];
+    const encodedSizes = modes.flatMap((mode) =>
+      outputs.map((output) => {
+        const { graph } = exportOne(
+          sdxlCase('qwen-edit', {
+            ...mode,
+            ...output,
+            model_key: 'qwen-edit',
+            reference_images: [reference('photo.png', 4032, 3024)],
+          }),
+          models
+        ).batch;
+        const encoderId = graph.edges.find(({ destination }) => destination.field === 'reference_latents')?.source
+          .node_id;
+        const encoder = graph.nodes[encoderId ?? ''];
+
+        return [encoder?.width, encoder?.height];
+      })
+    );
+
+    expect(encodedSizes).toEqual(Array(4).fill([1184, 896]));
   });
 
   it('sends img2img through Canvas with the uploaded image and strength', () => {
@@ -294,7 +327,7 @@ describe('graph export', () => {
 
   it('exports identical requests identically, with stable node ids', () => {
     const cases = [
-      sdxlCase('t2i', { loras: [{ key: 'sdxl-lora', weight: 1 }], reference_images: ['reference.png'] }),
+      sdxlCase('t2i', { loras: [{ key: 'sdxl-lora', weight: 1 }], reference_images: [reference('reference.png')] }),
       sdxlCase('i2i', { init_image: { image_name: 'init.png', strength: 0.5 }, mode: 'img2img' }),
       { ...sdxlCase('z-image'), model_key: 'z-image-gguf' },
     ];
@@ -305,9 +338,17 @@ describe('graph export', () => {
     expect(nodeIds.filter((id) => /_[a-z0-9]{7,9}_[a-z0-9]{4,6}$/.test(id))).toEqual([]);
   });
 
+  it('rejects a version 1 request with instructions for migrating filename-only references', () => {
+    const legacy = request([sdxlCase('legacy', { reference_images: ['photo.png'] })]);
+
+    expect(() => exportGraphs({ ...legacy, version: 1 })).toThrow(
+      /version 1.*version 2.*reference_images.*image_name.*width.*height/
+    );
+  });
+
   it.each([
     ['a non-object request', []],
-    ['another version', { ...request([]), version: 2 }],
+    ['another version', { ...request([]), version: 3 }],
     ['models that are not model configs', request([], [{ key: 'only-a-key' }])],
     ['cases without ids', request([{ mode: 'txt2img' }])],
     ['duplicate case ids', request([sdxlCase('same'), sdxlCase('same')])],
