@@ -13,7 +13,7 @@ from invokeai.app.services.workflow_thumbnails.workflow_thumbnails_common import
     WorkflowThumbnailFileSaveException,
 )
 from invokeai.app.util.misc import uuid_string
-from invokeai.app.util.thumbnails import make_thumbnail
+from invokeai.app.util.thumbnails import apply_exif_orientation, make_thumbnail
 
 
 class WorkflowThumbnailFileStorageDisk(WorkflowThumbnailServiceBase):
@@ -36,7 +36,7 @@ class WorkflowThumbnailFileStorageDisk(WorkflowThumbnailServiceBase):
         try:
             self._validate_storage_folders()
             image_path = self._workflow_thumbnail_folder / (workflow_id + ".webp")
-            thumbnail = make_thumbnail(image, 256)
+            thumbnail = make_thumbnail(apply_exif_orientation(image), 256)
             thumbnail.save(image_path, format="webp")
 
         except Exception as e:
