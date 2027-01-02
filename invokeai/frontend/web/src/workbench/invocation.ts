@@ -39,11 +39,10 @@ import { areArraysEqual, createStableSelector } from '@platform/state/selectors'
 import {
   compileContributingLayers,
   compileDocumentLeaves,
-  getSourceBounds,
   isBaseRasterContentLayer,
   lookupDocumentNode,
 } from '@workbench/canvas-engine/api';
-import { isCompositableRegionalGuidanceLayer } from '@workbench/canvasLayerContent';
+import { isCompositableRegionalGuidanceLayer, isLayerInFrame } from '@workbench/canvasLayerContent';
 
 import { describeCanvasInputIssue, getCanvasInputIssues } from './canvasGenerationInputs';
 import { getActiveProjectGraph } from './projectWorkflows';
@@ -219,14 +218,6 @@ const getMountedWidgetIds = (project: Project): WidgetId[] => {
   return Array.from(mountedWidgetIds).sort();
 };
 
-type FrameRect = Project['canvas']['document']['bbox'];
-
-const overlapsFrame = (bounds: FrameRect, frame: FrameRect): boolean =>
-  bounds.x < frame.x + frame.width &&
-  frame.x < bounds.x + bounds.width &&
-  bounds.y < frame.y + frame.height &&
-  frame.y < bounds.y + bounds.height;
-
 /** Errs toward not blocking: text and zero-opacity layers are skipped; transparent pixels count as content. */
 const hasRasterContentInFrame = (document: Project['canvas']['document']): boolean => {
   const { bbox } = document;
@@ -249,7 +240,7 @@ const hasRasterContentInFrame = (document: Project['canvas']['document']): boole
       return false;
     }
 
-    return overlapsFrame(getSourceBounds(layer, document), bbox);
+    return isLayerInFrame(layer, document);
   });
 };
 
@@ -268,7 +259,7 @@ const getRegionalLayersInFrame = (
 
   const inFrame = layers.filter(
     (layer): layer is CanvasRegionalGuidanceLayerContract =>
-      isCompositableRegionalGuidanceLayer(layer) && overlapsFrame(getSourceBounds(layer, document), bbox)
+      isCompositableRegionalGuidanceLayer(layer) && isLayerInFrame(layer, document)
   );
 
   return inFrame.length > 0 ? inFrame : NO_REGIONAL_LAYERS;

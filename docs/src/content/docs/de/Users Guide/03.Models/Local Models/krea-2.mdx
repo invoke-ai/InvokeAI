@@ -197,6 +197,11 @@ als auch, sofern die LoRA Text-Encoder-Schichten enthält, auf den Qwen3-VL-Enco
 NVFP4) wird die LoRA neben den gepackten Gewichten angewendet, statt in sie eingerechnet zu werden. LoRAs, die darauf trainiert sind, ein Eingabebild zu bearbeiten,
 benötigen Referenzbilder; siehe [Edit-LoRAs](#edit-loras-and-reference-images).
 
+Im Workflow-Editor wendet **Apply Regional LoRA - Krea-2** eine LoRA nur innerhalb einer Maske an. Geben Sie der
+Region einen Prompt mit derselben Maske, sonst wirkt die LoRA kaum. Regionale LoRAs lassen sich nicht mit einer
+Stilreferenz, Referenz-Latents oder einer Control LoRA kombinieren.
+Auf dem Canvas [nehmen auch Regional-Guidance-Layer sie auf](/users-guide/canvas/introduction/#concepts-in-a-region).
+
 ## Edit-LoRAs und Referenzbilder
 
 Manche Krea-2-LoRAs sind darauf trainiert, ein oder mehrere Eingabebilder umzuwandeln, statt nur aus Text
@@ -348,7 +353,7 @@ Zeile **Model** wählt die installierte Krea-2-Control-LoRA für den Typ aus ode
 - Eine Gewichtung von 0 schaltet die Control LoRA vollständig ab; der Denoise-Node lädt sie dann weder noch liest er die Control-Latents.
 - Normale LoRAs (auch solche, die die Eingangsprojektion des Transformers trainieren), Edit-Referenzen, Stilreferenz,
   regionale Prompts, Bild-zu-Bild und Inpainting lassen sich mit einer Control LoRA kombinieren. Edit-Referenzen behalten die
-  eigene Eingangsprojektion des Transformers.
+  eigene Eingangsprojektion des Transformers. Regionale LoRAs dagegen nicht.
 :::
 
 ## Attention-Backend

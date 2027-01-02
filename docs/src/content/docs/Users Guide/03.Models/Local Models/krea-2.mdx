@@ -204,6 +204,11 @@ and — where the LoRA includes text-encoder layers — the Qwen3-VL encoder. On
 NVFP4) the LoRA is applied alongside the packed weights rather than merged into them. LoRAs trained to edit an input image
 need reference images; see [Edit LoRAs](#edit-loras-and-reference-images).
 
+In the workflow editor, **Apply Regional LoRA - Krea-2** applies a LoRA inside a mask only. Give the region a prompt
+with the same mask, or the LoRA hardly acts. Regional LoRAs cannot be combined with a style reference, reference
+latents or a Control LoRA.
+On the canvas, [regional guidance layers take them too](/users-guide/canvas/introduction/#concepts-in-a-region).
+
 ## Edit LoRAs and reference images
 
 Some Krea-2 LoRAs are trained to transform one or more input images rather than to generate from text
@@ -364,7 +369,7 @@ image and choose the type the Control LoRA was trained for, **Depth** for the pu
   latents.
 - Regular LoRAs (including ones that train the transformer's input projection), edit references, style reference,
   regional prompts, image-to-image and inpainting combine with a Control LoRA. Edit references keep the
-  transformer's own input projection.
+  transformer's own input projection. Regional LoRAs do not.
 :::
 
 ## Attention backend

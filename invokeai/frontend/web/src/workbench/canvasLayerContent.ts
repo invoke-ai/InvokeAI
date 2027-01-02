@@ -1,13 +1,13 @@
 import type {
   CanvasControlLayerContract,
+  CanvasDocumentContractV3,
   CanvasLayerContract,
   CanvasRegionalGuidanceLayerContract,
 } from '@workbench/canvas-engine/api';
 
-/**
- * Shared pixel-content predicates for composite planning, invocation readiness and control-image state; depends only on
- * layer contracts.
- */
+import { getSourceBounds } from '@workbench/canvas-engine/api';
+
+/** Shared pixel-content predicates for composite planning, invocation readiness and control-image state. */
 
 /** True when a control layer holds an image source or committed paint pixels. */
 export const hasControlLayerContent = (layer: CanvasControlLayerContract): boolean => {
@@ -52,3 +52,17 @@ export const isCompositableRegionalGuidanceLayer = (
   layer: CanvasLayerContract
 ): layer is CanvasRegionalGuidanceLayerContract =>
   layer.type === 'regional_guidance' && layer.isEnabled && hasRegionalGuidanceMaskContent(layer);
+
+/** Whether the layer's pixel bounds reach the generation frame; transparent pixels count, as they are not measured. */
+export const isLayerInFrame = (layer: CanvasLayerContract, document: CanvasDocumentContractV3): boolean => {
+  const { bbox } = document;
+  const bounds = getSourceBounds(layer, document);
+  return (
+    bbox.width > 0 &&
+    bbox.height > 0 &&
+    bounds.x < bbox.x + bbox.width &&
+    bbox.x < bounds.x + bounds.width &&
+    bounds.y < bbox.y + bbox.height &&
+    bbox.y < bounds.y + bounds.height
+  );
+};

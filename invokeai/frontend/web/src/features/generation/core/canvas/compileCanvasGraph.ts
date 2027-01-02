@@ -30,6 +30,7 @@ import { addKrea2ConditioningEnhancers } from '@features/generation/core/krea2Co
 import { getIsPidActive } from '@features/generation/core/pid';
 import { shouldUsePidDecode } from '@features/generation/core/pidGraph';
 import { getEffectivePrompts } from '@features/generation/core/promptTemplates';
+import { getEnabledReferenceImages } from '@features/generation/core/referenceImage';
 import { getBaseDenoisingRange } from '@features/generation/core/sdxlRefiner';
 import { MAX_ANIMA_INPAINT_ADAPTER_WEIGHT, MIN_ANIMA_INPAINT_ADAPTER_WEIGHT } from '@features/generation/core/settings';
 import { isFluxFillModel } from '@features/models/architectures';
@@ -50,6 +51,7 @@ import {
   getLayoutPromptRejectionReason,
   getLayoutRegionIssue,
   getRegionalGuidanceSupport,
+  getRegionalLoraLoader,
   isLayoutRegionalGuidanceBase,
   isRegionalGuidanceSupportedForBase,
   type LayoutRegionalGuidanceBase,
@@ -108,6 +110,52 @@ const getCanvasPidValidationReasons = (input: CompileCanvasGraphInput, processin
   return reasons;
 };
 
+/**
+ * A region whose mask misses the frame cannot place a LoRA, so its LoRAs count as absent; one that had nothing else is
+ * left out altogether.
+ */
+const dropOffFrameLoras = (region: RegionalGuidanceInput): RegionalGuidanceInput[] => {
+  const { loraBorder: _loraBorder, loras, ...rest } = region;
+  if (!loras?.length || (region.maskBounds.width > 0 && region.maskBounds.height > 0)) {
+    return [region];
+  }
+  return rest.positivePrompt || rest.negativePrompt || rest.referenceImages.length > 0 ? [rest] : [];
+};
+
+/** What the backend refuses beside a region LoRA, per base; null when nothing of it is set. */
+const getRegionalLoraConflict = ({ controlLayers, model, settings }: CompileCanvasGraphInput): string | null => {
+  const { referenceImages } = settings;
+  const disable = 'or remove the concepts from the regional guidance layers.';
+  switch (model.base) {
+    case 'sdxl':
+      return settings.hiDiffusionEnabled
+        ? `HiDiffusion cannot be combined with concepts in a region. Turn off HiDiffusion, ${disable}`
+        : null;
+    case 'flux':
+      return getEnabledReferenceImages(referenceImages, 'flux_kontext_reference_image').length > 0
+        ? `FLUX Kontext reference images cannot be combined with concepts in a region. Turn off the reference images, ${disable}`
+        : null;
+    case 'flux2':
+      return getEnabledReferenceImages(referenceImages, 'flux2_reference_image').length > 0
+        ? `FLUX.2 reference images cannot be combined with concepts in a region. Turn off the reference images, ${disable}`
+        : null;
+    case 'krea-2':
+      if (
+        getEnabledReferenceImages(referenceImages, 'krea2_reference_image').some(
+          ({ config }) => config.styleStrength > 0
+        )
+      ) {
+        return `A Krea-2 style reference cannot be combined with concepts in a region. Turn off the style reference, ${disable}`;
+      }
+      // A weight of 0 turns the Control LoRA off in the denoise.
+      return controlLayers?.some((layer) => layer.kind === 'control_lora' && layer.weight !== 0)
+        ? `A Krea-2 Control LoRA cannot be combined with concepts in a region. Disable the control layer, ${disable}`
+        : null;
+    default:
+      return null;
+  }
+};
+
 /** Canvas-specific validation reasons layered on top of the shared generate ones. */
 export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, processingSize: CanvasSize): string[] => {
   const { bbox, compositeImageName, maskImageName, mode, model, settings, strength } = input;
@@ -160,6 +208,16 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
     reasons.push(
       'Krea-2 edit references cannot be combined with regional guidance. Turn off the edit references or disable the regional guidance layers.'
     );
+  }
+
+  if (
+    getRegionalLoraLoader(model.base, model.variant) &&
+    input.regionalGuidance?.some((region) => region.loras?.length)
+  ) {
+    const conflict = getRegionalLoraConflict(input);
+    if (conflict) {
+      reasons.push(conflict);
+    }
   }
 
   if (!Number.isFinite(bbox.width) || !Number.isFinite(bbox.height) || bbox.width <= 0 || bbox.height <= 0) {
@@ -1098,7 +1156,8 @@ const LAYOUT_REGION_GRAFTS: Record<
   'moss-image': addMossImageLayoutRegions,
 };
 
-export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanvasGraph => {
+export const compileCanvasGraph = (request: CompileCanvasGraphInput): CompiledCanvasGraph => {
+  const input = { ...request, regionalGuidance: request.regionalGuidance?.flatMap(dropOffFrameLoras) };
   const { bbox, compositeImageName, destination, mode, model, projectSettings, strength } = input;
   const processingSize = resolveCanvasProcessingSize(model, input.settings.pidMode, bbox, input.scaling);
   const settings = withProcessingDimensions(input.settings, processingSize);

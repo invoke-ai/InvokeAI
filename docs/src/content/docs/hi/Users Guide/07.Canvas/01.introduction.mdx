@@ -130,6 +130,21 @@ Regional guidance इमेज के एक क्षेत्र को उस
 
 Regional guidance, SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image और Ideogram 4 के साथ काम करता है। [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image और Ideogram 4 हर region के prompt को mask करने की जगह उसे JSON prompt में एक box के रूप में रखते हैं। MOSS-Image एक **Region type** देता है (default रूप से Object, Character या Text); [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) और [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4) देखें। Regional negative prompts और auto-negative, SD 1.5, SDXL, Krea-2, Z-Image और Anima के लिए उपलब्ध हैं। Krea-2, Z-Image और Anima के लिए, ये सिर्फ़ 1 से ऊपर के CFG Scale पर असर करते हैं। Regional reference इमेज, SD 1.5, SDXL (IP-Adapter) और FLUX.1 (FLUX Redux) के लिए उपलब्ध हैं। दूसरे models के साथ, regional layers छोड़ दी जाती हैं, और layer की सेटिंग्स यह बताती हैं। पूरी तस्वीर पर लागू होने वाली reference इमेज के लिए, इसकी जगह Generate पैनल में **Add reference image** इस्तेमाल करें।
 
+### Region में Concepts
+
+एक Regional guidance layer के अपने concepts (LoRAs) हो सकते हैं। हर एक सिर्फ़ उस layer के mask के अंदर काम करता है, इसलिए दो characters या दो styles एक ही इमेज में साथ रह सकते हैं। इन्हें Layer pane में prompts के नीचे **Concepts** में चुनें और वहीं हर एक का weight सेट करें। यह SDXL, FLUX.1, FLUX.2 Klein, Krea-2, Z-Image और Anima के साथ काम करता है। दूसरे models के साथ layer के concepts बने रहते हैं, पर अनदेखे कर दिए जाते हैं।
+
+Prompt के बिना ज़्यादातर models किसी concept को मुश्किल से ही लागू करते हैं, इसलिए जिस region में concepts हों और positive prompt न हो, वह main prompt इस्तेमाल करता है। Region में क्या होना चाहिए, यह बताने वाला अपना prompt आम तौर पर बेहतर काम करता है।
+
+Z-Image के साथ, concepts वाले region में दो और सेटिंग्स होती हैं:
+
+- **Transition** बताता है कि नरम किनारा दोनों तरफ़ कितनी दूर तक जाता है, region की गहराई के हिस्से के रूप में; 0% सख़्त किनारा है।
+- **Separation** steps का वह हिस्सा है जिसमें region को बाकी इमेज से अलग रखा जाता है। कम values पर दोनों ज़्यादा light और background साझा करते हैं, पर concept कमज़ोर पड़ता है।
+
+कोई concept पूरी इमेज के मुकाबले किसी region में कमज़ोर असर कर सकता है, क्योंकि उसकी कुछ layers को region तक सीमित नहीं किया जा सकता और वहाँ वे छोड़ दी जाती हैं। उसका weight बढ़ाएँ, या region के prompt में style का नाम लिखें।
+
+कुछ features को region के concepts के साथ नहीं जोड़ा जा सकता, और Invoke इसे बताने वाले संदेश के साथ अस्वीकार कर दिया जाता है: HiDiffusion (SDXL), Kontext reference इमेज (FLUX.1), reference इमेज (FLUX.2), और style reference या Control LoRA layer (Krea-2)।
+
 ## Control layers का इस्तेमाल
 
 Control layer एक guide इमेज से composition को आकार देती है: किसी sketch के edges, किसी दृश्य की depth, या किसी व्यक्ति का pose। Control model जनरेट की गई इमेज को उसका पालन करवाता है। आप चुनते हैं कि layer क्या नियंत्रित करे, और InvokeAI आपकी इमेज से मेल खाने वाला map पहचानता है और model चुनता है।

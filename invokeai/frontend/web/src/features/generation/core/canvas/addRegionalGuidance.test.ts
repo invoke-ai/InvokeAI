@@ -589,9 +589,11 @@ describe('getRegionalGuidanceRejectionReason', () => {
   });
 
   it('rejects a region with no prompt and no reference images', () => {
-    expect(getRegionalGuidanceRejectionReason({ ...params, positivePrompt: null })).toMatch(/no prompt or reference/);
+    expect(getRegionalGuidanceRejectionReason({ ...params, positivePrompt: null })).toMatch(
+      /no prompt, concept or reference/
+    );
     expect(getRegionalGuidanceRejectionReason({ ...params, negativePrompt: '', positivePrompt: null })).toMatch(
-      /no prompt or reference/
+      /no prompt, concept or reference/
     );
   });
 
@@ -631,7 +633,7 @@ describe('getRegionalGuidanceRejectionReason', () => {
         positivePrompt: null,
         referenceImageCount,
       })
-    ).toBe(`Regional guidance "Region 1" has no prompt or reference image ${label} can use.`);
+    ).toBe(`Regional guidance "Region 1" has no prompt, concept or reference image ${label} can use.`);
   });
 
   it.each(['krea-2', 'z-image', 'anima'])(
@@ -641,12 +643,14 @@ describe('getRegionalGuidanceRejectionReason', () => {
 
       expect(getRegionalGuidanceRejectionReason({ ...negativeOnly, cfgScale: 1.5 })).toBeNull();
       for (const cfgScale of [1, 0.5]) {
-        expect(getRegionalGuidanceRejectionReason({ ...negativeOnly, cfgScale })).toMatch(/no prompt or reference/);
+        expect(getRegionalGuidanceRejectionReason({ ...negativeOnly, cfgScale })).toMatch(
+          /no prompt, concept or reference/
+        );
       }
       expect(getRegionalGuidanceRejectionReason({ ...negativeOnly, cfgScale: 1, positivePrompt: 'a cat' })).toBeNull();
       expect(
         getRegionalGuidanceRejectionReason({ ...params, mainBase, positivePrompt: null, referenceImageCount: 1 })
-      ).toMatch(/no prompt or reference/);
+      ).toMatch(/no prompt, concept or reference/);
     }
   );
 

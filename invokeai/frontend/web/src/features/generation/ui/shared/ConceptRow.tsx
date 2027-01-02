@@ -9,7 +9,7 @@ import {
   getDefaultLoraWeight,
   getLoraWeightSliderRange,
 } from '@features/generation/core/settings';
-import { useDebouncedDraftValue } from '@features/generation/ui/useDebouncedDraftValue';
+import { type DraftCommitResult, useDebouncedDraftValue } from '@features/generation/ui/useDebouncedDraftValue';
 import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { IconButton } from '@platform/ui/Button';
@@ -60,8 +60,11 @@ export interface ConceptRowProps {
   lora: GenerateLora;
   models: ConceptModelPort;
   onRemove: (key: string) => void;
-  /** Weight commits are debounced; toggles commit immediately. Apply updates to the latest settings. */
-  onUpdate: (key: string, update: ConceptUpdate) => void;
+  /**
+   * Weight commits are debounced; toggles commit immediately. Apply updates to the latest settings. A weight that could
+   * not be applied says whether its draft is retried or dropped.
+   */
+  onUpdate: (key: string, update: ConceptUpdate) => DraftCommitResult;
 }
 
 /** A removed row unmounts with keyboard focus inside it; the next (else previous) row's button takes it instead. */

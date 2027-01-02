@@ -1245,8 +1245,8 @@
     "layerStackRegionalGuidance": {
       "heading": "Regional Guidance",
       "paragraphs": [
-        "Regions that apply prompts and reference images to part of the image.",
-        "Painted regions scope their prompts and reference images to just that area of the canvas."
+        "Regions that apply prompts, concepts and reference images to part of the image.",
+        "Painted regions scope their prompts, concepts and reference images to just that area of the canvas."
       ]
     },
     "loraWeight": {
@@ -6106,6 +6106,12 @@
         "addReferenceImage": "Add reference image",
         "autoNegative": "Auto-Negative",
         "clearReferenceImage": "Clear reference image",
+        "conceptNotInstalled": "Concept \"{{concept}}\" in regional guidance \"{{layer}}\" is not installed. Remove it, or reinstall it.",
+        "concepts": "Concepts",
+        "conceptsHelp": "Concepts chosen here act only inside this layer's mask.",
+        "conceptsMainPrompt": "This region has no prompt of its own, so it uses the main prompt.",
+        "conceptsUnchecked": "Regional guidance \"{{layer}}\" has concepts that cannot be checked until the model list has loaded.",
+        "conceptsUnsupported": "The selected model does not support concepts in a region. They are ignored during generation.",
         "layoutBoxHelp": "{{model}} places the rectangle around everything painted on this layer inside the frame, so the shape does not matter and separate areas share one box.",
         "layoutKind": "Region type",
         "layoutKindHelp": "Character is for people and creatures, Object for everything else.",
@@ -6137,6 +6143,10 @@
         "removeNegativePrompt": "Remove negative prompt",
         "removeReferenceImage": "Remove reference image",
         "selectModel": "Select a model",
+        "separation": "Separation",
+        "separationHelp": "Share of the steps in which the region is kept apart from the rest. Lower values share more light and background, but weaken the concept.",
+        "transition": "Transition",
+        "transitionHelp": "How far the soft border reaches to each side, as a share of the region's depth. 0% is a hard edge.",
         "unsupportedModel": "The selected model does not support regional guidance. This layer is skipped during generation.",
         "visibleText": "Visible text",
         "visibleTextPlaceholder": "Exact text to render",
@@ -6216,6 +6226,8 @@
         "discard": "Discard"
       },
       "summary": {
+        "concepts_one": "{{count}} concept",
+        "concepts_other": "{{count}} concepts",
         "referenceImages_one": "{{count}} reference image",
         "referenceImages_other": "{{count}} reference images",
         "vectorPaths_one": "{{count}} path",

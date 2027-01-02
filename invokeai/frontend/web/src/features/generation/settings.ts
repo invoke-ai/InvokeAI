@@ -50,6 +50,7 @@ export {
   normalizeGenerateWidgetValues,
   normalizeReferenceImageName,
   normalizeReferenceImages,
+  syncGenerateLorasWithModels,
   syncGenerateWidgetValuesWithModels,
 } from './core/settings';
 export {

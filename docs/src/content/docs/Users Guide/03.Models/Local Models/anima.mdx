@@ -166,6 +166,12 @@ Anima LoRAs in Kohya / LyCORIS and Diffusers PEFT formats are supported. They ap
 includes text-encoder layers, to the Qwen3 encoder. In the workflow editor use **Apply LoRA - Anima** or
 **Apply LoRA Collection - Anima**.
 
+In the workflow editor, **Apply Regional LoRA - Anima** applies a LoRA inside a mask only. Give the region a prompt
+with the same mask to tell the model what belongs there; the LoRA also acts without one, but more of it reaches the
+rest of the image. Layers of the LLM adapter (and of Anima-3.8B's semantic connector) are not applied by a regional
+LoRA.
+On the canvas, [regional guidance layers take them too](/users-guide/canvas/introduction/#concepts-in-a-region).
+
 DoRA LoRAs apply with their magnitudes in the `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) as well as in the kohya layout. DoRA runs on the GGUF, int8 and fp8 builds, but not on bitsandbytes NF4 or LLM.int8 weights.
 

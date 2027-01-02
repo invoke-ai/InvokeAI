@@ -481,3 +481,26 @@ it('formats CFG schedule arrays cleanly and omits malformed or empty arrays', ()
   expect(values(parsePreviewMetadata({ cfg_scale: [7, 'bad'] }, image))).toEqual({});
   expect(values(parsePreviewMetadata({ cfg_scale: [7, Number.NaN] }, image))).toEqual({});
 });
+
+it('lists the concepts of a region and of a recorded regional layer, without the switched-off ones', () => {
+  const loras = [
+    { isEnabled: true, model: { key: 'ink', name: 'Ink Wash' } },
+    { isEnabled: false, model: { key: 'off', name: 'Switched Off' } },
+    null,
+    'broken',
+    { model: 7 },
+  ];
+  const parsed = parsePreviewMetadata(
+    {
+      regions: [{ loras, positivePrompt: 'a hat' }],
+      canvas_v3_metadata: {
+        document: { stacks: { regional_guidance: [{ id: 'r', type: 'regional_guidance', name: 'Hat', loras }] } },
+      },
+    },
+    image
+  );
+  const lines = parsed.filter((entry) => entry.value.includes('Ink Wash')).map((entry) => entry.value);
+
+  expect(lines).toHaveLength(2);
+  expect(parsed.some((entry) => entry.value.includes('Switched Off'))).toBe(false);
+});

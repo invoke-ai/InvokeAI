@@ -662,6 +662,20 @@ const patchLayerConfig = (layer: CanvasNodeContract, config: CanvasLayerConfigPa
       ...(Object.hasOwn(config, 'autoNegative') ? { autoNegative: config.autoNegative } : {}),
       ...(Object.hasOwn(config, 'referenceImages') ? { referenceImages: config.referenceImages } : {}),
     };
+    if (Object.hasOwn(config, 'loras')) {
+      if (config.loras?.length) {
+        next.loras = config.loras;
+      } else {
+        delete next.loras;
+      }
+    }
+    if (Object.hasOwn(config, 'loraBorder')) {
+      if (config.loraBorder) {
+        next.loraBorder = config.loraBorder;
+      } else {
+        delete next.loraBorder;
+      }
+    }
     // A cleared role is absent, as on a layer that never had one; the inverse of adding one records `undefined`.
     if (Object.hasOwn(config, 'layout')) {
       if (config.layout) {

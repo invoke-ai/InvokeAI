@@ -1,5 +1,6 @@
 import type {
   CanvasControlLayerContract,
+  CanvasDocumentContractV3,
   CanvasLayerContract,
   CanvasRegionalGuidanceLayerContract,
 } from '@workbench/canvas-engine/api';
@@ -12,6 +13,7 @@ import {
   hasRegionalGuidanceMaskContent,
   isCompositableControlLayer,
   isCompositableRegionalGuidanceLayer,
+  isLayerInFrame,
 } from './canvasLayerContent';
 
 const controlLayer = (
@@ -88,6 +90,22 @@ describe('isCompositableRegionalGuidanceLayer', () => {
     expect(isCompositableRegionalGuidanceLayer(regionalLayer('disabled', { isEnabled: false }))).toBe(false);
     expect(isCompositableRegionalGuidanceLayer(regionalLayer('empty', { bitmap: null }))).toBe(false);
     expect(isCompositableRegionalGuidanceLayer(controlLayer('not-regional') as CanvasLayerContract)).toBe(false);
+  });
+});
+
+describe('isLayerInFrame', () => {
+  const frame = { bbox: { height: 64, width: 64, x: 0, y: 0 } } as CanvasDocumentContractV3;
+
+  it.each([
+    ['inside', 16, 16, true],
+    ['off in x', 100, 16, false],
+    ['off in y', 16, 100, false],
+    ['touching the right edge', 64, 16, false],
+    ['touching the bottom edge', 16, 64, false],
+  ])('%s', (_, x, y, expected) => {
+    const layer = { ...controlLayer('c'), transform: { rotation: 0, scaleX: 1, scaleY: 1, x, y } };
+
+    expect(isLayerInFrame(layer, frame)).toBe(expected);
   });
 });
 

@@ -81,6 +81,9 @@ export const recordCanvasMetadata = (
           node.adapter.weight = executed.weight;
         }
       } else if (node.type === 'regional_guidance') {
+        if (node.loras) {
+          node.loras = node.loras.map((lora) => ({ ...lora, model: toModelIdentifier(lora.model) }));
+        }
         for (const reference of node.referenceImages) {
           if (reference.config.image) {
             reference.config.image.imageUrl = '';

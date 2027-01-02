@@ -33,7 +33,7 @@ export const getInvocationIssueTarget = (
   sourceId: InvocationSourceId
 ): InvocationIssueTarget => {
   if (typeof reason === 'object') {
-    if ('canvasInputIssue' in reason && reason.canvasInputIssue.kind === 'control_layer') {
+    if ('canvasInputIssue' in reason && 'layerId' in reason.canvasInputIssue) {
       return { kind: 'layer', layerId: reason.canvasInputIssue.layerId };
     }
     if ('generationIssue' in reason) {

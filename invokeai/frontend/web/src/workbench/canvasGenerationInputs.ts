@@ -1,9 +1,10 @@
-import type { GenerateModelConfig } from '@features/generation/contracts';
+import type { GenerateLora, GenerateModelConfig, LoraModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type {
   CanvasControlLayerContract,
   CanvasLayerContract,
   CanvasRegionalGuidanceLayerContract,
+  RegionalGuidanceLora,
 } from '@workbench/canvas-engine/api';
 
 import {
@@ -11,11 +12,18 @@ import {
   getLayoutPromptRejectionReason,
   getRegionalGuidanceRejectionReason,
   getRegionalGuidanceSupport,
+  getRegionalLoraLoader,
   type ControlLayerGraphInput,
   type RegionalGuidanceInput,
+  type RegionalLoraInput,
   type RegionalReferenceImageInput,
 } from '@features/generation/graph';
-import { describeExternalCanvasRefusal, isExternalTextOnlyCanvasModel } from '@features/generation/settings';
+import {
+  describeExternalCanvasRefusal,
+  isExternalTextOnlyCanvasModel,
+  isLoraCompatibleWithModel,
+  syncGenerateLorasWithModels,
+} from '@features/generation/settings';
 import { isCompositableControlLayer, isCompositableRegionalGuidanceLayer } from '@workbench/canvasLayerContent';
 
 import type { ControlModelMemory } from './controlModelResolution';
@@ -32,7 +40,9 @@ export type HostedCanvasRefusal = Parameters<typeof describeExternalCanvasRefusa
 export type CanvasInputIssue =
   | ({ kind: 'control_layer' } & ControlLayerIssue)
   | { kind: 'hosted_refusal'; modelName: string; refusal: HostedCanvasRefusal }
-  | { kind: 'layout_prompt'; message: string };
+  | { kind: 'layout_prompt'; message: string }
+  | { kind: 'region_concept_missing'; conceptName: string; layerId: string; layerName: string }
+  | { kind: 'region_concepts_unchecked'; layerId: string; layerName: string };
 
 export type ControlLayerVerdict =
   | { status: 'blocked'; issue: CanvasInputIssue }
@@ -43,6 +53,8 @@ export type ControlLayerVerdict =
 
 export type RegionalLayerVerdict =
   | { status: 'blocked'; issue: CanvasInputIssue }
+  /** As for control layers. */
+  | { status: 'awaiting_models'; issue: CanvasInputIssue }
   | { status: 'skipped' }
   | { status: 'contributes'; input: Omit<RegionalGuidanceInput, 'maskImageName' | 'maskBounds'> };
 
@@ -56,7 +68,8 @@ export interface CanvasInputJudgeParams {
 /** Call `control` in generation order on one judge per invocation: per-generation limits count passed layers. */
 export interface CanvasInputJudge {
   control(layer: CanvasControlLayerContract): ControlLayerVerdict;
-  regional(layer: CanvasRegionalGuidanceLayerContract): RegionalLayerVerdict;
+  /** A region outside the frame places no LoRA, so none of its LoRAs is judged. */
+  regional(layer: CanvasRegionalGuidanceLayerContract, isInFrame: boolean): RegionalLayerVerdict;
 }
 
 /** Unlike Generation's `toModelIdentifier`: these graph inputs carry no `submodel_type`. */
@@ -107,6 +120,65 @@ const resolveRegionalReferenceImages = (
     }
   }
   return inputs;
+};
+
+/**
+ * A region's LoRAs with the installed configs, a reinstalled one found by its file hash. One that is not installed
+ * keeps its stored identifier. The order is the stored one.
+ */
+export const resolveRegionalLoras = (
+  loras: readonly RegionalGuidanceLora[],
+  models: readonly unknown[]
+): GenerateLora[] =>
+  syncGenerateLorasWithModels(
+    loras.map(({ isEnabled, model, weight }) => ({ isEnabled, model: model as LoraModelConfig, weight })),
+    models
+  );
+
+/**
+ * The LoRAs that take part in a generation: switched on, weighted other than 0, loadable by the model, and each once,
+ * since the backend refuses a repeat.
+ */
+export const getContributingRegionalLoras = (
+  loras: readonly GenerateLora[],
+  model: Parameters<typeof isLoraCompatibleWithModel>[1]
+): GenerateLora[] => {
+  const seen = new Set<string>();
+  return loras.filter((lora) => {
+    if (!lora.isEnabled || lora.weight === 0 || !isLoraCompatibleWithModel(lora.model, model)) {
+      return false;
+    }
+    const repeated = seen.has(lora.model.key);
+    seen.add(lora.model.key);
+    return !repeated;
+  });
+};
+
+/** The region's LoRAs that take part, or why they cannot be sent. */
+const judgeRegionalLoras = (
+  layer: CanvasRegionalGuidanceLayerContract,
+  model: GenerateModelConfig,
+  models: readonly ModelConfig[] | undefined
+): { loras: RegionalLoraInput[] } | Exclude<RegionalLayerVerdict, { status: 'contributes' | 'skipped' }> => {
+  if (!layer.loras || !getRegionalLoraLoader(model.base, model.variant)) {
+    return { loras: [] };
+  }
+  const wanted = getContributingRegionalLoras(resolveRegionalLoras(layer.loras, models ?? []), model);
+  if (wanted.length === 0) {
+    return { loras: [] };
+  }
+  const subject = { layerId: layer.id, layerName: layer.name };
+  if (!models) {
+    return { issue: { kind: 'region_concepts_unchecked', ...subject }, status: 'awaiting_models' };
+  }
+  const missing = wanted.find((lora) => !models.some((entry) => entry.type === 'lora' && entry.key === lora.model.key));
+  if (missing) {
+    return {
+      issue: { conceptName: missing.model.name, kind: 'region_concept_missing', ...subject },
+      status: 'blocked',
+    };
+  }
+  return { loras: wanted.map((lora) => ({ model: toModelReference(lora.model), weight: lora.weight })) };
 };
 
 export const createCanvasInputJudge = ({
@@ -165,7 +237,7 @@ export const createCanvasInputJudge = ({
         status: 'contributes',
       };
     },
-    regional: (layer) => {
+    regional: (layer, isInFrame) => {
       if (isHosted) {
         return {
           issue: {
@@ -177,6 +249,11 @@ export const createCanvasInputJudge = ({
         };
       }
       const referenceImages = resolveRegionalReferenceImages(layer, model.base);
+      const judged = isInFrame ? judgeRegionalLoras(layer, model, models) : { loras: [] };
+      if ('status' in judged) {
+        return judged;
+      }
+      const { loras } = judged;
       const rejection = getRegionalGuidanceRejectionReason({
         cfgScale,
         hasContent: true,
@@ -186,6 +263,8 @@ export const createCanvasInputJudge = ({
         negativePrompt: layer.negativePrompt,
         positivePrompt: layer.positivePrompt,
         referenceImageCount: referenceImages.length,
+        loraCount: loras.length,
+        modelVariant: model.variant,
       });
       if (rejection) {
         return { status: 'skipped' };
@@ -199,6 +278,8 @@ export const createCanvasInputJudge = ({
           negativePrompt: layer.negativePrompt,
           positivePrompt: layer.positivePrompt,
           referenceImages,
+          ...(loras.length > 0 ? { loras } : {}),
+          ...(loras.length > 0 && layer.loraBorder ? { loraBorder: layer.loraBorder } : {}),
         },
         status: 'contributes',
       };
@@ -227,7 +308,10 @@ export const getCanvasInputIssues = (
     const verdict = isCompositableControlLayer(layer)
       ? judge.control(layer)
       : isCompositableRegionalGuidanceLayer(layer)
-        ? judge.regional(layer)
+        ? judge.regional(
+            layer,
+            regionalLayersInFrame.some((region) => region.id === layer.id)
+          )
         : null;
     if (verdict?.status === 'blocked') {
       issues.push(verdict.issue);
@@ -254,5 +338,12 @@ export const describeCanvasInputIssue = (t: Translate, issue: CanvasInputIssue):
       return describeExternalCanvasRefusal({ name: issue.modelName }, issue.refusal);
     case 'layout_prompt':
       return issue.message;
+    case 'region_concept_missing':
+      return t('widgets.layers.regionalGuidance.conceptNotInstalled', {
+        concept: issue.conceptName,
+        layer: issue.layerName,
+      });
+    case 'region_concepts_unchecked':
+      return t('widgets.layers.regionalGuidance.conceptsUnchecked', { layer: issue.layerName });
   }
 };
