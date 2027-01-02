@@ -1135,7 +1135,17 @@ def test_build_child_workflow_sessions_supports_float_generator() -> None:
     assert [child_session.graph.nodes["target"].value for child_session in child_sessions] == [0.5, 1.0, 1.5]
 
 
-def test_build_child_workflow_sessions_supports_string_generator() -> None:
+@pytest.mark.parametrize(
+    ("input_value", "split_on", "expected"),
+    [
+        ("alpha,beta,gamma", ",", ["alpha", "beta", "gamma"]),
+        ("a cat\r\n\r\na dog\r\n", "\\n", ["a cat", "a dog"]),
+        ("a cat\r\n\r\na dog\r\n", "\\r\\n", ["a cat", "a dog"]),
+    ],
+)
+def test_build_child_workflow_sessions_supports_string_generator(
+    input_value: str, split_on: str, expected: list[str]
+) -> None:
     workflow = _workflow_dump(
         nodes=[
             _invocation_node(
@@ -1145,8 +1155,8 @@ def test_build_child_workflow_sessions_supports_string_generator() -> None:
                     "generator": {
                         "value": {
                             "type": "string_generator_parse_string",
-                            "input": "alpha,beta,gamma",
-                            "splitOn": ",",
+                            "input": input_value,
+                            "splitOn": split_on,
                         }
                     }
                 },
@@ -1204,11 +1214,7 @@ def test_build_child_workflow_sessions_supports_string_generator() -> None:
         maximum_children=10,
     )
 
-    assert [child_session.graph.nodes["target"].value for child_session in child_sessions] == [
-        "alpha",
-        "beta",
-        "gamma",
-    ]
+    assert [child_session.graph.nodes["target"].value for child_session in child_sessions] == expected
 
 
 def test_build_child_workflow_sessions_supports_string_dynamic_prompts_generator() -> None:
