@@ -13,8 +13,14 @@ from invokeai.app.invocations.fields import (
     UIComponent,
     ZImageConditioningField,
 )
+from invokeai.app.invocations.metadata import extract_loras_metadata, extract_standalone_encoder_and_source
 from invokeai.app.invocations.model import Qwen3EncoderField
 from invokeai.app.invocations.primitives import ZImageConditioningOutput
+from invokeai.app.invocations.text_encoder.lora_tracking import (
+    record_candidate_lora,
+    track_applied_loras,
+    track_patch_candidates,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.z_image_lora_constants import Z_IMAGE_LORA_QWEN3_PREFIX
@@ -35,7 +41,7 @@ Z_IMAGE_MAX_SEQ_LEN = 512
     title="Prompt - Z-Image",
     tags=["prompt", "conditioning", "z-image"],
     category="prompt",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -58,13 +64,23 @@ class ZImageTextEncoderInvocation(BaseInvocation):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ZImageConditioningOutput:
-        prompt_embeds = self._encode_prompt(context, max_seq_len=Z_IMAGE_MAX_SEQ_LEN)
+        with track_applied_loras() as applied_loras:
+            prompt_embeds = self._encode_prompt(context, max_seq_len=Z_IMAGE_MAX_SEQ_LEN)
         # Move embeddings to CPU for storage to save VRAM
         prompt_embeds = prompt_embeds.detach().to("cpu")
         conditioning_data = ConditioningFieldData(conditionings=[ZImageConditioningInfo(prompt_embeds=prompt_embeds)])
         conditioning_name = context.conditioning.save(conditioning_data)
+        loras = extract_loras_metadata(applied_loras, target="text_encoder")
+        qwen3_encoder_model, qwen3_source = extract_standalone_encoder_and_source(self.qwen3_encoder)
         return ZImageConditioningOutput(
-            conditioning=ZImageConditioningField(conditioning_name=conditioning_name, mask=self.mask)
+            conditioning=ZImageConditioningField(
+                conditioning_name=conditioning_name,
+                mask=self.mask,
+                prompt=self.prompt,
+                qwen3_encoder=qwen3_encoder_model,
+                qwen3_source=qwen3_source,
+                loras=loras,
+            )
         )
 
     def _encode_prompt(self, context: InvocationContext, max_seq_len: int) -> torch.Tensor:
@@ -101,18 +117,20 @@ class ZImageTextEncoderInvocation(BaseInvocation):
 
             # Apply LoRA models to the text encoder
             lora_dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
-            exit_stack.enter_context(
-                LayerPatcher.apply_smart_model_patches(
-                    model=text_encoder,
-                    patches=self._lora_iterator(context),
-                    prefix=Z_IMAGE_LORA_QWEN3_PREFIX,
-                    dtype=lora_dtype,
-                    cached_weights=cached_weights,
-                    # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
-                    # their LoRAs ride as sidecars.
-                    force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+            with track_patch_candidates() as on_patch_applied:
+                exit_stack.enter_context(
+                    LayerPatcher.apply_smart_model_patches(
+                        model=text_encoder,
+                        patches=self._lora_iterator(context),
+                        prefix=Z_IMAGE_LORA_QWEN3_PREFIX,
+                        dtype=lora_dtype,
+                        cached_weights=cached_weights,
+                        # Quantized weights (packed nvfp4 Linears, GGUF, SDNQ) cannot take a direct patch, so
+                        # their LoRAs ride as sidecars.
+                        force_sidecar_patching=requires_sidecar_patching(text_encoder, text_encoder_format),
+                        on_patch_applied=on_patch_applied,
+                    )
                 )
-            )
 
             context.util.signal_progress("Running Qwen3 text encoder")
             if not isinstance(text_encoder, PreTrainedModel):
@@ -218,4 +236,5 @@ class ZImageTextEncoderInvocation(BaseInvocation):
                     f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
                     "The LoRA model may be corrupted or incompatible."
                 )
+            record_candidate_lora(lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())

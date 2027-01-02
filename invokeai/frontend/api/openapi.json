@@ -20928,6 +20928,59 @@
             ],
             "default": null,
             "description": "The mask associated with this conditioning tensor for regional prompting. Excluded regions should be set to False, included regions should be set to True."
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "qwen3_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3 encoder model"
+          },
+          "qwen3_5_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3.5 encoder model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -21277,7 +21330,7 @@
         "tags": ["image", "anima"],
         "title": "Denoise - Anima",
         "type": "object",
-        "version": "1.10.0",
+        "version": "1.11.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -21637,7 +21690,7 @@
         "tags": ["anima", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - Anima + Metadata",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -22796,7 +22849,7 @@
         "tags": ["prompt", "conditioning", "anima"],
         "title": "Prompt - Anima",
         "type": "object",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "output": {
           "$ref": "#/components/schemas/AnimaConditioningOutput"
         }
@@ -28777,6 +28830,31 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "glm_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone GLM encoder model"
           }
         },
         "required": ["conditioning_name"],
@@ -29045,7 +29123,7 @@
         "tags": ["image", "cogview4"],
         "title": "Denoise - CogView4",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -29440,7 +29518,7 @@
         "tags": ["prompt", "conditioning", "cogview4"],
         "title": "Prompt - CogView4",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/CogView4ConditioningOutput"
         }
@@ -30311,7 +30389,7 @@
         "tags": ["prompt", "compel"],
         "title": "Prompt - SD1.5",
         "type": "object",
-        "version": "1.2.1",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/ConditioningOutput"
         }
@@ -30372,7 +30450,7 @@
         "tags": ["primitives", "conditioning", "collection"],
         "title": "Conditioning Collection Primitive",
         "type": "object",
-        "version": "1.0.2",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ConditioningCollectionOutput"
         }
@@ -30422,6 +30500,74 @@
             ],
             "default": null,
             "description": "The mask associated with this conditioning tensor. Excluded regions should be set to False, included regions should be set to True."
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The positive or negative prompt text",
+            "title": "Prompt"
+          },
+          "style_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The style prompt text (e.g. SDXL)",
+            "title": "Style Prompt"
+          },
+          "skipped_layers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "CLIP skip layer count",
+            "title": "Skipped Layers"
+          },
+          "aesthetic_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SDXL aesthetic score",
+            "title": "Aesthetic Score"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -30486,7 +30632,7 @@
         "tags": ["primitives", "conditioning"],
         "title": "Conditioning Primitive",
         "type": "object",
-        "version": "1.0.1",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ConditioningOutput"
         }
@@ -34720,6 +34866,40 @@
             "orig_required": false,
             "title": "Refiner Start"
           },
+          "krea2_seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for Krea-2 seed variance noise, when it differs from the generation seed.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Krea2 Seed Variance Seed"
+          },
+          "z_image_seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for Z-Image seed variance noise, when it differs from the generation seed.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Z Image Seed Variance Seed"
+          },
           "type": {
             "const": "core_metadata",
             "default": "core_metadata",
@@ -34732,7 +34912,7 @@
         "tags": ["metadata"],
         "title": "Core Metadata",
         "type": "object",
-        "version": "2.12.0",
+        "version": "2.13.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -36205,7 +36385,7 @@
         "tags": ["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - SD1.5, SDXL",
         "type": "object",
-        "version": "1.9.1",
+        "version": "1.10.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -36628,7 +36808,7 @@
         "tags": ["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - SD1.5, SDXL + Metadata",
         "type": "object",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -37611,6 +37791,31 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "mistral_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Mistral encoder model"
           }
         },
         "required": ["conditioning_name"],
@@ -37865,7 +38070,7 @@
         "tags": ["latents", "denoise", "ernie-image"],
         "title": "Denoise - ERNIE-Image",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -37955,7 +38160,7 @@
         "tags": ["lora", "model", "ernie-image"],
         "title": "Apply LoRA Collection - ERNIE-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ErnieImageLoRACollectionLoaderOutput"
         }
@@ -38089,7 +38294,7 @@
         "tags": ["lora", "model", "ernie-image"],
         "title": "Apply LoRA - ERNIE-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ErnieImageLoRALoaderOutput"
         }
@@ -38489,7 +38694,7 @@
         "tags": ["prompt", "conditioning", "ernie-image"],
         "title": "Prompt - ERNIE-Image",
         "type": "object",
-        "version": "2.0.0",
+        "version": "2.1.0",
         "output": {
           "$ref": "#/components/schemas/ErnieImageConditioningOutput"
         }
@@ -41742,7 +41947,7 @@
         "tags": ["image", "flux", "flux2", "klein", "denoise"],
         "title": "FLUX2 Denoise",
         "type": "object",
-        "version": "1.8.0",
+        "version": "1.9.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -42282,7 +42487,7 @@
         "tags": ["prompt", "conditioning", "flux", "flux2", "dev", "mistral"],
         "title": "Prompt - FLUX.2 [dev]",
         "type": "object",
-        "version": "1.0.1",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/FluxConditioningOutput"
         }
@@ -42823,7 +43028,7 @@
         "tags": ["prompt", "conditioning", "flux", "klein", "qwen3"],
         "title": "Prompt - Flux2 Klein",
         "type": "object",
-        "version": "1.1.1",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/FluxConditioningOutput"
         }
@@ -43253,6 +43458,72 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "flux3_caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Structured layout prompt / caption",
+            "title": "Flux3 Caption"
+          },
+          "qwen3_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3 encoder model"
+          },
+          "qwen3_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL encoder model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -43547,7 +43818,7 @@
         "tags": ["image", "flux3", "flux", "denoise"],
         "title": "Denoise - FLUX.3",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -44194,6 +44465,16 @@
             "orig_required": true,
             "title": "Qwen3-VL Encoder"
           },
+          "is_compiled_caption": {
+            "default": false,
+            "description": "True when the input prompt is already a compiled or upsampled caption (e.g. from flux3_prompt_upsampler), so recall preserves the original user prompt.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Is Compiled Caption",
+            "type": "boolean"
+          },
           "type": {
             "const": "flux3_text_encoder",
             "default": "flux3_text_encoder",
@@ -44206,7 +44487,7 @@
         "tags": ["prompt", "conditioning", "flux3", "flux"],
         "title": "Prompt - FLUX.3",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/Flux3ConditioningOutput"
         }
@@ -44262,6 +44543,107 @@
             ],
             "default": null,
             "description": "The mask associated with this conditioning tensor. Excluded regions should be set to False, included regions should be set to True."
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "t5_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone T5 encoder model"
+          },
+          "clip_embed_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone CLIP embed model"
+          },
+          "mistral_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Mistral encoder model"
+          },
+          "mistral_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Source model for Mistral encoder"
+          },
+          "qwen3_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3 encoder model"
+          },
+          "qwen3_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Source model for Qwen3 encoder"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -45158,7 +45540,7 @@
         "tags": ["image", "flux"],
         "title": "FLUX Denoise",
         "type": "object",
-        "version": "4.7.0",
+        "version": "4.8.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -45673,7 +46055,7 @@
         "tags": ["flux", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "FLUX Denoise + Metadata",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -46971,7 +47353,7 @@
         "tags": ["prompt", "conditioning", "flux"],
         "title": "Prompt - FLUX",
         "type": "object",
-        "version": "1.1.2",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/FluxConditioningOutput"
         }
@@ -54058,6 +54440,76 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "color_palette": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Color palette",
+            "title": "Color Palette"
+          },
+          "ideogram4_caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Structured JSON caption encoded for Ideogram 4",
+            "title": "Ideogram4 Caption"
+          },
+          "qwen3_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL encoder model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -54293,7 +54745,7 @@
         "tags": ["image", "ideogram4"],
         "title": "Denoise - Ideogram 4",
         "type": "object",
-        "version": "1.3.1",
+        "version": "1.4.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -54493,7 +54945,7 @@
         "tags": ["lora", "model", "ideogram-4"],
         "title": "Apply LoRA Collection - Ideogram 4",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/Ideogram4LoRACollectionLoaderOutput"
         }
@@ -54627,7 +55079,7 @@
         "tags": ["lora", "model", "ideogram-4"],
         "title": "Apply LoRA - Ideogram 4",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/Ideogram4LoRALoaderOutput"
         }
@@ -54947,7 +55399,7 @@
         "tags": ["prompt", "conditioning", "ideogram4"],
         "title": "Prompt - Ideogram 4",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/Ideogram4ConditioningOutput"
         }
@@ -71092,6 +71544,150 @@
             ],
             "default": null,
             "description": "The mask associated with this conditioning tensor for regional prompting. Excluded regions should be set to False, included regions should be set to True."
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "qwen3_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL encoder model"
+          },
+          "qwen3_vl_vision_tower": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL vision tower model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
+          },
+          "rebalance_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether conditioning rebalance is enabled",
+            "title": "Rebalance Enabled"
+          },
+          "rebalance_multiplier": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Conditioning rebalance multiplier",
+            "title": "Rebalance Multiplier"
+          },
+          "rebalance_weights": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Conditioning rebalance weights (comma-separated string)",
+            "title": "Rebalance Weights"
+          },
+          "seed_variance_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether seed variance is enabled",
+            "title": "Seed Variance Enabled"
+          },
+          "seed_variance_strength": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seed variance strength",
+            "title": "Seed Variance Strength"
+          },
+          "seed_variance_randomize_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seed variance randomize percent",
+            "title": "Seed Variance Randomize Percent"
+          },
+          "seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for seed variance noise",
+            "title": "Seed Variance Seed"
           }
         },
         "required": ["conditioning_name"],
@@ -71199,7 +71795,7 @@
         "tags": ["conditioning", "krea2", "krea-2"],
         "title": "Conditioning Rebalance - Krea-2",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/Krea2ConditioningOutput"
         }
@@ -71682,7 +72278,7 @@
         "tags": ["image", "krea2", "krea-2"],
         "title": "Denoise - Krea-2",
         "type": "object",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -72192,7 +72788,7 @@
         "tags": ["conditioning", "krea2", "krea-2", "variance"],
         "title": "Seed Variance - Krea-2",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/Krea2ConditioningOutput"
         }
@@ -72680,7 +73276,7 @@
         "tags": ["prompt", "conditioning", "krea2", "krea-2"],
         "title": "Prompt - Krea-2",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "output": {
           "$ref": "#/components/schemas/Krea2ConditioningOutput"
         }
@@ -73013,6 +73609,43 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "ltx2_text_encoder_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone LTX-2 text encoder model"
+          },
+          "ltx2_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LTX-2 component source model"
           }
         },
         "required": ["conditioning_name"],
@@ -73398,7 +74031,7 @@
         "tags": ["ltx", "ltx2", "video", "audio", "denoise"],
         "title": "Denoise - LTX-2",
         "type": "object",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "output": {
           "$ref": "#/components/schemas/LTX2DenoiseOutput"
         }
@@ -73746,7 +74379,7 @@
         "tags": ["ltx", "ltx2", "video", "duration", "frames"],
         "title": "Duration - LTX-2",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LTX2DurationOutput"
         }
@@ -74809,7 +75442,7 @@
         "tags": ["lora", "model", "ltx", "ltx2"],
         "title": "Apply LoRA Collection - LTX-2",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LTX2LoRACollectionLoaderOutput"
         }
@@ -74943,7 +75576,7 @@
         "tags": ["lora", "model", "ltx", "ltx2"],
         "title": "Apply LoRA - LTX-2",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LTX2LoRALoaderOutput"
         }
@@ -75303,7 +75936,7 @@
         "tags": ["prompt", "conditioning", "ltx", "ltx2", "video"],
         "title": "Prompt - LTX-2",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LTX2TextEncoderOutput"
         }
@@ -76865,7 +77498,16 @@
           "target": {
             "anyOf": [
               {
-                "enum": ["high", "low", "both"],
+                "enum": [
+                  "high",
+                  "low",
+                  "both",
+                  "transformer",
+                  "unet",
+                  "text_encoder",
+                  "text_encoder_1",
+                  "text_encoder_2"
+                ],
                 "type": "string"
               },
               {
@@ -76873,7 +77515,7 @@
               }
             ],
             "default": null,
-            "description": "Target expert for dual-expert models (e.g., Wan 2.2 A14B): 'high', 'low', or 'both'",
+            "description": "Component targeted by this LoRA (e.g., 'high', 'low', 'both' for Wan 2.2 A14B; 'transformer', 'unet', 'text_encoder', 'text_encoder_1', or 'text_encoder_2' when applied to only one component)",
             "title": "Target"
           },
           "low_noise_weight": {
@@ -76888,6 +77530,34 @@
             "default": null,
             "description": "Weight for the low-noise expert when target is 'both' and it differs from the high-noise weight",
             "title": "Low Noise Weight"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "enum": ["positive", "negative"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Conditioning branch targeted by this LoRA when positive and negative branches differ.",
+            "title": "Branch"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": ["global", "regional"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Conditioning scope targeted by this LoRA when global and masked regional conditionings differ.",
+            "title": "Scope"
           }
         },
         "required": ["model", "weight"],
@@ -97146,6 +97816,8 @@
               "refiner_scheduler",
               "refiner_positive_aesthetic_score",
               "refiner_negative_aesthetic_score",
+              "refiner_positive_style_prompt",
+              "refiner_negative_style_prompt",
               "refiner_start",
               "pid_mode",
               "pid_steps",
@@ -97192,6 +97864,7 @@
               "krea2_reference_kv_cache",
               "krea2_seed_variance_enabled",
               "krea2_seed_variance_randomize_percent",
+              "krea2_seed_variance_seed",
               "krea2_seed_variance_strength",
               "krea2_style_strength",
               "ltx2_audio_cfg_scale",
@@ -97229,6 +97902,7 @@
               "wan_transformer_low_noise",
               "z_image_seed_variance_enabled",
               "z_image_seed_variance_randomize_percent",
+              "z_image_seed_variance_seed",
               "z_image_seed_variance_strength",
               "z_image_shift"
             ],
@@ -97283,7 +97957,7 @@
         "tags": ["metadata"],
         "title": "Metadata Item Linked",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -97749,6 +98423,7 @@
               "ideogram4_guidance_scale",
               "ideogram4_mu",
               "krea2_rebalance_multiplier",
+              "krea2_seed_variance_randomize_percent",
               "krea2_seed_variance_strength",
               "krea2_style_strength",
               "ltx2_audio_cfg_scale",
@@ -97759,6 +98434,7 @@
               "qwen_image_shift",
               "sensenova_timestep_shift",
               "wan_guidance_scale_low_noise",
+              "z_image_seed_variance_randomize_percent",
               "z_image_seed_variance_strength",
               "z_image_shift"
             ],
@@ -97817,7 +98493,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Float Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/FloatCollectionOutput"
         }
@@ -97899,6 +98575,7 @@
               "ideogram4_guidance_scale",
               "ideogram4_mu",
               "krea2_rebalance_multiplier",
+              "krea2_seed_variance_randomize_percent",
               "krea2_seed_variance_strength",
               "krea2_style_strength",
               "ltx2_audio_cfg_scale",
@@ -97909,6 +98586,7 @@
               "qwen_image_shift",
               "sensenova_timestep_shift",
               "wan_guidance_scale_low_noise",
+              "z_image_seed_variance_randomize_percent",
               "z_image_seed_variance_strength",
               "z_image_shift"
             ],
@@ -97964,7 +98642,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Float",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/FloatOutput"
         }
@@ -98126,12 +98804,14 @@
               "source_video_end_frame",
               "ideogram4_steps",
               "krea2_seed_variance_randomize_percent",
+              "krea2_seed_variance_seed",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
               "moss_image_uncond_skip_layers",
-              "z_image_seed_variance_randomize_percent"
+              "z_image_seed_variance_randomize_percent",
+              "z_image_seed_variance_seed"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -98188,7 +98868,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Integer Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/IntegerCollectionOutput"
         }
@@ -98263,12 +98943,14 @@
               "source_video_end_frame",
               "ideogram4_steps",
               "krea2_seed_variance_randomize_percent",
+              "krea2_seed_variance_seed",
               "ltx2_base_height",
               "ltx2_base_width",
               "ltx2_context_frames",
               "minimax_h3_hybrid_start_block",
               "moss_image_uncond_skip_layers",
-              "z_image_seed_variance_randomize_percent"
+              "z_image_seed_variance_randomize_percent",
+              "z_image_seed_variance_seed"
             ],
             "field_kind": "input",
             "input": "direct",
@@ -98322,7 +99004,7 @@
         "tags": ["metadata"],
         "title": "Metadata To Integer",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/IntegerOutput"
         }
@@ -98419,7 +99101,7 @@
         "tags": ["metadata"],
         "title": "Metadata To LoRA Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MetadataToLorasCollectionOutput"
         }
@@ -98543,7 +99225,7 @@
         "tags": ["metadata"],
         "title": "Metadata To LoRAs",
         "type": "object",
-        "version": "1.1.1",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LoRALoaderOutput"
         }
@@ -98817,7 +99499,7 @@
         "tags": ["metadata"],
         "title": "Metadata To SDXL LoRAs",
         "type": "object",
-        "version": "1.1.1",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/SDXLLoRALoaderOutput"
         }
@@ -99189,6 +99871,8 @@
               "init_image",
               "dype_preset",
               "hrf_method",
+              "refiner_positive_style_prompt",
+              "refiner_negative_style_prompt",
               "pid_mode",
               "flux3_caption",
               "ideogram4_caption",
@@ -99257,7 +99941,7 @@
         "tags": ["metadata"],
         "title": "Metadata To String Collection",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/StringCollectionOutput"
         }
@@ -99326,6 +100010,8 @@
               "init_image",
               "dype_preset",
               "hrf_method",
+              "refiner_positive_style_prompt",
+              "refiner_negative_style_prompt",
               "pid_mode",
               "flux3_caption",
               "ideogram4_caption",
@@ -99391,7 +100077,7 @@
         "tags": ["metadata"],
         "title": "Metadata To String",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/StringOutput"
         }
@@ -99676,7 +100362,7 @@
         "tags": ["metadata", "wan"],
         "title": "Metadata To Wan LoRAs",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/WanLoRALoaderOutput"
         }
@@ -99715,6 +100401,43 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "minimax_h3_text_encoder_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone MiniMax H3 text encoder model"
+          },
+          "minimax_h3_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MiniMax H3 component source model"
           }
         },
         "required": ["conditioning_name"],
@@ -99960,7 +100683,7 @@
         "tags": ["latents", "video", "audio", "minimax"],
         "title": "Denoise - MiniMax H3",
         "type": "object",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3DenoiseOutput"
         }
@@ -100515,6 +101238,43 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "qwen3_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL text encoder model"
+          },
+          "minimax_h3_image_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "MiniMax-H3-Image component source model"
           }
         },
         "required": ["conditioning_name"],
@@ -100742,7 +101502,7 @@
         "tags": ["latents", "image", "minimax"],
         "title": "Denoise - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -101052,7 +101812,7 @@
         "tags": ["lora", "model", "minimax", "image"],
         "title": "Apply LoRA Collection - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ImageLoRACollectionLoaderOutput"
         }
@@ -101186,7 +101946,7 @@
         "tags": ["lora", "model", "minimax", "image"],
         "title": "Apply LoRA - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ImageLoRALoaderOutput"
         }
@@ -101538,7 +102298,7 @@
         "tags": ["prompt", "conditioning", "minimax", "image"],
         "title": "Prompt - MiniMax-H3-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ImageConditioningOutput"
         }
@@ -101894,7 +102654,7 @@
         "tags": ["lora", "model", "minimax"],
         "title": "Apply LoRA Collection - MiniMax H3",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3LoRACollectionLoaderOutput"
         }
@@ -102028,7 +102788,7 @@
         "tags": ["lora", "model", "minimax"],
         "title": "Apply LoRA - MiniMax H3",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3LoRALoaderOutput"
         }
@@ -102844,7 +103604,7 @@
         "tags": ["prompt", "conditioning", "minimax", "video"],
         "title": "Prompt - MiniMax H3",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/MiniMaxH3ConditioningOutput"
         }
@@ -108952,6 +109712,60 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "layout_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Layout prompt string",
+            "title": "Layout Prompt"
+          },
+          "qwen3_5_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3.5 encoder model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -109226,7 +110040,7 @@
         "tags": ["image", "moss_image", "moss-image"],
         "title": "Denoise - MOSS-Image",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -109792,7 +110606,7 @@
         "tags": ["prompt", "conditioning", "moss_image", "moss-image"],
         "title": "Prompt - MOSS-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/MossImageConditioningOutput"
         }
@@ -115882,6 +116696,43 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "qwen3_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL encoder model"
+          },
+          "qwen3_vl_vision_tower": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3-VL vision tower model"
           }
         },
         "required": ["conditioning_name"],
@@ -116160,7 +117011,7 @@
         "tags": ["image", "qwen_image_2_1", "qwen-image-2.1"],
         "title": "Denoise - Qwen-Image-2.1",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -116894,7 +117745,7 @@
         "tags": ["prompt", "conditioning", "qwen_image_2_1", "qwen-image-2.1"],
         "title": "Prompt - Qwen-Image-2.1",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/QwenImage21ConditioningOutput"
         }
@@ -116912,6 +117763,72 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Quantization mode",
+            "title": "Quantization"
+          },
+          "qwen_image_qwen_vl_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen-VL encoder model"
+          },
+          "qwen_image_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Qwen Image component source model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -117523,7 +118440,7 @@
         "tags": ["image", "qwen_image"],
         "title": "Denoise - Qwen Image",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -118532,7 +119449,7 @@
         "tags": ["prompt", "conditioning", "qwen_image"],
         "title": "Prompt - Qwen Image",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/QwenImageConditioningOutput"
         }
@@ -120666,6 +121583,71 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "t5_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone T5 encoder model"
+          },
+          "clip_l_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone CLIP-L model"
+          },
+          "clip_g_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone CLIP-G model"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
           }
         },
         "required": ["conditioning_name"],
@@ -120934,7 +121916,7 @@
         "tags": ["image", "sd3"],
         "title": "Denoise - SD3",
         "type": "object",
-        "version": "1.4.1",
+        "version": "1.5.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -121278,7 +122260,7 @@
         "tags": ["lora", "model", "sd3"],
         "title": "Apply LoRA Collection - SD3",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/SD3LoRACollectionLoaderOutput"
         }
@@ -121477,7 +122459,7 @@
         "tags": ["lora", "model", "sd3"],
         "title": "Apply LoRA - SD3",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/SD3LoRALoaderOutput"
         }
@@ -121895,7 +122877,7 @@
         "tags": ["sdxl", "compel", "prompt"],
         "title": "Prompt - SDXL",
         "type": "object",
-        "version": "1.2.1",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/ConditioningOutput"
         }
@@ -122623,7 +123605,7 @@
         "tags": ["sdxl", "compel", "prompt"],
         "title": "Prompt - SDXL Refiner",
         "type": "object",
-        "version": "1.1.2",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/ConditioningOutput"
         }
@@ -123524,7 +124506,7 @@
         "tags": ["prompt", "conditioning", "sd3"],
         "title": "Prompt - SD3",
         "type": "object",
-        "version": "1.0.1",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/SD3ConditioningOutput"
         }
@@ -131717,7 +132699,7 @@
         "tags": ["upscale", "denoise"],
         "title": "Tiled Multi-Diffusion Denoise - SD1.5, SDXL",
         "type": "object",
-        "version": "1.1.1",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -138678,6 +139660,43 @@
             "description": "The name of conditioning tensor",
             "title": "Conditioning Name",
             "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "wan_t5_encoder_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Wan T5 encoder model"
+          },
+          "wan_component_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Wan component source model"
           }
         },
         "required": ["conditioning_name"],
@@ -138969,7 +139988,7 @@
         "tags": ["image", "wan"],
         "title": "Denoise - Wan 2.2",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -140519,7 +141538,7 @@
         "tags": ["prompt", "conditioning", "wan"],
         "title": "Prompt - Wan 2.2",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/WanConditioningOutput"
         }
@@ -140786,7 +141805,7 @@
         "tags": ["video", "wan"],
         "title": "Denoise Video - Wan 2.2",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -143450,6 +144469,111 @@
             ],
             "default": null,
             "description": "The mask associated with this conditioning tensor for regional prompting. Excluded regions should be set to False, included regions should be set to True."
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The prompt text",
+            "title": "Prompt"
+          },
+          "qwen3_encoder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Standalone Qwen3 encoder model"
+          },
+          "qwen3_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Source model for Qwen3 encoder"
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LoRAMetadataField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRAs applied to text encoders",
+            "title": "Loras"
+          },
+          "seed_variance_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether seed variance is enabled",
+            "title": "Seed Variance Enabled"
+          },
+          "seed_variance_strength": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seed variance strength",
+            "title": "Seed Variance Strength"
+          },
+          "seed_variance_randomize_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seed variance randomize percent",
+            "title": "Seed Variance Randomize Percent"
+          },
+          "seed_variance_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Independent seed used for seed variance noise",
+            "title": "Seed Variance Seed"
           }
         },
         "required": ["conditioning_name"],
@@ -144016,7 +145140,7 @@
         "tags": ["image", "z-image"],
         "title": "Denoise - Z-Image",
         "type": "object",
-        "version": "1.7.1",
+        "version": "1.8.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -144343,7 +145467,7 @@
         "tags": ["z-image", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - Z-Image + Metadata",
         "type": "object",
-        "version": "1.2.1",
+        "version": "1.3.0",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -145301,7 +146425,7 @@
         "tags": ["conditioning", "z-image", "variance", "seed"],
         "title": "Seed Variance Enhancer - Z-Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ZImageConditioningOutput"
         }
@@ -145398,7 +146522,7 @@
         "tags": ["prompt", "conditioning", "z-image"],
         "title": "Prompt - Z-Image",
         "type": "object",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "output": {
           "$ref": "#/components/schemas/ZImageConditioningOutput"
         }

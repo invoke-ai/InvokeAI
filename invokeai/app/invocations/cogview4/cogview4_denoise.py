@@ -39,7 +39,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Denoise - CogView4",
     tags=["image", "cogview4"],
     category="latents",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Prototype,
 )
 class CogView4DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -97,7 +97,12 @@ class CogView4DenoiseInvocation(BaseInvocation, WithMetadata):
         elif self.latents and self.latents.seed is not None:
             updates["seed"] = self.latents.seed
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        return build_denoise_metadata(
+            getattr(self, "metadata", None),
+            updates,
+            positive_conditioning=self.positive_conditioning,
+            negative_conditioning=getattr(self, "negative_conditioning", None),
+        )
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

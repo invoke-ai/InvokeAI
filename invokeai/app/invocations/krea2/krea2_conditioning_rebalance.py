@@ -20,7 +20,7 @@ _NUM_TEXT_LAYERS = len(KREA2_SELECT_LAYERS)  # 12
     title="Conditioning Rebalance - Krea-2",
     tags=["conditioning", "krea2", "krea-2"],
     category="conditioning",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Prototype,
 )
 class Krea2ConditioningRebalanceInvocation(BaseInvocation):
@@ -80,4 +80,13 @@ class Krea2ConditioningRebalanceInvocation(BaseInvocation):
             ]
         )
         conditioning_name = context.conditioning.save(new_data)
-        return Krea2ConditioningOutput.build(conditioning_name, mask=self.conditioning.mask)
+        return Krea2ConditioningOutput(
+            conditioning=self.conditioning.model_copy(
+                update={
+                    "conditioning_name": conditioning_name,
+                    "rebalance_enabled": True,
+                    "rebalance_multiplier": self.multiplier,
+                    "rebalance_weights": ",".join(str(w) for w in weights),
+                }
+            )
+        )

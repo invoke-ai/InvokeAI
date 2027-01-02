@@ -66,7 +66,7 @@ class MiniMaxH3ImageLoRACollectionLoaderOutput(BaseInvocationOutput):
     title="Apply LoRA - MiniMax-H3-Image",
     tags=["lora", "model", "minimax", "image"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class MiniMaxH3ImageLoRALoaderInvocation(BaseInvocation):
@@ -106,7 +106,7 @@ class MiniMaxH3ImageLoRALoaderInvocation(BaseInvocation):
     title="Apply LoRA Collection - MiniMax-H3-Image",
     tags=["lora", "model", "minimax", "image"],
     category="model",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
 )
 class MiniMaxH3ImageLoRACollectionLoader(BaseInvocation):

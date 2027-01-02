@@ -12,7 +12,7 @@ import type {
 } from '@features/video';
 import type { TFunction } from 'i18next';
 
-import { isLoraCompatibleWithModel, isLoraModelConfig } from '@features/generation/settings';
+import { isLoraCompatibleWithModel, isLoraModelConfig, isWanLoraTarget } from '@features/generation/settings';
 import {
   findAcceleratorLorasIn,
   getAcceleratorToggleResult,
@@ -287,6 +287,15 @@ const getLoras = (
     const model = isRecord(entry) ? toRecordedModelRef(entry.model) : null;
 
     if (!model) {
+      continue;
+    }
+
+    // Any target outside Wan's `'high' | 'low' | 'both'`, prompt-branch-specific, or scope-specific LoRA cannot be faithfully recalled onto video models.
+    if (
+      (entry.target !== undefined && entry.target !== null && !isWanLoraTarget(entry.target)) ||
+      (entry.branch !== undefined && entry.branch !== null) ||
+      (entry.scope !== undefined && entry.scope !== null)
+    ) {
       continue;
     }
 

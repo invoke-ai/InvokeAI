@@ -4213,6 +4213,25 @@
       "useThisVideo": "Use this video",
       "showGallery": "Show Gallery",
       "metadataWeight": "Weight {{weight}}",
+      "metadataLowNoiseWeight": "Low-noise weight {{weight}}",
+      "metadataLoraBranches": {
+        "negative": "Negative",
+        "positive": "Positive"
+      },
+      "metadataLoraScopes": {
+        "global": "Global",
+        "regional": "Regional"
+      },
+      "metadataLoraTargets": {
+        "both": "Both experts",
+        "high": "High-noise expert",
+        "low": "Low-noise expert",
+        "text_encoder": "Text encoder",
+        "text_encoder_1": "Text encoder 1",
+        "text_encoder_2": "Text encoder 2",
+        "transformer": "Transformer",
+        "unet": "UNet"
+      },
       "metadataMore": "{{count}} more (see raw JSON)",
       "metadataLayerCount_one": "{{count}} layer",
       "metadataLayerCount_other": "{{count}} layers",
@@ -4248,6 +4267,7 @@
         "z_image_seed_variance_enabled": "Z image seed variance enabled",
         "z_image_seed_variance_strength": "Z image seed variance strength",
         "z_image_seed_variance_randomize_percent": "Z image seed variance randomize percent",
+        "z_image_seed_variance_seed": "Z image seed variance seed",
         "z_image_shift": "Z image shift",
         "qwen_image_quantization": "Qwen image quantization",
         "qwen_image_shift": "Qwen image shift",
@@ -4255,6 +4275,7 @@
         "krea2_seed_variance_enabled": "Krea2 seed variance enabled",
         "krea2_seed_variance_strength": "Krea2 seed variance strength",
         "krea2_seed_variance_randomize_percent": "Krea2 seed variance randomize percent",
+        "krea2_seed_variance_seed": "Krea2 seed variance seed",
         "krea2_rebalance_enabled": "Krea2 rebalance enabled",
         "krea2_rebalance_multiplier": "Krea2 rebalance multiplier",
         "krea2_rebalance_weights": "Krea2 rebalance weights",
@@ -4340,6 +4361,7 @@
         "ideogram4_color_palette": "Ideogram4 color palette",
         "loras": "LoRAs",
         "ref_images": "Reference images",
+        "refiner_loras": "Refiner LoRAs",
         "control_layers": "Executed controls",
         "controlnets": "ControlNets",
         "t2iAdapters": "T2i adapters",
@@ -6593,6 +6615,7 @@
           "nothingRecalledVideoSize": "Size not recalled",
           "partiallyRecalled": "Some image data was not recalled",
           "recallInProgress": "Another recall is still under way. Try again once it finishes.",
+          "seedVarianceSeedNotRestored": "Independent seed variance seed ({{seed}}) not restored: Generate reuses the denoise seed.",
           "unnamedConcept": "unnamed concept",
           "unnamedRefiner": "unnamed refiner",
           "videoMetadataUnsupported": "This video does not include supported Video metadata.",
@@ -6646,13 +6669,15 @@
             "incompatible": "{{name}} (incompatible with the selected model)",
             "invalid": "{{name}} (unreadable metadata)",
             "modelUnavailable": "{{name}} (the image's model is not available)",
-            "unresolved": "{{name}} (not installed)"
+            "unresolved": "{{name}} (not installed)",
+            "unsupportedTarget": "{{name}} (LoRA target, prompt branch, or conditioning scope is not supported by Generate)"
           },
           "skippedRefiner": {
             "ambiguous": "Refiner not restored: {{name}} matches more than one installed model; the current refiner settings were kept.",
             "invalid": "Refiner not restored: unreadable metadata; the current refiner settings were kept.",
             "modelUnavailable": "Refiner not restored: the image's model is not available; the current refiner settings were kept.",
-            "unresolved": "Refiner not restored: {{name}} is not installed; the current refiner settings were kept."
+            "unresolved": "Refiner not restored: {{name}} is not installed; the current refiner settings were kept.",
+            "unsupportedAdapters": "{{name}} uses refiner LoRAs, which are not restored by Generate."
           },
           "verbs": {
             "all": "Recall all",

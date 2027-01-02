@@ -41,6 +41,7 @@ import {
   isMainModelConfig,
   isModelIdentifierConfig,
   isVaeCompatibleWithGenerateModel,
+  isWanLoraTarget,
   isGeminiThinkingLevel,
   isOpenAIImageBackground,
   isOpenAIImageQuality,
@@ -164,14 +165,26 @@ export type ImageRecallSkipReason =
   | 'incompatible'
   | 'invalid'
   | 'modelUnavailable'
-  | 'unresolved';
+  | 'unresolved'
+  | 'unsupportedTarget';
 
 /** `name` is the best label the record or catalog offers. */
-export interface ImageRecallSkip {
-  name: string | null;
-  reason: ImageRecallSkipReason;
-  subject: 'concept' | 'refiner';
-}
+export type ImageRecallSkip =
+  | {
+      name: string | null;
+      reason: ImageRecallSkipReason;
+      subject: 'concept';
+    }
+  | {
+      name: string | null;
+      reason: ImageRecallSkipReason | 'unsupportedAdapters';
+      subject: 'refiner';
+    }
+  | {
+      name: string;
+      reason: 'unsupported';
+      subject: 'seedVarianceSeed';
+    };
 
 export interface ImageRecallResult {
   /** The component settings recall set from the image, an explicit empty one included; a pick it rejected is not. */
@@ -599,6 +612,30 @@ const getMetadataKrea2SeedVariance = (
 
 const hasKrea2SeedVariance = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataKrea2SeedVariance(metadata, model)).length > 0;
+
+/** Generate reuses the denoise seed for variance noise; report a recorded variance seed that differs from it. */
+const getSkippedSeedVarianceSeed = (
+  metadata: unknown,
+  model: GenerateModelConfig,
+  recalledSeed: number
+): ImageRecallSkip | null => {
+  if (model.base !== 'krea-2' && model.base !== 'z-image') {
+    return null;
+  }
+
+  const enabledKey = model.base === 'krea-2' ? 'krea2_seed_variance_enabled' : 'z_image_seed_variance_enabled';
+  const seedKey = model.base === 'krea-2' ? 'krea2_seed_variance_seed' : 'z_image_seed_variance_seed';
+
+  if (getBoolean(metadata, enabledKey) === false) {
+    return null;
+  }
+
+  const varianceSeed = getInteger(metadata, seedKey);
+
+  return varianceSeed !== null && varianceSeed !== recalledSeed
+    ? { name: String(varianceSeed), reason: 'unsupported', subject: 'seedVarianceSeed' }
+    : null;
+};
 
 /** An empty list is a recorded choice; a list naming a block MOSS-Image lacks keeps the current setting. */
 const getMetadataMossImageSkipLayers = (
@@ -1152,7 +1189,7 @@ const getRefinerRecall = (
 
   if (getRecord(metadata, 'model') && sourceModel?.key !== model.key) {
     const recordsRefiner = Object.entries(metadata).some(
-      ([key, value]) => key.startsWith('refiner_') && value !== null
+      ([key, value]) => key.startsWith('refiner_') && value !== null && !(Array.isArray(value) && value.length === 0)
     );
 
     return {
@@ -1203,6 +1240,10 @@ const getRefinerRecall = (
     MAX_REFINER_AESTHETIC_SCORE
   );
 
+  const hasRefinerLoras = Array.isArray(metadata.refiner_loras)
+    ? metadata.refiner_loras.length > 0
+    : metadata.refiner_loras !== undefined && metadata.refiner_loras !== null;
+
   return {
     patch: {
       ...patch,
@@ -1213,7 +1254,10 @@ const getRefinerRecall = (
       ...(positiveScore !== null ? { refinerPositiveAestheticScore: positiveScore } : {}),
       ...(negativeScore !== null ? { refinerNegativeAestheticScore: negativeScore } : {}),
     },
-    skipped: null,
+    skipped:
+      patch.refinerModel && hasRefinerLoras
+        ? { name: patch.refinerModel.name, reason: 'unsupportedAdapters', subject: 'refiner' }
+        : null,
   };
 };
 
@@ -1279,6 +1323,18 @@ const getMetadataConcepts = (
       });
     } else if (!isLoraCompatibleWithModel(installed, model)) {
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
+    } else if (
+      isRecord(entry) &&
+      ((entry.target !== undefined && entry.target !== null && !isWanLoraTarget(entry.target)) ||
+        (entry.branch !== undefined && entry.branch !== null) ||
+        (entry.scope !== undefined && entry.scope !== null))
+    ) {
+      // On dual-component families (where both denoiser and text encoder accept LoRAs), Generate connects every
+      // recalled LoRA to both components and cannot tell whether a targeted entry came from a single-component or
+      // mixed LoRA file, so any target outside Wan's `'high' | 'low' | 'both'` is skipped. Prompt-branch-specific
+      // (`branch: "positive" | "negative"`) and conditioning-scope-specific (`scope: "global" | "regional"`) entries
+      // cannot be represented either. Transformer-only families emit untargeted entries and remain recallable.
+      skipped.push({ name: installed.name, reason: 'unsupportedTarget', subject: 'concept' });
     } else {
       const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};
       const entryEnabled =
@@ -1933,6 +1989,14 @@ export const buildImageRecallSettings = ({
     if (seed !== null) {
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
+
+      if (kind === 'all') {
+        const skippedSeedVarianceSeed = getSkippedSeedVarianceSeed(metadata, values.model, seed);
+
+        if (skippedSeedVarianceSeed) {
+          skipped.push(skippedSeedVarianceSeed);
+        }
+      }
     }
   } else if (kind === 'remix') {
     values = withRemixSeedMode(values);

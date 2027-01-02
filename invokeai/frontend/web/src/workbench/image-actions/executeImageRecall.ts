@@ -52,7 +52,10 @@ import {
   type ImageRecallSkip,
 } from './imageRecall';
 
-const getSkippedRefinerMessage = ({ name, reason }: ImageRecallSkip, t: TFunction): string => {
+const getSkippedRefinerMessage = (
+  { name, reason }: Extract<ImageRecallSkip, { subject: 'refiner' }>,
+  t: TFunction
+): string => {
   const values = { name: name ?? t('widgets.gallery.itemActions.recall.unnamedRefiner') };
 
   switch (reason) {
@@ -62,12 +65,17 @@ const getSkippedRefinerMessage = ({ name, reason }: ImageRecallSkip, t: TFunctio
       return t('widgets.gallery.itemActions.recall.skippedRefiner.invalid', values);
     case 'modelUnavailable':
       return t('widgets.gallery.itemActions.recall.skippedRefiner.modelUnavailable', values);
+    case 'unsupportedAdapters':
+      return t('widgets.gallery.itemActions.recall.skippedRefiner.unsupportedAdapters', values);
     default:
       return t('widgets.gallery.itemActions.recall.skippedRefiner.unresolved', values);
   }
 };
 
-const getSkippedConceptMessage = ({ name, reason }: ImageRecallSkip, t: TFunction): string => {
+const getSkippedConceptMessage = (
+  { name, reason }: Extract<ImageRecallSkip, { subject: 'concept' }>,
+  t: TFunction
+): string => {
   const values = { name: name ?? t('widgets.gallery.itemActions.recall.unnamedConcept') };
 
   switch (reason) {
@@ -83,6 +91,10 @@ const getSkippedConceptMessage = ({ name, reason }: ImageRecallSkip, t: TFunctio
       return t('widgets.gallery.itemActions.recall.skippedConcept.modelUnavailable', values);
     case 'unresolved':
       return t('widgets.gallery.itemActions.recall.skippedConcept.unresolved', values);
+    case 'unsupportedTarget':
+      return t('widgets.gallery.itemActions.recall.skippedConcept.unsupportedTarget', values);
+    default:
+      return t('widgets.gallery.itemActions.recall.skippedConcept.invalid', values);
   }
 };
 
@@ -603,6 +615,7 @@ export const executeImageRecall = async ({
     }
     const skippedConcepts = result.skipped.filter((skipped) => skipped.subject === 'concept');
     const skippedRefiner = result.skipped.find((skipped) => skipped.subject === 'refiner');
+    const skippedSeedVarianceSeed = result.skipped.find((skipped) => skipped.subject === 'seedVarianceSeed');
     const skipMessages = [
       referenceLookupFailed ||
       readMetadataReferenceImages(metadata, referenceAssets, models, result.values.model).partial ||
@@ -624,6 +637,11 @@ export const executeImageRecall = async ({
           })
         : null,
       skippedRefiner ? getSkippedRefinerMessage(skippedRefiner, t) : null,
+      skippedSeedVarianceSeed
+        ? t('widgets.gallery.itemActions.recall.seedVarianceSeedNotRestored', {
+            seed: skippedSeedVarianceSeed.name,
+          })
+        : null,
       workflowUnreadable && hasRecallableVaeSettings(metadata, result.values.model)
         ? t('widgets.gallery.itemActions.recall.decodeSettingsHeldBack')
         : null,

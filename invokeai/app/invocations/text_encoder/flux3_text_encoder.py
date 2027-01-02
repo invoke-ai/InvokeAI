@@ -3,10 +3,18 @@ from contextlib import ExitStack
 import torch
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
-from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, UIComponent
+from invokeai.app.invocations.fields import (
+    FieldDescriptions,
+    Flux3ConditioningField,
+    Input,
+    InputField,
+    UIComponent,
+)
+from invokeai.app.invocations.metadata import extract_encoder_model
 from invokeai.app.invocations.model import Qwen3VLEncoderField
 from invokeai.app.invocations.primitives import Flux3ConditioningOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.flux3.layout import _detect_box_table
 from invokeai.backend.flux3.text_encoding import encode_flux3_prompt
 from invokeai.backend.model_manager.load.model_cache.utils import get_effective_device
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
@@ -19,7 +27,7 @@ from invokeai.backend.util.devices import TorchDevice
     title="Prompt - FLUX.3",
     tags=["prompt", "conditioning", "flux3", "flux"],
     category="conditioning",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Prototype,
     idle_gpu_offloadable=True,
 )
@@ -36,6 +44,11 @@ class Flux3TextEncoderInvocation(BaseInvocation):
         title="Qwen3-VL Encoder",
         description=FieldDescriptions.qwen3_vl_encoder,
         input=Input.Connection,
+    )
+    is_compiled_caption: bool = InputField(
+        default=False,
+        description="True when the input prompt is already a compiled or upsampled caption "
+        "(e.g. from flux3_prompt_upsampler), so recall preserves the original user prompt.",
     )
 
     @torch.no_grad()
@@ -63,4 +76,12 @@ class Flux3TextEncoderInvocation(BaseInvocation):
             conditionings=[Flux3ConditioningInfo(prompt_embeds=prompt_embeds.detach().to("cpu"))]
         )
         conditioning_name = context.conditioning.save(conditioning_data)
-        return Flux3ConditioningOutput.build(conditioning_name)
+        flux3_caption = self.prompt if self.is_compiled_caption or _detect_box_table(self.prompt) is not None else None
+        return Flux3ConditioningOutput(
+            conditioning=Flux3ConditioningField(
+                conditioning_name=conditioning_name,
+                prompt=self.prompt,
+                flux3_caption=flux3_caption,
+                qwen3_vl_encoder=extract_encoder_model(self.qwen3_vl_encoder),
+            )
+        )

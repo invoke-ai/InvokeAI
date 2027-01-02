@@ -481,3 +481,174 @@ it('formats CFG schedule arrays cleanly and omits malformed or empty arrays', ()
   expect(values(parsePreviewMetadata({ cfg_scale: [7, 'bad'] }, image))).toEqual({});
   expect(values(parsePreviewMetadata({ cfg_scale: [7, Number.NaN] }, image))).toEqual({});
 });
+
+it('displays regions using both Canvas camelCase positivePrompt and backend snake_case positive_prompt', () => {
+  const entries = parsePreviewMetadata(
+    {
+      regions: [
+        { positive_prompt: 'masked backend region' },
+        { positivePrompt: 'canvas region prompt' },
+        { negative_prompt: 'avoid clutter' },
+        { negativePrompt: 'avoid blur' },
+        { positive_prompt: 'red hat', negative_prompt: 'blue hat' },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'regions-0', label: 'Regions', value: 'masked backend region', isMultiline: true },
+    { key: 'regions-1', label: 'Regions', value: 'canvas region prompt', isMultiline: true },
+    { key: 'regions-2', label: 'Regions', value: 'Negative: avoid clutter', isMultiline: true },
+    { key: 'regions-3', label: 'Regions', value: 'Negative: avoid blur', isMultiline: true },
+    { key: 'regions-4', label: 'Regions', value: 'red hat · Negative: blue hat', isMultiline: true },
+  ]);
+});
+
+it('displays LoRA targets and low-noise weights while leaving untargeted rows unchanged', () => {
+  const entries = parsePreviewMetadata(
+    {
+      loras: [
+        { model: { name: 'Plain' }, weight: 0.75 },
+        { model: { name: 'Encoder' }, target: 'text_encoder', weight: 0.5 },
+        { model: { name: 'Encoder 1' }, target: 'text_encoder_1', weight: 0.35 },
+        { model: { name: 'Encoder 2' }, target: 'text_encoder_2', weight: 0.25 },
+        { model: { name: 'Denoiser' }, target: 'transformer', weight: 0.8 },
+        { model: { name: 'Classic' }, target: 'unet', weight: 0.6 },
+        { model: { name: 'Wan High' }, target: 'high', weight: 0.9 },
+        { model: { name: 'Wan Low' }, target: 'low', weight: 0.4 },
+        { low_noise_weight: 0.3, model: { name: 'Wan Both' }, target: 'both', weight: 0.85 },
+        { low_noise_weight: 0.3, model: { name: 'Wan High Stray' }, target: 'high', weight: 0.9 },
+        { low_noise_weight: Number.NaN, model: { name: 'Bad Target' }, target: 'unknown', weight: 1 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'loras-0', label: 'LoRAs', value: 'Plain · Weight 0.75', isMultiline: true },
+    { key: 'loras-1', label: 'LoRAs', value: 'Encoder · Weight 0.5 · Text encoder', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Encoder 1 · Weight 0.35 · Text encoder 1', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Encoder 2 · Weight 0.25 · Text encoder 2', isMultiline: true },
+    { key: 'loras-4', label: 'LoRAs', value: 'Denoiser · Weight 0.8 · Transformer', isMultiline: true },
+    { key: 'loras-5', label: 'LoRAs', value: 'Classic · Weight 0.6 · UNet', isMultiline: true },
+    { key: 'loras-6', label: 'LoRAs', value: 'Wan High · Weight 0.9 · High-noise expert', isMultiline: true },
+    { key: 'loras-7', label: 'LoRAs', value: 'Wan Low · Weight 0.4 · Low-noise expert', isMultiline: true },
+    {
+      key: 'loras-8',
+      label: 'LoRAs',
+      value: 'Wan Both · Weight 0.85 · Both experts · Low-noise weight 0.3',
+      isMultiline: true,
+    },
+    { key: 'loras-9', label: 'LoRAs', value: 'Wan High Stray · Weight 0.9 · High-noise expert', isMultiline: true },
+    { key: 'loras-10', label: 'LoRAs', value: 'Bad Target · Weight 1', isMultiline: true },
+  ]);
+});
+
+it('displays refiner_loras with name, weight, target label, and low-noise weight identically to loras', () => {
+  const entries = parsePreviewMetadata(
+    {
+      refiner_loras: [
+        { model: { name: 'Refiner Plain' }, weight: 0.5 },
+        { model: { name: 'Refiner UNet' }, target: 'unet', weight: 0.6 },
+        { model: { name: 'Refiner TE1' }, target: 'text_encoder_1', weight: 0.4 },
+        { low_noise_weight: 0.25, model: { name: 'Refiner Both' }, target: 'both', weight: 0.75 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'refiner_loras-0', label: 'Refiner LoRAs', value: 'Refiner Plain · Weight 0.5', isMultiline: true },
+    { key: 'refiner_loras-1', label: 'Refiner LoRAs', value: 'Refiner UNet · Weight 0.6 · UNet', isMultiline: true },
+    {
+      key: 'refiner_loras-2',
+      label: 'Refiner LoRAs',
+      value: 'Refiner TE1 · Weight 0.4 · Text encoder 1',
+      isMultiline: true,
+    },
+    {
+      key: 'refiner_loras-3',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Both · Weight 0.75 · Both experts · Low-noise weight 0.25',
+      isMultiline: true,
+    },
+  ]);
+});
+
+it('displays localized branch labels for loras and refiner_loras when present', () => {
+  const entries = parsePreviewMetadata(
+    {
+      loras: [
+        { branch: 'positive', model: { name: 'Pos' }, target: 'text_encoder_1', weight: 0.6 },
+        { branch: 'negative', model: { name: 'Neg' }, target: 'text_encoder', weight: 0.4 },
+        { branch: null, model: { name: 'Null Branch' }, weight: 0.5 },
+        { model: { name: 'Omitted Branch' }, weight: 0.7 },
+      ],
+      refiner_loras: [
+        { branch: 'positive', model: { name: 'Refiner Pos' }, target: 'unet', weight: 0.8 },
+        { branch: 'negative', model: { name: 'Refiner Neg' }, weight: 0.3 },
+        { branch: null, model: { name: 'Refiner Null' }, weight: 0.2 },
+        { model: { name: 'Refiner Omitted' }, weight: 0.1 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'loras-0', label: 'LoRAs', value: 'Pos · Weight 0.6 · Text encoder 1 · Positive', isMultiline: true },
+    { key: 'loras-1', label: 'LoRAs', value: 'Neg · Weight 0.4 · Text encoder · Negative', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Null Branch · Weight 0.5', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Omitted Branch · Weight 0.7', isMultiline: true },
+    {
+      key: 'refiner_loras-0',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Pos · Weight 0.8 · UNet · Positive',
+      isMultiline: true,
+    },
+    { key: 'refiner_loras-1', label: 'Refiner LoRAs', value: 'Refiner Neg · Weight 0.3 · Negative', isMultiline: true },
+    { key: 'refiner_loras-2', label: 'Refiner LoRAs', value: 'Refiner Null · Weight 0.2', isMultiline: true },
+    { key: 'refiner_loras-3', label: 'Refiner LoRAs', value: 'Refiner Omitted · Weight 0.1', isMultiline: true },
+  ]);
+});
+
+it('displays localized scope labels for loras and refiner_loras when present', () => {
+  const entries = parsePreviewMetadata(
+    {
+      loras: [
+        { model: { name: 'Global' }, scope: 'global', target: 'text_encoder_1', weight: 0.6 },
+        { model: { name: 'Regional' }, scope: 'regional', target: 'text_encoder', weight: 0.4 },
+        { model: { name: 'Null Scope' }, scope: null, weight: 0.5 },
+        { model: { name: 'Omitted Scope' }, weight: 0.7 },
+      ],
+      refiner_loras: [
+        { model: { name: 'Refiner Global' }, scope: 'global', target: 'unet', weight: 0.8 },
+        { model: { name: 'Refiner Regional' }, scope: 'regional', weight: 0.3 },
+        { model: { name: 'Refiner Null Scope' }, scope: null, weight: 0.2 },
+        { model: { name: 'Refiner Omitted Scope' }, weight: 0.1 },
+      ],
+    },
+    image
+  );
+
+  expect(entries).toEqual([
+    { key: 'loras-0', label: 'LoRAs', value: 'Global · Weight 0.6 · Text encoder 1 · Global', isMultiline: true },
+    { key: 'loras-1', label: 'LoRAs', value: 'Regional · Weight 0.4 · Text encoder · Regional', isMultiline: true },
+    { key: 'loras-2', label: 'LoRAs', value: 'Null Scope · Weight 0.5', isMultiline: true },
+    { key: 'loras-3', label: 'LoRAs', value: 'Omitted Scope · Weight 0.7', isMultiline: true },
+    {
+      key: 'refiner_loras-0',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Global · Weight 0.8 · UNet · Global',
+      isMultiline: true,
+    },
+    {
+      key: 'refiner_loras-1',
+      label: 'Refiner LoRAs',
+      value: 'Refiner Regional · Weight 0.3 · Regional',
+      isMultiline: true,
+    },
+    { key: 'refiner_loras-2', label: 'Refiner LoRAs', value: 'Refiner Null Scope · Weight 0.2', isMultiline: true },
+    { key: 'refiner_loras-3', label: 'Refiner LoRAs', value: 'Refiner Omitted Scope · Weight 0.1', isMultiline: true },
+  ]);
+});

@@ -3,6 +3,7 @@
 # Thanks to @skunworkxdark for the original implementation!
 
 import copy
+import math
 from typing import Any, Callable, Dict, Optional, TypeVar, Union
 
 from pydantic import model_validator
@@ -244,7 +245,7 @@ def get_model(
     title="Metadata Item Linked",
     tags=["metadata"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Beta,
 )
 class MetadataItemLinkedInvocation(BaseInvocation, WithMetadata):
@@ -393,7 +394,7 @@ def _extract_collection_metadata(
     title="Metadata To String",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToStringInvocation(BaseInvocation, WithMetadata):
@@ -426,7 +427,7 @@ class MetadataToStringInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Integer",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToIntegerInvocation(BaseInvocation, WithMetadata):
@@ -459,7 +460,7 @@ class MetadataToIntegerInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Float",
     tags=["metadata"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Beta,
 )
 class MetadataToFloatInvocation(BaseInvocation, WithMetadata):
@@ -706,7 +707,7 @@ class MetadataToSDXLModelInvocation(BaseInvocation, WithMetadata):
     title=f"{DenoiseLatentsInvocation.UIConfig.title} + Metadata",
     tags=["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.6.0",
+    version="1.7.0",
     classification=Classification.Deprecated,
 )
 class DenoiseLatentsMetaInvocation(DenoiseLatentsInvocation):
@@ -726,7 +727,7 @@ class DenoiseLatentsMetaInvocation(DenoiseLatentsInvocation):
     title=f"{FluxDenoiseInvocation.UIConfig.title} + Metadata",
     tags=["flux", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Deprecated,
 )
 class FluxDenoiseLatentsMetaInvocation(FluxDenoiseInvocation):
@@ -748,7 +749,7 @@ class FluxDenoiseLatentsMetaInvocation(FluxDenoiseInvocation):
     title=f"{ZImageDenoiseInvocation.UIConfig.title} + Metadata",
     tags=["z-image", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.2.1",
+    version="1.3.0",
     classification=Classification.Deprecated,
 )
 class ZImageDenoiseMetaInvocation(ZImageDenoiseInvocation):
@@ -770,7 +771,7 @@ class ZImageDenoiseMetaInvocation(ZImageDenoiseInvocation):
     title=f"{AnimaDenoiseInvocation.UIConfig.title} + Metadata",
     tags=["anima", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="metadata",
-    version="1.2.0",
+    version="1.3.0",
     classification=Classification.Deprecated,
 )
 class AnimaDenoiseMetaInvocation(AnimaDenoiseInvocation):
@@ -849,6 +850,111 @@ class MetadataToVAEInvocation(BaseInvocation, WithMetadata):
         return VAEOutput(vae=VAEField(vae=model))
 
 
+_WAN_LORA_TARGETS = ("high", "low", "both")
+_DENOISER_LORA_TARGETS = ("unet", "transformer")
+_SPLIT_TEXT_ENCODER_LORA_TARGETS = ("text_encoder_1", "text_encoder_2")
+_COMPONENT_LORA_TARGETS = (*_DENOISER_LORA_TARGETS, "text_encoder", *_SPLIT_TEXT_ENCODER_LORA_TARGETS)
+
+
+def _extract_lora_target(lora: Any) -> Optional[str]:
+    return lora.get("target") if isinstance(lora, dict) else getattr(lora, "target", None)
+
+
+def _extract_lora_branch(lora: Any) -> Any:
+    return lora.get("branch") if isinstance(lora, dict) else getattr(lora, "branch", None)
+
+
+def _extract_lora_scope(lora: Any) -> Any:
+    return lora.get("scope") if isinstance(lora, dict) else getattr(lora, "scope", None)
+
+
+def _is_sdxl_refiner_model(model: Any) -> bool:
+    base = model.get("base") if isinstance(model, dict) else getattr(model, "base", None)
+    return base == BaseModelType.StableDiffusionXLRefiner
+
+
+def _apply_resolved_component_loras(
+    resolved_entries: list[tuple[str, float, list[str]]],
+    component_fields: dict[str, UNetField | CLIPField],
+    existing_keys: dict[str, set[str]],
+    weights_by_component_key: dict[tuple[str, str], set[float]],
+    reader_title: str,
+    context: InvocationContext,
+) -> None:
+    warned_conflicts: set[tuple[str, str]] = set()
+    added_keys: dict[str, set[str]] = {comp: set(keys) for comp, keys in existing_keys.items()}
+    resolved_models: dict[str, ModelIdentifierField] = {}
+    for model_key, weight, components in resolved_entries:
+        targets_to_apply: list[str] = []
+        for comp in components:
+            if model_key in existing_keys[comp]:
+                context.logger.info(f'LoRA "{model_key}" already applied to {comp}')
+                continue
+            key_weights = weights_by_component_key[(comp, model_key)]
+            if len(key_weights) > 1:
+                if (comp, model_key) not in warned_conflicts:
+                    _warn(
+                        context,
+                        f'Skipping LoRA "{model_key}" on {comp} with conflicting weights {sorted(key_weights)} '
+                        f"in {reader_title}",
+                    )
+                    warned_conflicts.add((comp, model_key))
+                continue
+            if model_key in added_keys[comp]:
+                continue
+            targets_to_apply.append(comp)
+        if not targets_to_apply:
+            continue
+        model = resolved_models.get(model_key)
+        if model is None:
+            model = get_model(model_key, context)
+            resolved_models[model_key] = model
+        for comp in targets_to_apply:
+            component_fields[comp].loras.append(LoRAField(lora=model, weight=weight))
+            added_keys[comp].add(model_key)
+
+
+def _extract_raw_lora_list(data: dict[str, Any], key: str, context: InvocationContext) -> list[Any]:
+    raw = data.get(key)
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        _warn(context, f'Expected list for metadata key "{key}", got {type(raw).__name__}; skipping')
+        return []
+    return raw
+
+
+def _extract_lora_model_key(lora: Any, context: InvocationContext) -> str:
+    if not isinstance(lora, dict):
+        return ""
+    return extract_model_key(lora, "model", "", ModelType.LoRA, context) or extract_model_key(
+        lora, "lora", "", ModelType.LoRA, context
+    )
+
+
+def _parse_finite_lora_weight(
+    raw_weight: Any,
+    model_key: str,
+    context: InvocationContext,
+    label: str = "weight",
+    fallback_note: Optional[str] = None,
+) -> Optional[float]:
+    suffix = f"; {fallback_note}" if fallback_note else "; skipping"
+    if raw_weight is None or isinstance(raw_weight, bool):
+        reason = "missing" if raw_weight is None else "invalid"
+        _warn(context, f'LoRA "{model_key}" has {reason} {label} {raw_weight!r}{suffix}')
+        return None
+    try:
+        weight = float(raw_weight)
+    except (TypeError, ValueError, OverflowError):
+        _warn(context, f'LoRA "{model_key}" has invalid {label} {raw_weight!r}{suffix}')
+        return None
+    if not math.isfinite(weight):
+        _warn(context, f'LoRA "{model_key}" has non-finite {label} {raw_weight!r}{suffix}')
+        return None
+    return weight
+
+
 @invocation_output("metadata_to_lora_collection_output")
 class MetadataToLorasCollectionOutput(BaseInvocationOutput):
     """Model loader output"""
@@ -861,7 +967,7 @@ class MetadataToLorasCollectionOutput(BaseInvocationOutput):
     title="Metadata To LoRA Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToLorasCollectionInvocation(BaseInvocation, WithMetadata):
@@ -882,32 +988,91 @@ class MetadataToLorasCollectionInvocation(BaseInvocation, WithMetadata):
         if not key:
             key = "loras"
 
-        if key in metadata:
-            loras = metadata[key]
-        else:
-            loras = []
+        loras = _extract_raw_lora_list(metadata, key, context)
 
-        input_loras = self.loras if isinstance(self.loras, list) else [self.loras]
+        if self.loras is None:
+            input_loras: list[LoRAField] = []
+        elif isinstance(self.loras, list):
+            input_loras = self.loras
+        else:
+            input_loras = [self.loras]
+
         output = MetadataToLorasCollectionOutput(lora=[])
         added_loras: list[str] = []
 
         for lora in input_loras:
-            assert lora is LoRAField
+            assert isinstance(lora, LoRAField)
             if lora.lora.key in added_loras:
                 continue
             output.lora.append(lora)
             added_loras.append(lora.lora.key)
 
+        resolved_entries: list[tuple[str, float]] = []
+        weights_by_key: dict[str, set[float]] = {}
         for lora in loras:
-            model_key = extract_model_key(lora, "model", "", ModelType.LoRA, context)
+            model_key = _extract_lora_model_key(lora, context)
             if not model_key:
-                model_key = extract_model_key(lora, "lora", "", ModelType.LoRA, context)
-            if model_key:
-                model = get_model(model_key, context)
-                weight = float(lora["weight"])
-                if model.key in added_loras:
-                    continue
-                output.lora.append(LoRAField(lora=model, weight=weight))
+                continue
+            branch = _extract_lora_branch(lora)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To LoRA Collection '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
+            scope = _extract_lora_scope(lora)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To LoRA Collection '
+                    "(cannot reproduce global vs. regional conditioning scope)",
+                )
+                continue
+            target = _extract_lora_target(lora)
+            if target in _WAN_LORA_TARGETS:
+                _warn(
+                    context,
+                    f'Skipping Wan-targeted LoRA "{model_key}" (target={target!r}) in Metadata To LoRA Collection',
+                )
+                continue
+            if target in _COMPONENT_LORA_TARGETS:
+                _warn(
+                    context,
+                    f'Skipping component-targeted LoRA "{model_key}" (target={target!r}) '
+                    "in Metadata To LoRA Collection",
+                )
+                continue
+            if target is not None:
+                _warn(
+                    context,
+                    f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To LoRA Collection',
+                )
+                continue
+            raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
+            weight = _parse_finite_lora_weight(raw_weight, model_key, context)
+            if weight is None:
+                continue
+            resolved_entries.append((model_key, weight))
+            weights_by_key.setdefault(model_key, set()).add(weight)
+
+        warned_conflicts: set[str] = set()
+        for model_key, weight in resolved_entries:
+            if model_key in added_loras:
+                continue
+            key_weights = weights_by_key[model_key]
+            if len(key_weights) > 1:
+                if model_key not in warned_conflicts:
+                    _warn(
+                        context,
+                        f'Skipping LoRA "{model_key}" with conflicting weights {sorted(key_weights)} '
+                        "in Metadata To LoRA Collection",
+                    )
+                    warned_conflicts.add(model_key)
+                continue
+            model = get_model(model_key, context)
+            output.lora.append(LoRAField(lora=model, weight=weight))
+            added_loras.append(model.key)
 
         return output
 
@@ -917,7 +1082,7 @@ class MetadataToLorasCollectionInvocation(BaseInvocation, WithMetadata):
     title="Metadata To LoRAs",
     tags=["metadata"],
     category="metadata",
-    version="1.1.1",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
@@ -938,11 +1103,7 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
 
     def invoke(self, context: InvocationContext) -> LoRALoaderOutput:
         data = {} if self.metadata is None else self.metadata.root
-        key = "loras"
-        if key in data:
-            loras = data[key]
-        else:
-            loras = []
+        loras = _extract_raw_lora_list(data, "loras", context)
 
         output = LoRALoaderOutput()
 
@@ -952,33 +1113,85 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
         if self.clip is not None:
             output.clip = copy.deepcopy(self.clip)
 
+        component_fields: dict[str, UNetField | CLIPField] = {}
+        existing_keys: dict[str, set[str]] = {}
+        if output.unet is not None:
+            component_fields["unet"] = output.unet
+            existing_keys["unet"] = {existing.lora.key for existing in output.unet.loras}
+        if output.clip is not None:
+            component_fields["clip"] = output.clip
+            existing_keys["clip"] = {existing.lora.key for existing in output.clip.loras}
+
+        resolved_entries: list[tuple[str, float, list[str]]] = []
+        weights_by_component_key: dict[tuple[str, str], set[float]] = {}
+
         for lora in loras:
-            model_key = extract_model_key(lora, "model", "", ModelType.LoRA, context)
-            if model_key != "":
-                model = get_model(model_key, context)
-                weight = float(lora["weight"])
+            model_key = _extract_lora_model_key(lora, context)
+            if not model_key:
+                continue
 
-                if output.unet is not None:
-                    if any(lora.lora.key == model_key for lora in output.unet.loras):
-                        context.logger.info(f'LoRA "{model_key}" already applied to unet')
-                    else:
-                        output.unet.loras.append(
-                            LoRAField(
-                                lora=model,
-                                weight=weight,
-                            )
-                        )
+            branch = _extract_lora_branch(lora)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To LoRAs '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
 
-                if output.clip is not None:
-                    if any(lora.lora.key == model_key for lora in output.clip.loras):
-                        context.logger.info(f'LoRA "{model_key}" already applied to clip')
-                    else:
-                        output.clip.loras.append(
-                            LoRAField(
-                                lora=model,
-                                weight=weight,
-                            )
-                        )
+            scope = _extract_lora_scope(lora)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To LoRAs '
+                    "(cannot reproduce global vs. regional conditioning scope)",
+                )
+                continue
+
+            target = _extract_lora_target(lora)
+            if target in _WAN_LORA_TARGETS:
+                _warn(context, f'Skipping Wan-targeted LoRA "{model_key}" (target={target!r}) in Metadata To LoRAs')
+                continue
+
+            apply_unet = target is None or target in _DENOISER_LORA_TARGETS
+            apply_clip = target is None or target == "text_encoder"
+            if not apply_unet and not apply_clip:
+                if target in _SPLIT_TEXT_ENCODER_LORA_TARGETS:
+                    _warn(
+                        context,
+                        f'Skipping SDXL encoder-targeted LoRA "{model_key}" (target={target!r}) in Metadata To LoRAs '
+                        "(single CLIP port cannot separate CLIP 1 and CLIP 2)",
+                    )
+                else:
+                    _warn(
+                        context, f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To LoRAs'
+                    )
+                continue
+            components = [
+                comp
+                for comp, applies in (("unet", apply_unet), ("clip", apply_clip))
+                if applies and comp in existing_keys
+            ]
+            if not components:
+                continue
+
+            raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
+            weight = _parse_finite_lora_weight(raw_weight, model_key, context)
+            if weight is None:
+                continue
+            resolved_entries.append((model_key, weight, components))
+            for comp in components:
+                if model_key not in existing_keys[comp]:
+                    weights_by_component_key.setdefault((comp, model_key), set()).add(weight)
+
+        _apply_resolved_component_loras(
+            resolved_entries,
+            component_fields,
+            existing_keys,
+            weights_by_component_key,
+            "Metadata To LoRAs",
+            context,
+        )
 
         return output
 
@@ -988,7 +1201,7 @@ class MetadataToLorasInvocation(BaseInvocation, WithMetadata):
     title="Metadata To SDXL LoRAs",
     tags=["metadata"],
     category="metadata",
-    version="1.1.1",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
@@ -1015,12 +1228,6 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
 
     def invoke(self, context: InvocationContext) -> SDXLLoRALoaderOutput:
         data = {} if self.metadata is None else self.metadata.root
-        key = "loras"
-        if key in data:
-            loras = data[key]
-        else:
-            loras = []
-
         output = SDXLLoRALoaderOutput()
 
         if self.unet is not None:
@@ -1032,44 +1239,110 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
         if self.clip2 is not None:
             output.clip2 = copy.deepcopy(self.clip2)
 
-        for lora in loras:
-            model_key = extract_model_key(lora, "model", "", ModelType.LoRA, context)
-            if model_key != "":
-                model = get_model(model_key, context)
-                weight = float(lora["weight"])
+        component_fields: dict[str, UNetField | CLIPField] = {}
+        existing_keys: dict[str, set[str]] = {}
+        base_comps: list[str] = []
+        refiner_comps: list[str] = []
+        if output.unet is not None:
+            component_fields["unet"] = output.unet
+            existing_keys["unet"] = {existing.lora.key for existing in output.unet.loras}
+            (refiner_comps if _is_sdxl_refiner_model(output.unet.unet) else base_comps).append("unet")
+        if output.clip is not None:
+            component_fields["clip"] = output.clip
+            existing_keys["clip"] = {existing.lora.key for existing in output.clip.loras}
+            (refiner_comps if _is_sdxl_refiner_model(output.clip.text_encoder) else base_comps).append("clip")
+        if output.clip2 is not None:
+            component_fields["clip2"] = output.clip2
+            existing_keys["clip2"] = {existing.lora.key for existing in output.clip2.loras}
+            (refiner_comps if _is_sdxl_refiner_model(output.clip2.text_encoder) else base_comps).append("clip2")
 
-                if output.unet is not None:
-                    if any(lora.lora.key == model_key for lora in output.unet.loras):
-                        context.logger.info(f'LoRA "{model_key}" already applied to unet')
-                    else:
-                        output.unet.loras.append(
-                            LoRAField(
-                                lora=model,
-                                weight=weight,
-                            )
-                        )
+        # Select loras vs refiner_loras independently per wired port; merge into a single pass
+        # when a legacy standalone refiner record routes both groups to "loras" to avoid double warnings.
+        uses_legacy_refiner_fallback = "refiner_loras" not in data and _is_sdxl_refiner_model(data.get("model"))
+        pass_groups: list[tuple[list[Any], set[str]]] = []
+        if base_comps and refiner_comps and uses_legacy_refiner_fallback:
+            pass_groups.append((_extract_raw_lora_list(data, "loras", context), set(base_comps) | set(refiner_comps)))
+        else:
+            if base_comps:
+                pass_groups.append((_extract_raw_lora_list(data, "loras", context), set(base_comps)))
+            if refiner_comps:
+                if "refiner_loras" in data:
+                    ref_loras = _extract_raw_lora_list(data, "refiner_loras", context)
+                elif uses_legacy_refiner_fallback:
+                    ref_loras = _extract_raw_lora_list(data, "loras", context)
+                else:
+                    ref_loras = []
+                pass_groups.append((ref_loras, set(refiner_comps)))
 
-                if output.clip is not None:
-                    if any(lora.lora.key == model_key for lora in output.clip.loras):
-                        context.logger.info(f'LoRA "{model_key}" already applied to clip')
-                    else:
-                        output.clip.loras.append(
-                            LoRAField(
-                                lora=model,
-                                weight=weight,
-                            )
-                        )
+        for loras, group_comps in pass_groups:
+            resolved_entries: list[tuple[str, float, list[str]]] = []
+            weights_by_component_key: dict[tuple[str, str], set[float]] = {}
 
-                if output.clip2 is not None:
-                    if any(lora.lora.key == model_key for lora in output.clip2.loras):
-                        context.logger.info(f'LoRA "{model_key}" already applied to clip')
-                    else:
-                        output.clip2.loras.append(
-                            LoRAField(
-                                lora=model,
-                                weight=weight,
-                            )
-                        )
+            for lora in loras:
+                model_key = _extract_lora_model_key(lora, context)
+                if not model_key:
+                    continue
+
+                branch = _extract_lora_branch(lora)
+                if branch is not None:
+                    _warn(
+                        context,
+                        f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To SDXL LoRAs '
+                        "(workflow reader cannot route separate positive/negative conditioning branches)",
+                    )
+                    continue
+
+                scope = _extract_lora_scope(lora)
+                if scope is not None:
+                    _warn(
+                        context,
+                        f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To SDXL LoRAs '
+                        "(cannot reproduce global vs. regional conditioning scope)",
+                    )
+                    continue
+
+                target = _extract_lora_target(lora)
+                if target in _WAN_LORA_TARGETS:
+                    _warn(
+                        context,
+                        f'Skipping Wan-targeted LoRA "{model_key}" (target={target!r}) in Metadata To SDXL LoRAs',
+                    )
+                    continue
+
+                apply_unet = target is None or target in _DENOISER_LORA_TARGETS
+                apply_clip = target is None or target in ("text_encoder", "text_encoder_1")
+                apply_clip2 = target is None or target in ("text_encoder", "text_encoder_2")
+                if not apply_unet and not apply_clip and not apply_clip2:
+                    _warn(
+                        context,
+                        f'Skipping LoRA "{model_key}" with unsupported target={target!r} in Metadata To SDXL LoRAs',
+                    )
+                    continue
+                components = [
+                    comp
+                    for comp, applies in (("unet", apply_unet), ("clip", apply_clip), ("clip2", apply_clip2))
+                    if applies and comp in group_comps
+                ]
+                if not components:
+                    continue
+
+                raw_weight = lora.get("weight") if isinstance(lora, dict) else getattr(lora, "weight", None)
+                weight = _parse_finite_lora_weight(raw_weight, model_key, context)
+                if weight is None:
+                    continue
+                resolved_entries.append((model_key, weight, components))
+                for comp in components:
+                    if model_key not in existing_keys[comp]:
+                        weights_by_component_key.setdefault((comp, model_key), set()).add(weight)
+
+            _apply_resolved_component_loras(
+                resolved_entries,
+                component_fields,
+                existing_keys,
+                weights_by_component_key,
+                "Metadata To SDXL LoRAs",
+                context,
+            )
 
         return output
 
@@ -1079,7 +1352,7 @@ class MetadataToSDXLLorasInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Wan LoRAs",
     tags=["metadata", "wan"],
     category="metadata",
-    version="1.0.0",
+    version="1.1.0",
     classification=Classification.Beta,
 )
 class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
@@ -1104,8 +1377,8 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
         output_transformer = self.transformer.model_copy(deep=True)
         metadata = {} if self.metadata is None else self.metadata.root
         key = self.custom_label.strip() or "loras"
-        raw_loras = metadata.get(key) or []
-        if not raw_loras or not isinstance(raw_loras, list):
+        raw_loras = _extract_raw_lora_list(metadata, key, context)
+        if not raw_loras:
             return WanLoRALoaderOutput(transformer=output_transformer)
 
         main_config = context.models.get_config(self.transformer.transformer)
@@ -1114,11 +1387,43 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
             if not isinstance(entry, dict):
                 _warn(context, f"Skipping invalid Wan LoRA metadata entry: {entry}")
                 continue
-            model_key = extract_model_key(entry, "model", "", ModelType.LoRA, context) or extract_model_key(
-                entry, "lora", "", ModelType.LoRA, context
-            )
-            if not model_key or not context.models.exists(model_key):
+            model_key = _extract_lora_model_key(entry, context)
+            if not model_key:
                 _warn(context, f"Could not resolve Wan LoRA model from metadata: {entry}")
+                continue
+            branch = _extract_lora_branch(entry)
+            if branch is not None:
+                _warn(
+                    context,
+                    f'Skipping branch-scoped LoRA "{model_key}" (branch={branch!r}) in Metadata To Wan LoRAs '
+                    "(workflow reader cannot route separate positive/negative conditioning branches)",
+                )
+                continue
+            scope = _extract_lora_scope(entry)
+            if scope is not None:
+                _warn(
+                    context,
+                    f'Skipping scoped LoRA "{model_key}" (scope={scope!r}) in Metadata To Wan LoRAs '
+                    "(cannot reproduce global vs. regional conditioning scope)",
+                )
+                continue
+            if not context.models.exists(model_key):
+                _warn(context, f"Could not resolve Wan LoRA model from metadata: {entry}")
+                continue
+
+            raw_target = entry.get("target")
+            if raw_target is not None and raw_target not in _WAN_LORA_TARGETS:
+                if raw_target in _COMPONENT_LORA_TARGETS:
+                    _warn(
+                        context,
+                        f'Skipping component-targeted LoRA "{model_key}" (target={raw_target!r}) '
+                        "in Metadata To Wan LoRAs",
+                    )
+                else:
+                    _warn(
+                        context,
+                        f'Skipping LoRA "{model_key}" with unsupported target={raw_target!r} in Metadata To Wan LoRAs',
+                    )
                 continue
 
             lora_config = context.models.get_config(model_key)
@@ -1126,8 +1431,7 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
             _assert_lora_variant_matches_main(lora_config, main_config, model_key)
             lora_model = ModelIdentifierField.from_config(lora_config)
 
-            raw_target = entry.get("target")
-            target: WanLoRATarget = raw_target if raw_target in ("high", "low", "both") else "auto"
+            target: WanLoRATarget = raw_target if raw_target is not None else "auto"
             lora_expert = getattr(lora_config, "expert", None)
             to_primary, to_low_noise = _resolve_target(target, lora_expert)
             to_primary, to_low_noise = _correct_inert_low_routing(
@@ -1135,9 +1439,8 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
             )
 
             if "weight" in entry:
-                parsed_high_weight = _coerce_float(entry["weight"])
+                parsed_high_weight = _parse_finite_lora_weight(entry["weight"], model_key, context)
                 if parsed_high_weight is None:
-                    _warn(context, f"Invalid weight {entry['weight']!r} for Wan LoRA '{model_key}'; skipping entry.")
                     continue
                 high_weight = parsed_high_weight
             else:
@@ -1146,20 +1449,38 @@ class MetadataToWanLorasInvocation(BaseInvocation, WithMetadata):
             low_weight_raw = entry.get("low_noise_weight")
             low_weight = high_weight
             if low_weight_raw is not None and (target == "both" or (to_primary and to_low_noise)):
-                parsed_low_weight = _coerce_float(low_weight_raw)
-                if parsed_low_weight is None:
-                    _warn(
-                        context,
-                        f"Invalid low_noise_weight {low_weight_raw!r} for Wan LoRA '{model_key}'; "
-                        f"falling back to weight {high_weight}.",
-                    )
-                else:
+                parsed_low_weight = _parse_finite_lora_weight(
+                    low_weight_raw,
+                    model_key,
+                    context,
+                    label="low_noise_weight",
+                    fallback_note=f"falling back to weight {high_weight}",
+                )
+                if parsed_low_weight is not None:
                     low_weight = parsed_low_weight
 
-            if to_primary and not any(item.lora.key == model_key for item in output_transformer.loras):
-                output_transformer.loras.append(LoRAField(lora=lora_model, weight=high_weight))
-            if to_low_noise and not any(item.lora.key == model_key for item in output_transformer.loras_low_noise):
-                output_transformer.loras_low_noise.append(LoRAField(lora=lora_model, weight=low_weight))
+            if to_primary:
+                existing_high = next((item for item in output_transformer.loras if item.lora.key == model_key), None)
+                if existing_high is None:
+                    output_transformer.loras.append(LoRAField(lora=lora_model, weight=high_weight))
+                elif existing_high.weight != high_weight:
+                    _warn(
+                        context,
+                        f'Skipping duplicate Wan LoRA "{model_key}" on high-noise expert with conflicting weight '
+                        f"{high_weight} (keeping {existing_high.weight})",
+                    )
+            if to_low_noise:
+                existing_low = next(
+                    (item for item in output_transformer.loras_low_noise if item.lora.key == model_key), None
+                )
+                if existing_low is None:
+                    output_transformer.loras_low_noise.append(LoRAField(lora=lora_model, weight=low_weight))
+                elif existing_low.weight != low_weight:
+                    _warn(
+                        context,
+                        f'Skipping duplicate Wan LoRA "{model_key}" on low-noise expert with conflicting weight '
+                        f"{low_weight} (keeping {existing_low.weight})",
+                    )
 
         return WanLoRALoaderOutput(transformer=output_transformer)
 
@@ -1665,7 +1986,7 @@ class MetadataToT2IAdaptersInvocation(BaseInvocation, WithMetadata):
     title="Metadata To String Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToStringCollectionInvocation(BaseInvocation, WithMetadata):
@@ -1700,7 +2021,7 @@ class MetadataToStringCollectionInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Integer Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToIntegerCollectionInvocation(BaseInvocation, WithMetadata):
@@ -1733,7 +2054,7 @@ class MetadataToIntegerCollectionInvocation(BaseInvocation, WithMetadata):
     title="Metadata To Float Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToFloatCollectionInvocation(BaseInvocation, WithMetadata):
