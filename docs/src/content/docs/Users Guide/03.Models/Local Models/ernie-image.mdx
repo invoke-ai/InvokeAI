@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Generate images with Baidu's ERNIE-Image and ERNIE-Image Turbo, from the Diffusers pipelines, the single-file transformers or GGUF.
-lastUpdated: 2026-11-27
+lastUpdated: 2027-01-02
 sidebar:
   order: 3
 ---
@@ -76,9 +76,15 @@ ERNIE-Image Turbo (8 steps): the Q4_K_M transformer holds 4.8 GB instead of 15.3
 from 21.0 GB to 17.1 GB, and an image takes about 10 s with either. Both peaks include models the cache
 keeps in VRAM only because they fit, so neither is the least an ERNIE-Image generation needs.
 Other GGUF conversions with the same layout
-(for example vantagewithai's) install as well. Quantized safetensors single files (fp8, int8) are not
-supported. A GGUF build of the Ministral 3B encoder is refused at install with a message naming the file to use
-instead, so the encoder stays the 7.7 GB safetensors file.
+(for example vantagewithai's) install as well. Quantized safetensors single files of the
+transformer (fp8, int8, int4, nvfp4) are not supported. A GGUF build of the Ministral 3B encoder is refused at
+install with a message naming the file to use instead. An nvfp4 build of the encoder in ComfyUI's format loads and
+stays packed in memory, provided the file names its nvfp4 layers, with `comfy_quant` markers or a
+`_quantization_metadata` entry in its header. A file that does not name them installs, but fails when the model loads.
+
+If you repack the Ministral 3B encoder, keep the vision tower (`vision_tower.`) or the multimodal projector
+(`multi_modal_projector.`). Without either, InvokeAI cannot distinguish the encoder from the prompt enhancer
+and installs the file as **Unknown**, even if every nvfp4 layer is named.
 
 When a single-file ERNIE-Image model is selected, the **Components** section next to the model asks for:
 
