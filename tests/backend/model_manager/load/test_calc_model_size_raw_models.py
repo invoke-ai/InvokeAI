@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.image_util.object_detection.detr_object_detector import DetrObjectDetector
 from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline import SegmentAnything2Pipeline
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
 
@@ -15,6 +16,14 @@ def test_sam2_pipeline_size_counts_wrapped_weights():
     logger = MagicMock(spec=logging.Logger)
 
     assert calc_model_size_by_data(logger, pipeline) == (8 * 4 + 4) * 4
+    logger.warning.assert_not_called()
+
+
+def test_detr_object_detector_size_counts_wrapped_weights():
+    detector = DetrObjectDetector(torch.nn.Linear(8, 4), MagicMock())
+    logger = MagicMock(spec=logging.Logger)
+
+    assert calc_model_size_by_data(logger, detector) == (8 * 4 + 4) * 4
     logger.warning.assert_not_called()
 
 

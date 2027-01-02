@@ -61,6 +61,7 @@ import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
 import {
+  ArchiveIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CpuIcon,
@@ -529,6 +530,7 @@ const BatchGroupSuffix = ({ node }: { node: WorkflowInvocationNode }) => {
 
 const CLASSIFICATION_GLYPHS: Record<string, { color: string; icon: LucideIcon }> = {
   beta: { color: 'yellow.fg', icon: HammerIcon },
+  deprecated: { color: 'orange.fg', icon: ArchiveIcon },
   internal: { color: 'purple.fg', icon: CpuIcon },
   prototype: { color: 'red.fg', icon: FlaskConicalIcon },
   special: { color: 'green.fg', icon: ZapIcon },
@@ -550,8 +552,17 @@ const NodeClassificationIcon = ({ classification, isPlain = false }: { classific
 
   const description = t(`nodes.classificationDescriptions.${classification}`);
 
+  // Chakra hides icons from assistive technology unless `aria-hidden` is unset.
   const icon = (
-    <Icon aria-label={description} as={glyph.icon} boxSize="3.5" color={glyph.color} flexShrink={0} role="img" />
+    <Icon
+      aria-hidden={undefined}
+      aria-label={description}
+      as={glyph.icon}
+      boxSize="3.5"
+      color={glyph.color}
+      flexShrink={0}
+      role="img"
+    />
   );
 
   return isPlain ? (

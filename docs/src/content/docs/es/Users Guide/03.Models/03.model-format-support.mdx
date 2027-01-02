@@ -262,6 +262,35 @@ modelos iniciales, no necesita nombre. TAEF2, TAEQI2.1 y TAEW2.2 se reconocen so
 - Una carpeta Diffusers `AutoencoderTiny` (por ejemplo, el repositorio `madebyollin/taesdxl` entero) se instala como
   VAE y no se usa para las vistas previas. Instala en su lugar el archivo único.
 
+## Detección de objetos
+
+El nodo de workflow **Detect Objects** encuentra objetos en una imagen y devuelve sus recuadros (bounding boxes) y una
+máscara. Instala un detector como carpeta de Hugging Face.
+
+| Detector | Encuentra | Salida | Carpeta | Archivo único, GGUF, cuantizado |
+|---|---|---|---|---|
+| D-FINE | las clases con las que se entrenó | recuadros | ✓ | ✗ |
+| RF-DETR | las clases con las que se entrenó | recuadros | ✓ | ✗ |
+| RF-DETR Seg | las clases con las que se entrenó | recuadros y contornos | ✓ | ✗ |
+| Grounding DINO | lo que describe el texto de `labels` | recuadros | ✓ | ✗ |
+
+- D-FINE y RF-DETR tienen clases fijas. `labels` admite sus nombres exactos, separados por comas, sin distinguir
+  mayúsculas y minúsculas; vacío significa todas las clases. Un nombre desconocido se rechaza con la lista de los
+  conocidos. Un nombre que contiene una coma no se puede elegir por separado.
+- `tinylens/face-hand-person-detector-base`, un modelo D-FINE, encuentra caras, manos y personas. Con el prompt `face`,
+  Grounding DINO también señala animales; este modelo lo hace mucho menos. Su ficha no tiene mediciones para dibujos ni
+  anime. Los modelos entrenados con COCO conocen `person`, pero ni caras ni manos.
+- Grounding DINO hace una pasada por cada término de `labels`, así que más términos tardan más.
+- Solo RF-DETR Seg da el contorno de un objeto. Con cualquier otro detector la máscara es un rectángulo relleno. Para
+  una máscara exacta, conecta `bounding_boxes` al nodo **Segment Anything**.
+- Una carpeta con pesos cuantizados, sin sus archivos del procesador o sin pesos safetensors se rechaza con un mensaje.
+  Los archivos `.pth` del paquete `rfdetr` no son compatibles.
+- Los detectores que hay entre los modelos iniciales tienen licencia Apache-2.0. Los modelos de detección RF-DETR XL,
+  2XL, Atto, Femto y Pico están bajo la PML 1.0 de Roboflow, y los modelos D-FINE entrenados con Objects365 pueden
+  estar sujetos a las condiciones de ese conjunto de datos. Consulta la página del modelo antes de un uso comercial.
+- El nodo **Grounding DINO (Text Prompt Object Detection)** sigue funcionando, pero está obsoleto y descarga su propia
+  copia del modelo la primera vez que se usa. **Select object** del lienzo, con **Prompt**, sigue usando este nodo.
+
 ## Escaladores
 
 | Escalador | Diffusers | Archivo único (bf16) | int8 | GGUF | TorchAO FP8 |

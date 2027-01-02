@@ -2318,6 +2318,7 @@
     },
     "classificationDescriptions": {
       "beta": "This node is in beta. Until it is stable, app updates may change it in breaking ways.",
+      "deprecated": "This node is deprecated and may be removed in a future version.",
       "internal": "This node is used internally by Invoke. App updates may change it in breaking ways or remove it.",
       "prototype": "This node is a prototype. App updates may change it in breaking ways or remove it.",
       "special": "This node gets special handling in the app. For example, batch nodes queue several graphs from one workflow."
@@ -5151,6 +5152,7 @@
         "connectorTitle": "Connector",
         "currentImageDescription": "Show the latest generated image (and live progress) inside the graph.",
         "currentImageTitle": "Current Image",
+        "deprecatedNode": "Deprecated node — may be removed in the future",
         "expandAll": "Expand all",
         "expandAllCategories": "Expand all categories",
         "loadFailed": "Could not load the node list. Check the connection to the server and try again.",

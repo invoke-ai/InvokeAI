@@ -2107,6 +2107,9 @@
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                     },
                     {
@@ -2765,6 +2768,9 @@
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                     },
                     {
@@ -3421,6 +3427,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -4123,6 +4132,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -4852,6 +4864,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -6877,6 +6892,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -23383,6 +23401,9 @@
             "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
           },
           {
+            "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+          },
+          {
             "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
           },
           {
@@ -36793,6 +36814,164 @@
           "$ref": "#/components/schemas/ImageOutput"
         }
       },
+      "DetectObjectsInvocation": {
+        "category": "segmentation",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Finds objects in an image and returns their boxes and a mask.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image to search.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The object detection model.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "ui_model_type": ["object_detector"]
+          },
+          "labels": {
+            "default": "",
+            "description": "What to find, separated by commas. Empty finds every class the model knows; Grounding DINO needs text here.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "",
+            "orig_required": false,
+            "title": "Labels",
+            "type": "string"
+          },
+          "score_threshold": {
+            "default": 0.4,
+            "description": "Keep objects that score above this.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "orig_default": 0.4,
+            "orig_required": false,
+            "title": "Score Threshold",
+            "type": "number"
+          },
+          "detection_filter": {
+            "default": "all",
+            "description": "Which of the found objects to keep: all, the largest, or the highest scoring.",
+            "enum": ["all", "largest", "highest_score"],
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "all",
+            "orig_required": false,
+            "title": "Detection Filter",
+            "type": "string"
+          },
+          "type": {
+            "const": "detect_objects",
+            "default": "detect_objects",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["object detection", "segmentation", "mask", "grounding dino", "rf-detr", "d-fine"],
+        "title": "Detect Objects",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/DetectObjectsOutput"
+        }
+      },
+      "DetectObjectsOutput": {
+        "class": "output",
+        "description": "The objects found in an image.",
+        "properties": {
+          "bounding_boxes": {
+            "description": "One box per object, best score first.",
+            "field_kind": "output",
+            "items": {
+              "$ref": "#/components/schemas/BoundingBoxField"
+            },
+            "title": "Bounding Boxes",
+            "type": "array",
+            "ui_hidden": false
+          },
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The found objects as one mask: outlines, or boxes if unavailable.",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "width": {
+            "description": "The width of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Width",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "height": {
+            "description": "The height of the mask in pixels.",
+            "field_kind": "output",
+            "title": "Height",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "detect_objects_output",
+            "default": "detect_objects_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["output_meta", "bounding_boxes", "mask", "width", "height", "type", "type"],
+        "title": "DetectObjectsOutput",
+        "type": "object"
+      },
       "DivideInvocation": {
         "category": "math",
         "class": "invocation",
@@ -50085,6 +50264,9 @@
                   "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/DetectObjectsInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/DivideInvocation"
                 },
                 {
@@ -51204,6 +51386,9 @@
                   "$ref": "#/components/schemas/DenoiseMaskOutput"
                 },
                 {
+                  "$ref": "#/components/schemas/DetectObjectsOutput"
+                },
+                {
                   "$ref": "#/components/schemas/ErnieImageConditioningOutput"
                 },
                 {
@@ -51807,8 +51992,8 @@
       "GroundingDinoInvocation": {
         "category": "segmentation",
         "class": "invocation",
-        "classification": "stable",
-        "description": "Runs a Grounding DINO model. Performs zero-shot bounding-box object detection from a text prompt.",
+        "classification": "deprecated",
+        "description": "Runs a Grounding DINO model. Performs zero-shot bounding-box object detection from a text prompt.\n\nDeprecated: use Detect Objects, which runs an installed model and also returns a mask.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -61104,6 +61289,9 @@
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
               },
               {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/DivideInvocation"
               },
               {
@@ -62219,6 +62407,9 @@
                 "$ref": "#/components/schemas/DenoiseMaskOutput"
               },
               {
+                "$ref": "#/components/schemas/DetectObjectsOutput"
+              },
+              {
                 "$ref": "#/components/schemas/ErnieImageConditioningOutput"
               },
               {
@@ -62915,6 +63106,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -64173,6 +64367,9 @@
           "depth_anything_depth_estimation": {
             "$ref": "#/components/schemas/ImageOutput"
           },
+          "detect_objects": {
+            "$ref": "#/components/schemas/DetectObjectsOutput"
+          },
           "div": {
             "$ref": "#/components/schemas/IntegerOutput"
           },
@@ -65239,6 +65436,7 @@
           "denoise_latents",
           "denoise_latents_meta",
           "depth_anything_depth_estimation",
+          "detect_objects",
           "div",
           "dw_openpose_detection",
           "dynamic_prompt",
@@ -65827,6 +66025,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -67201,6 +67402,9 @@
               },
               {
                 "$ref": "#/components/schemas/DepthAnythingDepthEstimationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/DetectObjectsInvocation"
               },
               {
                 "$ref": "#/components/schemas/DivideInvocation"
@@ -104406,6 +104610,9 @@
                     "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                   },
                   {
@@ -105294,6 +105501,9 @@
               },
               {
                 "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
               },
               {
                 "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -106258,6 +106468,9 @@
                     "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
                   },
                   {
@@ -107072,6 +107285,9 @@
                 "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
               },
               {
+                "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
+              },
+              {
                 "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
               },
               {
@@ -107695,6 +107911,9 @@
               },
               {
                 "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
               },
               {
                 "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -108329,6 +108548,7 @@
           "ltx2_duration_head",
           "tiny_autoencoder",
           "kandinsky_image_sr",
+          "object_detector",
           "sam3",
           "unknown"
         ],
@@ -108918,6 +109138,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/LlavaOnevision_Diffusers_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectDetector_Diffusers_Config"
                 },
                 {
                   "$ref": "#/components/schemas/TextLLM_Diffusers_Config"
@@ -110230,6 +110453,176 @@
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
+      },
+      "ObjectDetector_Diffusers_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "format": {
+            "type": "string",
+            "const": "diffusers",
+            "title": "Format",
+            "default": "diffusers"
+          },
+          "repo_variant": {
+            "$ref": "#/components/schemas/ModelRepoVariant",
+            "default": ""
+          },
+          "type": {
+            "type": "string",
+            "const": "object_detector",
+            "title": "Type",
+            "default": "object_detector"
+          },
+          "base": {
+            "type": "string",
+            "const": "any",
+            "title": "Base",
+            "default": "any"
+          },
+          "detector": {
+            "type": "string",
+            "enum": ["grounding_dino", "rf_detr", "d_fine"],
+            "title": "Detector",
+            "description": "The architecture of the detector."
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labels",
+            "description": "The classes the model detects, in its own order. None if it takes any text instead."
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "format",
+          "repo_variant",
+          "type",
+          "base",
+          "detector",
+          "labels"
+        ],
+        "title": "ObjectDetector_Diffusers_Config",
+        "description": "An object detector's Hugging Face folder."
       },
       "OffsetPaginatedResults_BoardDTO_": {
         "properties": {

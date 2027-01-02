@@ -8,7 +8,6 @@ from PIL import Image
 from safetensors.torch import save_file
 from transformers.pipelines import DepthEstimationPipeline, ZeroShotObjectDetectionPipeline
 
-from invokeai.app.invocations import grounding_dino
 from invokeai.app.invocations.dw_openpose import DWOpenposeDetectionInvocation
 from invokeai.app.invocations.fields import ImageField
 from invokeai.app.invocations.pbr_maps import PBRMapsInvocation
@@ -17,6 +16,8 @@ from invokeai.app.services.model_load.model_load_default import ModelLoadService
 from invokeai.app.services.shared.invocation_context import ModelsInterface
 from invokeai.backend.image_util import dw_openpose, lineart_anime, mlsd, pidi
 from invokeai.backend.image_util.depth_anything import depth_anything_pipeline
+from invokeai.backend.image_util.grounding_dino import grounding_dino_pipeline
+from invokeai.backend.image_util.object_detection.detr_object_detector import DetrObjectDetector
 from invokeai.backend.image_util.pbr_maps import pbr_maps
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
@@ -74,26 +75,42 @@ def test_pbr_uses_the_cache_device_for_both_maps(monkeypatch, tmp_path):
         cache.shutdown()
 
 
+class DeviceProbe(torch.nn.Linear):
+    device = torch.device("cpu")
+
+    def to(self, device=None, dtype=None):
+        if device is not None:
+            self.device = torch.device(device)
+        return self
+
+
+def test_detr_object_detector_follows_cache_placement():
+    model = DeviceProbe(2, 2)
+    wrapper = DetrObjectDetector(model, SimpleNamespace())
+    cache_model = CachedModelOnlyFullLoad(wrapper, torch.device("cuda:1"), wrapper.calc_size())
+    cache_model.full_load_to_vram()
+    assert model.device == torch.device("cuda:1")
+    cache_model.full_unload_from_vram()
+    assert model.device == torch.device("cpu")
+
+
 @pytest.mark.parametrize(
     ("module", "load", "pipeline_type"),
     [
         (depth_anything_pipeline, depth_anything_pipeline.DepthAnythingPipeline.load_model, DepthEstimationPipeline),
-        (grounding_dino, grounding_dino.GroundingDinoInvocation._load_grounding_dino, ZeroShotObjectDetectionPipeline),
+        (grounding_dino_pipeline, grounding_dino_pipeline.load_grounding_dino, ZeroShotObjectDetectionPipeline),
     ],
 )
 def test_transformers_pipeline_waits_for_cache_placement(monkeypatch, tmp_path, module, load, pipeline_type):
-    class DeviceProbe(torch.nn.Linear):
-        device = torch.device("cpu")
-
-        def to(self, device=None, dtype=None):
-            if device is not None:
-                self.device = torch.device(device)
-            return self
-
     model = DeviceProbe(2, 2)
     # Exercise the real Transformers constructor's default on an accelerator host, without moving any real weights.
     monkeypatch.setattr("transformers.pipelines.base.is_torch_cuda_available", lambda: True)
     monkeypatch.setattr(module, "pipeline", lambda *, device=None, **kwargs: pipeline_type(model=model, device=device))
+    if module is grounding_dino_pipeline:
+        # It reads the model and processor itself, to refuse a folder with missing weights.
+        processor = SimpleNamespace(tokenizer=None, image_processor=None)
+        monkeypatch.setattr(module, "from_pretrained_complete", lambda *args: model)
+        monkeypatch.setattr(module.AutoProcessor, "from_pretrained", lambda *args, **kwargs: processor)
     wrapper = load(tmp_path)
     assert model.device == torch.device("cpu")
     cache_model = CachedModelOnlyFullLoad(wrapper, torch.device("cuda:1"), wrapper.calc_size())
