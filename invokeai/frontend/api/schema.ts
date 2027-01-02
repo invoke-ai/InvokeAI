@@ -6299,8 +6299,7 @@ export type components = {
         };
         /**
          * Apply Mask to Image
-         * @description Extracts a region from a generated image using a mask and blends it seamlessly onto a source image.
-         *     The mask uses black to indicate areas to keep from the generated image and white for areas to discard.
+         * @description Applies a grayscale mask to an image's alpha while preserving its RGB channels.
          */
         ApplyMaskToImageInvocation: {
             /**
@@ -6336,7 +6335,7 @@ export type components = {
              */
             image?: components["schemas"]["ImageField"] | null;
             /**
-             * @description The mask defining the region (black=keep, white=discard)
+             * @description The mask defining the region (white=keep, black=discard)
              * @default null
              */
             mask?: components["schemas"]["ImageField"] | null;
@@ -6346,6 +6345,12 @@ export type components = {
              * @default false
              */
             invert_mask?: boolean;
+            /**
+             * Multiply Alpha
+             * @description Multiply the original alpha by the mask instead of replacing it
+             * @default false
+             */
+            multiply_alpha?: boolean;
             /**
              * type
              * @default apply_mask_to_image
@@ -57338,8 +57343,8 @@ export type components = {
          *     The layout is transformers' own `Qwen3_5ForConditionalGeneration` state dict, as ComfyUI exports the FLUX.3
          *     prompt upsampler (bf16, or `int8_tensorwise` with a multi-token-prediction head the loader drops). The file
          *     carries weights only; the loader supplies config, tokenizer and processor from the vendored Qwen3.5 assets,
-         *     which exist for the 9B. The same file is Comfy-Org's MOSS-Image text encoder, so it also serves as a Qwen3.5
-         *     encoder (role).
+         *     which exist for the 9B. The same file can also serve as a Qwen3.5 encoder for MOSS-Image when its final norm
+         *     is unscaled.
          */
         TextLLM_Checkpoint_Config: {
             /**

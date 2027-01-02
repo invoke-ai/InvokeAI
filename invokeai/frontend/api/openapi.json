@@ -23536,7 +23536,7 @@
         "category": "mask",
         "class": "invocation",
         "classification": "stable",
-        "description": "Extracts a region from a generated image using a mask and blends it seamlessly onto a source image.\nThe mask uses black to indicate areas to keep from the generated image and white for areas to discard.",
+        "description": "Applies a grayscale mask to an image's alpha while preserving its RGB channels.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -23620,7 +23620,7 @@
               }
             ],
             "default": null,
-            "description": "The mask defining the region (black=keep, white=discard)",
+            "description": "The mask defining the region (white=keep, black=discard)",
             "field_kind": "input",
             "input": "any",
             "orig_required": true
@@ -23635,6 +23635,16 @@
             "title": "Invert Mask",
             "type": "boolean"
           },
+          "multiply_alpha": {
+            "default": false,
+            "description": "Multiply the original alpha by the mask instead of replacing it",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": false,
+            "orig_required": false,
+            "title": "Multiply Alpha",
+            "type": "boolean"
+          },
           "type": {
             "const": "apply_mask_to_image",
             "default": "apply_mask_to_image",
@@ -23647,7 +23657,7 @@
         "tags": ["image", "mask", "blend"],
         "title": "Apply Mask to Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -130743,7 +130753,7 @@
           "supports_images"
         ],
         "title": "TextLLM_Checkpoint_Config",
-        "description": "Model config for a single-file Qwen3.5 vision-language model, run as a text LLM.\n\nThe layout is transformers' own `Qwen3_5ForConditionalGeneration` state dict, as ComfyUI exports the FLUX.3\nprompt upsampler (bf16, or `int8_tensorwise` with a multi-token-prediction head the loader drops). The file\ncarries weights only; the loader supplies config, tokenizer and processor from the vendored Qwen3.5 assets,\nwhich exist for the 9B. The same file is Comfy-Org's MOSS-Image text encoder, so it also serves as a Qwen3.5\nencoder (role)."
+        "description": "Model config for a single-file Qwen3.5 vision-language model, run as a text LLM.\n\nThe layout is transformers' own `Qwen3_5ForConditionalGeneration` state dict, as ComfyUI exports the FLUX.3\nprompt upsampler (bf16, or `int8_tensorwise` with a multi-token-prediction head the loader drops). The file\ncarries weights only; the loader supplies config, tokenizer and processor from the vendored Qwen3.5 assets,\nwhich exist for the 9B. The same file can also serve as a Qwen3.5 encoder for MOSS-Image when its final norm\nis unscaled."
       },
       "TextLLM_Diffusers_Config": {
         "properties": {

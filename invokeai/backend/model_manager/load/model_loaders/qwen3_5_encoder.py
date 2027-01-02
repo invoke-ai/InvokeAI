@@ -4,7 +4,7 @@
 file or of a model's shards; the single-file loader below and a model folder's loader both call it.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import (
     QWEN3_5_FINAL_NORM_VARIANTS,
     Qwen35Encoder_Checkpoint_Config,
+    qwen3_5_final_norm_scale_problem,
     qwen3_5_key_prefix,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
@@ -70,7 +71,7 @@ def _encoder_names(keys: Iterable[str], prefix: str, *, final_norm: bool) -> dic
 
 def load_qwen3_5_text_encoder(
     loader: ModelLoader,
-    files: Sequence[Path],
+    files: Sequence[Path] | Mapping[Path, Sequence[str] | None],
     text_config: "Qwen3_5TextConfig",
     *,
     final_norm: bool,
@@ -86,7 +87,7 @@ def load_qwen3_5_text_encoder(
 
     Args:
         loader: The calling loader; the load reserves room in its RAM cache.
-        files: The safetensors file, or every shard of the model.
+        files: The safetensors paths, or a mapping from each path to its assigned keys (None for the whole file).
         text_config: The architecture to build.
         final_norm: Build and load the final norm, for a caller that reads the last hidden state. The
             checkpoint must then ship `norm.weight` and every layer whole.
@@ -99,17 +100,27 @@ def load_qwen3_5_text_encoder(
     """
     from invokeai.backend.qwen3_5.qwen3_5_encoder import Qwen35Encoder
 
-    keys_by_file: dict[Path, list[str]] = {}
+    shards = files if isinstance(files, Mapping) else dict.fromkeys(files)
+    keys_by_file: dict[Path, Sequence[str]] = {}
     metadata_by_file: list[dict[str, dict[str, object]]] = []
-    for path in files:
+    for path, assigned in shards.items():
         # Opening a shard for names and precision hints would map it without the Windows commit check.
         header, metadata = read_safetensors_index(path)
-        keys_by_file[path] = list(header)
+        if assigned is not None:
+            missing = next((key for key in assigned if key not in header), None)
+            if missing is not None:
+                raise ValueError(
+                    f"{what}: shard '{path}' is missing tensor '{missing}' assigned by its index. "
+                    "Re-download the complete model repository or restore a matching index and shards."
+                )
+        keys_by_file[path] = list(header) if assigned is None else assigned
         metadata_by_file.append(parse_quantization_metadata(metadata))
     all_keys = dict.fromkeys(key for keys in keys_by_file.values() for key in keys)
     prefix = qwen3_5_key_prefix(all_keys)
     if prefix is None:
         raise ValueError(f"{what} is not a Qwen3.5 language model checkpoint.")
+    if final_norm and (problem := qwen3_5_final_norm_scale_problem(all_keys, prefix)):
+        raise ValueError(f"{what}: {problem}")
     names = _encoder_names(all_keys, prefix, final_norm=final_norm)
     encoder_paths = {name.removesuffix(".weight") for name in names.values() if name.endswith(".weight")}
     hints: dict[str, dict[str, bool]] = {}
@@ -136,16 +147,15 @@ def load_qwen3_5_text_encoder(
     with accelerate.init_empty_weights():
         model = Qwen35Encoder(text_config, final_norm=final_norm)
 
-    if not final_norm:
-        # Anima-3.8B's encoder ships its last layer without the MLP sub-block (and its norm), because
-        # nothing it was used for reads past that layer's attention. Give such a layer an MLP that adds
-        # nothing, so the layer computes exactly what the file encodes instead of loading half-empty.
-        # A caller of the final norm runs every layer whole, so there a missing MLP stays a missing tensor.
-        for index, layer in enumerate(model.layers):
-            if not any(key.startswith(f"layers.{index}.mlp.") for key in sd):
-                layer.mlp = _ZeroMLP()
-                layer.post_attention_layernorm = nn.Identity()
-                loader._logger.info(f"Qwen3.5 encoder: layer {index} ships without an MLP; running it attention-only.")
+    if not final_norm and model.layers:
+        # Anima-3.8B stops at the final block's attention residual. Every preceding block must be complete.
+        index = len(model.layers) - 1
+        mlp_keys = (f"layers.{index}.mlp.", f"layers.{index}.post_attention_layernorm.")
+        if not any(key.startswith(mlp_keys) for key in sd):
+            layer = model.layers[index]
+            layer.mlp = _ZeroMLP()
+            layer.post_attention_layernorm = nn.Identity()
+            loader._logger.info(f"Qwen3.5 encoder: layer {index} ships without an MLP; running it attention-only.")
 
     if model_dtype is None:
         model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
