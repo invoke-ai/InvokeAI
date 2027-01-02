@@ -244,9 +244,10 @@ class _ExecutionNodeBuilder:
         for edge in input_edges:
             if input_fields is not None and edge.destination.field not in input_fields:
                 continue
-            matching_inputs = [
+            # The map may list a source once per edge it feeds, but each of its executions feeds an edge only once.
+            matching_inputs = dict.fromkeys(
                 prepared_id for source_id, prepared_id in iteration_node_map if source_id == edge.source.node_id
-            ]
+            )
             for input_node_id in matching_inputs:
                 new_edges.append(
                     Edge(

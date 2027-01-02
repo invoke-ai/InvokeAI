@@ -2122,3 +2122,93 @@ def test_root_if_after_root_sibling_in_second_reiterate_runs_once_per_item_after
     )["out2"]
 
     assert _values(runs) == ["RR"] * 4
+
+
+# Flaw: a source wired to one Collect through several edges must deliver each edge once, not once per sibling edge.
+@pytest.mark.parametrize(
+    "src, levels, nodes, edges, expected",
+    [
+        pytest.param(
+            [],
+            1,
+            [Truthy(id="a", value=0), Value(id="b", value="B")],
+            """
+            a.condition -> out.item
+            b.value -> out.item
+            a.collection -> out.item
+            """,
+            [((), [False, "B", [0, 1]])],
+            id="two-outputs",
+        ),
+        pytest.param(
+            [],
+            1,
+            [Truthy(id="a", value=0)],
+            """
+            a.collection -> out.item
+            a.collection -> out.collection
+            """,
+            [((), [0, 1, [0, 1]])],
+            id="item-and-collection",
+        ),
+        pytest.param(
+            [],
+            1,
+            [Truthy(id="a", value=0), Truthy(id="b", value=0)],
+            """
+            a.condition -> out.item
+            a.collection -> out.item
+            b.condition -> out.item
+            b.collection -> out.item
+            """,
+            [((), [False, False, [0, 1], [0, 1]])],
+            id="equal-values-of-different-sources-are-kept",
+        ),
+        pytest.param(
+            ["x", "y"],
+            1,
+            [],
+            """
+            it0.index -> out.item
+            it0.total -> out.item
+            """,
+            [((), [0, 2, 1, 2])],
+            id="iterate-outputs",
+        ),
+        pytest.param(
+            [0, 1],
+            1,
+            [Truthy(id="a")],
+            """
+            it0.item -> a.value
+            a.condition -> out.item
+            a.collection -> out.item
+            """,
+            [((), [False, [0, 1], True, [0, 1]])],
+            id="behind-iterate",
+        ),
+        pytest.param(
+            [[0, 1], [2]],
+            2,
+            [Truthy(id="a")],
+            """
+            it1.item -> a.value
+            a.condition -> out.item
+            a.collection -> out.item
+            """,
+            [((0,), [False, [0, 1], True, [0, 1]]), ((1,), [True, [0, 1]])],
+            id="behind-nested-iterate",
+        ),
+    ],
+)
+def test_collect_takes_each_edge_of_a_shared_source_once(
+    compatibility_scheduler: bool,
+    src: list[AnyValue],
+    levels: int,
+    nodes: list[BaseInvocation],
+    edges: str,
+    expected: Runs,
+) -> None:
+    graph = _graph(src, levels, [*nodes, Collect(id="out")], edges)
+
+    assert _collect_runs(graph, compatibility_scheduler)["out"] == _sorted_runs(expected)
