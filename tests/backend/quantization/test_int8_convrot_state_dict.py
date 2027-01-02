@@ -472,6 +472,7 @@ class TestInt8ScaleValuesOnLoad:
         dtype: torch.dtype = torch.float32,
         group_size: int | None = None,
         reserve=None,
+        dense: bool = False,
     ) -> torch.nn.Module:
         model = torch.nn.Module()
         model.layer = layer
@@ -484,21 +485,36 @@ class TestInt8ScaleValuesOnLoad:
             sd,
             {"layer": marker},
             dtype,
-            architecture="INT8 fixture",
+            architecture="Scale fixture model",
             reserve=reserve if reserve is not None else lambda _bytes, **_kwargs: None,
+            dense=dense,
         )
         model.load_state_dict(sd, assign=True)
         return model.layer
 
-    @pytest.mark.parametrize("packed", [True, False], ids=["projection", "embedding"])
+    @staticmethod
+    def _invalid_payload(detail: str) -> str:
+        return f"Scale fixture model INT8 layer 'layer' {detail}. Download the checkpoint again or use another build."
+
+    @pytest.mark.parametrize("mode", ["retained", "widened", "dense"])
     @pytest.mark.parametrize("scale", [float("nan"), float("inf"), 3e38], ids=["nan", "inf", "overflow"])
-    def test_bad_scales_are_refused_before_loading(self, packed: bool, scale: float) -> None:
-        layer = torch.nn.Linear(32, 48, bias=False) if packed else torch.nn.Embedding(48, 32)
+    def test_bad_scales_are_refused_before_loading(self, mode: str, scale: float) -> None:
+        layer = torch.nn.Embedding(48, 32) if mode == "widened" else torch.nn.Linear(32, 48, bias=False)
         codes = torch.full((48, 32), 2, dtype=torch.int8)
 
-        error = r"layer.*non-finite weight_scale" if packed and not math.isfinite(scale) else r"layer.*finite"
-        with pytest.raises(ValueError, match=error):
-            self._load(layer, codes, torch.tensor(scale))
+        with pytest.raises(ValueError) as error:
+            self._load(layer, codes, torch.tensor(scale), dense=mode == "dense")
+
+        if mode == "retained":
+            expected = (
+                "has non-finite scaled weights in torch.float32"
+                if math.isfinite(scale)
+                else "has a non-finite weight_scale for torch.float32 decoding"
+            )
+        else:
+            storage = "in Dense storage" if mode == "dense" else "when widened"
+            expected = f"does not decode to finite torch.float32 weights {storage}"
+        assert str(error.value) == self._invalid_payload(expected)
 
     @pytest.mark.parametrize("packed", [True, False], ids=["projection", "embedding"])
     def test_a_complex_scale_is_refused_before_it_can_lose_its_imaginary_part(self, packed: bool, tmp_path) -> None:
@@ -507,8 +523,9 @@ class TestInt8ScaleValuesOnLoad:
         path = tmp_path / "complex.safetensors"
         save_file({"layer.weight_scale": torch.tensor([complex(0.125, float("nan"))])}, path)
 
-        with pytest.raises(ValueError, match=r"layer.*real weight_scale"):
+        with pytest.raises(ValueError) as error:
             self._load(layer, codes, load_file(path)["layer.weight_scale"], dtype=torch.float16)
+        assert str(error.value) == self._invalid_payload("requires a real weight_scale, got torch.complex64")
 
     @pytest.mark.parametrize("packed", [True, False], ids=["projection", "embedding"])
     def test_an_empty_weight_does_not_hide_a_nonfinite_scale(self, packed: bool) -> None:
@@ -519,8 +536,9 @@ class TestInt8ScaleValuesOnLoad:
         else:
             layer = torch.nn.Embedding(1, 0)
 
-        with pytest.raises(ValueError, match=r"layer.*finite"):
+        with pytest.raises(ValueError) as error:
             self._load(layer, codes, torch.tensor(float("nan")))
+        assert str(error.value) == self._invalid_payload("has a non-finite weight_scale of dtype torch.float32")
 
     @pytest.mark.parametrize("dtype", [torch.uint16, torch.uint32, torch.uint64], ids=["u16", "u32", "u64"])
     def test_empty_weights_accept_unsigned_scales(self, dtype: torch.dtype) -> None:
@@ -557,13 +575,23 @@ class TestInt8ScaleValuesOnLoad:
         torch.testing.assert_close(projection(torch.eye(2)), expected, rtol=0, atol=0)
 
     def test_a_late_row_with_the_negative_int8_extreme_can_overflow(self) -> None:
-        # 127 * 2**121 is representable in FP32; -128 * 2**121 is not.
-        codes = torch.full((4097, 2), 127, dtype=torch.int8)
-        codes[-1, -1] = -128
-        scale = torch.full((4097,), 2.0**121)
+        # Only the last row needs the oversized scale. It sits in a later tile of a later scale chunk.
+        # 127 * 2**121 fits in FP32, while -128 * 2**121 overflows.
+        rows = 4400
+        codes = torch.zeros((rows, 2), dtype=torch.int8)
+        codes[-1, -1] = 127
+        scales = torch.ones(rows)
+        scales[-1] = 2.0**121
+        projection = self._load(torch.nn.Linear(2, rows, bias=False), codes, scales)
+        expected = torch.zeros(rows)
+        expected[-1] = 127 * 2.0**121
+        torch.testing.assert_close(projection(torch.tensor([0.0, 1.0])), expected, rtol=0, atol=0)
 
-        with pytest.raises(ValueError, match=r"layer.*finite"):
-            self._load(torch.nn.Linear(2, 4097, bias=False), codes, scale)
+        invalid_codes = codes.clone()
+        invalid_codes[-1, -1] = -128
+        with pytest.raises(ValueError) as error:
+            self._load(torch.nn.Linear(2, rows, bias=False), invalid_codes, scales)
+        assert str(error.value) == self._invalid_payload("has non-finite scaled weights in torch.float32")
 
     def test_a_widened_vector_checks_elementwise_scales(self) -> None:
         codes = torch.tensor([1, -128, 0], dtype=torch.int8)
@@ -651,15 +679,50 @@ class TestInt8ScaleValuesOnLoad:
         probe = torch.zeros(1, 256, dtype=torch.float16)
         probe[0, 0] = 1
         torch.testing.assert_close(projection(probe), torch.full((1, 1), 65504.0, dtype=torch.float16))
-        with pytest.raises(ValueError, match=r"rotated layer.*finite"):
+        with pytest.raises(ValueError, match=r"layer.*finite.*after rotation"):
             load(midpoint)
-        with pytest.raises(ValueError, match=r"rotated layer.*finite"):
+        with pytest.raises(ValueError, match=r"layer.*finite.*after rotation"):
             load(torch.tensor(32768.0))
+
+    def test_rotated_fp16_accounts_for_the_group_width_in_the_scale_bound(self) -> None:
+        signs4 = torch.tensor([1, 1, 1, -1], dtype=torch.int8)
+        signs16 = torch.kron(signs4, signs4)
+        codes = (100 * torch.kron(signs16, signs16)).unsqueeze(0)
+        probe = torch.zeros(256, dtype=torch.float16)
+        probe[0] = 1
+
+        def load(scale: float) -> torch.nn.Module:
+            return self._load(
+                torch.nn.Linear(256, 1, bias=False), codes, torch.tensor(scale), dtype=torch.float16, group_size=256
+            )
+
+        # In the first column each of the 256 signed coefficients contributes 100 * scale / 16.
+        torch.testing.assert_close(load(40)(probe), torch.tensor([64000], dtype=torch.float16))
+        with pytest.raises(ValueError) as error:
+            load(60)
+        assert str(error.value) == self._invalid_payload(
+            "does not decode to finite torch.float16 weights after rotation"
+        )
+
+    def test_rotation_uses_the_magnitude_of_negative_coefficients(self) -> None:
+        codes = torch.tensor([[-128, -128, -128, 0]], dtype=torch.int8)
+
+        def load(coefficient: float) -> torch.nn.Module:
+            return self._load(torch.nn.Linear(4, 1, bias=False), codes, torch.tensor(coefficient / 128), group_size=4)
+
+        # The first Hadamard column adds half of each of the three negative coefficients.
+        first_column = torch.tensor([1.0, 0.0, 0.0, 0.0])
+        torch.testing.assert_close(load(2e38)(first_column), torch.tensor([-3e38]))
+        with pytest.raises(ValueError) as error:
+            load(3e38)
+        assert str(error.value) == self._invalid_payload(
+            "does not decode to finite torch.float32 weights after rotation"
+        )
 
     @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
     def test_retained_rotation_checks_the_hadamard_output(self, dtype: torch.dtype) -> None:
         codes = torch.tensor([[1, 1, 1, -1]], dtype=torch.int8)
-        with pytest.raises(ValueError, match=r"rotated layer.*finite"):
+        with pytest.raises(ValueError, match=r"layer.*finite.*after rotation"):
             self._load(torch.nn.Linear(4, 1, bias=False), codes, torch.tensor(2e38), dtype=dtype, group_size=4)
 
     @pytest.mark.parametrize("rows", [3, 257])
@@ -676,7 +739,7 @@ class TestInt8ScaleValuesOnLoad:
         if runtime_finite:
             assert load().weight is codes
         else:
-            with pytest.raises(ValueError, match=r"rotated layer.*finite"):
+            with pytest.raises(ValueError, match=r"layer.*finite.*after rotation"):
                 load()
 
     def test_rotation_preflight_does_not_allocate_if_admission_is_refused(self, monkeypatch) -> None:

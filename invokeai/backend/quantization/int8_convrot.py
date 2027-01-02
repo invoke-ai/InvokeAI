@@ -1141,9 +1141,28 @@ def check_int8_scale_layout(path: str, weight: torch.Tensor, scale: torch.Tensor
     )
 
 
-def _require_real_int8_scale(path: str, scale: torch.Tensor, layout: ConvrotLayout) -> None:
+def _invalid_int8_payload_message(architecture: str, path: str, detail: str) -> str:
+    return f"{architecture} INT8 layer '{path}' {detail}. Download the checkpoint again or use another build."
+
+
+def _require_real_int8_scale(path: str, scale: torch.Tensor, layout: ConvrotLayout, *, architecture: str) -> None:
     if not layout.packed_int4 and scale.is_complex():
-        raise ValueError(f"INT8 layer '{path}' requires a real weight_scale, got {scale.dtype}.")
+        raise ValueError(
+            _invalid_int8_payload_message(architecture, path, f"requires a real weight_scale, got {scale.dtype}")
+        )
+
+
+def _require_finite_int8_scale(scale: torch.Tensor, *, architecture: str, path: str) -> None:
+    require_finite_dense_weight(
+        scale,
+        architecture=architecture,
+        path=path,
+        source="int8 weight_scale",
+        dtype=scale.dtype,
+        error_message=_invalid_int8_payload_message(
+            architecture, path, f"has a non-finite weight_scale of dtype {scale.dtype}"
+        ),
+    )
 
 
 def reject_unmarked_int8_weights(
@@ -1393,7 +1412,7 @@ def split_int8_convrot_layers(
             raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
         check_int8_scale_layout(path, weight, scale)
         layout = marker_layout(marker)
-        _require_real_int8_scale(path, scale, layout)
+        _require_real_int8_scale(path, scale, layout, architecture=architecture)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
             raise ValueError(
                 f"'{path}' is marked {'convrot' if layout.convrot else 'packed int4'} but its weight is "
@@ -1411,12 +1430,22 @@ def split_int8_convrot_layers(
             decoded = dequantize_convrot_weight(
                 weight, scale, layout.convrot, dtype, layout.group_size, packed_int4=layout.packed_int4
             )
-            if dense or not layout.packed_int4:
+            if layout.packed_int4 and dense:
                 require_finite_dense_weight(decoded, architecture=architecture, path=path, source="int8", dtype=dtype)
-            if not layout.packed_int4 and not decoded.numel() and scale.is_floating_point():
+            elif not layout.packed_int4:
+                mode = "in Dense storage" if dense else "when widened"
                 require_finite_dense_weight(
-                    scale, architecture=architecture, path=path, source="int8 weight_scale", dtype=dtype
+                    decoded,
+                    architecture=architecture,
+                    path=path,
+                    source="int8",
+                    dtype=dtype,
+                    error_message=_invalid_int8_payload_message(
+                        architecture, path, f"does not decode to finite {dtype} weights {mode}"
+                    ),
                 )
+                if not decoded.numel() and scale.is_floating_point():
+                    _require_finite_int8_scale(scale, architecture=architecture, path=path)
         sd[f"{path}.weight"] = decoded
         del sd[f"{path}.weight_scale"]
     return surviving
@@ -1441,7 +1470,7 @@ def validate_dense_int8_layers(
         if weight.dtype is not torch.int8 or weight.dim() == 0:
             raise ValueError(f"'{path}' is marked quantized but expected an int8 weight tensor, got {weight.dtype}.")
         layout = marker_layout(marker)
-        _require_real_int8_scale(path, scale, layout)
+        _require_real_int8_scale(path, scale, layout, architecture=architecture)
         if (layout.convrot or layout.packed_int4) and weight.dim() != 2:
             raise ValueError(
                 f"'{path}' is marked {'convrot' if layout.convrot else 'packed int4'} but its weight is "
@@ -1586,7 +1615,12 @@ def _retained_fp8_keys(
 
 
 def check_int8_layer_layout(
-    path: str, marker: Mapping[str, Any], weight: torch.Tensor | None, scale: torch.Tensor | None
+    path: str,
+    marker: Mapping[str, Any],
+    weight: torch.Tensor | None,
+    scale: torch.Tensor | None,
+    *,
+    architecture: str = "checkpoint",
 ) -> ConvrotLayout:
     """Refuse a marked layer the int8/int4 linears cannot be built from, and return its layout.
 
@@ -1606,7 +1640,7 @@ def check_int8_layer_layout(
         )
     check_int8_scale_layout(path, weight, scale)
     layout = marker_layout(marker)
-    _require_real_int8_scale(path, scale, layout)
+    _require_real_int8_scale(path, scale, layout, architecture=architecture)
     return layout
 
 
@@ -1633,14 +1667,18 @@ _INT8_VALIDATION_SCALE_CHUNK = 4096
 
 
 def _check_packed_int8_values(
-    path: str, weight: torch.Tensor, scale: torch.Tensor, layout: ConvrotLayout, dtype: torch.dtype
+    path: str,
+    weight: torch.Tensor,
+    scale: torch.Tensor,
+    layout: ConvrotLayout,
+    dtype: torch.dtype,
+    *,
+    architecture: str,
 ) -> bool:
     """Check scaling and report whether a retained rotation needs an actual decode."""
     if not weight.numel():
         if scale.is_floating_point():
-            require_finite_dense_weight(
-                scale, architecture="checkpoint", path=path, source="int8 weight_scale", dtype=dtype
-            )
+            _require_finite_int8_scale(scale, architecture=architecture, path=path)
         return False
     compute_dtype = torch.float32 if dtype is torch.float16 else dtype
     scale = as_column_scale(weight, scale)
@@ -1664,7 +1702,11 @@ def _check_packed_int8_values(
             scales = (scale[start:stop] if per_row else scale).to(scale_dtype)
             max_scale = scales.abs().amax().item()
             if not math.isfinite(max_scale):
-                raise ValueError(f"INT8 layer '{path}' has a non-finite weight_scale in {dtype} decode.")
+                raise ValueError(
+                    _invalid_int8_payload_message(
+                        architecture, path, f"has a non-finite weight_scale for {dtype} decoding"
+                    )
+                )
             if max_scale <= safe_scale and (not layout.convrot or max_scale <= rotation_limit / 128):
                 continue
             for row in range(start, stop, _INT8_VALIDATION_TILE):
@@ -1676,7 +1718,11 @@ def _check_packed_int8_values(
                     lo = lo.to(compute_dtype).mul_(row_scales).to(scaled_dtype)
                     hi = hi.to(compute_dtype).mul_(row_scales).to(scaled_dtype)
                     if not (torch.isfinite(lo) & torch.isfinite(hi)).all().item():
-                        raise ValueError(f"INT8 layer '{path}' has non-finite scaled weights in {scaled_dtype}.")
+                        raise ValueError(
+                            _invalid_int8_payload_message(
+                                architecture, path, f"has non-finite scaled weights in {scaled_dtype}"
+                            )
+                        )
                     if layout.convrot and not needs_rotation:
                         needs_rotation = max(lo.abs().amax().item(), hi.abs().amax().item()) > rotation_limit
     return needs_rotation
@@ -1689,6 +1735,8 @@ def _check_rotated_int8_values(
     group_size: int,
     dtype: torch.dtype,
     reserve: HostMemoryReserver | None,
+    *,
+    architecture: str,
 ) -> None:
     """Use the CPU runtime's operand shape for a suspect rotation without caching its matrix.
 
@@ -1732,7 +1780,16 @@ def _check_rotated_int8_values(
             scaled = _scale_weight_in_place(copy_weight_to_device(weight, device).to(dtype), scale)
             decoded = _derotate_weight(scaled.to(rotation_dtype), hadamard).to(dtype)
             del scaled
-        require_finite_dense_weight(decoded, architecture="checkpoint", path=path, source="int8 rotated", dtype=dtype)
+        require_finite_dense_weight(
+            decoded,
+            architecture=architecture,
+            path=path,
+            source="int8 rotated",
+            dtype=dtype,
+            error_message=_invalid_int8_payload_message(
+                architecture, path, f"does not decode to finite {dtype} weights after rotation"
+            ),
+        )
 
 
 def swap_in_int8_linears(
@@ -1742,6 +1799,7 @@ def swap_in_int8_linears(
     *,
     dtype: torch.dtype | None = None,
     reserve: HostMemoryReserver | None = None,
+    architecture: str = "checkpoint",
 ) -> None:
     """Replace each quantized ``nn.Linear`` with an ``Int8ConvrotLinear`` or, for a packed int4 marker, an
     ``Int4ConvrotLinear``, sized from the state dict.
@@ -1767,7 +1825,7 @@ def swap_in_int8_linears(
     for path, marker in quantized.items():
         fmt = marker.get("format")
         weight, scale = sd.get(f"{path}.weight"), sd.get(f"{path}.weight_scale")
-        layout = check_int8_layer_layout(path, marker, weight, scale)
+        layout = check_int8_layer_layout(path, marker, weight, scale, architecture=architecture)
         assert weight is not None and scale is not None
         parent, attribute, target = _resolve_int8_target(model, path)
         decoded = (weight.shape[0], weight.shape[1] * (2 if layout.packed_int4 else 1))
@@ -1807,8 +1865,12 @@ def swap_in_int8_linears(
                 full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
             compute_dtype = dtype if dtype is not None else target.weight.dtype
-            if not shape_only and _check_packed_int8_values(path, weight, scale, layout, compute_dtype):
-                _check_rotated_int8_values(path, weight, scale, layout.group_size, compute_dtype, reserve)
+            if not shape_only and _check_packed_int8_values(
+                path, weight, scale, layout, compute_dtype, architecture=architecture
+            ):
+                _check_rotated_int8_values(
+                    path, weight, scale, layout.group_size, compute_dtype, reserve, architecture=architecture
+                )
         setattr(parent, attribute, layer)
 
 
@@ -2049,7 +2111,7 @@ def install_int8_convrot_layers(
         model=model,
         skip_patterns=patterns,
     )
-    swap_in_int8_linears(model, sd, surviving, dtype=dtype, reserve=reserve)
+    swap_in_int8_linears(model, sd, surviving, dtype=dtype, reserve=reserve, architecture=architecture)
     return surviving
 
 
