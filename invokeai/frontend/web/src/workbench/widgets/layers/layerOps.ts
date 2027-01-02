@@ -191,6 +191,8 @@ export const nextRegionalGuidanceName = (existingNames: readonly string[]): stri
   return `Regional Guidance ${n}`;
 };
 
+const DEFAULT_REGIONAL_GUIDANCE_OPACITY = 0.5;
+
 export const createRegionalGuidanceLayer = (
   name: string,
   color: string | undefined,
@@ -207,7 +209,7 @@ export const createRegionalGuidanceLayer = (
   },
   name,
   negativePrompt: null,
-  opacity: 0.5,
+  opacity: DEFAULT_REGIONAL_GUIDANCE_OPACITY,
   positivePrompt: null,
   referenceImages: [],
   transform: { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 },
@@ -490,8 +492,9 @@ const pixelLayerToRegionalGuidance = (
     ? {
         ...destinationBase(layer, id, isCopy),
         autoNegative: false,
-        mask,
+        mask: { ...mask, fill: { ...mask.fill, style: 'solid' } },
         negativePrompt: null,
+        opacity: DEFAULT_REGIONAL_GUIDANCE_OPACITY,
         positivePrompt: null,
         referenceImages: [],
         type: 'regional_guidance',
@@ -559,8 +562,9 @@ export const copyMaskToRegionalGuidance = (
 ): CanvasRegionalGuidanceLayerContract => ({
   ...destinationBase(layer, id, true),
   autoNegative: false,
-  mask: cloneMask(layer.mask),
+  mask: { ...cloneMask(layer.mask), fill: { ...layer.mask.fill, style: 'solid' } },
   negativePrompt: null,
+  opacity: DEFAULT_REGIONAL_GUIDANCE_OPACITY,
   positivePrompt: null,
   referenceImages: [],
   type: 'regional_guidance',

@@ -424,9 +424,10 @@ describe('layer copy and conversion parity', () => {
     expect(copyRasterToRegionalGuidance(raster, 'rg-copy', '#38C9C5')).toMatchObject({
       autoNegative: false,
       id: 'rg-copy',
-      mask: { bitmap: raster.source.bitmap, offset: raster.source.offset },
+      mask: { bitmap: raster.source.bitmap, fill: { color: '#38C9C5', style: 'solid' }, offset: raster.source.offset },
       name: 'Raster copy',
       negativePrompt: null,
+      opacity: 0.5,
       positivePrompt: null,
       referenceImages: [],
       type: 'regional_guidance',
@@ -440,7 +441,8 @@ describe('layer copy and conversion parity', () => {
     });
     expect(convertRasterToRegionalGuidance(raster, '#38C9C5')).toMatchObject({
       id: 'r1',
-      mask: { bitmap: raster.source.bitmap, fill: { color: '#38C9C5' }, offset: raster.source.offset },
+      mask: { bitmap: raster.source.bitmap, fill: { color: '#38C9C5', style: 'solid' }, offset: raster.source.offset },
+      opacity: 0.5,
       type: 'regional_guidance',
     });
   });
@@ -462,12 +464,13 @@ describe('layer copy and conversion parity', () => {
     });
     expect(copyControlToRegionalGuidance(control, 'rg-copy', '#38C9C5')).toMatchObject({
       id: 'rg-copy',
-      mask: { bitmap: raster.source.bitmap, offset: raster.source.offset },
+      mask: { bitmap: raster.source.bitmap, fill: { color: '#38C9C5', style: 'solid' }, offset: raster.source.offset },
+      opacity: 0.5,
       type: 'regional_guidance',
     });
   });
 
-  it('copies between mask layer types while preserving bitmap, offset, and fill', () => {
+  it('copies an inpaint mask as solid regional guidance at half opacity', () => {
     const mask = {
       ...createInpaintMaskLayer('Mask', 'm1'),
       mask: {
@@ -479,11 +482,17 @@ describe('layer copy and conversion parity', () => {
     };
     const regional = copyMaskToRegionalGuidance(mask, 'rg-copy');
 
-    expect(regional).toMatchObject({ id: 'rg-copy', mask: mask.mask, name: 'Mask copy', type: 'regional_guidance' });
-    expect(regional?.mask).not.toBe(mask.mask);
-    expect(copyRegionalGuidanceToInpaintMask(regional!, 'm-copy')).toMatchObject({
+    expect(regional).toMatchObject({
+      id: 'rg-copy',
+      mask: { ...mask.mask, fill: { color: '#123456', style: 'solid' } },
+      name: 'Mask copy',
+      opacity: 0.5,
+      type: 'regional_guidance',
+    });
+    expect(regional.mask).not.toBe(mask.mask);
+    expect(copyRegionalGuidanceToInpaintMask(regional, 'm-copy')).toMatchObject({
       id: 'm-copy',
-      mask: mask.mask,
+      mask: regional.mask,
       name: 'Mask copy copy',
       type: 'inpaint_mask',
     });
