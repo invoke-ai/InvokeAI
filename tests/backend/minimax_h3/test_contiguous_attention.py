@@ -40,13 +40,14 @@ def test_head_major_contiguous_is_elementwise_identity():
 
 
 def test_patched_call_matches_upstream(restore_processor):
-    torch.manual_seed(0)
-    attn = MiniMaxH3Attention(hidden_size=32, heads=4, dim_head=8).eval()
-    # Both norms start at 1, which would hide a swap.
-    with torch.no_grad():
-        attn.norm_q.weight.uniform_(0.5, 1.5)
-        attn.norm_k.weight.uniform_(0.5, 1.5)
-    hidden_states = torch.randn(1, 64, 32)
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        attn = MiniMaxH3Attention(hidden_size=32, heads=4, dim_head=8).eval()
+        # Both norms start at 1, which would hide a swap.
+        with torch.no_grad():
+            attn.norm_q.weight.uniform_(0.5, 1.5)
+            attn.norm_k.weight.uniform_(0.5, 1.5)
+        hidden_states = torch.randn(1, 64, 32)
     # cos/sin are (seq_len, rotary_dim) with an even rotary_dim <= head_dim.
     angles = torch.outer(torch.arange(64, dtype=torch.float32), torch.tensor([1.0, 0.5, 0.25, 0.125]))
     cos, sin = torch.cos(angles), torch.sin(angles)

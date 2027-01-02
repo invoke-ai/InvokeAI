@@ -23,18 +23,23 @@ NUM_TILES = 4
 
 @pytest.fixture
 def vae() -> AutoencoderKLMiniMaxH3:
-    torch.manual_seed(0)
-    return AutoencoderKLMiniMaxH3(
-        latent_channels=LATENT_CHANNELS,
-        block_out_channels=(8, 8, 8, 8, 8, 8),
-        norm_num_groups=8,
-        layers_per_block=1,
-        decoder_num_layers=1,
-        decoder_num_attention_heads=1,
-        decoder_attention_head_dim=8,
-        latents_mean=(0.0,) * LATENT_CHANNELS,
-        latents_std=(1.0,) * LATENT_CHANNELS,
-    ).eval()
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(0)
+        return AutoencoderKLMiniMaxH3(
+            latent_channels=LATENT_CHANNELS,
+            block_out_channels=(8, 8, 8, 8, 8, 8),
+            norm_num_groups=8,
+            layers_per_block=1,
+            decoder_num_layers=1,
+            decoder_num_attention_heads=1,
+            decoder_attention_head_dim=8,
+            latents_mean=(0.0,) * LATENT_CHANNELS,
+            latents_std=(1.0,) * LATENT_CHANNELS,
+        ).eval()
+
+
+def _latents() -> torch.Tensor:
+    return torch.randn(LATENTS_SHAPE, generator=torch.Generator().manual_seed(1))
 
 
 def _context(vae: AutoencoderKLMiniMaxH3, polls: list[bool]) -> MagicMock:
@@ -59,7 +64,7 @@ def test_cancel_lands_within_a_tile(vae):
     # Polls: tile 0 (False), tile 1 (True); the remaining tiles never run.
     context = _context(vae, [False, True])
     with pytest.raises(CanceledException):
-        decode_video_latents(context, MagicMock(), torch.randn(*LATENTS_SHAPE))
+        decode_video_latents(context, MagicMock(), _latents())
     assert decoder_forwards[0] == 1, "the decode did not stop at the first tile boundary after the cancel"
     assert not vae.decoder._forward_pre_hooks, "cancel hooks leaked onto the shared video VAE"
 
@@ -67,7 +72,7 @@ def test_cancel_lands_within_a_tile(vae):
 def test_uncanceled_decode_polls_per_tile_and_leaves_no_hooks(vae):
     decoder_forwards = _count_decoder_forwards(vae)
     context = _context(vae, [False] * NUM_TILES)
-    decoded = decode_video_latents(context, MagicMock(), torch.randn(*LATENTS_SHAPE))
+    decoded = decode_video_latents(context, MagicMock(), _latents())
     assert decoder_forwards[0] == NUM_TILES
     assert context.util.is_canceled.call_count == NUM_TILES
     assert decoded.shape == (3, 22, 320, 320)
