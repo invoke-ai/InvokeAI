@@ -408,6 +408,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     stagingHidesOverlays: stores.stagingHidesOverlays,
     textEditSession: stores.textEditSession,
     vectorEditSession: stores.vectorEditSession,
+    vectorStrokePreviewLayerIds: stores.vectorStrokePreviewLayerIds,
     textOptions: stores.textOptions,
     trackpadDetected: stores.trackpadDetected,
     transformOptions: stores.transformOptions,
@@ -450,7 +451,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         onDeactivate: (ctx, options) => vectorRuntime.editor.onDeactivate(ctx, options),
         onPointerDown: (ctx, input) => vectorRuntime.editor.onPointerDown(ctx, input),
         onPointerMove: (ctx, input) => vectorRuntime.editor.onPointerMove(ctx, input),
-        onPointerUp: () => vectorRuntime.editor.onPointerUp(),
+        onPointerUp: (ctx, input) => vectorRuntime.editor.onPointerUp(ctx, input),
         onPointerCancel: () => vectorRuntime.editor.onPointerCancel(),
         onKeyCommand: (ctx, command) => vectorRuntime.editor.onKeyCommand(ctx, command),
       },
@@ -1314,26 +1315,32 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const canEditDocument = (owner?: symbol): boolean => mutationContext.canEdit(owner);
 
   let vectorTraceAbort: AbortController | null = null;
-  const vectorRuntime = createVectorRuntime({
-    captureInsertionAnchor: (layerId) => captureInsertionAnchor('vector', layerId),
-    session: {
-      get: () => stores.vectorEditSession.get(),
-      set: (value) => {
-        stores.vectorEditSession.set(value);
-        stores.canUndo.set(history.canUndo());
-        stores.canRedo.set(history.canRedo());
+  const vectorRuntime = createVectorRuntime(
+    {
+      captureInsertionAnchor: (layerId) => captureInsertionAnchor('vector', layerId),
+      session: {
+        get: () => stores.vectorEditSession.get(),
+        set: (value) => {
+          stores.vectorEditSession.set(value);
+          stores.canUndo.set(history.canUndo());
+          stores.canRedo.set(history.canRedo());
+        },
       },
+      getDocument: () => mirror.getDocument(),
+      canEdit: () => canEditDocument(),
+      isGestureActive: () => pipeline.isGestureActive(),
+      getToolId: () => {
+        const current = interactionController.getActiveToolId();
+        return current === 'colorPicker' && pipeline.heldRestoreToolId() === 'spline' ? 'spline' : current;
+      },
+      commit: (label, forward, inverse) => commitToolStructural(label, forward, inverse),
+      invalidate: () => scheduler.invalidate({ overlay: true }),
+      createId: createLayerId,
+      reportRefusal: reportEditRefusal,
+      viewport,
     },
-    getDocument: () => mirror.getDocument(),
-    canEdit: () => canEditDocument(),
-    isGestureActive: () => pipeline.isGestureActive(),
-    getToolId: () => interactionController.getActiveToolId(),
-    commit: (label, forward, inverse) => commitToolStructural(label, forward, inverse),
-    invalidate: () => scheduler.invalidate({ overlay: true }),
-    createId: createLayerId,
-    reportRefusal: reportEditRefusal,
-    viewport,
-  });
+    backend
+  );
   const rasterExportController = new RasterExportController({
     backend,
     captureGuard: captureLayerExportGuard,
@@ -1679,6 +1686,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       cleanup.run(markFontSourcesDirty);
       cleanup.run(() => renderController.releaseMaskScratch());
       cleanup.run(() => vectorRuntime.editor.discard());
+      cleanup.run(() => stores.vectorStrokePreviewLayerIds.set(new Set()));
       cleanup.run(() => groupSurfaces.clear());
       cleanup.run(() => editingController.invalidateDocument());
       cleanup.run(() => pipeline.cancelActiveGesture());
@@ -1739,7 +1747,15 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       // A group deleted with its leaves reports here, not onLayerOrderChanged; value edits remove no group.
       if (restructured) {
         const doc = mirror.getDocument();
-        cleanup.run(() => groupSurfaces.prune(doc ? new Set(getDocumentIndex(doc).byId.keys()) : new Set()));
+        const nodes = doc ? getDocumentIndex(doc).byId : null;
+        cleanup.run(() => groupSurfaces.prune(new Set(nodes?.keys())));
+        const previews = stores.vectorStrokePreviewLayerIds.get();
+        if (previews.size > 0) {
+          const surviving = [...previews].filter((id) => nodes?.get(id)?.node.type === 'vector');
+          if (surviving.length !== previews.size) {
+            cleanup.run(() => stores.vectorStrokePreviewLayerIds.set(new Set(surviving)));
+          }
+        }
       }
       cleanup.run(retainSpatialSurfaces);
       const floatLayerId = floatingSelection.get()?.layerId;
@@ -2158,6 +2174,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     lifecycleGeneration += 1;
     const generation = lifecycleGeneration;
     lifecycleState = 'cooling';
+    vectorRuntime.clearStrokePreview();
     vectorTraceAbort?.abort();
     vectorRuntime.editor.discard();
     editingController.cooldown();
@@ -2739,6 +2756,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => mirror.dispose());
     cleanup.run(() => previewPublisher.dispose());
     cleanup.run(() => controlView.dispose());
+    cleanup.run(vectorRuntime.clearStrokePreview);
     cleanup.run(() => renderController.dispose());
     cleanup.run(() => rasterController.dispose());
     cleanup.run(() => fontLoader.dispose());
@@ -3057,7 +3075,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     requestColorSample: () => colorSamples.requestSample(),
     setColorSampleRouter: (router) => colorSamples.setRouter(router),
   };
-  const runVectorTrace = async (layerId: string, mode: 'trace' | 'fill' | 'appearance', pathId?: string) => {
+  const runVectorTrace = async (layerId: string, mode: 'trace' | 'fill' | 'appearance' | 'mask', pathId?: string) => {
     vectorTraceAbort?.abort();
     const controller = new AbortController();
     vectorTraceAbort = controller;
@@ -3071,11 +3089,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         layerId,
         pathId,
         appearance: mode === 'appearance',
-        fillOnly: mode === 'fill',
+        fillOnly: mode === 'fill' || mode === 'mask',
+        asMask: mode === 'mask',
         ctx: mutationContext,
         backend,
         id: createLayerId(),
-        anchor: captureInsertionAnchor('raster', null),
+        anchor: captureInsertionAnchor(mode === 'mask' ? 'inpaint_mask' : 'raster', null),
         signal: controller.signal,
         isCurrent: () => !disposed && mirror.getDocument() === document,
       });
@@ -3089,9 +3108,30 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     ...layerController.layers,
     traceVectorLayer: (layerId, pathId) => runVectorTrace(layerId, 'trace', pathId),
     fillVectorPath: (layerId, pathId) => runVectorTrace(layerId, 'fill', pathId),
+    createMaskFromVectorPath: (layerId, pathId) => runVectorTrace(layerId, 'mask', pathId),
     traceFillVectorLayer: (layerId) => runVectorTrace(layerId, 'appearance'),
     cancelVectorTrace: () => vectorTraceAbort?.abort(),
+    setVectorStrokePreview: (layerId, enabled) => {
+      if (disposed) {
+        return;
+      }
+      const current = stores.vectorStrokePreviewLayerIds.get();
+      const doc = mirror.getDocument();
+      if (current.has(layerId) === enabled || (enabled && getDocumentLayer(doc, layerId)?.type !== 'vector')) {
+        return;
+      }
+      const next = new Set(current);
+      if (enabled) {
+        next.add(layerId);
+      } else {
+        next.delete(layerId);
+      }
+      stores.vectorStrokePreviewLayerIds.set(next);
+      scheduler.invalidate({ overlay: true });
+    },
     vectorEdit: {
+      canRunShortcut: (action) =>
+        (action !== 'extrude' || pipeline.hoverPoint() !== null) && vectorRuntime.editor.canRunShortcut(action),
       createLayer: (input) => {
         const document = mirror.getDocument();
         if (!document || disposed || lifecycleState !== 'active') {
@@ -3103,14 +3143,27 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
             input.name || vectorRuntime.nextLayerName(getDocumentIndex(document).nodes.map((entry) => entry.node.name)),
         });
       },
+      resetPointHandles: vectorRuntime.editor.resetPointHandles,
+      setPointTaperMarked: vectorRuntime.editor.setPointTaperMarked,
       setPointType: (type) => vectorRuntime.editor.setPointType(type),
       targetContextMenu: (point) => vectorRuntime.editor.targetContextMenu(point),
+      deletePoint: vectorRuntime.editor.deletePoint,
       deletePath: () => vectorRuntime.editor.deletePath(),
       nudge: (dx, dy) => vectorRuntime.editor.nudge(dx, dy),
       smooth: (selectedOnly) => vectorRuntime.editor.smooth(selectedOnly),
       deleteSelection: () => vectorRuntime.editor.deleteSelection(),
       copyPath: () => vectorRuntime.editor.copyPath(),
+      copySelectedPaths: vectorRuntime.editor.copySelectedPaths,
+      pastePaths: vectorRuntime.editor.pastePaths,
+      canExtrude: vectorRuntime.editor.canExtrude,
+      extrude: () => {
+        const pointer = pipeline.hoverPoint();
+        if (pointer) {
+          vectorRuntime.editor.extrude(toolContext, viewport.screenToDocument(pointer));
+        }
+      },
       extractPath: () => vectorRuntime.editor.extractPath(),
+      createSelectionFromPath: () => vectorRuntime.editor.createSelectionFromPath(toolContext),
       transformPath: () => vectorRuntime.editor.transformPath(),
       split: () => vectorRuntime.editor.split(),
       join: () => vectorRuntime.editor.join(),

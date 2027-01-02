@@ -63,6 +63,37 @@ afterEach(async () => {
 });
 
 describe('HotkeysSettingsSection conflicts', () => {
+  it('lets Extrude keep the shared E default and saves a replacement independently of Eraser', async () => {
+    await render();
+    await act(() => search().fill('extrude path'));
+    await expect.element(page.getByText('Extrude Path', { exact: true })).toBeVisible();
+    const sharedKeyHint = page.getByText(i18n.t('hotkeys.splineContextOverlap'), { exact: true });
+    await expect.element(sharedKeyHint).toBeVisible();
+    await expect.element(conflictText('Select Eraser Tool')).not.toBeInTheDocument();
+    await act(() => page.getByRole('button', { name: /^e$/i }).click());
+    await act(() => userEvent.keyboard('r'));
+    await act(() => page.getByRole('button', { name: i18n.t('hotkeys.saveEdit'), exact: true }).click());
+    expect(getWorkbenchPreferences().customHotkeys['canvas.extrudePath']).toEqual(['r']);
+    expect(getWorkbenchPreferences().customHotkeys['canvas.tool.eraser']).toBeUndefined();
+    await expect.element(sharedKeyHint).not.toBeInTheDocument();
+  });
+
+  it('lists unassigned Spline Edit commands and allows an overlapping Canvas key', async () => {
+    await render();
+    await act(() => search().fill('Spline Edit'));
+    await expect.element(page.getByText('Spline Edit', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Extrude Path', { exact: true })).toBeVisible();
+    await act(() => search().fill('smooth points'));
+    await expect.element(page.getByText('Spline Edit', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Smooth points', { exact: true })).toBeVisible();
+    await page.screenshot({ path: '../../../artifacts/canvas/spline-edit-shortcuts.png' });
+    await act(() => page.getByRole('button', { name: i18n.t('hotkeys.addHotkey'), exact: true }).click());
+    await act(() => userEvent.keyboard('b'));
+    await expect.element(conflictText('Select Brush Tool')).not.toBeInTheDocument();
+    await act(() => page.getByRole('button', { name: i18n.t('hotkeys.saveEdit'), exact: true }).click());
+    expect(getWorkbenchPreferences().customHotkeys['canvas.splineSmoothPoints']).toEqual(['b']);
+  });
+
   it('rejects the stock Shift+N collision and saves an available New Raster Layer shortcut', async () => {
     await render();
     await act(() => search().fill('new raster layer'));

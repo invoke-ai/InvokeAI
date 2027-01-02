@@ -1,9 +1,18 @@
+import type { CanvasBezierPathContract } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 
 import { Menu, Portal } from '@chakra-ui/react';
 import { MenuActionItem, MenuContent, pointMenuPositioning } from '@platform/ui/Menu';
 import { useNotify } from '@workbench/useNotify';
-import { CopyIcon, PaintBucketIcon, ScanIcon, SquareArrowOutUpRightIcon, Trash2Icon, WavesIcon } from 'lucide-react';
+import {
+  CopyIcon,
+  PaintBucketIcon,
+  ScanIcon,
+  SquareArrowOutUpRightIcon,
+  SquareDashedIcon,
+  Trash2Icon,
+  WavesIcon,
+} from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,7 +23,8 @@ export interface VectorPathMenuTarget {
   x: number;
   y: number;
   layerId: string;
-  pathId: string;
+  path: CanvasBezierPathContract;
+  pointIndex: number | null;
 }
 
 /** Path actions use the point-tool selection and commit through document history. */
@@ -41,14 +51,21 @@ export const VectorPathContextMenu = ({
     },
     [onClose]
   );
-  if (!target || !session || session.layerId !== target.layerId || session.activePathId !== target.pathId) {
+  if (!target || !session || session.layerId !== target.layerId || session.activePathId !== target.path.id) {
     return null;
   }
   const api = engine.layers.vectorEdit;
+  const path = session.paths.find(({ id }) => id === target.path.id);
+  if (!path) {
+    return null;
+  }
+  const canFillPath = path.isClosed && path.points.length >= 3;
+  const pointIndex = target.pointIndex;
+  const canDeletePoint = path === target.path && path.points.length > (path.isClosed ? 3 : 2);
   const label = (key: string) => t(`widgets.layers.vector.${key}`);
   const run = (action: () => void) => () => {
     const live = engine.interaction.get('vectorEditSession');
-    if (live && live.layerId === target.layerId && live.activePathId === target.pathId) {
+    if (live && live.layerId === target.layerId && live.activePathId === target.path.id) {
       action();
     }
     onClose();
@@ -70,10 +87,10 @@ export const VectorPathContextMenu = ({
                 value="trace-path"
                 icon={WavesIcon}
                 label={label('tracePath')}
-                disabled={!session.paths.some((path) => path.id === target.pathId && path.points.length >= 2)}
+                disabled={path.points.length < 2}
                 onSelect={run(async () => {
                   const errorKey = vectorTraceErrorKey(
-                    await engine.layers.traceVectorLayer(target.layerId, target.pathId)
+                    await engine.layers.traceVectorLayer(target.layerId, target.path.id)
                   );
                   if (errorKey) {
                     notify.error(label(errorKey));
@@ -84,12 +101,31 @@ export const VectorPathContextMenu = ({
                 value="fill-path"
                 icon={PaintBucketIcon}
                 label={label('fillPath')}
-                disabled={
-                  !session.paths.some((path) => path.id === target.pathId && path.isClosed && path.points.length >= 3)
-                }
+                disabled={!canFillPath}
                 onSelect={run(async () => {
                   const errorKey = vectorTraceErrorKey(
-                    await engine.layers.fillVectorPath(target.layerId, target.pathId)
+                    await engine.layers.fillVectorPath(target.layerId, target.path.id)
+                  );
+                  if (errorKey) {
+                    notify.error(label(errorKey));
+                  }
+                })}
+              />
+              <MenuActionItem
+                value="create-selection"
+                icon={SquareDashedIcon}
+                label={label('createSelectionFromPath')}
+                disabled={!canFillPath}
+                onSelect={run(api.createSelectionFromPath)}
+              />
+              <MenuActionItem
+                value="create-mask"
+                icon={PaintBucketIcon}
+                label={label('createMaskFromPath')}
+                disabled={!canFillPath}
+                onSelect={run(async () => {
+                  const errorKey = vectorTraceErrorKey(
+                    await engine.layers.createMaskFromVectorPath(target.layerId, target.path.id)
                   );
                   if (errorKey) {
                     notify.error(label(errorKey));
@@ -104,11 +140,21 @@ export const VectorPathContextMenu = ({
               />
               <MenuActionItem value="copy-path" icon={CopyIcon} label={label('copy')} onSelect={run(api.copyPath)} />
               <MenuActionItem
-                value="delete-path"
+                value={pointIndex === null ? 'delete-path' : 'delete-point'}
                 icon={Trash2Icon}
-                label={label('deletePath')}
+                label={label(pointIndex === null ? 'deletePath' : 'deletePoint')}
                 tone="danger"
-                onSelect={run(api.deletePath)}
+                disabled={pointIndex !== null && !canDeletePoint}
+                onSelect={run(() => {
+                  if (pointIndex === null) {
+                    api.deletePath();
+                  } else {
+                    const live = engine.interaction.get('vectorEditSession');
+                    if (live?.paths.find(({ id }) => id === target.path.id) === target.path) {
+                      api.deletePoint(pointIndex);
+                    }
+                  }
+                })}
               />
             </Menu.ItemGroup>
           </MenuContent>

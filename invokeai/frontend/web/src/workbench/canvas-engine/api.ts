@@ -5,8 +5,9 @@
  * application workflows without reversing the core dependency direction.
  */
 export * from './capabilities';
-export { CONTROL_TYPES } from './contracts';
+export { CONTROL_TYPES, type CanvasBezierPathContract } from './contracts';
 export { DEFAULT_VECTOR_GUIDE_COLOR, DEFAULT_VECTOR_STROKE_COLOR, DEFAULT_VECTOR_STROKE_WIDTH } from './contracts';
+export { resolveVectorTaperLength } from './vectorDefaults';
 export {
   controlDetectionInputKey,
   getControlDetectionInput,

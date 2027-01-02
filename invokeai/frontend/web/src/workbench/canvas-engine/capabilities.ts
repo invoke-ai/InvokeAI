@@ -173,6 +173,7 @@ export type PsdExportStatus = 'idle' | 'preparing' | 'serializing' | 'downloadin
 
 export interface CanvasInteractionState {
   vectorEditSession: VectorEditSession | null;
+  vectorStrokePreviewLayerIds: ReadonlySet<string>;
   psdExportStatus: PsdExportStatus;
   activeTool: ToolId;
   bboxGrid: number;
@@ -703,17 +704,40 @@ export type BeginTransformResult =
   | 'ineligible'
   | SubsetOf<CanvasTransactionOutcome, 'busy'>;
 
+export type SplineEditAction =
+  | 'extrude'
+  | 'corner'
+  | 'smooth'
+  | 'symmetric'
+  | 'taper'
+  | 'resetHandles'
+  | 'split'
+  | 'join'
+  | 'smoothPath'
+  | 'smoothPoints'
+  | 'duplicate'
+  | 'extract';
+
 export interface CanvasVectorEditCapability {
+  canRunShortcut(action: SplineEditAction): boolean;
   createLayer(input: { id: string; name?: string }): CanvasVectorLayerContract | null;
   transformPath(): void;
   extractPath(): void;
-  targetContextMenu(screenPoint: Vec2): boolean;
+  createSelectionFromPath(): void;
+  targetContextMenu(screenPoint: Vec2): { pointIndex: number | null } | null;
+  deletePoint(pointIndex: number): void;
   deletePath(): void;
   nudge(dx: number, dy: number): void;
+  resetPointHandles(): void;
+  setPointTaperMarked(marked: boolean): void;
   setPointType(type: 'corner' | 'smooth' | 'symmetric'): void;
   smooth(selectedOnly: boolean): void;
   deleteSelection(): void;
   copyPath(): void;
+  copySelectedPaths(): boolean;
+  pastePaths(): boolean;
+  extrude(): void;
+  canExtrude(): boolean;
   split(): void;
   join(): void;
   canSplit(): boolean;
@@ -739,7 +763,9 @@ export interface CanvasEngineLayerCapability extends CanvasLayerCapability {
   traceVectorLayer(layerId: string, pathId?: string): Promise<VectorTraceResult>;
   traceFillVectorLayer(layerId: string): Promise<VectorTraceResult>;
   fillVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
+  createMaskFromVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
   cancelVectorTrace(): void;
+  setVectorStrokePreview(layerId: string, enabled: boolean): void;
   readonly vectorEdit: CanvasVectorEditCapability;
   applyTransform(): void;
   /** Opens a session even when transform is already active; another layer's session is cancelled first. */

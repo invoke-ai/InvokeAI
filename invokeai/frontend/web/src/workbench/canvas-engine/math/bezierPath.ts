@@ -100,23 +100,21 @@ const syncOppositeHandleForPointType = (point: CanvasBezierPointContract, source
   if (point.type === 'corner') {
     return;
   }
-  if (!sourceHandle) {
-    point[oppositeHandleType] = null;
-    return;
-  }
   if (point.type === 'symmetric') {
-    point[oppositeHandleType] = normalizeHandle(point.anchor, mirrorHandle(point.anchor, sourceHandle));
+    point[oppositeHandleType] = sourceHandle
+      ? normalizeHandle(point.anchor, mirrorHandle(point.anchor, sourceHandle))
+      : null;
     return;
   }
 
   const oppositeHandle = point[oppositeHandleType];
-  const oppositeLength = oppositeHandle
-    ? getDistance(point.anchor, oppositeHandle)
-    : getDistance(point.anchor, sourceHandle);
-  point[oppositeHandleType] = normalizeHandle(
-    point.anchor,
-    getCollinearOppositeHandle(point.anchor, sourceHandle, oppositeLength) ?? point.anchor
-  );
+  if (sourceHandle && oppositeHandle) {
+    point[oppositeHandleType] = getCollinearOppositeHandle(
+      point.anchor,
+      sourceHandle,
+      getDistance(point.anchor, oppositeHandle)
+    );
+  }
 };
 
 export const setBezierPointType = (

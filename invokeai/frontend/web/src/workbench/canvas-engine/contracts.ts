@@ -299,6 +299,7 @@ export interface CanvasBezierPointContract {
   inHandle: { x: number; y: number } | null;
   outHandle: { x: number; y: number } | null;
   type: 'corner' | 'smooth' | 'symmetric';
+  taperMarked?: boolean;
 }
 
 export interface CanvasBezierPathContract {
@@ -323,6 +324,11 @@ export interface CanvasVectorLayerContract extends CanvasLayerBaseContract {
   strokeEnabled?: boolean;
   traceTaperEnds?: boolean;
   traceTaper?: number;
+
+  traceTaperLengthUnit?: 'percent' | 'width';
+  traceTaperMode?: 'off' | 'all' | 'marked';
+  traceTaperMinWidth?: number;
+  strokeOpacity?: number;
   isHidden?: boolean;
 }
 
@@ -458,7 +464,7 @@ export interface CanvasDocumentContractV3 {
    * possibly lower, version until the next mutation; the state's version and the project's compatibility floor stay
    * put meanwhile.
    */
-  version: 3 | 4 | 5 | 6 | 7 | 8;
+  version: 3 | 4 | 5 | 6 | 7 | 8 | 9;
   width: number;
   height: number;
   background: 'transparent' | { color: string };
@@ -492,7 +498,7 @@ export interface CanvasStateContractV3 {
    * 7 vector geometry and layer appearance, 8 Diagonal Left raster regenerate regions). Sticky:
    * removing that content never lowers it.
    */
-  version: 3 | 4 | 5 | 6 | 7 | 8;
+  version: 3 | 4 | 5 | 6 | 7 | 8 | 9;
   document: CanvasDocumentContractV3;
   /** Wholesale-replacement counter; the mirror clears pixel history on change, even with reused ids. */
   documentRevision: number;

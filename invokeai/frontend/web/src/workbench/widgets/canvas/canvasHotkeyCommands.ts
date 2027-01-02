@@ -5,6 +5,7 @@ import type {
   CanvasEngine,
   DocumentRefusal,
   LayerStackMoveKind,
+  SplineEditAction,
   StructuralCommitResult,
   ToolId,
 } from '@workbench/canvas-engine/api';
@@ -17,6 +18,7 @@ import {
   isNodeHidden,
   isOverlayStack,
 } from '@workbench/canvas-engine/api';
+import { SPLINE_EDIT_HOTKEYS } from '@workbench/hotkeys/catalog';
 import {
   CANVAS_HISTORY_HOTKEYS,
   CANVAS_MERGE_DOWN_HOTKEY,
@@ -45,6 +47,12 @@ import {
 /** Keys that act only while the Canvas itself holds focus; rows and fields own them elsewhere. */
 export const CANVAS_ONLY_HOTKEYS = [
   ...CANVAS_HISTORY_HOTKEYS,
+  ...SPLINE_EDIT_HOTKEYS.map(([id, titleKey, keys]): HotkeyTableEntry => [
+    id,
+    titleKey,
+    keys,
+    { ignoreRepeat: true, preferWhenAvailable: true },
+  ]),
   // With several results staged or generating `alt+[` / `alt+]` step through them; otherwise they walk the layers.
   ['canvas.prevEntity', 'widgets.canvas.commands.previousEntity', ['alt+[']],
   ['canvas.nextEntity', 'widgets.canvas.commands.nextEntity', ['alt+]']],
@@ -83,6 +91,10 @@ export const CANVAS_ONLY_HOTKEYS = [
   ['canvas.flipHorizontal', 'widgets.transform.flipHorizontal', []],
   ['canvas.flipVertical', 'widgets.transform.flipVertical', []],
 ] as const satisfies readonly HotkeyTableEntry[];
+
+const splineActions = new Map<string, SplineEditAction>(SPLINE_EDIT_HOTKEYS.map(([id, , , , action]) => [id, action]));
+
+export const getSplineHotkeyAction = (id: string): SplineEditAction | undefined => splineActions.get(id);
 
 const FLIP_LABEL_KEYS = {
   horizontal: 'widgets.transform.flipHorizontal',
@@ -165,8 +177,58 @@ export interface CanvasHotkeyContext extends Omit<CanvasToolCommandContext, 'eng
   readonly t: (key: string) => string;
 }
 
+const executeSplineHotkey = (action: SplineEditAction, engine: CanvasEngine): void => {
+  const api = engine.layers.vectorEdit;
+  switch (action) {
+    case 'extrude':
+      api.extrude();
+      break;
+    case 'corner':
+    case 'smooth':
+    case 'symmetric':
+      api.setPointType(action);
+      break;
+    case 'taper': {
+      const session = engine.interaction.get('vectorEditSession');
+      if (session?.selectedPoints.length) {
+        const allMarked = session.selectedPoints.every(
+          ({ pathId, pointIndex }) => session.paths.find(({ id }) => id === pathId)?.points[pointIndex]?.taperMarked
+        );
+        api.setPointTaperMarked(!allMarked);
+      }
+      break;
+    }
+    case 'resetHandles':
+      api.resetPointHandles();
+      break;
+    case 'split':
+      api.split();
+      break;
+    case 'join':
+      api.join();
+      break;
+    case 'smoothPath':
+    case 'smoothPoints':
+      api.smooth(action === 'smoothPoints');
+      break;
+    case 'duplicate':
+      api.copyPath();
+      break;
+    case 'extract':
+      api.extractPath();
+      break;
+  }
+};
+
 export const executeCanvasHotkeyCommand = (commandId: string, ctx: CanvasHotkeyContext): void => {
   const { dispatch, document, engine, t } = ctx;
+  const splineAction = getSplineHotkeyAction(commandId);
+  if (splineAction) {
+    if (engine?.layers.vectorEdit.canRunShortcut(splineAction)) {
+      executeSplineHotkey(splineAction, engine);
+    }
+    return;
+  }
   if (commandId === 'canvas.deleteSelected' && engine?.interaction.get('vectorEditSession')) {
     engine.layers.vectorEdit.deleteSelection();
     return;

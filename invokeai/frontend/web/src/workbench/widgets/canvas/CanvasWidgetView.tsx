@@ -8,7 +8,7 @@ import { Box } from '@chakra-ui/react';
 import { useDndMonitor, type DragEndEvent } from '@dnd-kit/core';
 import { classifyGalleryUpload } from '@features/gallery/contracts';
 import { useQueueItemProgressImage } from '@features/queue/react';
-import { ClipboardUnavailableError, copyImage } from '@platform/browser/clipboard';
+import { ClipboardUnavailableError, copyImage, copyText } from '@platform/browser/clipboard';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useNativeFileDrag } from '@platform/react/useNativeFileDrag';
 import { useQueryClient } from '@tanstack/react-query';
@@ -51,7 +51,7 @@ import { CanvasEditRefusalNotices } from './CanvasEditRefusalNotices';
 import { CanvasFrameLockFeed } from './CanvasFrameLockFeed';
 import { CanvasFrameSizeReadout } from './CanvasFrameSizeReadout';
 import { CanvasGlobalContextMenu } from './CanvasGlobalContextMenu';
-import { CANVAS_ONLY_HOTKEYS, executeCanvasHotkeyCommand } from './canvasHotkeyCommands';
+import { CANVAS_ONLY_HOTKEYS, executeCanvasHotkeyCommand, getSplineHotkeyAction } from './canvasHotkeyCommands';
 import { findCanvasImageDropDestination, resolveCanvasImageDrop, type CanvasImageDropData } from './canvasImageDnd';
 import { CanvasImageDropOverlay } from './CanvasImageDropOverlay';
 import { CanvasSaveToGallerySubmenu } from './CanvasSaveToGallerySubmenu';
@@ -127,8 +127,13 @@ const CanvasHotkeyRegistration = ({
   commands,
   hotkeys,
   execute,
+  engine,
   t,
-}: Pick<WidgetRuntimeApi, 'commands' | 'hotkeys'> & { execute: (commandId: string) => void; t: TFunction }) => {
+}: Pick<WidgetRuntimeApi, 'commands' | 'hotkeys'> & {
+  execute: (commandId: string) => void;
+  engine: CanvasEngineHandle | null;
+  t: TFunction;
+}) => {
   const executeCommand = useEffectEvent(execute);
   // useMountEffect is the repository's mount/unmount effect boundary.
   /* eslint-disable react-hooks/rules-of-hooks */
@@ -136,6 +141,7 @@ const CanvasHotkeyRegistration = ({
     const entries: readonly HotkeyTableEntry[] = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS];
     const disposers = entries.flatMap(([id, titleKey, defaultKeys, options]) => {
       const title = t(titleKey);
+      const splineAction = getSplineHotkeyAction(id);
       return [
         commands.register({ handler: () => executeCommand(id), id, title }),
         hotkeys.register({
@@ -145,6 +151,7 @@ const CanvasHotkeyRegistration = ({
           id,
           title,
           ...options,
+          ...(splineAction ? { when: () => engine?.layers.vectorEdit.canRunShortcut(splineAction) ?? false } : {}),
         }),
       ];
     });
@@ -274,7 +281,10 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       const x = keyboard ? bounds.left + bounds.width / 2 : clientX;
       const y = keyboard ? bounds.top + bounds.height / 2 : clientY;
       // Keyboard invocation acts on the current path; only a pointer invocation retargets by geometry.
-      if (keyboard || engine?.layers.vectorEdit.targetContextMenu({ x: x - bounds.left, y: y - bounds.top })) {
+      const hit = keyboard
+        ? null
+        : engine?.layers.vectorEdit.targetContextMenu({ x: x - bounds.left, y: y - bounds.top });
+      if (keyboard || hit) {
         const edit = engine?.interaction.get('vectorEditSession');
         if (edit?.activePathId) {
           const focused = surface.ownerDocument.activeElement;
@@ -282,8 +292,11 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
             vectorMenuReturnFocus.current = focused;
           }
           setContextMenuTarget(null);
-          setVectorMenuTarget({ x, y, layerId: edit.layerId, pathId: edit.activePathId });
-          return;
+          const path = edit.paths.find(({ id }) => id === edit.activePathId);
+          if (path) {
+            setVectorMenuTarget({ x, y, layerId: edit.layerId, path, pointIndex: hit?.pointIndex ?? null });
+            return;
+          }
         }
       }
       setContextMenuTarget(
@@ -370,6 +383,8 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     [canvasCommands, engine, notifications, queries, t]
   );
 
+  const [pathMarkers] = useState(() => new WeakMap<CanvasEngineHandle, Promise<boolean>>());
+
   /** The engine produces selected pixels; widget code owns system clipboard writes and optional cutting. */
   const copySelection = useCallback(
     (cut: boolean) => {
@@ -377,9 +392,23 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       if (!mountedEngine) {
         return;
       }
+      if (!cut && mountedEngine.layers.vectorEdit.copySelectedPaths()) {
+        // Replace a previous system image so the most recent Canvas copy wins. Geometry stays in the Canvas clipboard.
+        pathMarkers.set(
+          mountedEngine,
+          copyText('InvokeAI vector paths').then(
+            () => true,
+            () => false
+          )
+        );
+        return;
+      }
       void (async () => {
         try {
-          await copyCanvasSelection(mountedEngine.selection, cut, copyImage);
+          await copyCanvasSelection(mountedEngine.selection, cut, async (blob) => {
+            await copyImage(blob);
+            pathMarkers.delete(mountedEngine);
+          });
         } catch (error) {
           notifications.add({
             kind: 'error',
@@ -389,20 +418,36 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         }
       })();
     },
-    [engine, notifications, t]
+    [engine, notifications, pathMarkers, t]
   );
 
-  /** Pastes an image off the system clipboard as a new layer. */
   const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
       return;
     }
+    const layerId = mountedEngine.document.getDocument()?.selectedLayerId;
+    const marker = pathMarkers.get(mountedEngine);
+    const isCurrent = () =>
+      mountedEngine.lifecycle.getLifecycleState() === 'active' &&
+      queries.getSnapshot().activeProject.id === projectId &&
+      mountedEngine.document.getDocument()?.selectedLayerId === layerId &&
+      pathMarkers.get(mountedEngine) === marker;
     void (async () => {
+      // A refused marker write leaves an older image on the system clipboard.
+      if (marker) {
+        const written = await marker;
+        if (!isCurrent() || (!written && mountedEngine.layers.vectorEdit.pastePaths())) {
+          return;
+        }
+      }
       let blob: Blob | null;
       try {
         blob = await readClipboardImage();
       } catch (error) {
+        if (!isCurrent() || mountedEngine.layers.vectorEdit.pastePaths()) {
+          return;
+        }
         // A missing clipboard API (plain HTTP) gets its reason; an item that fails to yield its image does not.
         notifications.add({
           kind: 'error',
@@ -411,10 +456,17 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         });
         return;
       }
+      if (!isCurrent()) {
+        return;
+      }
       if (!blob) {
+        mountedEngine.layers.vectorEdit.pastePaths();
         return;
       }
       const pixels = await decodeImageBlob(blob);
+      if (!isCurrent()) {
+        return;
+      }
       if (!pixels) {
         notifications.add({ kind: 'error', title: t('widgets.canvas.clipboard.pasteFailed') });
         return;
@@ -425,7 +477,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         reportLayerOperation(result.status, notify.error, t);
       }
     })();
-  }, [engine, notifications, notify.error, t]);
+  }, [engine, notifications, notify.error, pathMarkers, projectId, queries, t]);
 
   useDndMonitor({ onDragEnd: handleCanvasImageDrop });
 
@@ -514,10 +566,13 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
       {...fileDragHandlers}
     >
       <CanvasHotkeyRegistration
-        key={[runtime.commands, runtime.hotkeys, t].map(hotkeyRegistrationKey).join(':')}
+        key={[runtime.commands, runtime.hotkeys, t, engine]
+          .map((identity) => (identity ? hotkeyRegistrationKey(identity) : 0))
+          .join(':')}
         commands={runtime.commands}
         hotkeys={runtime.hotkeys}
         execute={executeCanvasHotkey}
+        engine={engine}
         t={t}
       />
       {engine ? (

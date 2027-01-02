@@ -170,6 +170,10 @@ void i18n.use(initReactI18next).init({
               select: 'Select {{name}}',
               showModifiers: 'Show modifiers',
               showOnCanvas: 'Show on canvas',
+              showVectorGuides: 'Show vector guides',
+              hideVectorGuides: 'Hide vector guides',
+              enableVectorLayer: 'Enable vector layer',
+              disableVectorLayer: 'Disable vector layer',
               toggleLock: 'Toggle lock',
               toggleActive: 'Toggle layer active',
               toggleVisibility: 'Toggle visibility',
@@ -639,6 +643,20 @@ describe('LayersTree selection, surfaces and structure', () => {
       const { contributionEnabled, documentHidden, layer } = leaf(id);
       return { contributionEnabled, documentHidden, isEnabled: layer.isEnabled, isHidden: isNodeHidden(layer) };
     };
+
+    it('keeps the vector guide eye off when the layer dot is turned off and on', async () => {
+      await renderTree([layerContract('vector', 'vector', { name: 'Spline' })]);
+      const eye = control('vector', 'Show vector guides');
+      const dot = control('vector', 'Enable vector layer');
+
+      await act(() => userEvent.click(eye));
+      expect(state('vector')).toMatchObject({ isEnabled: true, isHidden: true });
+      await act(() => userEvent.click(dot));
+      expect(state('vector')).toMatchObject({ isEnabled: false, isHidden: true });
+      await act(() => userEvent.click(dot));
+      expect(state('vector')).toMatchObject({ isEnabled: true, isHidden: true });
+      expect(eye).toHaveAttribute('aria-pressed', 'false');
+    });
 
     it('drives an overlay group from its own dot and eye, and shows its members gated by it', async () => {
       await renderTree([

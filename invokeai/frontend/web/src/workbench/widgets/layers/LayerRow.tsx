@@ -284,6 +284,19 @@ const LayerRowComponent = ({
 
   // Overlay rows (control, inpaint and regional layers, and groups in those stacks) can hide on the canvas alone.
   const overlay = isOverlayStack(vm.stack);
+  const vector = vm.stack === 'vector';
+  const showOverlayLabel = t(
+    vector ? 'widgets.layers.actions.showVectorGuides' : 'widgets.layers.actions.showOnCanvas'
+  );
+  const hideOverlayLabel = t(
+    vector ? 'widgets.layers.actions.hideVectorGuides' : 'widgets.layers.actions.hideOnCanvas'
+  );
+  const enableOverlayLabel = t(
+    vector ? 'widgets.layers.actions.enableVectorLayer' : 'widgets.layers.actions.useInGeneration'
+  );
+  const disableOverlayLabel = t(
+    vector ? 'widgets.layers.actions.disableVectorLayer' : 'widgets.layers.actions.excludeFromGeneration'
+  );
   const hiddenByAncestor = vm.documentHidden && !isNodeHidden(node);
   const lockedByAncestor = vm.effectiveLocked && !node.isLocked;
   const disabledByAncestor = !vm.contributionEnabled && node.isEnabled;
@@ -451,19 +464,18 @@ const LayerRowComponent = ({
             left of its New button, so eyes and locks each form one column at every depth. */}
         <HStack flexShrink="0" gap={LAYER_PANEL_CONTROL_GAP} onClick={stopPropagation} onMouseDown={keepRowFocus}>
           {overlay ? (
-            // Overlays keep two axes: the dot says whether the layer takes part in generation (off, it is neither drawn
-            // nor generated) and the eye only whether it is drawn, so a mask can be out of view yet still used.
+            // The dot controls contribution and the eye controls overlay visibility independently.
             <>
               <LayerActiveDot
                 checked={node.isEnabled}
                 disabled={editingLocked}
-                gatedReason={disabledByAncestor ? t('widgets.layers.actions.groupExcluded') : null}
-                label={t('widgets.layers.actions.useInGeneration')}
-                tooltip={
-                  node.isEnabled
-                    ? t('widgets.layers.actions.excludeFromGeneration')
-                    : t('widgets.layers.actions.useInGeneration')
+                gatedReason={
+                  disabledByAncestor
+                    ? t(vector ? 'widgets.layers.actions.groupDisabled' : 'widgets.layers.actions.groupExcluded')
+                    : null
                 }
+                label={enableOverlayLabel}
+                tooltip={node.isEnabled ? disableOverlayLabel : enableOverlayLabel}
                 onCheckedChange={handleSetEnabled}
               />
               <Tooltip
@@ -471,15 +483,14 @@ const LayerRowComponent = ({
                   hiddenByAncestor
                     ? t('widgets.layers.actions.groupHidden')
                     : vm.documentHidden
-                      ? t('widgets.layers.actions.showOnCanvas')
-                      : t('widgets.layers.actions.hideOnCanvas')
+                      ? showOverlayLabel
+                      : hideOverlayLabel
                 }
               >
                 <IconButton
-                  aria-label={t('widgets.layers.actions.showOnCanvas')}
+                  aria-label={showOverlayLabel}
                   aria-pressed={!vm.documentHidden}
-                  // Out of generation the layer is not drawn either; the eye keeps its own state, dimmed, for when the
-                  // dot comes back on.
+                  // Dim the eye while the dot is off and keep its visibility state.
                   color={vm.contributionEnabled && !vm.documentHidden ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked || hiddenByAncestor}
                   size="sm"

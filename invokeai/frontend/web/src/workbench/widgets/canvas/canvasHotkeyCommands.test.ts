@@ -97,6 +97,10 @@ const createEngine = (interaction: Partial<CanvasInteractionState> = {}) => {
       beginTransform: vi.fn((): BeginTransformResult => 'started'),
       mergeLayerDown: vi.fn((): Promise<MergeDownResult> => Promise.resolve('merged')),
       nudgeSelectedLayer: vi.fn(() => ({ status: 'committed' as const })),
+      vectorEdit: {
+        copySelectedPaths: vi.fn(() => false),
+        pastePaths: vi.fn(() => false),
+      },
     },
     selection: {
       deselect: vi.fn(),
@@ -471,29 +475,48 @@ describe('new raster layer', () => {
 });
 
 describe('registration tables', () => {
-  const allEntries = [...CANVAS_COMPANION_HOTKEYS, ...CANVAS_ONLY_HOTKEYS, ...CANVAS_HEADER_HOTKEYS];
+  const allEntries: readonly HotkeyTableEntry[] = [
+    ...CANVAS_COMPANION_HOTKEYS,
+    ...CANVAS_ONLY_HOTKEYS,
+    ...CANVAS_HEADER_HOTKEYS,
+  ];
 
   it('mirrors registered defaults and repeat policy in the Canvas catalog', () => {
     const catalogDefaults = Object.fromEntries(
       firstPartyHotkeyCatalog
-        .filter((hotkey) => hotkey.category === 'canvas')
-        .map((hotkey) => [hotkey.id, { defaultKeys: hotkey.defaultKeys, ignoreRepeat: hotkey.ignoreRepeat }])
+        .filter((hotkey) => hotkey.category === 'canvas' || hotkey.category === 'splineEdit')
+        .map(({ id, defaultKeys, ignoreRepeat, preferWhenAvailable }) => [
+          id,
+          { defaultKeys, ignoreRepeat, preferWhenAvailable },
+        ])
     );
     const registeredDefaults = Object.fromEntries(
-      (allEntries as readonly HotkeyTableEntry[]).map(([id, , keys, options]) => [
+      allEntries.map(([id, , keys, options]) => [
         id,
-        { defaultKeys: [...keys], ignoreRepeat: options?.ignoreRepeat },
+        {
+          defaultKeys: [...keys],
+          ignoreRepeat: options?.ignoreRepeat,
+          preferWhenAvailable: options?.preferWhenAvailable,
+        },
       ])
     );
 
     expect(registeredDefaults).toEqual(catalogDefaults);
   });
 
-  it('never gives two entries the same id or default chord', () => {
+  it('uses unique ids and makes shared Canvas defaults contextual', () => {
     const ids = allEntries.map(([id]) => id);
     const chords = allEntries.flatMap(([, , keys]) => keys);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(chords.filter((chord, index) => chords.indexOf(chord) !== index)).toEqual([]);
+    expect(chords.filter((chord, index) => chords.indexOf(chord) !== index).sort()).toEqual(['e', 's', 't']);
+    for (const chord of ['e', 's', 't']) {
+      const entries = allEntries.filter(([, , keys]) => (keys as readonly string[]).includes(chord));
+      expect(entries.filter(([, , , options]) => options?.preferWhenAvailable)).toHaveLength(1);
+    }
+    expect(allEntries.filter(([, , keys]) => (keys as readonly string[]).includes('e')).map(([id]) => id)).toEqual([
+      'canvas.tool.eraser',
+      'canvas.extrudePath',
+    ]);
     expect(chords).toEqual(expect.arrayContaining(['mod+1', 'mod+2', 'mod+3', 'mod+4', 'mod+z', 'shift+t']));
   });
 });

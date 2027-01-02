@@ -273,6 +273,7 @@ export const joinVectorPathEndpoints = (
         inHandle: translateHandle(lastPoint.inHandle, lastPoint.anchor, targetPoint.anchor),
         outHandle: translateHandle(firstPoint.outHandle, firstPoint.anchor, targetPoint.anchor),
         type: targetPoint.type,
+        ...(firstPoint.taperMarked || lastPoint.taperMarked ? { taperMarked: true } : {}),
       };
       setBezierPointType(joinedPoint, joinedPoint.type, targetPointIndex === 0 ? 'outHandle' : 'inHandle');
       sourcePath.points = [joinedPoint, ...sourcePath.points.slice(1, -1)];
@@ -301,6 +302,7 @@ export const joinVectorPathEndpoints = (
       inHandle: translateHandle(sourceEndPoint.inHandle, sourceEndPoint.anchor, targetStartPoint.anchor),
       outHandle: targetStartPoint.outHandle,
       type: targetStartPoint.type,
+      ...(sourceEndPoint.taperMarked || targetStartPoint.taperMarked ? { taperMarked: true } : {}),
     };
     setBezierPointType(joinedPoint, joinedPoint.type, 'outHandle');
     return {

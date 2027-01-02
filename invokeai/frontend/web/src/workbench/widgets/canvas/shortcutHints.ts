@@ -30,6 +30,7 @@ export const getCanvasShortcutHints = ({
   hasTransform,
   hasSelection,
   canUndo,
+  canExtrude,
   operation,
   samVisual,
 }: {
@@ -39,6 +40,7 @@ export const getCanvasShortcutHints = ({
   hasTransform: boolean;
   hasSelection: boolean;
   canUndo: boolean;
+  canExtrude?: boolean;
   operation: 'filter' | 'select-object' | null;
   samVisual: boolean;
 }): ShortcutHintSnapshot => {
@@ -60,6 +62,15 @@ export const getCanvasShortcutHints = ({
       CANCEL,
       gesture('constrainTransform', ['shift'], 'drag'),
       gesture('scaleCenter', ['alt'], 'handleDrag')
+    );
+  } else if (tool === 'spline') {
+    if (canExtrude) {
+      hints.push({ commandId: 'canvas.extrudePath' }, CANCEL);
+    }
+    hints.push(
+      gesture('addContour', ['ctrl'], 'click'),
+      gesture('invertGridSnap', ['ctrl'], 'drag'),
+      gesture('snapToPixels', ['shift'], 'drag')
     );
   } else if (tool === 'marquee') {
     hints.push(
@@ -151,6 +162,7 @@ export const createCanvasShortcutHintSource = (
       const nextInputs = {
         activeTool: engine.interaction.get('activeTool'),
         canUndo: engine.interaction.get('canUndo'),
+        canExtrude: engine.layers.vectorEdit.canExtrude(),
         hasSelection: engine.interaction.get('hasSelection'),
         hasTransform:
           engine.interaction.get('transformSession') !== null || engine.interaction.get('hasFloatingSelection'),
@@ -170,8 +182,16 @@ export const createCanvasShortcutHintSource = (
       return snapshot;
     },
     subscribe: (listener) => {
+      let canExtrude = engine.layers.vectorEdit.canExtrude();
       const unsubscribes = [
         ...HINT_STATE_KEYS.map((key) => engine.interaction.subscribe(key, listener)),
+        engine.interaction.subscribe('vectorEditSession', () => {
+          const next = engine.layers.vectorEdit.canExtrude();
+          if (next !== canExtrude) {
+            canExtrude = next;
+            listener();
+          }
+        }),
         operations.subscribeOperation(listener),
         operations.subscribeSamSession(listener),
       ];

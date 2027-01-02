@@ -262,6 +262,7 @@ const zCanvasLayer = z.discriminatedUnion('type', [
             inHandle: zCoordinate.nullable(),
             outHandle: zCoordinate.nullable(),
             type: z.enum(['corner', 'smooth', 'symmetric']),
+            taperMarked: z.boolean().optional().catch(undefined),
           })
         ),
       })
@@ -282,7 +283,11 @@ const zCanvasLayer = z.discriminatedUnion('type', [
     strokeWidth: z.number().int().min(1).max(600),
     strokeEnabled: z.boolean().optional().catch(undefined),
     traceTaperEnds: z.boolean().optional().catch(undefined),
-    traceTaper: z.number().int().min(1).max(500).optional().catch(undefined),
+    traceTaper: z.number().int().min(0).max(500).optional().catch(undefined),
+    traceTaperLengthUnit: z.enum(['percent', 'width']).optional().catch(undefined),
+    traceTaperMode: z.enum(['off', 'all', 'marked']).optional().catch(undefined),
+    traceTaperMinWidth: z.number().int().min(0).max(100).optional().catch(undefined),
+    strokeOpacity: z.number().int().min(0).max(100).optional().catch(undefined),
   }),
   zLayerBase.extend({
     // A pre-stack adjustments OBJECT is dropped rather than failing the document.
@@ -469,7 +474,39 @@ const rasterRegionRequiresV8 = (node: Record<string, unknown>): boolean =>
   isRecord(node.inpaint.fill) &&
   node.inpaint.fill.style === 'diagonal_left';
 
+// A v8 reader would strip these appearance fields and drop a zero taper length.
+const VECTOR_APPEARANCE_KEYS = [
+  'strokeOpacity',
+  'traceTaperLengthUnit',
+  'traceTaperMode',
+  'traceTaperMinWidth',
+] as const;
+
+const pathTaperMarks = new WeakMap<object, boolean>();
+
+const hasTaperMark = (path: unknown): boolean => {
+  if (!isRecord(path) || !Array.isArray(path.points)) {
+    return false;
+  }
+  const cached = pathTaperMarks.get(path.points);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const required = path.points.some((point: unknown) => isRecord(point) && point.taperMarked !== undefined);
+  pathTaperMarks.set(path.points, required);
+  return required;
+};
+
+const vectorAppearanceRequiresV9 = (node: Record<string, unknown>): boolean =>
+  node.type === 'vector' &&
+  (VECTOR_APPEARANCE_KEYS.some((key) => node[key] !== undefined) ||
+    node.traceTaper === 0 ||
+    (Array.isArray(node.paths) && node.paths.some(hasTaperMark)));
+
 const ownSchemaRequirement = (node: Record<string, unknown>): CanvasSchemaVersion => {
+  if (vectorAppearanceRequiresV9(node)) {
+    return 9;
+  }
   if (rasterRegionRequiresV8(node)) {
     return 8;
   }
@@ -485,7 +522,7 @@ const ownSchemaRequirement = (node: Record<string, unknown>): CanvasSchemaVersio
 /**
  * The newest schema a node or any descendant needs. v4: custom-font typography. v5: a noise or spatial adjustment,
  * enabled or not, which a v4 reader would drop. v6: control derivation fields. v8: a Diagonal Left raster regenerate
- * region.
+ * region. v9: enhanced vector stroke appearance.
  */
 const nodeSchemaRequirement = (node: unknown): CanvasSchemaVersion => {
   if (!isRecord(node)) {

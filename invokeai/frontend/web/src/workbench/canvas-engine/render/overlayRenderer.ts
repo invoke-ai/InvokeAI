@@ -1,6 +1,10 @@
 /** Overlays draw in CSS pixels under a DPR base transform, so chrome stays constant at any zoom, matching hit tests. */
 
-import type { ParametricShapeKind } from '@workbench/canvas-engine/contracts';
+import type {
+  CanvasBezierPathContract,
+  CanvasVectorLayerContract,
+  ParametricShapeKind,
+} from '@workbench/canvas-engine/contracts';
 import type { Mat2d, Rect, Vec2 } from '@workbench/canvas-engine/types';
 
 import { applyToPoint, getScale, invert, multiply } from '@workbench/canvas-engine/math/mat2d';
@@ -82,7 +86,14 @@ export interface RectShapePreview {
   kind: ParametricShapeKind;
 }
 
+export interface VectorStrokePreview {
+  layer: CanvasVectorLayerContract;
+  paths: readonly CanvasBezierPathContract[];
+  matrix: Mat2d;
+}
+
 export interface OverlayState {
+  vectorStrokePreviews?: readonly VectorStrokePreview[];
   vectorEdit?: VectorEditOverlay | null;
   vectorGuides?: readonly VectorGuideLayer[];
   vectorShapePreview?: VectorShapePreview | null;

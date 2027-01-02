@@ -44,6 +44,8 @@ it('edits and undoes layer appearance independently of another vector layer and 
     ...createVectorLayer({ id: 'a', name: 'A' }),
     strokeColor: '#ff0000',
     strokeWidth: 17,
+    traceTaperEnds: true,
+    traceTaper: 500,
     fillColor: '#abcdef',
     fillEnabled: true,
   };
@@ -51,6 +53,8 @@ it('edits and undoes layer appearance independently of another vector layer and 
     ...createVectorLayer({ id: 'b', name: 'B' }),
     strokeColor: '#0000ff',
     strokeWidth: 3,
+    traceTaperEnds: false,
+    traceTaper: 50,
     fillColor: '#00ff00',
     fillEnabled: true,
   };
@@ -89,6 +93,27 @@ it('edits and undoes layer appearance independently of another vector layer and 
       </I18nextProvider>
     )
   );
+  const livePreview = page.getByRole('button', { name: 'Live stroke preview', exact: true });
+  const beforePreview = document();
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
+  const strokeToggle = page.getByRole('button', { name: 'Stroke', exact: true });
+  const eyeBounds = livePreview.element().getBoundingClientRect();
+  const strokeBounds = strokeToggle.element().getBoundingClientRect();
+  expect(eyeBounds.right).toBeLessThanOrEqual(strokeBounds.left);
+  expect(eyeBounds.top + eyeBounds.height / 2).toBeCloseTo(strokeBounds.top + strokeBounds.height / 2);
+  await act(() => livePreview.click());
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
+  expect(document()).toBe(beforePreview);
+
+  const opacity = page.getByRole('slider', { name: 'Stroke opacity', exact: true });
+  await expect.element(opacity).toHaveAttribute('aria-valuenow', '100');
+  expect(opacity.element().getBoundingClientRect().right).toBeLessThan(eyeBounds.left);
+  await opacity.element().focus();
+  await act(() => userEvent.keyboard('{ArrowLeft}'));
+  expect(layer('a').strokeOpacity).toBe(99);
+  await act(() => liveEngine.history.undo());
+  expect(layer('a').strokeOpacity).toBeUndefined();
+
   const brush = liveEngine.interaction.get('brushOptions');
   const width = page.getByRole('slider', { name: 'Stroke width', exact: true });
   await expect.element(width).toHaveAttribute('aria-valuenow', '17');
@@ -134,10 +159,31 @@ it('edits and undoes layer appearance independently of another vector layer and 
 
   await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'b' }));
   await expect.element(width).toHaveAttribute('aria-valuenow', '3');
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
+  await act(() => livePreview.click());
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
   await act(() => liveEngine.interaction.set('brushOptions', { ...brush, color: '#ff00ff', size: 80 }));
   expect(layer('a').strokeColor).toBe(previewed);
   expect(layer('a').strokeWidth).toBe(18);
   expect(layer('b')).toEqual(b);
   await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'a' }));
   await expect.element(width).toHaveAttribute('aria-valuenow', '18');
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
+  await act(() => livePreview.click());
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'false');
+  await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'b' }));
+  await expect.element(livePreview).toHaveAttribute('aria-pressed', 'true');
+
+  const taperLength = page.getByRole('slider', { name: 'Taper length', exact: true });
+  await act(() => page.getByText('Ends', { exact: true }).click());
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '3×');
+  await act(() => store.commands.canvas.apply(project.id, { type: 'setCanvasSelectedLayer', id: 'a' }));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '30×');
+  await taperLength.element().focus();
+  await act(() => userEvent.keyboard('{ArrowLeft}'));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '29.9×');
+  await act(() => userEvent.keyboard('{ArrowRight}'));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '29.9×');
+  await act(() => userEvent.keyboard('{End}{ArrowRight}'));
+  await expect.element(taperLength).toHaveAttribute('aria-valuetext', '10×');
 });

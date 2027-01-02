@@ -1,7 +1,7 @@
 import type { WidgetRegion } from '@workbench/layoutContracts';
 import type { WidgetContributionSource, WidgetInstanceId, WidgetTypeId } from '@workbench/widgetContracts';
 
-export type HotkeyCategory = 'app' | 'canvas' | 'gallery' | 'queue' | 'viewer' | 'workflows';
+export type HotkeyCategory = 'app' | 'canvas' | 'gallery' | 'queue' | 'splineEdit' | 'viewer' | 'workflows';
 
 export type HotkeyScope =
   | { kind: 'global' }
@@ -24,6 +24,8 @@ export interface HotkeyDefinition {
   allowInModal?: boolean;
   /** A held key's auto-repeat does not run the command again: for commands that act once per press, such as a cancel. */
   ignoreRepeat?: boolean;
+  when?: () => boolean;
+  preferWhenAvailable?: boolean;
   /** Claim the key only while the press targets an element matching this selector; elsewhere it keeps its meaning. */
   targetSelector?: string;
   unavailableReason?: string;

@@ -4,6 +4,7 @@ import type { FloatingSelection } from '@workbench/canvas-engine/selection/float
 import type { Mat2d, ToolId } from '@workbench/canvas-engine/types';
 
 import { stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
+import { createVectorLayer } from '@workbench/canvas-engine/document/vectorLayerFactories';
 import { createEngineStores } from '@workbench/canvas-engine/engineStores';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -136,6 +137,78 @@ describe('the transform frame', () => {
     } as unknown as FloatingSelection;
     expect(describeOverlay().transformFrame).toMatchObject({ corners: expect.any(Array) });
   });
+});
+
+it('applies vector layer opacity to spline nodes and handles only', () => {
+  const vector = { ...createVectorLayer({ id: 'spline', name: 'Spline' }), opacity: 0.4 };
+  const doc = documentOf([], { selectedLayerId: vector.id, stacks: stacksFrom([vector]) });
+  harness.state.tool = 'spline';
+  harness.stores.vectorEditSession.set({
+    layerId: vector.id,
+    paths: vector.paths,
+    activePathId: null,
+    selectedPoints: [],
+    canSplit: false,
+    canJoin: false,
+    selectionRect: null,
+    pathTransform: {
+      rect: { x: 0, y: 0, width: 10, height: 10 },
+      transform: vector.transform,
+    },
+  });
+
+  const overlay = describeOverlay(doc);
+  expect(overlay.vectorEdit?.opacity).toBe(0.4);
+  expect(overlay.transformFrame).toMatchObject({ corners: expect.any(Array) });
+  expect(overlay.transformFrame).not.toHaveProperty('opacity');
+});
+
+it('lets the vector eye hide only guides and restores the preview when the layer is re-enabled', () => {
+  const vector = createVectorLayer({ id: 'spline', name: 'Spline' });
+  harness.stores.vectorStrokePreviewLayerIds.set(new Set([vector.id]));
+  const frame = (overrides: { isEnabled?: boolean; isHidden?: boolean }) =>
+    describeOverlay(
+      documentOf([], {
+        selectedLayerId: vector.id,
+        stacks: stacksFrom([{ ...vector, ...overrides }]),
+      })
+    );
+
+  const visible = frame({});
+  expect(visible.vectorGuides).toHaveLength(1);
+  expect(visible.vectorStrokePreviews?.map(({ layer }) => layer.id)).toEqual([vector.id]);
+
+  const guidesHidden = frame({ isHidden: true });
+  expect(guidesHidden.vectorGuides).toEqual([]);
+  expect(guidesHidden.vectorStrokePreviews?.map(({ layer }) => layer.id)).toEqual([vector.id]);
+
+  const disabled = frame({ isHidden: true, isEnabled: false });
+  expect(disabled.vectorGuides).toEqual([]);
+  expect(disabled.vectorStrokePreviews).toEqual([]);
+
+  const reEnabled = frame({ isHidden: true, isEnabled: true });
+  expect(reEnabled.vectorGuides).toEqual([]);
+  expect(reEnabled.vectorStrokePreviews?.map(({ layer }) => layer.id)).toEqual([vector.id]);
+
+  const disabledWithGuides = frame({ isEnabled: false });
+  expect(disabledWithGuides.vectorGuides).toEqual([]);
+  expect(disabledWithGuides.vectorStrokePreviews).toEqual([]);
+});
+
+it('keeps enabled stroke previews visible when another layer is selected', () => {
+  const a = createVectorLayer({ id: 'a', name: 'A' });
+  const b = createVectorLayer({ id: 'b', name: 'B' });
+  const stacks = stacksFrom([a, b]);
+  const previews = (selectedLayerId: string) =>
+    describeOverlay(documentOf([], { stacks, selectedLayerId })).vectorStrokePreviews?.map(({ layer }) => layer.id);
+
+  harness.stores.vectorStrokePreviewLayerIds.set(new Set(['a']));
+  expect(previews('a')).toEqual(['a']);
+  expect(previews('b')).toEqual(['a']);
+
+  harness.stores.vectorStrokePreviewLayerIds.set(new Set(['a', 'b']));
+  expect(previews('b')).toEqual(['b', 'a']);
+  expect(previews('a')).toEqual(['b', 'a']);
 });
 
 describe('the marching ants', () => {

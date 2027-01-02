@@ -1,4 +1,8 @@
-import type { CanvasEditRefusal, StructuralCommitResult } from '@workbench/canvas-engine/capabilities';
+import type {
+  CanvasEditRefusal,
+  SplineEditAction,
+  StructuralCommitResult,
+} from '@workbench/canvas-engine/capabilities';
 import type {
   CanvasBezierPathContract,
   CanvasBezierPointContract,
@@ -27,6 +31,8 @@ import {
   splitBezierSegmentAt,
 } from '@workbench/canvas-engine/math/bezierPath';
 import { applyToPoint, getScale, invert, multiply } from '@workbench/canvas-engine/math/mat2d';
+import { polygonBounds } from '@workbench/canvas-engine/math/rect';
+import { snapPointToGrid } from '@workbench/canvas-engine/math/snapping';
 import { vectorHandleLayout } from '@workbench/canvas-engine/math/vectorHandleLayout';
 import { VectorHitTestCache } from '@workbench/canvas-engine/math/vectorHitTest';
 import {
@@ -36,6 +42,8 @@ import {
   joinVectorPathEndpoints,
   splitVectorPathAtPoints,
 } from '@workbench/canvas-engine/math/vectorPathTopology';
+import { buildBezierPath2D } from '@workbench/canvas-engine/math/vectorTrace';
+import { positionGrid } from '@workbench/canvas-engine/tools/gridSnap';
 import {
   applyMove,
   applyRotate,
@@ -64,12 +72,14 @@ interface Options {
 
 type Snapshot = Pick<VectorEditSession, 'paths' | 'activePathId' | 'selectedPoints'>;
 type Drag = {
+  deselectOnClick?: boolean;
   before: Snapshot;
   cancelBefore?: Snapshot;
   start: Vec2;
   screen: Vec2;
   kind: 'anchor' | 'path' | 'pull' | 'maybe-pull' | 'inHandle' | 'outHandle' | 'rect';
   ref?: VectorPointRef;
+  pathPoints?: VectorPointRef[];
   additive?: boolean;
   missing?: 'inHandle' | 'outHandle';
   handleOrigin?: Vec2;
@@ -77,6 +87,8 @@ type Drag = {
 const sameRef = (a: VectorPointRef, b: VectorPointRef): boolean =>
   a.pathId === b.pathId && a.pointIndex === b.pointIndex;
 const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
+const splinePositionGrid = (ctx: ToolContext, { ctrl, shift }: PointerInput['modifiers']): number =>
+  ctrl ? (ctx.stores.snapToGrid.get() ? 0 : ctx.stores.bboxGrid.get()) : shift ? 1 : positionGrid(ctx, false);
 // Hit radii are CSS viewport pixels: project geometry through screenMatrix() before comparing.
 const ANCHOR_HIT_RADIUS_PX = 12;
 const HANDLE_HIT_RADIUS_PX = 12;
@@ -87,6 +99,23 @@ const snapshot = (state: VectorEditSession): Snapshot => ({
 });
 const samePaths = (a: CanvasBezierPathContract[], b: CanvasBezierPathContract[]): boolean =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
+const pathPointRefs = (path: CanvasBezierPathContract): VectorPointRef[] =>
+  path.points.map((_, pointIndex) => ({ pathId: path.id, pointIndex }));
+const fullySelectedPaths = ({ paths, selectedPoints }: VectorEditSession): CanvasBezierPathContract[] => {
+  const counts = new Map<string, number>();
+  for (const { pathId } of selectedPoints) {
+    counts.set(pathId, (counts.get(pathId) ?? 0) + 1);
+  }
+  return paths.filter((path) => counts.get(path.id) === path.points.length);
+};
+const pathsInHitOrder = (
+  { paths, activePathId }: VectorEditSession,
+  preferred: { has(id: string): boolean }
+): CanvasBezierPathContract[] => [
+  ...paths.filter(({ id }) => id === activePathId),
+  ...paths.filter(({ id }) => id !== activePathId && preferred.has(id)),
+  ...paths.filter(({ id }) => id !== activePathId && !preferred.has(id)),
+];
 
 /** Owns point selection and gesture previews; completed changes commit directly to document history. */
 export class VectorEditingController implements Tool {
@@ -94,8 +123,11 @@ export class VectorEditingController implements Tool {
   private base: CanvasVectorLayerContract | null = null;
   private readonly hits = new VectorHitTestCache();
   private drag: Drag | null = null;
+  private extrusion: { before: Snapshot; point: VectorPointRef; placing: boolean } | null = null;
+  private pathClipboard: { paths: CanvasBezierPathContract[]; activePathId: string | null; matrix: Mat2d } | null =
+    null;
   private hoverPath = false;
-  private transformOrigin: CanvasBezierPathContract | null = null;
+  private transformOrigins: ReadonlyMap<string, CanvasBezierPathContract> | null = null;
   private transformDrag: { target: TransformTarget; start: Vec2; transform: LayerTransform; before: Snapshot } | null =
     null;
   private transformCursor: string | null = null;
@@ -149,7 +181,7 @@ export class VectorEditingController implements Tool {
 
   private record(keepTransform = false): void {
     if (!keepTransform && this.options.session.get()?.pathTransform) {
-      this.transformOrigin = null;
+      this.transformOrigins = null;
       this.publish({ pathTransform: null });
     }
     const state = this.options.session.get();
@@ -170,7 +202,7 @@ export class VectorEditingController implements Tool {
     if (result.status !== 'committed') {
       this.reportRefusal(result);
       this.base = base;
-      this.transformOrigin = null;
+      this.transformOrigins = null;
       this.transformCursor = null;
       this.publish({ paths: base.paths, selectedPoints: [], selectionRect: null, pathTransform: null });
     }
@@ -180,7 +212,7 @@ export class VectorEditingController implements Tool {
     return this.hasSession() && this.options.canEdit();
   }
   private actionReady(): boolean {
-    return this.ready() && !this.options.isGestureActive();
+    return this.ready() && !this.extrusion && !this.options.isGestureActive();
   }
   private matrix(): Mat2d {
     return lookupDocumentLeaf(this.options.getDocument()!, this.base!.id)!.worldTransform;
@@ -228,8 +260,9 @@ export class VectorEditingController implements Tool {
     this.base = null;
     this.hits.clear();
     this.drag = null;
+    this.extrusion = null;
     this.hoverPath = false;
-    this.transformOrigin = null;
+    this.transformOrigins = null;
     this.transformDrag = null;
     this.transformCursor = null;
     this.options.session.set(null);
@@ -265,8 +298,9 @@ export class VectorEditingController implements Tool {
     }
     if (leaf.layer.paths !== this.base?.paths || leaf.layer.transform !== this.base?.transform) {
       this.drag = null;
+      this.extrusion = null;
       this.transformDrag = null;
-      this.transformOrigin = null;
+      this.transformOrigins = null;
       this.transformCursor = null;
       this.base = leaf.layer;
       const paths = leaf.layer.paths;
@@ -282,18 +316,113 @@ export class VectorEditingController implements Tool {
     }
   };
 
+  private extrusionEndpoint(): VectorPointRef | undefined {
+    const state = this.options.session.get();
+    const ref = state?.selectedPoints.at(-1);
+    if (!ref || ref.pathId !== state?.activePathId || state.pathTransform) {
+      return;
+    }
+    const path = state.paths.find(({ id }) => id === ref.pathId);
+    if (path && !path.isClosed && (ref.pointIndex === 0 || ref.pointIndex === path.points.length - 1)) {
+      return ref;
+    }
+  }
+
+  canRunShortcut = (action: SplineEditAction): boolean => {
+    if (action === 'extrude') {
+      return this.canExtrude() && !this.options.isGestureActive();
+    }
+    const state = this.options.session.get();
+    if (!state || !this.actionReady() || this.options.getToolId() !== 'spline') {
+      return false;
+    }
+    switch (action) {
+      case 'split':
+        return state.canSplit;
+      case 'join':
+        return state.canJoin;
+      case 'resetHandles':
+        return state.selectedPoints.some(({ pathId, pointIndex }) => {
+          const point = state.paths.find(({ id }) => id === pathId)?.points[pointIndex];
+          return point?.inHandle || point?.outHandle;
+        });
+      case 'corner':
+      case 'smooth':
+      case 'symmetric':
+      case 'taper':
+      case 'smoothPoints':
+        return state.selectedPoints.length > 0;
+      case 'smoothPath':
+      case 'duplicate':
+      case 'extract':
+        return state.activePathId !== null;
+    }
+  };
+
+  canExtrude = (): boolean =>
+    this.options.getToolId() === 'spline' && (this.extrusion !== null || (this.ready() && !!this.extrusionEndpoint()));
+
+  extrude = (ctx: ToolContext, documentPoint: Vec2): void => {
+    if (!this.actionReady() || this.options.getToolId() !== 'spline') {
+      return;
+    }
+    const endpoint = this.extrusionEndpoint();
+    if (!endpoint) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const path = state.paths.find(({ id }) => id === endpoint.pathId)!;
+    const point = { pathId: path.id, pointIndex: endpoint.pointIndex === 0 ? 0 : path.points.length };
+    const points = [...path.points];
+    points.splice(point.pointIndex, 0, {
+      anchor: applyToPoint(invert(this.matrix())!, snapPointToGrid(documentPoint, positionGrid(ctx, false))),
+      inHandle: null,
+      outHandle: null,
+      type: 'corner',
+    });
+    this.extrusion = { before: snapshot(state), point, placing: false };
+    this.publish({
+      paths: state.paths.map((candidate) => (candidate === path ? { ...path, points } : candidate)),
+      selectedPoints: [point],
+    });
+  };
+
+  private moveExtrudedPoint(ctx: ToolContext, input: PointerInput): void {
+    const state = this.options.session.get()!;
+    const anchor = applyToPoint(
+      invert(this.matrix())!,
+      snapPointToGrid(input.documentPoint, splinePositionGrid(ctx, input.modifiers))
+    );
+    this.publish({
+      paths: this.mapPoints(state.paths, [this.extrusion!.point], (point) => {
+        point.anchor = anchor;
+      }),
+    });
+  }
+
   private mapPoints(
     paths: CanvasBezierPathContract[],
     refs: VectorPointRef[],
     edit: (point: CanvasBezierPointContract, ref: VectorPointRef) => void
   ): CanvasBezierPathContract[] {
+    const refsByPath = refs.length > 1 && paths.length > 1 ? new Map<string, VectorPointRef[]>() : null;
+    if (refsByPath) {
+      for (const ref of refs) {
+        const pathRefs = refsByPath.get(ref.pathId);
+        if (pathRefs) {
+          pathRefs.push(ref);
+        } else {
+          refsByPath.set(ref.pathId, [ref]);
+        }
+      }
+    }
     return paths.map((path) => {
-      const indices = refs.filter((ref) => ref.pathId === path.id);
-      if (indices.length === 0) {
+      const pathRefs = refsByPath ? refsByPath.get(path.id) : refs.filter((ref) => ref.pathId === path.id);
+      if (!pathRefs?.length) {
         return path;
       }
       const points = [...path.points];
-      for (const ref of indices) {
+      for (const ref of pathRefs) {
         const point = points[ref.pointIndex];
         if (!point) {
           continue;
@@ -322,17 +451,11 @@ export class VectorEditingController implements Tool {
     const y = inverse.b * dx + inverse.d * dy;
     if (state.pathTransform) {
       const frame = state.pathTransform;
-      const origin = this.transformOrigin;
-      if (!origin || origin.id !== frame.pathId) {
+      if (!this.transformOrigins) {
         return;
       }
       const transform = { ...frame.transform, x: frame.transform.x + x, y: frame.transform.y + y };
-      const matrix = layerTransformMatrix(transform);
-      const path = transformBezierPath(origin, matrix);
-      this.publish({
-        paths: state.paths.map((candidate) => (candidate.id === frame.pathId ? path : candidate)),
-        pathTransform: { ...frame, transform },
-      });
+      this.publishPathTransform(state.paths, { ...frame, transform });
       this.record(true);
       return;
     }
@@ -351,6 +474,42 @@ export class VectorEditingController implements Tool {
         }
         if (point.outHandle) {
           point.outHandle = { x: point.outHandle.x + x, y: point.outHandle.y + y };
+        }
+      }),
+    });
+    this.record();
+  };
+  resetPointHandles = (): void => {
+    if (!this.actionReady()) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const refs = state.selectedPoints.filter(({ pathId, pointIndex }) => {
+      const point = state.paths.find(({ id }) => id === pathId)?.points[pointIndex];
+      return point?.inHandle || point?.outHandle;
+    });
+    if (refs.length === 0) {
+      return;
+    }
+    this.publish({
+      paths: this.mapPoints(state.paths, refs, (point) => {
+        point.inHandle = null;
+        point.outHandle = null;
+      }),
+    });
+    this.record();
+  };
+  setPointTaperMarked = (marked: boolean): void => {
+    if (!this.actionReady()) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    this.publish({
+      paths: this.mapPoints(state.paths, state.selectedPoints, (point) => {
+        if (marked) {
+          point.taperMarked = true;
+        } else {
+          delete point.taperMarked;
         }
       }),
     });
@@ -403,6 +562,21 @@ export class VectorEditingController implements Tool {
     });
     this.record();
   };
+  createSelectionFromPath = (ctx: ToolContext): void => {
+    if (!this.actionReady() || !ctx.commitSelection) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const path = state.paths.find(({ id }) => id === state.activePathId);
+    if (!path?.isClosed || path.points.length < 3) {
+      return;
+    }
+    const projected = transformBezierPath(path, this.matrix());
+    const bounds = getBezierPathBounds(projected.points, true);
+    if (bounds.width > 0 && bounds.height > 0) {
+      ctx.commitSelection({ bounds, op: 'replace', path: buildBezierPath2D(projected, ctx.createPath2D) });
+    }
+  };
   extractPath = (): void => {
     if (!this.actionReady() || !this.base) {
       return;
@@ -436,10 +610,14 @@ export class VectorEditingController implements Tool {
     layer.fillColor = leaf.layer.fillColor;
     layer.strokeColor = leaf.layer.strokeColor;
     layer.strokeWidth = leaf.layer.strokeWidth;
+    layer.strokeOpacity = leaf.layer.strokeOpacity;
     layer.fillEnabled = leaf.layer.fillEnabled;
     layer.strokeEnabled = leaf.layer.strokeEnabled;
     layer.traceTaperEnds = leaf.layer.traceTaperEnds;
     layer.traceTaper = leaf.layer.traceTaper;
+    layer.traceTaperLengthUnit = leaf.layer.traceTaperLengthUnit;
+    layer.traceTaperMode = leaf.layer.traceTaperMode;
+    layer.traceTaperMinWidth = leaf.layer.traceTaperMinWidth;
     // Export the active draft version without committing or changing the source draft.
     const mutations = addedVectorLayerMutations(
       layer,
@@ -464,9 +642,56 @@ export class VectorEditingController implements Tool {
     this.publish({
       paths,
       activePathId: copy.id,
-      selectedPoints: copy.points.map((_, pointIndex) => ({ pathId: copy.id, pointIndex })),
+      selectedPoints: pathPointRefs(copy),
     });
     this.record();
+  };
+  copySelectedPaths = (): boolean => {
+    if (!this.actionReady() || this.options.getToolId() !== 'spline') {
+      return false;
+    }
+    const state = this.options.session.get()!;
+    const paths =
+      state.selectedPoints.length === 0
+        ? state.paths.filter(({ id }) => id === state.activePathId)
+        : fullySelectedPaths(state);
+    if (paths.length === 0) {
+      return false;
+    }
+    this.pathClipboard = { paths: structuredClone(paths), activePathId: state.activePathId, matrix: this.matrix() };
+    return true;
+  };
+  pastePaths = (): boolean => {
+    const clipboard = this.pathClipboard;
+    if (!clipboard || !this.hasSession() || this.options.getToolId() !== 'spline') {
+      return false;
+    }
+    if (!this.actionReady()) {
+      return true;
+    }
+    const matrix = this.matrix();
+    const inverse = invert(matrix);
+    if (!inverse) {
+      return true;
+    }
+    const sameTransform = (Object.keys(matrix) as (keyof Mat2d)[]).every(
+      (key) => matrix[key] === clipboard.matrix[key]
+    );
+    const toLayer = sameTransform ? null : multiply(inverse, clipboard.matrix);
+    const copies = clipboard.paths.map((path) => ({
+      ...(toLayer ? transformBezierPath(path, toLayer) : structuredClone(path)),
+      id: this.options.createId(),
+    }));
+    const activeIndex = clipboard.paths.findIndex(({ id }) => id === clipboard.activePathId);
+    const active = copies[activeIndex] ?? copies.at(-1)!;
+    const state = this.options.session.get()!;
+    this.publish({
+      paths: [...state.paths, ...copies],
+      activePathId: active.id,
+      selectedPoints: [...copies.filter((path) => path !== active).flatMap(pathPointRefs), ...pathPointRefs(active)],
+    });
+    this.record();
+    return true;
   };
   canSplit = (): boolean => {
     const state = this.options.session.get();
@@ -539,23 +764,49 @@ export class VectorEditingController implements Tool {
       return;
     }
     const state = this.options.session.get()!;
-    const path = state.paths.find((candidate) => candidate.id === state.activePathId);
-    if (!path || path.points.length < 2) {
+    const active = state.paths.find(({ id }) => id === state.activePathId);
+    const origins = this.transformOrigins;
+    const selected = origins
+      ? state.paths.filter(({ id }) => origins.has(id))
+      : fullySelectedPaths(state).filter(({ points }) => points.length >= 2);
+    const paths = selected.length > 1 ? selected : active && active.points.length >= 2 ? [active] : [];
+    if (paths.length === 0) {
       return;
     }
-    const bounds = getBezierPathBounds(path.points, path.isClosed);
-    this.transformOrigin = path;
+    const bounds = polygonBounds(
+      paths.flatMap((path) => {
+        const { x, y, width, height } = getBezierPathBounds(path.points, path.isClosed);
+        return [
+          { x, y },
+          { x: x + width, y: y + height },
+        ];
+      })
+    );
+    this.transformOrigins = new Map(paths.map((path) => [path.id, path]));
     this.transformCursor = null;
     this.hoverPath = false;
     this.publish({
       selectedPoints: [],
       pathTransform: {
-        pathId: path.id,
         rect: { ...bounds, width: Math.max(1, bounds.width), height: Math.max(1, bounds.height) },
         transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 },
       },
     });
   };
+  private publishPathTransform(
+    paths: CanvasBezierPathContract[],
+    frame: NonNullable<VectorEditSession['pathTransform']>
+  ): void {
+    const origins = this.transformOrigins!;
+    const matrix = layerTransformMatrix(frame.transform);
+    this.publish({
+      paths: paths.map((path) => {
+        const origin = origins.get(path.id);
+        return origin ? transformBezierPath(origin, matrix) : path;
+      }),
+      pathTransform: frame,
+    });
+  }
   private transformTarget(input: PointerInput): TransformTarget | null {
     const frame = this.options.session.get()?.pathTransform;
     if (!frame) {
@@ -620,9 +871,9 @@ export class VectorEditingController implements Tool {
     const matrix = this.screenMatrix();
     return this.hits.find(path, matrix, input.screenPoint, this.options.viewport.getZoom() * getScale(this.matrix()));
   }
-  targetContextMenu = (screenPoint: Vec2): boolean => {
+  targetContextMenu = (screenPoint: Vec2): { pointIndex: number | null } | null => {
     if (!this.actionReady()) {
-      return false;
+      return null;
     }
     const state = this.options.session.get()!;
     const matrix = this.screenMatrix();
@@ -630,10 +881,8 @@ export class VectorEditingController implements Tool {
     let pathHit: string | null = null;
     let anchorDistance = ANCHOR_HIT_RADIUS_PX;
     let pathDistance = 10;
-    const paths = [
-      ...state.paths.filter((path) => path.id === state.activePathId),
-      ...state.paths.filter((path) => path.id !== state.activePathId),
-    ];
+    const fullySelected = new Set(fullySelectedPaths(state).map(({ id }) => id));
+    const paths = pathsInHitOrder(state, this.transformOrigins ?? fullySelected);
     for (const path of paths) {
       path.points.forEach((point, pointIndex) => {
         const d = distance(applyToPoint(matrix, point.anchor), screenPoint);
@@ -651,22 +900,35 @@ export class VectorEditingController implements Tool {
     const ref = anchorHit as VectorPointRef | null;
     const pathId = ref?.pathId ?? pathHit;
     if (!pathId) {
-      return false;
+      return null;
     }
-    if (state.pathTransform && state.pathTransform.pathId !== pathId) {
-      this.transformOrigin = null;
+    if (state.pathTransform && !this.transformOrigins?.has(pathId)) {
+      this.transformOrigins = null;
       this.transformCursor = null;
       this.publish({ pathTransform: null });
     }
-    const selectedPoints = ref
-      ? state.selectedPoints.some((selected) => sameRef(selected, ref))
-        ? state.selectedPoints
-        : [ref]
-      : pathId === state.activePathId
-        ? state.selectedPoints
-        : [];
+    const keepsSelection =
+      fullySelected.has(pathId) ||
+      this.transformOrigins?.has(pathId) ||
+      (ref ? state.selectedPoints.some((selected) => sameRef(selected, ref)) : pathId === state.activePathId);
+    const selectedPoints = keepsSelection ? state.selectedPoints : ref ? [ref] : [];
     this.publish({ activePathId: pathId, selectedPoints });
-    return true;
+    return { pointIndex: ref?.pointIndex ?? null };
+  };
+  deletePoint = (pointIndex: number): void => {
+    if (!this.actionReady()) {
+      return;
+    }
+    const state = this.options.session.get()!;
+    const path = state.paths.find(({ id }) => id === state.activePathId);
+    if (!path?.points[pointIndex] || path.points.length <= (path.isClosed ? 3 : 2)) {
+      return;
+    }
+    this.publish({
+      paths: deleteVectorPathPoints(state.paths, [{ pathId: path.id, pointIndex }]).paths,
+      selectedPoints: [],
+    });
+    this.record();
   };
   deletePath = (): void => {
     if (!this.actionReady()) {
@@ -681,17 +943,23 @@ export class VectorEditingController implements Tool {
     });
     this.record();
   };
-  onPointerDown = (_ctx: ToolContext, input: PointerInput): void => {
+  onPointerDown = (ctx: ToolContext, input: PointerInput): void => {
     if (!this.ready() || (input.buttons & 1) === 0) {
       return;
     }
+    if (this.extrusion) {
+      this.extrusion.placing = true;
+      this.moveExtrudedPoint(ctx, input);
+      return;
+    }
     const state = this.options.session.get()!;
+    const additive = input.modifiers.ctrl || input.modifiers.meta;
     const inverse = invert(this.matrix())!;
     const local = applyToPoint(inverse, input.documentPoint);
     const matrix = this.screenMatrix();
     if (state.pathTransform) {
       const target = this.transformTarget(input);
-      if (target && this.transformOrigin) {
+      if (target && this.transformOrigins) {
         this.transformDrag = {
           target,
           start: local,
@@ -701,13 +969,13 @@ export class VectorEditingController implements Tool {
         this.transformCursor = this.cursorForTransform(target);
         return;
       }
-      this.transformOrigin = null;
+      this.transformOrigins = null;
       this.transformCursor = null;
       this.publish({ pathTransform: null });
     }
     const begin = (kind: Drag['kind'], refs: VectorPointRef[], ref?: VectorPointRef, missing?: Drag['missing']) => {
       this.hoverPath = kind === 'path';
-      const activePathId = ref?.pathId ?? state.activePathId;
+      const activePathId = refs.at(-1)?.pathId ?? ref?.pathId ?? state.activePathId;
       this.publish({ selectedPoints: refs, activePathId });
       this.drag = {
         kind,
@@ -740,10 +1008,8 @@ export class VectorEditingController implements Tool {
         }
       }
     }
-    const ordered = [
-      ...state.paths.filter((path) => path.id === state.activePathId),
-      ...state.paths.filter((path) => path.id !== state.activePathId),
-    ];
+    const fullySelected = new Set(fullySelectedPaths(state).map(({ id }) => id));
+    const ordered = pathsInHitOrder(state, fullySelected);
     for (const path of ordered) {
       for (let pointIndex = 0; pointIndex < path.points.length; pointIndex += 1) {
         const point = path.points[pointIndex]!;
@@ -752,12 +1018,9 @@ export class VectorEditingController implements Tool {
         }
         const ref = { pathId: path.id, pointIndex };
         const selected = state.selectedPoints.some((other) => sameRef(ref, other));
-        const refs =
-          input.modifiers.ctrl || input.modifiers.meta || selected
-            ? [...state.selectedPoints.filter((other) => !sameRef(ref, other)), ref]
-            : [ref];
+        const refs = selected ? state.selectedPoints : additive ? [...state.selectedPoints, ref] : [ref];
         const last = state.selectedPoints.at(-1);
-        const repeated = last && sameRef(last, ref) && refs.length === 1;
+        const repeated = !additive && last && sameRef(last, ref) && refs.length === 1;
         const missing =
           point.type === 'corner' && Boolean(point.inHandle) !== Boolean(point.outHandle)
             ? point.inHandle
@@ -770,11 +1033,12 @@ export class VectorEditingController implements Tool {
           ref,
           missing
         );
+        this.drag!.deselectOnClick = additive && selected;
         return;
       }
     }
     const active = state.paths.find((path) => path.id === state.activePathId);
-    if (input.modifiers.shift && active) {
+    if (input.modifiers.shift && !additive && active) {
       const hit = this.nearSegment(active, input);
       if (hit && hit.distance <= 10) {
         const points = active.points.map((point) => structuredClone(point));
@@ -803,11 +1067,24 @@ export class VectorEditingController implements Tool {
     for (const path of ordered) {
       const hit = this.nearSegment(path, input);
       if (hit && hit.distance <= 10) {
-        begin('path', [], { pathId: path.id, pointIndex: 0 });
+        const alreadySelected = fullySelected.has(path.id);
+        let refs = alreadySelected ? state.selectedPoints : [];
+        if (additive && !alreadySelected) {
+          let previous = state.selectedPoints.filter(({ pathId }) => pathId !== path.id);
+          if (state.selectedPoints.length === 0 && active && active !== path) {
+            previous = pathPointRefs(active);
+            fullySelected.add(active.id);
+          }
+          refs = [...previous, ...pathPointRefs(path)];
+          fullySelected.add(path.id);
+        }
+        begin('path', refs, { pathId: path.id, pointIndex: 0 });
+        this.drag!.deselectOnClick = additive && alreadySelected;
+        this.drag!.pathPoints =
+          refs.length > 0 ? refs.filter(({ pathId }) => fullySelected.has(pathId)) : pathPointRefs(path);
         return;
       }
     }
-    const additive = input.modifiers.ctrl || input.modifiers.meta;
     this.hoverPath = false;
     this.drag = {
       kind: 'rect',
@@ -824,10 +1101,16 @@ export class VectorEditingController implements Tool {
   };
 
   onPointerMove = (ctx: ToolContext, input: PointerInput): void => {
+    if (this.extrusion) {
+      if (this.ready()) {
+        this.moveExtrudedPoint(ctx, input);
+      }
+      return;
+    }
     const frame = this.options.session.get()?.pathTransform;
     if (frame && this.ready()) {
       const gesture = this.transformDrag;
-      if (!gesture || !this.transformOrigin) {
+      if (!gesture || !this.transformOrigins) {
         const cursor = this.cursorForTransform(this.transformTarget(input));
         if (cursor !== this.transformCursor) {
           this.transformCursor = cursor;
@@ -860,12 +1143,7 @@ export class VectorEditingController implements Tool {
                 handle: gesture.target.handle,
               })
             : applyRotate(args);
-      const matrix = layerTransformMatrix(transform);
-      const path = transformBezierPath(this.transformOrigin, matrix);
-      this.publish({
-        paths: gesture.before.paths.map((candidate) => (candidate.id === path.id ? path : candidate)),
-        pathTransform: { ...frame, transform },
-      });
+      this.publishPathTransform(gesture.before.paths, { ...frame, transform });
       return;
     }
     const drag = this.drag;
@@ -909,11 +1187,14 @@ export class VectorEditingController implements Tool {
     const ref = drag.ref!;
     const path = drag.before.paths.find((candidate) => candidate.id === ref.pathId)!;
     const point = path.points[ref.pointIndex]!;
-    const local = applyToPoint(invert(this.matrix())!, input.documentPoint);
+    const matrix = this.matrix();
+    const inverse = invert(matrix)!;
+    const local = applyToPoint(inverse, input.documentPoint);
     if (distance(drag.screen, input.screenPoint) < 3 && !drag.handleOrigin) {
       this.publish({ paths: drag.before.paths });
       return;
     }
+    drag.deselectOnClick = false;
     if (drag.kind === 'maybe-pull') {
       const handle = point[drag.missing === 'inHandle' ? 'outHandle' : 'inHandle']!;
       const dot =
@@ -922,12 +1203,20 @@ export class VectorEditingController implements Tool {
       drag.kind = dot < 0 ? drag.missing! : 'anchor';
     }
     if (drag.kind === 'anchor' || drag.kind === 'path') {
-      const dx = local.x - drag.start.x,
-        dy = local.y - drag.start.y;
-      const refs =
-        drag.kind === 'path'
-          ? path.points.map((_, pointIndex) => ({ pathId: path.id, pointIndex }))
-          : drag.before.selectedPoints;
+      const refs = drag.pathPoints ?? drag.before.selectedPoints;
+      let dx = local.x - drag.start.x;
+      let dy = local.y - drag.start.y;
+      const grid = splinePositionGrid(ctx, input.modifiers);
+      const active = drag.before.selectedPoints.length > 0 ? refs.at(-1) : undefined;
+      if (grid > 0 && active) {
+        const anchor = drag.before.paths.find(({ id }) => id === active.pathId)?.points[active.pointIndex]?.anchor;
+        if (anchor) {
+          const moved = applyToPoint(matrix, { x: anchor.x + dx, y: anchor.y + dy });
+          const snapped = applyToPoint(inverse, snapPointToGrid(moved, grid));
+          dx = snapped.x - anchor.x;
+          dy = snapped.y - anchor.y;
+        }
+      }
       this.publish({
         paths: this.mapPoints(drag.before.paths, refs, (copy) => {
           copy.anchor = { x: copy.anchor.x + dx, y: copy.anchor.y + dy };
@@ -949,25 +1238,54 @@ export class VectorEditingController implements Tool {
       const target = drag.handleOrigin
         ? { x: drag.handleOrigin.x + local.x - drag.start.x, y: drag.handleOrigin.y + local.y - drag.start.y }
         : local;
+      const snappedTarget = input.modifiers.ctrl
+        ? applyToPoint(inverse, snapPointToGrid(applyToPoint(matrix, target), ctx.stores.bboxGrid.get()))
+        : target;
       this.publish({
-        paths: this.mapPoints(drag.before.paths, [ref], (copy) => setBezierPointHandle(copy, handle, target)),
+        paths: this.mapPoints(drag.before.paths, [ref], (copy) => setBezierPointHandle(copy, handle, snappedTarget)),
       });
     }
   };
-  onPointerUp = (): void => {
+  onPointerUp = (ctx: ToolContext, input: PointerInput): void => {
+    if (this.extrusion) {
+      if (this.extrusion.placing) {
+        if (!this.ready()) {
+          this.onPointerCancel();
+          return;
+        }
+        this.moveExtrudedPoint(ctx, input);
+        this.extrusion = null;
+        this.record();
+      }
+      return;
+    }
     if (this.transformDrag) {
       this.transformDrag = null;
       this.record(true);
       return;
     }
-    if (!this.drag) {
+    const drag = this.drag;
+    if (!drag) {
       return;
     }
     this.drag = null;
+    if (drag.deselectOnClick && drag.ref && distance(drag.screen, input.screenPoint) < 3) {
+      const target = drag.ref;
+      const selectedPoints = drag.before.selectedPoints.filter((ref) =>
+        drag.kind === 'path' ? ref.pathId !== target.pathId : !sameRef(ref, target)
+      );
+      this.publish({ selectedPoints, activePathId: selectedPoints.at(-1)?.pathId ?? null });
+      return;
+    }
     this.publish({ selectionRect: null });
     this.record();
   };
   onPointerCancel = (): void => {
+    if (this.extrusion) {
+      const { before } = this.extrusion;
+      this.extrusion = null;
+      this.publish(before);
+    }
     if (this.transformDrag) {
       const gesture = this.transformDrag;
       this.transformDrag = null;
@@ -993,8 +1311,12 @@ export class VectorEditingController implements Tool {
     if (!this.hasSession() || command !== 'cancel') {
       return false;
     }
+    const wasExtruding = this.extrusion !== null;
     this.onPointerCancel();
-    this.transformOrigin = null;
+    if (wasExtruding) {
+      return true;
+    }
+    this.transformOrigins = null;
     this.transformCursor = null;
     this.publish({ activePathId: null, selectedPoints: [], selectionRect: null, pathTransform: null });
     return true;

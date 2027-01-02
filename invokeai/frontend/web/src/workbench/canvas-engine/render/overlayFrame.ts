@@ -6,6 +6,7 @@ import type {
   OverlayCursor,
   OverlayState,
   TransformFrameOverlay,
+  VectorStrokePreview,
 } from '@workbench/canvas-engine/render/overlayRenderer';
 import type { FloatingSelection } from '@workbench/canvas-engine/selection/floatingSelection';
 import type { SelectionState } from '@workbench/canvas-engine/selection/selectionState';
@@ -164,26 +165,30 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       const samSession = stores.samInteraction.get();
       const edit = stores.vectorEditSession.get();
       let vectorEdit: VectorEditOverlay | null = null;
+      const previewLayerIds = stores.vectorStrokePreviewLayerIds.get();
+      const vectorStrokePreviews: VectorStrokePreview[] = [];
       const vectorGuides: VectorGuideLayer[] = [];
       // Hover and ants ticks describe every frame; documents without vectors skip the leaf walk.
       for (const leaf of doc.stacks.vector?.length ? compileDocumentLeaves(doc) : []) {
-        if (
-          leaf.stack !== 'vector' ||
-          leaf.layer.type !== 'vector' ||
-          !leaf.contributionEnabled ||
-          leaf.documentHidden
-        ) {
+        if (leaf.stack !== 'vector' || leaf.layer.type !== 'vector' || !leaf.contributionEnabled) {
           continue;
         }
         const transform = { ...leaf.layer.transform, ...transformOverrides.get(leaf.id) };
         const matrix = transformOverrides.has(leaf.id)
           ? fromTRS({ x: transform.x, y: transform.y }, transform.rotation, transform.scaleX, transform.scaleY)
           : leaf.worldTransform;
+        const paths = edit?.layerId === leaf.id ? edit.paths : leaf.layer.paths;
+        if (previewLayerIds.has(leaf.id) && leaf.layer.strokeEnabled !== false && leaf.layer.strokeOpacity !== 0) {
+          vectorStrokePreviews.push({ layer: leaf.layer, paths, matrix });
+        }
+        if (leaf.documentHidden) {
+          continue;
+        }
         if (edit?.layerId === leaf.id) {
-          vectorEdit = { session: edit, matrix };
+          vectorEdit = { session: edit, matrix, opacity: leaf.layer.opacity };
         }
         vectorGuides.push({
-          paths: edit?.layerId === leaf.id ? edit.paths : leaf.layer.paths,
+          paths,
           matrix,
           opacity: leaf.layer.opacity,
           guideColor: leaf.layer.guideColor,
@@ -193,6 +198,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       return {
         vectorEdit,
         vectorGuides,
+        vectorStrokePreviews: vectorStrokePreviews.reverse(),
         vectorShapePreview: stores.vectorShapePreview.get(),
         bbox: bboxPreview ?? doc.bbox,
         bboxHandles: activeTool === 'bbox',

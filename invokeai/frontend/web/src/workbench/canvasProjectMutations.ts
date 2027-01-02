@@ -622,6 +622,10 @@ const patchLayerConfig = (layer: CanvasNodeContract, config: CanvasLayerConfigPa
       ...(config.strokeWidth !== undefined ? { strokeWidth: config.strokeWidth } : {}),
       ...(Object.hasOwn(config, 'traceTaperEnds') ? { traceTaperEnds: config.traceTaperEnds } : {}),
       ...(Object.hasOwn(config, 'traceTaper') ? { traceTaper: config.traceTaper } : {}),
+      ...(Object.hasOwn(config, 'traceTaperLengthUnit') ? { traceTaperLengthUnit: config.traceTaperLengthUnit } : {}),
+      ...(Object.hasOwn(config, 'traceTaperMode') ? { traceTaperMode: config.traceTaperMode } : {}),
+      ...(Object.hasOwn(config, 'traceTaperMinWidth') ? { traceTaperMinWidth: config.traceTaperMinWidth } : {}),
+      ...(Object.hasOwn(config, 'strokeOpacity') ? { strokeOpacity: config.strokeOpacity } : {}),
     };
   }
   if (layer.type === 'group' && config.layerType === 'group') {
