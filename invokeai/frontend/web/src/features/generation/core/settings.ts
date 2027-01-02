@@ -475,6 +475,7 @@ const REFERENCE_IMAGE_CONFIG_TYPES: Record<GenerateReferenceImageConfig['type'],
   minimax_h3_image_reference_image: true,
   qwen_image_reference_image: true,
   qwen_image_2_1_reference_image: true,
+  wan_reference_image: true,
 };
 
 const isReferenceImageConfigType = (value: unknown): value is GenerateReferenceImageConfig['type'] =>
@@ -516,6 +517,7 @@ const normalizeReferenceImageConfig = (value: unknown): GenerateReferenceImageCo
     case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
+    case 'wan_reference_image':
       return { image, type: value.type };
     case 'flux_kontext_reference_image':
       return { image, model: getMainModelOrNull(value.model), type: value.type };
@@ -632,6 +634,7 @@ const cloneReferenceImageConfig = (config: GenerateReferenceImageConfig): Genera
     case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
+    case 'wan_reference_image':
       return { ...config, image: config.image ? cloneCroppableImage(config.image) : null };
     case 'flux_kontext_reference_image':
       return {
@@ -844,6 +847,7 @@ const syncReferenceImageConfigWithModels = (
     case 'minimax_h3_image_reference_image':
     case 'qwen_image_reference_image':
     case 'qwen_image_2_1_reference_image':
+    case 'wan_reference_image':
       return config;
   }
 };
