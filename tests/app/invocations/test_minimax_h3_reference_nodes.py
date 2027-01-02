@@ -32,6 +32,7 @@ from invokeai.app.invocations.minimax_h3.minimax_h3_reference import (
 )
 from invokeai.app.invocations.model import MiniMaxH3TransformerField, ModelIdentifierField
 from invokeai.app.invocations.text_encoder.minimax_h3_text_encoder import MiniMaxH3TextEncoderInvocation
+from invokeai.backend.minimax_h3.text_conditioning import Presentation
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import MiniMaxH3ConditioningInfo
 
@@ -345,21 +346,30 @@ class TestTextEncoderGuards:
         )
 
     def _encode(self, node, images):
-        """Run the node with a stubbed model stack; returns (ref2va encoder kwargs, saved conditioning info)."""
+        """Capture the references presented to Qwen and the conditioning saved by the node."""
         context = MagicMock()
         context.images.get_pil.side_effect = lambda name: images[name]
-        context.models.load.return_value.model_on_device.return_value.__enter__.return_value = (None, MagicMock())
-        saved = []
-        context.conditioning.save.side_effect = lambda data: saved.append(data) or "cond"
+        context.conditioning.save.return_value = "cond"
+        loaded = context.models.load.return_value
+        loaded.compute_device = torch.device("cpu")
+        loaded.model = torch.nn.Identity()
+        loaded.model_on_device.return_value.__enter__.return_value = (None, loaded.model)
+        presented = []
+
+        def build(_tokenizer, _processor, prompt, references):
+            presented.extend(references)
+            return Presentation(token_ids=[10, 11, 12], token_tags=[1, 0, 0], vision_inputs=None, num_vision_patches=8)
+
+        def encode(_encoder, _processor, presentation, device):
+            return torch.zeros(1, len(presentation.token_ids), 8), torch.tensor(presentation.token_tags)
+
         module = "invokeai.app.invocations.text_encoder.minimax_h3_text_encoder"
         with (
-            patch(
-                f"{module}.encode_prompt_ref2va", return_value=(torch.zeros(1, 3, 8), torch.tensor([1, 0, 0]))
-            ) as ref,
-            patch(f"{module}.get_effective_device", return_value=torch.device("cpu")),
+            patch(f"{module}.build_ref2va_request_presentation", build),
+            patch(f"{module}.encode_presentation", encode),
         ):
             node.invoke(context)
-        return ref.call_args.kwargs, saved[0].conditionings[0]
+        return presented, context.conditioning.save.call_args.args[0].conditionings[0]
 
     @pytest.mark.parametrize(
         ("keyframes", "anchors"),
@@ -380,12 +390,9 @@ class TestTextEncoderGuards:
             "ref": Image.new("RGB", (64, 64), (0, 0, 255)),
         }
 
-        kwargs, info = self._encode(node, images)
-
-        (reference,) = kwargs["references"]
+        (reference,), info = self._encode(node, images)
         assert reference.kind == "image"
         assert reference.image.getpixel((reference.image.width // 2, reference.image.height // 2)) == (0, 0, 255)
-        assert "keyframe_images" not in kwargs
         assert info.keyframe_anchors == anchors
         assert (info.width, info.height) == (node.width, node.height)
         assert len(info.reference_signature) == 1

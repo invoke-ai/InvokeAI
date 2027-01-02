@@ -9,12 +9,13 @@ and the depth guard that rejects every other truncated encoder.
 
 import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import torch
 
 from invokeai.backend.minimax_h3.packing import MINIMAX_H3_TEXT_ENCODER_LAYER
-from invokeai.backend.minimax_h3.text_conditioning import validate_text_encoder_depth
+from invokeai.backend.minimax_h3.text_conditioning import Presentation, encode_presentation, validate_text_encoder_depth
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_utils import (
     convert_minimax_h3_text_encoder_checkpoint,
 )
@@ -75,6 +76,15 @@ def test_validate_text_encoder_depth() -> None:
 
     with pytest.raises(ValueError, match="post-norm"):
         validate_text_encoder_depth(_FakeEncoder.build(36, torch.nn.Identity()))
+
+
+def test_encode_presentation_rejects_post_norm_encoder_before_forward() -> None:
+    encoder = _FakeEncoder.build(MINIMAX_H3_TEXT_ENCODER_LAYER, torch.nn.RMSNorm(8))
+    presentation = Presentation(token_ids=[42], token_tags=[1], vision_inputs=None, num_vision_patches=0)
+    with patch("invokeai.backend.minimax_h3.text_conditioning.run_text_conditioner") as forward:
+        with pytest.raises(ValueError, match="post-norm"):
+            encode_presentation(encoder, object(), presentation)
+        forward.assert_not_called()
 
 
 def test_identity_final_norm_exposes_unnormalized_last_layer() -> None:

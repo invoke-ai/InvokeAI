@@ -474,7 +474,7 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         # The file stores no final norm: the conditioning contract is the UNNORMALIZED hidden
         # state after layer 50. With the truncated stack, transformers appends the post-"norm"
         # output as hidden_states[num_layers] - an Identity norm makes that entry exactly the
-        # unnormalized tensor the folder model exposes at the same index. encode_prompt() checks
+        # unnormalized tensor the folder model exposes at the same index. encode_presentation() checks
         # for this Identity before accepting a truncated encoder.
         model.model.language_model.norm = torch.nn.Identity()
 
