@@ -103,8 +103,8 @@ Producer की `modules_to_not_convert` सूची की layers (आमत�
 
 ## LoRAs
 
-LoRAs quantized weights के साथ-साथ चलते हैं: InvokeAI हर LoRA को weight में merge करने के बजाय layer के साथ compute किए गए
-एक अलग residual के रूप में रखता है।
+LoRAs quantized weights के साथ-साथ चलते हैं: InvokeAI LoRAs के residual को weight में merge करने के बजाय
+layer के साथ-साथ compute करता है।
 
 - Standard LoRA, LoKr, DoRA, FluxControl LoRA और full-layer patches सभी काम करते हैं।
 - हर step unquantized model की तुलना में थोड़ा धीमा होता है, क्योंकि हर patched layer एक matmul जोड़ती है।

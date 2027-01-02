@@ -1,5 +1,5 @@
-"""`lora_sidecar_bytes` for a layer wrapped to swap its halves or merged from row ranges, measured against what its
-sidecar forward allocates.
+"""`lora_sidecar_bytes` for a stack of plain LoRAs and for a layer wrapped to swap its halves or merged from row ranges,
+measured against what its sidecar forward allocates.
 
 FLUX's output modulation in BFL's row order is the swapped case (`SwappedHalvesLayerPatch`), a MOSS-Image LoKr on a
 fused qkv cut into rows the merged one (`MergedLayerPatch`). The plain kinds are
@@ -21,6 +21,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
 from invokeai.backend.patches.layers.utils import any_lora_layer_from_state_dict
@@ -107,7 +108,12 @@ def _merged_lokr(cuts: list[int]) -> ModelPatchRaw:
 
 
 def _measure(
-    patches: list[ModelPatchRaw], monkeypatch: pytest.MonkeyPatch, seq_len: int = 2, *, bias: bool = False
+    patches: list[ModelPatchRaw],
+    monkeypatch: pytest.MonkeyPatch,
+    seq_len: int = 2,
+    *,
+    bias: bool = False,
+    joined: bool = False,
 ) -> tuple[int, int]:
     """`(bytes reserved for the LoRAs, bytes their sidecar forward on an fp8 weight peaks at)`, the layers' own tensors
     -- which exist before the forward -- and the module's own forward left out of both."""
@@ -136,6 +142,11 @@ def _measure(
             model=transformer, patches=[(patch, 1.0) for patch in patches], prefix=PREFIX, dtype=torch.float32
         ),
     ):
+        if joined:
+            # As on an accelerator. In RAM the patcher gives every LoRA its own stack, which needs less.
+            linear.clear_patches()
+            loras = [(layer, 1.0) for patch in patches for layer in patch.layers.values()]
+            linear.add_patch(LoRAStackLayer(loras, torch.device("cpu"), torch.float32), 1.0)
         x = torch.randn(1, seq_len, _W)
         with mode:
             linear(x)
@@ -164,6 +175,23 @@ def test_a_dense_sidecar_at_high_row_counts_reserves_only_its_own_output(
     # One sidecar output and two live weights at the residual GEMM; LoKr can reserve one more weight for its product.
     weight_copy = _W * _W * torch.float32.itemsize
     assert peak <= reserved <= peak + weight_copy, (reserved // weight_copy, peak // weight_copy)
+
+
+def test_plain_loras_allocate_a_column_per_rank_and_no_residual(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plain LoRAs of a module run as one stack: every rank's column is live at once, and the residual is added
+    onto the module's output without a tensor of its size. The reservation keeps one such tensor for other layers."""
+    # Ranks that together need more than the largest of them and the spare output would.
+    rows, ranks = 256, (40, 30, 50)
+    patches = []
+    for rank in ranks:
+        values = {"lora_down.weight": torch.randn(rank, _W), "lora_up.weight": torch.randn(_W, rank)}
+        patches.append(ModelPatchRaw(layers={PREFIX + "norm_out.linear": any_lora_layer_from_state_dict(values)}))
+
+    reserved, peak = _measure(patches, monkeypatch, seq_len=rows, joined=True)
+
+    row_bytes = rows * torch.float32.itemsize
+    assert peak == sum(ranks) * row_bytes
+    assert peak <= reserved <= peak + _W * row_bytes
 
 
 @pytest.mark.parametrize(

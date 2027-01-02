@@ -16,6 +16,10 @@ class CustomModuleMixin:
     # as they were before it was wrapped.
     streams_weights: bool = True
 
+    # Whether the module's sidecar forward runs a `LoRAStackLayer`. `LayerPatcher` stacks the plain LoRAs of a module
+    # that does, and adds every other patch, and every patch of a module that does not, one by one.
+    supports_lora_stack: bool = False
+
     def __init__(self):
         self._device_autocasting_enabled = False
         self._patches_and_weights: list[tuple[BaseLayerPatch, float]] = []
@@ -40,7 +44,7 @@ class CustomModuleMixin:
         self._patches_and_weights = []
 
     def get_num_patches(self) -> int:
-        """Get the number of patches in the module."""
+        """Get the number of patches in the module. The LoRAs in a `LoRAStackLayer` are one patch."""
         return len(self._patches_and_weights)
 
     def _aggregate_patch_parameters(

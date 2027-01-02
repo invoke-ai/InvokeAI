@@ -1,0 +1,744 @@
+"""The plain LoRAs of a Linear run as a stack beside its weight (`LoRAStackLayer`): one for all of them, or on a module
+in RAM one for each.
+
+Every expected residual is written out as `x @ down.T @ up.T * scale` from values the test keeps itself, and compared
+with what the patched module adds to its own output.
+"""
+
+import itertools
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
+
+import gguf
+import pytest
+import torch
+import torch.nn.functional as F
+from torch.utils._python_dispatch import TorchDispatchMode
+from torch.utils._pytree import tree_leaves
+
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_linear import (
+    add_lora_stack_,
+)
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    BNB_LINEAR_TYPE_MAPPING,
+    apply_custom_layers_to_model,
+)
+from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
+from invokeai.backend.patches.layers.dora_layer import DoRALayer
+from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
+from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
+from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.layers.lora_stack_layer import LoRAStackLayer
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.quantization.fp8_rowwise import FP8_ROWWISE_WEIGHT_DTYPE, Fp8Linear
+from invokeai.backend.quantization.int8_convrot import Int4ConvrotLinear, Int8ConvrotLinear
+from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from tests.fixtures.quantized_payloads import (
+    fused_ggml,
+    fused_sdnq,
+    nvfp4_signed_tensors,
+    quantize_convrot,
+    quantize_convrot_int4,
+)
+
+IN, OUT = 12, 20
+
+Spec = tuple[BaseLayerPatch, float]
+
+
+class _LoRA(NamedTuple):
+    """One LoRA as its file states it, and the weight the user gave it."""
+
+    up: torch.Tensor
+    down: torch.Tensor
+    alpha: float | None
+    weight: float
+
+    def layer(self) -> LoRALayer:
+        return LoRALayer(up=self.up, mid=None, down=self.down, alpha=self.alpha, bias=None)
+
+    def spec(self) -> Spec:
+        return self.layer(), self.weight
+
+    def residual(self, x: torch.Tensor) -> torch.Tensor:
+        scale = self.weight * (1.0 if self.alpha is None else self.alpha / self.down.shape[0])
+        return x @ self.down.to(x.dtype).T @ self.up.to(x.dtype).T * scale
+
+
+def _lora(
+    rank: int,
+    weight: float,
+    alpha: float | None = None,
+    *,
+    in_features: int = IN,
+    out_features: int = OUT,
+    dtype: torch.dtype = torch.float64,
+) -> _LoRA:
+    return _LoRA(
+        torch.randn(out_features, rank, dtype=dtype), torch.randn(rank, in_features, dtype=dtype), alpha, weight
+    )
+
+
+@pytest.fixture(autouse=True)
+def _seed_without_grad():
+    torch.manual_seed(0)
+    with torch.no_grad():
+        yield
+
+
+def _model(module: torch.nn.Module) -> torch.nn.Module:
+    model = torch.nn.Module()
+    model.proj = module
+    apply_custom_layers_to_model(model)
+    return model
+
+
+def _linear(dtype: torch.dtype = torch.float64, device: str = "cpu") -> torch.nn.Module:
+    return _model(torch.nn.Linear(IN, OUT, dtype=dtype, device=device))
+
+
+def _apply(model: torch.nn.Module, specs: list[Spec], dtype: torch.dtype = torch.float64):
+    return LayerPatcher.apply_smart_model_patches(
+        model=model,
+        patches=[(ModelPatchRaw(layers={"p-proj": layer}), weight) for layer, weight in specs],
+        prefix="p-",
+        dtype=dtype,
+        force_sidecar_patching=True,
+    )
+
+
+def _add_one_stack(model: torch.nn.Module, loras: Sequence[_LoRA], dtype: torch.dtype = torch.float64) -> None:
+    """Give the module one stack of all `loras`. The patcher builds it on an accelerator; this one is in RAM, so that its
+    values can be checked on any machine."""
+    model.proj.add_patch(LoRAStackLayer([lora.spec() for lora in loras], torch.device("cpu"), dtype), 1.0)
+
+
+def _stacks(model: torch.nn.Module) -> list[LoRAStackLayer]:
+    return [patch for patch, _ in model.proj._patches_and_weights if isinstance(patch, LoRAStackLayer)]
+
+
+def _residuals(loras: Sequence[_LoRA], x: torch.Tensor) -> torch.Tensor:
+    return torch.stack([lora.residual(x) for lora in loras]).sum(dim=0)
+
+
+# Ranks, weights and alphas all differ, so that no two LoRAs, ranks or scales can stand in for each other.
+_DIFFERENT = [(2, 0.7, None), (5, -1.3, 10.0), (3, 0.4, 1.5)]
+
+
+# --- One stack ------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_loras_of_different_ranks_and_scales_add_the_sum_of_their_residuals(count: int) -> None:
+    model = _linear()
+    loras = [_lora(*values) for values in _DIFFERENT[:count]]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    _add_one_stack(model, loras)
+
+    # The per-rank scales are float32.
+    torch.testing.assert_close(model.proj(x), base + _residuals(loras, x), rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("weights", [(0.5, 0.5, -2.0), (0.5, -2.0, 0.5), (-2.0, 0.5, 0.5)], ids=["aab", "aba", "baa"])
+def test_loras_that_share_a_scale_and_one_that_does_not_keep_their_own(weights: tuple[float, float, float]) -> None:
+    model = _linear()
+    loras = [_lora(rank, weight) for rank, weight in zip((2, 4, 3), weights, strict=True)]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    _add_one_stack(model, loras)
+
+    torch.testing.assert_close(model.proj(x), base + _residuals(loras, x), rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_a_scale_too_small_for_half_precision_keeps_its_own(count: int) -> None:
+    """Both scales lie halfway between two multiples of fp16's smallest number, over 2% from either. Times a hidden
+    state fp16 holds them to 0.2%, but not by themselves, nor multiplied into a factor."""
+    linear = torch.nn.Linear(IN, OUT, bias=False, dtype=torch.float16)
+    linear.weight.zero_()
+    model = _model(linear)
+    loras = [_lora(rank, weight * 2**-24, dtype=torch.float16) for rank, weight in [(2, 20.5), (3, 22.5)][:count]]
+    x = torch.randn(300, IN, dtype=torch.float16) * 4
+
+    _add_one_stack(model, loras, dtype=torch.float16)
+    patched = model.proj(x)
+
+    expected = _residuals(loras, x.double())
+    assert patched.dtype == torch.float16
+    assert (patched.double() - expected).norm() < 0.005 * expected.norm()
+
+
+@pytest.mark.parametrize("transposed", [False, True])
+@pytest.mark.parametrize("shape", [(), (7,), (2, 7), (2, 3, 7), (2, 3, 1, 7)], ids=lambda shape: f"{len(shape) + 1}d")
+def test_an_input_of_any_number_of_dims_gets_the_residual(shape: tuple[int, ...], transposed: bool) -> None:
+    model = _linear()
+    loras = [_lora(*values) for values in _DIFFERENT]
+    x = torch.randn(*shape, IN, dtype=torch.float64)
+    if transposed:
+        # The same values, with the rows laid out in another order than their dims are in.
+        reverse = tuple(reversed(range(x.dim())))
+        x = x.permute(reverse).contiguous().permute(reverse)
+    base = model.proj(x)
+
+    _add_one_stack(model, loras)
+    patched = model.proj(x)
+
+    assert patched.shape == (*shape, OUT)
+    torch.testing.assert_close(patched, base + _residuals(loras, x), rtol=1e-6, atol=1e-6)
+
+
+def test_an_input_wider_than_the_linear_is_cut_to_its_width() -> None:
+    model = _linear()
+    loras = [_lora(2, 0.7), _lora(3, 0.4)]
+    x = torch.randn(7, IN + 5, dtype=torch.float64)
+    base = model.proj(x[:, :IN])
+
+    _add_one_stack(model, loras)
+
+    torch.testing.assert_close(model.proj(x), base + _residuals(loras, x[:, :IN]), rtol=1e-6, atol=1e-6)
+
+
+def _eighths(*shape: int, dtype: torch.dtype = torch.float32) -> torch.Tensor:
+    """Values that a cast to half precision keeps exactly."""
+    return torch.randint(-8, 9, shape).to(dtype) / 8
+
+
+def test_loras_of_different_dtypes_keep_their_values() -> None:
+    """Neither bf16 nor fp16 holds what the other does."""
+    model = _linear()
+    tiny, large = 2.0**-30, 1 + 2.0**-10
+    loras = [
+        _LoRA(_eighths(OUT, 2, dtype=torch.bfloat16), _eighths(2, IN, dtype=torch.bfloat16) * tiny, None, 1 / tiny),
+        _LoRA(_eighths(OUT, 3, dtype=torch.float16), torch.full((3, IN), large, dtype=torch.float16), None, 0.5),
+    ]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    _add_one_stack(model, loras)
+
+    torch.testing.assert_close(model.proj(x), base + _residuals(loras, x), rtol=1e-12, atol=1e-12)
+
+
+def test_factors_of_a_1x1_convolution_are_read_as_matrices() -> None:
+    model = _linear()
+    loras = [_lora(2, 0.7), _lora(3, 0.4)]
+    conv = loras[0]._replace(up=loras[0].up[:, :, None, None], down=loras[0].down[:, :, None, None])
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    _add_one_stack(model, [conv, loras[1]])
+
+    torch.testing.assert_close(model.proj(x), base + _residuals(loras, x), rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_an_output_of_another_dtype_than_the_input_gets_the_residual(count: int) -> None:
+    """Under autocast a Linear returns half precision for an fp32 input."""
+    model = _linear(torch.float32)
+    loras = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT[:count]]
+    x = torch.randn(7, IN)
+    base = model.proj(x)
+
+    _add_one_stack(model, loras, dtype=torch.float32)
+    with torch.autocast("cpu", dtype=torch.float16):
+        patched = model.proj(x)
+
+    assert patched.dtype == torch.float16
+    torch.testing.assert_close(patched.float(), base + _residuals(loras, x), rtol=1e-2, atol=5e-2)
+
+
+@pytest.mark.parametrize(
+    ("output_dtype", "autocast"),
+    [
+        # The down matmul returns half precision, the output and the factors are fp32.
+        pytest.param(torch.float32, True, id="fp32-output-under-autocast"),
+        # Only the output is half precision.
+        pytest.param(torch.float16, False, id="fp16-output"),
+    ],
+)
+def test_the_residual_is_added_to_an_output_that_the_up_matmul_cannot_write_to(
+    output_dtype: torch.dtype, autocast: bool
+) -> None:
+    loras = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT]
+    stack = LoRAStackLayer([lora.spec() for lora in loras], torch.device("cpu"), torch.float32)
+    x = torch.randn(7, IN)
+    base = torch.randn(7, OUT)
+    output = base.to(output_dtype, copy=True)
+
+    with torch.autocast("cpu", dtype=torch.float16, enabled=autocast):
+        add_lora_stack_(output, x, stack)
+
+    assert output.dtype == output_dtype
+    torch.testing.assert_close(output.float(), base + _residuals(loras, x), rtol=1e-2, atol=5e-2)
+
+
+# --- What the patcher stacks ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32], ids=["no-cast", "cast"])
+def test_loras_on_a_module_in_ram_get_a_stack_each(dtype: torch.dtype) -> None:
+    """Joined they would be a second copy in RAM. By themselves they are the model cache's own tensors, unless the
+    compute dtype is another one."""
+    model = _linear()
+    loras = [_lora(*values, dtype=dtype) for values in _DIFFERENT]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    with _apply(model, [lora.spec() for lora in loras]):
+        patched = model.proj(x)
+        stacks = _stacks(model)
+        assert len(stacks) == model.proj.get_num_patches() == 3
+        for lora, stack in zip(loras, stacks, strict=True):
+            for factor, cached in ((stack.up, lora.up), (stack.down, lora.down)):
+                shared = factor.untyped_storage().data_ptr() == cached.untyped_storage().data_ptr()
+                assert shared == (dtype == torch.float64)
+
+    torch.testing.assert_close(patched, base + _residuals(loras, x), rtol=1e-6, atol=1e-6)
+
+
+def test_loras_on_a_module_elsewhere_get_one_stack() -> None:
+    """ "meta" stands in for an accelerator: it has the devices and shapes, but no values."""
+    model = _linear(torch.float32, device="meta")
+    specs = [_lora(*values, dtype=torch.float16).spec() for values in _DIFFERENT]
+    cached = [_Cached(layer) for layer, _ in specs]
+    lokr, _ = _lokr(0.5)
+
+    with _apply(model, [specs[0], lokr, *specs[1:]], dtype=torch.float32):
+        [stack] = _stacks(model)
+        assert model.proj.get_num_patches() == 2
+        assert stack.up.shape == (OUT, 10) and stack.down.shape == (10, IN) and stack.rank_scales.shape == (10,)
+        for tensor in (stack.up, stack.down, stack.rank_scales):
+            assert tensor.device.type == "meta" and tensor.dtype == torch.float32
+        for layer in cached:
+            layer.assert_untouched()
+
+    assert model.proj.get_num_patches() == 0
+
+
+class _MatricesOnMeta(TorchDispatchMode):
+    """Records the shape of every matrix that is given memory of its own on "meta"."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shapes: list[tuple[int, ...]] = []
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        out = func(*args, **(kwargs or {}))
+        # By the storage object: an address tells nothing on "meta", where every one is 0.
+        given = {t.untyped_storage()._cdata for t in tree_leaves((args, kwargs)) if isinstance(t, torch.Tensor)}
+        for tensor in (t for t in tree_leaves(out) if isinstance(t, torch.Tensor)):
+            if tensor.device.type == "meta" and tensor.ndim == 2 and tensor.untyped_storage()._cdata not in given:
+                self.shapes.append(tuple(tensor.shape))
+        return out
+
+
+def test_the_loras_of_one_stack_are_moved_in_one_piece() -> None:
+    """A copy of each LoRA on the way would leave holes in an accelerator's memory."""
+    model = _linear(torch.float32, device="meta")
+    specs = [_lora(*values, dtype=torch.float32).spec() for values in _DIFFERENT]
+
+    with _MatricesOnMeta() as created, _apply(model, specs, dtype=torch.float32):
+        pass
+
+    assert sorted(created.shapes) == [(10, IN), (OUT, 10)]
+
+
+# --- Beside patches that do not go into the stack -------------------------------------------------------------------
+
+
+def _lokr(weight: float) -> tuple[Spec, Callable[[torch.Tensor], torch.Tensor]]:
+    w1, w2 = torch.randn(2, 2, dtype=torch.float64), torch.randn(OUT // 2, IN // 2, dtype=torch.float64)
+    layer = LoKRLayer(w1=w1, w1_a=None, w1_b=None, w2=w2, w2_a=None, w2_b=None, t2=None, alpha=None, bias=None)
+    return (layer, weight), lambda x: x[:, :IN] @ torch.kron(w1, w2).T * weight
+
+
+def _dora(weight: float, base_weight: torch.Tensor) -> tuple[Spec, Callable[[torch.Tensor], torch.Tensor]]:
+    up, down = torch.randn(OUT, 2, dtype=torch.float64), torch.randn(2, IN, dtype=torch.float64)
+    magnitude = torch.rand(OUT, 1, dtype=torch.float64) + 1
+    layer = DoRALayer(up=up, down=down, dora_scale=magnitude, alpha=None, bias=None, magnitude_is_out_dim=True)
+    # From the paper: m * (W + dW) / ||W + dW|| - W.
+    direction = base_weight + up @ down
+    delta = magnitude * direction / (direction**2).sum(dim=1, keepdim=True).sqrt() - base_weight
+    return (layer, weight), lambda x: x[:, :IN] @ delta.T * weight
+
+
+def _control(weight: float, wide: int) -> tuple[Spec, Callable[[torch.Tensor], torch.Tensor]]:
+    up, down = torch.randn(OUT, 2, dtype=torch.float64), torch.randn(2, wide, dtype=torch.float64)
+    layer = FluxControlLoRALayer(up=up, mid=None, down=down, alpha=None, bias=None)
+    return (layer, weight), lambda x: x @ down.T @ up.T * weight
+
+
+def _low_rank_but_not_plain(kind: str, weight: float) -> tuple[Spec, Callable[[torch.Tensor], torch.Tensor]]:
+    """A `LoRALayer` that is more than `up @ down`."""
+    up, down = torch.randn(OUT, 2, dtype=torch.float64), torch.randn(2, IN, dtype=torch.float64)
+    if kind == "bias":
+        bias = torch.randn(OUT, dtype=torch.float64)
+        layer = LoRALayer(up=up, mid=None, down=down, alpha=None, bias=bias)
+        return (layer, weight), lambda x: (x[:, :IN] @ down.T @ up.T + bias) * weight
+    if kind == "mid":
+        mid = torch.randn(2, 2, dtype=torch.float64)
+        layer = LoRALayer(up=up, mid=mid, down=down, alpha=None, bias=None)
+        return (layer, weight), lambda x: x[:, :IN] @ down.T @ mid.T @ up.T * weight
+    # Twice the rank in the down: `fuse_weights` applies the up to each half and sums.
+    down = torch.randn(4, IN, dtype=torch.float64)
+    layer = LoRALayer(up=up, mid=None, down=down, alpha=None, bias=None)
+    return (layer, weight), lambda x: x[:, :IN] @ (down[:2] + down[2:]).T @ up.T * weight
+
+
+@pytest.mark.parametrize("kind", ["lokr", "dora", "control", "bias", "mid", "unequal-ranks"])
+def test_a_stack_and_another_patch_on_one_module_each_add_their_own_residual(kind: str) -> None:
+    model = _linear()
+    loras = [_lora(*values) for values in _DIFFERENT[:2]]
+    # Only a Control LoRA reads past the Linear's own width.
+    x = torch.randn(7, IN + 4 if kind == "control" else IN, dtype=torch.float64)
+    spec, residual = {
+        "lokr": lambda: _lokr(0.6),
+        "dora": lambda: _dora(0.6, model.proj.weight),
+        "control": lambda: _control(0.6, IN + 4),
+    }.get(kind, lambda: _low_rank_but_not_plain(kind, 0.6))()
+    expected = model.proj(x[:, :IN]) + _residuals(loras, x[:, :IN]) + residual(x)
+
+    with _apply(model, [loras[0].spec(), spec, loras[1].spec()]):
+        patched = model.proj(x)
+        assert len(_stacks(model)) == 2 and model.proj.get_num_patches() == 3
+
+    torch.testing.assert_close(patched, expected, rtol=1e-6, atol=1e-6)
+
+
+def test_the_order_of_the_patches_does_not_change_the_output() -> None:
+    model = _linear()
+    lokr, lokr_residual = _lokr(0.6)
+    loras = [_lora(*values) for values in _DIFFERENT]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    expected = model.proj(x) + _residuals(loras, x) + lokr_residual(x)
+
+    for specs in itertools.permutations([lokr, *(lora.spec() for lora in loras)]):
+        with _apply(model, list(specs)):
+            torch.testing.assert_close(model.proj(x), expected, rtol=1e-6, atol=1e-6)
+
+
+def test_loras_on_a_convolution_are_patched_one_by_one() -> None:
+    model = _model(torch.nn.Conv2d(3, 5, 1, bias=False, dtype=torch.float64))
+    loras = [_lora(2, 0.7, in_features=3, out_features=5), _lora(4, -0.4, in_features=3, out_features=5)]
+    x = torch.randn(1, 3, 4, 6, dtype=torch.float64)
+    delta = sum(lora.weight * lora.up @ lora.down for lora in loras)
+    expected = F.conv2d(x, model.proj.weight + delta[:, :, None, None])
+
+    with _apply(model, [lora.spec() for lora in loras]):
+        patched = model.proj(x)
+        assert _stacks(model) == [] and model.proj.get_num_patches() == 2
+
+    torch.testing.assert_close(patched, expected)
+
+
+# --- Every Linear wrapper -------------------------------------------------------------------------------------------
+
+
+def _bnb(kind: str) -> torch.nn.Module:
+    bnb = pytest.importorskip("bitsandbytes")
+    weight = torch.randn(64, 64)
+    try:
+        # Moving the module is what quantizes the weight.
+        if kind == "int8":
+            module = bnb.nn.Linear8bitLt(64, 64, bias=False, has_fp16_weights=False)
+            module.weight = bnb.nn.Int8Params(weight, requires_grad=False, has_fp16_weights=False)
+        else:
+            module = bnb.nn.Linear4bit(64, 64, bias=False, compute_dtype=torch.float32, quant_type="nf4")
+            module.weight = bnb.nn.Params4bit(weight, requires_grad=False, quant_type="nf4")
+        module = module.to("cpu")
+    except (NotImplementedError, RuntimeError) as exc:
+        pytest.skip(f"bitsandbytes {bnb.__version__} cannot quantize {kind} on the CPU: {exc}")
+    model = torch.nn.Module()
+    model.proj = module
+    apply_custom_layers_to_model(model, type_mapping=BNB_LINEAR_TYPE_MAPPING)
+    return model
+
+
+def _tensor_subclass_linear(weight: torch.Tensor) -> torch.nn.Module:
+    linear = torch.nn.Linear(weight.shape[1], weight.shape[0], bias=False, device="meta")
+    linear.weight = torch.nn.Parameter(weight, requires_grad=False)
+    return _model(linear)
+
+
+def _fp8_stored_linear() -> torch.nn.Module:
+    return _tensor_subclass_linear(torch.randn(OUT, IN).to(torch.float8_e4m3fn))
+
+
+def _int8_convrot() -> torch.nn.Module:
+    payload = quantize_convrot(torch.randn(OUT, 16), group_size=4)
+    return _model(Int8ConvrotLinear(payload.codes, payload.scale, convrot=True, group_size=4))
+
+
+def _int4_convrot() -> torch.nn.Module:
+    payload = quantize_convrot_int4(torch.randn(OUT, 256))
+    return _model(Int4ConvrotLinear(payload.packed, payload.scale, convrot=True))
+
+
+def _nvfp4() -> torch.nn.Module:
+    tensors, _ = nvfp4_signed_tensors("p", torch.rand(128, 64) > 0.5)
+    return _model(NVFP4Linear(tensors["p.weight"], tensors["p.weight_scale"], tensors["p.weight_scale_2"]))
+
+
+def _fp8_rowwise() -> torch.nn.Module:
+    module = Fp8Linear(IN, OUT, bias=False, compute_dtype=torch.float32)
+    module.weight = torch.randn(OUT, IN).to(FP8_ROWWISE_WEIGHT_DTYPE)
+    module.weight_scale = torch.rand(OUT) + 0.5
+    return _model(module)
+
+
+_WRAPPERS: dict[str, Callable[[], torch.nn.Module]] = {
+    "dense": lambda: _linear(torch.float32),
+    "fp8_storage": _fp8_stored_linear,
+    "gguf": lambda: _tensor_subclass_linear(fused_ggml(gguf.GGMLQuantizationType.Q8_0)),
+    "sdnq": lambda: _tensor_subclass_linear(fused_sdnq("int8_sym_channel")),
+    "int8_convrot": _int8_convrot,
+    "int4_convrot": _int4_convrot,
+    "nvfp4": _nvfp4,
+    "fp8_rowwise": _fp8_rowwise,
+    "bnb_int8": lambda: _bnb("int8"),
+    "bnb_nf4": lambda: _bnb("nf4"),
+}
+
+
+@pytest.mark.parametrize("name", _WRAPPERS)
+def test_every_linear_wrapper_runs_a_stack(name: str) -> None:
+    model = _WRAPPERS[name]()
+    size = {"in_features": model.proj.in_features, "out_features": model.proj.out_features}
+    loras = [_lora(*values, **size, dtype=torch.float32) for values in _DIFFERENT]
+    # Every wrapper returns its rows as one block, whatever order the input's are laid out in.
+    x = torch.randn(7, 2, model.proj.in_features).transpose(0, 1)
+    base = model.proj(x)
+
+    with _apply(model, [lora.spec() for lora in loras], dtype=torch.float32):
+        one_by_one = model.proj(x)
+        assert len(_stacks(model)) == model.proj.get_num_patches() == 3
+    assert torch.equal(model.proj(x), base)
+    _add_one_stack(model, loras, dtype=torch.float32)
+    joined = model.proj(x)
+
+    residual = _residuals(loras, x.double())
+    # Rounding of the sum in float32, whose size the base output sets (an SDNQ weight of the fixture reaches 100).
+    for patched in (one_by_one, joined):
+        error = (patched.double() - base.double() - residual).norm()
+        assert error < 1e-5 * (residual.norm() + base.double().norm())
+    assert residual.norm() > 1e-2 * base.double().norm()
+
+
+# --- Devices and dtypes ---------------------------------------------------------------------------------------------
+
+
+_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available.")
+_mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS is not available.")
+
+
+@pytest.mark.parametrize("shape", [(2, 300), (1,), (1, 1)], ids=["many-rows", "one-row", "one-row-3d"])
+@pytest.mark.parametrize(
+    ("device", "dtype", "fp16_accumulation"),
+    [
+        # The half precisions are left to the accelerators: a bf16 matmul on the CPU is not safe everywhere.
+        pytest.param("cpu", torch.float32, False, id="cpu"),
+        pytest.param("mps", torch.bfloat16, False, marks=_mps, id="mps-bf16"),
+        pytest.param("cuda", torch.bfloat16, False, marks=_cuda, id="cuda-bf16"),
+        pytest.param("cuda", torch.float16, False, marks=_cuda, id="cuda-fp16"),
+        pytest.param("cuda", torch.float16, True, marks=_cuda, id="cuda-fp16-accumulation"),
+    ],
+)
+def test_two_loras_add_their_residual_on_every_device(
+    device: str, dtype: torch.dtype, fp16_accumulation: bool, shape: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single row takes another kernel than many, and a kernel may round a scale handed to it."""
+    if fp16_accumulation:
+        monkeypatch.setattr(torch.backends.cuda.matmul, "allow_fp16_accumulation", True)
+    linear = torch.nn.Linear(IN, OUT, bias=False, dtype=dtype)
+    weight = linear.weight.clone()
+    model = _model(linear.to(device))
+    # Scales of 0.5213 and half of it. Rounding them makes both LoRAs 0.34% weaker in bf16 and 0.035% stronger in fp16.
+    loras = [_lora(4, 0.5213, dtype=dtype), _lora(3, 0.5213, 1.5, dtype=dtype)]
+    x = torch.randn(*shape, IN, dtype=dtype)
+
+    with _apply(model, [lora.spec() for lora in loras], dtype=dtype):
+        patched = model.proj(x.to(device))
+        assert len(_stacks(model)) == model.proj.get_num_patches() == (2 if device == "cpu" else 1)
+
+    assert patched.device.type == device and patched.dtype == dtype and patched.shape == (*shape, OUT)
+    residual = _residuals(loras, x.double())
+    added = patched.cpu().double() - x.double() @ weight.double().T
+    assert (added - residual).norm() < 0.01 * residual.norm()
+    if shape == (2, 300):
+        # How strong the LoRAs are as a whole: the rounding of single values averages out.
+        strength = (added * residual).sum() / residual.square().sum()
+        assert abs(strength - 1) < (1e-3 if dtype == torch.bfloat16 else 2e-4)
+
+
+def test_an_fp32_module_in_a_bf16_model_gets_an_fp32_residual() -> None:
+    model = _linear(torch.float32)
+    loras = [_LoRA(_eighths(OUT, 2), _eighths(2, IN), None, 0.7), _LoRA(_eighths(OUT, 3), _eighths(3, IN), None, -0.4)]
+    x = torch.randn(7, IN)
+    base = model.proj(x)
+
+    with _apply(model, [lora.spec() for lora in loras], dtype=torch.bfloat16):
+        patched = model.proj(x)
+        assert {tensor.dtype for stack in _stacks(model) for tensor in (stack.up, stack.down)} == {torch.bfloat16}
+
+    assert patched.dtype == torch.float32
+    torch.testing.assert_close(patched, base + _residuals(loras, x), rtol=1e-5, atol=1e-5)
+
+
+class _OneDevice(TorchDispatchMode):
+    """Fails an operation that reads tensors of two devices, other than to copy from one to the other. An accelerator
+    refuses it by itself, "meta" does not."""
+
+    def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        devices = {leaf.device.type for leaf in tree_leaves((args, kwargs)) if isinstance(leaf, torch.Tensor)}
+        assert len(devices) < 2 or func.overloadpacket in (torch.ops.aten.copy_, torch.ops.aten._to_copy), func
+        return func(*args, **(kwargs or {}))
+
+
+@pytest.mark.parametrize("device", ["meta", pytest.param("cuda", marks=_cuda)])
+def test_a_stack_in_ram_follows_the_input_and_stays_where_it_is(device: str) -> None:
+    """Partial loading leaves the module in RAM, and its stacks with it."""
+    model = _linear(torch.float32)
+    model.proj.set_device_autocasting_enabled(True)
+    loras = [_lora(*values, dtype=torch.float32) for values in _DIFFERENT]
+    x = torch.randn(7, IN)
+    base = model.proj(x)
+
+    with _apply(model, [lora.spec() for lora in loras], dtype=torch.float32):
+        before = [(stack.up, stack.down, stack.rank_scales) for stack in _stacks(model)]
+        with _OneDevice():
+            patched = model.proj(x.to(device))
+        after = [(stack.up, stack.down, stack.rank_scales) for stack in _stacks(model)]
+        for now, then in zip(after, before, strict=True):
+            assert all(a is b and a.device.type == "cpu" for a, b in zip(now, then, strict=True))
+
+    assert patched.device.type == device and patched.shape == base.shape
+    if device != "meta":
+        torch.testing.assert_close(patched.cpu(), base + _residuals(loras, x), rtol=1e-4, atol=1e-4)
+
+
+# --- Scopes ---------------------------------------------------------------------------------------------------------
+
+
+class _Cached:
+    """A cached LoRA layer's tensors, to tell whether they were replaced or written to."""
+
+    def __init__(self, layer: BaseLayerPatch) -> None:
+        self._layer = layer
+        self._tensors = {name: value for name, value in vars(layer).items() if isinstance(value, torch.Tensor)}
+        self._values = {name: value.clone() for name, value in self._tensors.items()}
+
+    def assert_untouched(self) -> None:
+        for name, tensor in self._tensors.items():
+            assert getattr(self._layer, name) is tensor, name
+            assert torch.equal(tensor, self._values[name]), name
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32], ids=["no-cast", "cast"])
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("fail", [False, True], ids=["ok", "error"])
+def test_a_scope_neither_replaces_nor_writes_to_the_cached_tensors(count: int, dtype: torch.dtype, fail: bool) -> None:
+    """Without a cast, the stacks hold the LoRAs' own memory."""
+    model = _linear()
+    specs = [_lora(*values, dtype=dtype).spec() for values in _DIFFERENT[:count]]
+    lokr, _ = _lokr(0.5)
+    cached = [_Cached(layer) for layer, _ in [*specs, lokr]]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    try:
+        with _apply(model, [*specs, lokr]):
+            for _ in range(2):
+                model.proj(x)
+            for lora in cached[:count]:
+                lora.assert_untouched()
+            if fail:
+                raise InterruptedError
+    except InterruptedError:
+        pass
+
+    for layer in cached:
+        layer.assert_untouched()
+    assert model.proj.get_num_patches() == 0
+    assert torch.equal(model.proj(x), base)
+
+
+@pytest.mark.parametrize(
+    ("widths", "message"),
+    [
+        ({"in_features": IN + 1}, f"'proj' has {IN + 1} inputs and {OUT} outputs, but the module has {IN} and {OUT}"),
+        ({"out_features": OUT - 1}, f"'proj' has {IN} inputs and {OUT - 1} outputs, but the module has {IN} and {OUT}"),
+    ],
+    ids=["inputs", "outputs"],
+)
+def test_a_lora_of_another_width_is_named_and_leaves_the_module_unpatched(widths: dict[str, int], message: str) -> None:
+    model = _linear()
+    lokr, _ = _lokr(0.5)
+    specs = [lokr, _lora(2, 0.7).spec(), _lora(3, 0.4, **widths).spec()]
+    cached = [_Cached(layer) for layer, _ in specs]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    with pytest.raises(ValueError, match=message), _apply(model, specs):
+        pytest.fail("a LoRA of another width must not reach inference")
+
+    for layer in cached:
+        layer.assert_untouched()
+    assert model.proj.get_num_patches() == 0
+    assert torch.equal(model.proj(x), base)
+
+
+def test_a_stack_that_cannot_be_built_leaves_the_module_unpatched() -> None:
+    """The stacks come after every other patch, so all of them are on the module by then."""
+    model = _linear()
+    lokr, _ = _lokr(0.5)
+    lora = _lora(2, 0.7)
+    # No values to copy: a stand-in for a device that runs out of memory.
+    without_values = lora._replace(up=lora.up.to("meta")).spec()
+    specs = [lokr, lora.spec()]
+    cached = [_Cached(layer) for layer, _ in specs]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    with pytest.raises(NotImplementedError), _apply(model, [*specs, without_values]):
+        pytest.fail("a stack without values must not reach inference")
+
+    for layer in cached:
+        layer.assert_untouched()
+    assert model.proj.get_num_patches() == 0
+    assert torch.equal(model.proj(x), base)
+
+
+def test_scopes_one_after_the_other_do_not_mix() -> None:
+    model = _linear()
+    loras = [_lora(*values) for values in _DIFFERENT]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    # The same cached layer in both scopes, as for two generations with one LoRA in common.
+    specs = [lora.spec() for lora in loras]
+    for used in ([0, 1], [1, 2]):
+        with _apply(model, [specs[i] for i in used]):
+            torch.testing.assert_close(
+                model.proj(x), base + _residuals([loras[i] for i in used], x), rtol=1e-6, atol=1e-6
+            )
+
+
+def test_a_scope_inside_another_adds_its_loras_to_the_outer_ones() -> None:
+    model = _linear()
+    loras = [_lora(*values) for values in _DIFFERENT]
+    specs = [lora.spec() for lora in loras]
+    cached = [_Cached(layer) for layer, _ in specs]
+    x = torch.randn(7, IN, dtype=torch.float64)
+    base = model.proj(x)
+
+    with _apply(model, specs[:2]):
+        with _apply(model, specs[2:]):
+            torch.testing.assert_close(model.proj(x), base + _residuals(loras, x), rtol=1e-6, atol=1e-6)
+
+    for layer in cached:
+        layer.assert_untouched()
+    assert torch.equal(model.proj(x), base)
