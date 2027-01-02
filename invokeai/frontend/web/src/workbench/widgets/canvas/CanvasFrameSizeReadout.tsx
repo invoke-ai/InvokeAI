@@ -3,7 +3,7 @@
 import type { CanvasScalingSettings, PidMode } from '@features/generation/contracts';
 import type { Project } from '@workbench/projectContracts';
 
-import { Box } from '@chakra-ui/react';
+import { Box, Icon } from '@chakra-ui/react';
 import { resolveCanvasProcessingSize } from '@features/generation/canvasProcessingSize';
 import { isGenerateModelConfig } from '@features/generation/settings';
 import {
@@ -15,10 +15,11 @@ import { roundBbox, type CanvasCoreStoreCapability } from '@workbench/canvas-eng
 import { readCanvasScaling } from '@workbench/widgets/canvas/invoke/canvasScaling';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
+import { LockIcon, LockOpenIcon } from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useCanvasBboxPreview } from './engineStoreHooks';
+import { useBboxAspectOverride, useBboxOptions, useCanvasBboxPreview } from './engineStoreHooks';
 
 interface Size {
   height: number;
@@ -60,12 +61,19 @@ const READOUT_CSS = {
   '@container (width < 34rem)': { display: 'none' },
   '@container (height < 12rem)': { display: 'none' },
 } as const;
+const COMPACT_OVERRIDE_CSS = {
+  display: 'none',
+  '@container (width < 34rem)': { display: 'flex' },
+  '@container (height < 12rem)': { display: 'flex' },
+} as const;
 // A definition list's own margins would offset the grid.
 const LIST_CSS = { '& dd': { margin: 0 } } as const;
 
 export const CanvasFrameSizeReadout = ({ engine }: { engine: CanvasCoreStoreCapability }) => {
   const { t } = useTranslation();
   const preview = useCanvasBboxPreview(engine);
+  const isAspectOverridden = useBboxAspectOverride(engine);
+  const { aspectLocked } = useBboxOptions(engine);
   const committed = useActiveProjectSelector(selectCommittedFrame, sizeEqual);
   const inputs = useActiveProjectSelector(selectRenderInputs, renderInputsEqual);
   // A drag shows the frame it would commit, which rounds to whole pixels.
@@ -91,6 +99,21 @@ export const CanvasFrameSizeReadout = ({ engine }: { engine: CanvasCoreStoreCapa
     sizeEqual
   );
   const isResized = !!render && (render.width !== frameWidth || render.height !== frameHeight);
+  const aspectOverrideIcon = isAspectOverridden ? (
+    <Icon
+      aria-hidden={false}
+      aria-label={t(
+        aspectLocked
+          ? 'widgets.generate.aspectRatioTemporarilyUnlocked'
+          : 'widgets.generate.aspectRatioTemporarilyLocked'
+      )}
+      boxSize="3"
+      role="img"
+      verticalAlign="middle"
+    >
+      {aspectLocked ? <LockOpenIcon /> : <LockIcon />}
+    </Icon>
+  ) : null;
 
   return (
     <Box css={LAYER_CSS} inset="0" pointerEvents="none" position="absolute" zIndex="1">
@@ -121,6 +144,11 @@ export const CanvasFrameSizeReadout = ({ engine }: { engine: CanvasCoreStoreCapa
         >
           <Box as="dt" color="fg.muted">
             {t('widgets.canvas.frameReadout.frame')}
+            {aspectOverrideIcon ? (
+              <Box as="span" marginStart="1">
+                {aspectOverrideIcon}
+              </Box>
+            ) : null}
           </Box>
           <Box as="dd" fontVariantNumeric="tabular-nums" textAlign="end">
             {t('widgets.canvas.frameReadout.size', { height: frameHeight, width: frameWidth })}
@@ -137,6 +165,22 @@ export const CanvasFrameSizeReadout = ({ engine }: { engine: CanvasCoreStoreCapa
           ) : null}
         </Box>
       </Box>
+      {aspectOverrideIcon ? (
+        <Box
+          bg="bg.subtle/90"
+          borderColor="border.subtle"
+          borderWidth="1px"
+          css={COMPACT_OVERRIDE_CSS}
+          padding="1"
+          position="absolute"
+          right="2"
+          rounded="md"
+          shadow="sm"
+          top={READOUT_TOP}
+        >
+          {aspectOverrideIcon}
+        </Box>
+      ) : null}
     </Box>
   );
 };

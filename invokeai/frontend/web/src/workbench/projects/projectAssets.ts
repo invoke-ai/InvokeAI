@@ -1,3 +1,5 @@
+import type { ReadableExternalStore } from '@platform/state/projectedExternalStore';
+
 import {
   collectMediaNames,
   IMAGE_NAME_KEYS,
@@ -57,6 +59,7 @@ export interface CanvasFrameRect {
 }
 
 export interface LiveCanvasEngine {
+  frameAspectOverride?: ReadableExternalStore<boolean>;
   heldAssets(): CanvasHeldAssetRefs;
   subscribe(listener: () => void): () => void;
   flushPendingPixels(): Promise<void>;
@@ -64,6 +67,7 @@ export interface LiveCanvasEngine {
 }
 
 export interface LiveCanvasEngines {
+  getFrameAspectOverride(projectId: string): ReadableExternalStore<boolean> | undefined;
   heldAssets(projectId: string): CanvasHeldAssetRefs | undefined;
   register(projectId: string, source: LiveCanvasEngine): () => void;
   subscribe(listener: () => void): () => void;
@@ -78,6 +82,7 @@ export const createLiveCanvasEngines = (): LiveCanvasEngines => {
   return {
     commitFrame: (projectId, from, to, label) => sources.get(projectId)?.commitFrame(from, to, label) ?? false,
     flushPendingPixels: (projectId) => sources.get(projectId)?.flushPendingPixels() ?? Promise.resolve(),
+    getFrameAspectOverride: (projectId) => sources.get(projectId)?.frameAspectOverride,
     heldAssets: (projectId) => sources.get(projectId)?.heldAssets(),
     register: (projectId, source) => {
       sources.set(projectId, source);

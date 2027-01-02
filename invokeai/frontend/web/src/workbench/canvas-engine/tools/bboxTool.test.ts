@@ -225,17 +225,27 @@ describe('bbox tool: resize gesture', () => {
   });
 
   it('constrains the ratio while shift is held on an unlocked frame', () => {
-    const h = createHarness(makeDoc());
+    const doc = makeDoc();
+    doc.bbox.height = 144;
+    const h = createHarness(doc);
+    h.ctx.stores.bboxOptions.set({ aspectLocked: false, aspectRatio: 1 });
     const tool = createBboxTool();
-    down(tool, h.ctx, pointer(112, 112));
-    move(tool, h.ctx, pointer(150, 112, { shift: true }));
-    up(tool, h.ctx, pointer(150, 112, { shift: true }));
-    const out = h.commits[0]?.forward as { bbox: { width: number; height: number } };
-    expect(out.bbox.width).toBe(out.bbox.height);
+    down(tool, h.ctx, pointer(112, 160));
+    move(tool, h.ctx, pointer(152, 160));
+    expect(h.previewOf()).toEqual({ height: 144, width: 136, x: 16, y: 16 });
+    tool.onModifierKey?.(h.ctx, 'Shift', true);
+    move(tool, h.ctx, pointer(152, 160, { shift: true }));
+    expect(h.previewOf()).toEqual({ height: 204, width: 136, x: 16, y: 16 });
+    up(tool, h.ctx, pointer(152, 160, { shift: true }));
+    expect(h.commits[0]?.forward).toEqual({
+      bbox: { height: 204, width: 136, x: 16, y: 16 },
+      type: 'setCanvasBbox',
+    });
   });
 
   it('temporarily unlocks a locked frame while shift is held during a resize', () => {
-    const h = createHarness(makeDoc());
+    const doc = makeDoc();
+    const h = createHarness(doc);
     const tool = createBboxTool();
     const aspect = { aspectLocked: true, aspectRatio: 1 };
     h.ctx.stores.bboxOptions.set(aspect);
@@ -244,17 +254,27 @@ describe('bbox tool: resize gesture', () => {
     down(tool, h.ctx, pointer(112, 112));
     move(tool, h.ctx, pointer(144, 120));
     expect(h.previewOf()).toEqual({ height: 128, width: 128, x: 16, y: 16 });
+    tool.onModifierKey?.(h.ctx, 'Shift', true);
+    expect(h.ctx.stores.bboxAspectOverridden.get()).toBe(true);
     move(tool, h.ctx, pointer(144, 120, { shift: true }));
     expect(h.previewOf()).toEqual({ height: 104, width: 128, x: 16, y: 16 });
+    tool.onModifierKey?.(h.ctx, 'Shift', false);
+    expect(h.ctx.stores.bboxAspectOverridden.get()).toBe(false);
     move(tool, h.ctx, pointer(144, 120));
     expect(h.previewOf()).toEqual({ height: 128, width: 128, x: 16, y: 16 });
 
-    up(tool, h.ctx, pointer(144, 120, { shift: true }));
+    move(tool, h.ctx, pointer(144, 120, { shift: true }));
+    tool.onModifierKey?.(h.ctx, 'Shift', false);
+    up(tool, h.ctx, pointer(144, 120));
     expect(h.commits[0]?.forward).toEqual({
       bbox: { height: 104, width: 128, x: 16, y: 16 },
       type: 'setCanvasBbox',
     });
-    expect(h.ctx.stores.bboxOptions.get()).toEqual(aspect);
+    expect(h.ctx.stores.bboxOptions.get()).toEqual({ aspectLocked: true, aspectRatio: 128 / 104 });
+    doc.bbox = { height: 104, width: 128, x: 16, y: 16 };
+    down(tool, h.ctx, pointer(144, 120));
+    move(tool, h.ctx, pointer(208, 120));
+    expect(h.previewOf()).toEqual({ height: 156, width: 192, x: 16, y: 16 });
   });
 
   it('mirrors the resize across the frame center while alt is held', () => {

@@ -38,6 +38,7 @@ interface GestureState {
   startDoc: Vec2;
   startScreen: Vec2;
   moved: boolean;
+  lastFreeResizePoint?: Vec2;
 }
 
 /** The bbox projected to screen space (axis-aligned; the view has no rotation). */
@@ -112,13 +113,21 @@ export const createBboxTool = (): Tool => {
     onDeactivate: (ctx) => {
       state = null;
       hoverTarget = null;
+      ctx.stores.bboxAspectOverridden.set(false);
       clearPreview(ctx);
+    },
+    onModifierKey: (ctx, modifier, pressed) => {
+      if (modifier === 'Shift') {
+        ctx.stores.bboxAspectOverridden.set(pressed);
+      }
+      return false;
     },
     onPointerCancel: (ctx) => {
       state = null;
       clearPreview(ctx);
     },
     onPointerDown: (ctx, input) => {
+      ctx.stores.bboxAspectOverridden.set(input.modifiers.shift);
       if (state || (input.buttons & PRIMARY_BUTTON) === 0) {
         return;
       }
@@ -140,6 +149,7 @@ export const createBboxTool = (): Tool => {
       };
     },
     onPointerMove: (ctx, input) => {
+      ctx.stores.bboxAspectOverridden.set(input.modifiers.shift);
       if (!state) {
         const doc = ctx.getDocument();
         const target = doc ? bboxTargetAt(bboxToScreen(ctx, doc.bbox), input.screenPoint) : null;
@@ -158,10 +168,15 @@ export const createBboxTool = (): Tool => {
         state.moved = true;
       }
       const next = nextBboxFor(ctx, state, input.documentPoint, input.modifiers);
+      state.lastFreeResizePoint =
+        state.target !== 'move' && input.modifiers.shift && ctx.stores.bboxOptions.get().aspectLocked
+          ? input.documentPoint
+          : undefined;
       ctx.stores.bboxPreview.set(next);
       ctx.invalidate({ overlay: true });
     },
     onPointerUp: (ctx, input) => {
+      ctx.stores.bboxAspectOverridden.set(input.modifiers.shift);
       if (!state) {
         return;
       }
@@ -173,17 +188,24 @@ export const createBboxTool = (): Tool => {
         return;
       }
 
-      const next = roundBbox(nextBboxFor(ctx, current, input.documentPoint, input.modifiers));
+      const { aspectLocked } = ctx.stores.bboxOptions.get();
+      const lastFreePoint = current.lastFreeResizePoint;
+      const keepFreePreview = lastFreePoint?.x === input.documentPoint.x && lastFreePoint.y === input.documentPoint.y;
+      const modifiers = keepFreePreview ? { ...input.modifiers, shift: true } : input.modifiers;
+      const next = roundBbox(nextBboxFor(ctx, current, input.documentPoint, modifiers));
       if (bboxEquals(next, current.startBbox)) {
         clearPreview(ctx);
         return;
       }
 
-      ctx.commitStructural(
+      const result = ctx.commitStructural(
         'Set generation frame',
         { bbox: next, type: 'setCanvasBbox' },
         { bbox: roundBbox(current.startBbox), type: 'setCanvasBbox' }
       );
+      if (result.status === 'committed' && current.target !== 'move' && aspectLocked && modifiers.shift) {
+        ctx.stores.bboxOptions.set({ aspectLocked: true, aspectRatio: next.width / next.height });
+      }
       // The committed bbox now flows through the mirror; drop the preview.
       clearPreview(ctx);
     },

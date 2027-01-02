@@ -246,6 +246,9 @@ export const useLayerQuickSwitch = (engine: CanvasCoreStoreCapability | null): L
 export const useBboxOptions = (engine: CanvasCoreStoreCapability): BboxToolOptions =>
   useCanvasInteractionState(engine, 'bboxOptions');
 
+export const useBboxAspectOverride = (engine: CanvasCoreStoreCapability): boolean =>
+  useCanvasInteractionState(engine, 'bboxAspectOverridden');
+
 /** The bbox tool's current snapping grid size (document px). */
 export const useBboxGrid = (engine: CanvasCoreStoreCapability): number => useCanvasInteractionState(engine, 'bboxGrid');
 

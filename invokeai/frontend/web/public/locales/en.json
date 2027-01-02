@@ -3256,6 +3256,8 @@
       "aspectRatioListFull": "You can keep up to {{count}} ratios. Delete one to add another.",
       "aspectRatioListFullNotice": "Your ratios list is full.",
       "aspectRatioLocked": "Aspect ratio locked",
+      "aspectRatioTemporarilyLocked": "Aspect ratio temporarily locked",
+      "aspectRatioTemporarilyUnlocked": "Aspect ratio temporarily unlocked",
       "aspectRatioName": "Ratio name",
       "aspectRatioNameRequired": "Enter a name.",
       "aspectRatioOutOfRange": "Use a ratio between 1:8 and 8:1.",

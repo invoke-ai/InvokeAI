@@ -80,6 +80,12 @@ export interface GenerationUiAdapter {
   CanvasGenerationSections: ComponentType;
   /** Wraps the Size section in canvas mode, where the frame and the render size can differ. */
   CanvasRenderSize: ComponentType<CanvasRenderSizeProps>;
+  /** Transient input state, available while Generate's size is linked to a live frame. */
+  frameAspectOverride?: ReadableExternalStore<boolean>;
+  linkedFrame?: {
+    dimensions: ReadableExternalStore<{ height: number; width: number } | null>;
+    resize(projectId: string, size: { height: number; width: number }): void;
+  };
   account: {
     currentUserId: string | null;
     multiuserEnabled: boolean;

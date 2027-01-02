@@ -22,8 +22,8 @@ import { IconButton } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
-import { ArrowLeftRightIcon, CheckIcon, Link2Icon, LockIcon, RotateCcwIcon } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeftRightIcon, CheckIcon, Link2Icon, LockIcon, LockOpenIcon, RotateCcwIcon } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { type GenerateDraft, pickGenerateSettings } from './generateDebounce';
@@ -50,6 +50,7 @@ interface GenerateDimensionFieldsProps {
   projectId: string;
   selectedModel: GenerateModelConfig | undefined;
   onCommit: (patch: Partial<GenerateSettings>) => void;
+  onCommitAspectLock: (patch: Partial<GenerateSettings>) => void;
   /** Applies a Reset size choice at once; on the canvas it resizes the frame around its centre. */
   onResetSize: (patch: Partial<GenerateSettings>) => void;
 }
@@ -389,15 +390,35 @@ const selectDimensionSettings = pickGenerateSettings([
   'width',
 ]);
 
+const subscribeToNothing = () => () => undefined;
+const readNoAspectOverride = () => false;
+const readNoFrameDimensions = () => null;
+
 export const GenerateDimensionFields = ({
   draft,
   onCommit,
+  onCommitAspectLock,
   onResetSize,
   projectId,
   selectedModel,
 }: GenerateDimensionFieldsProps) => {
   const { i18n, t } = useTranslation();
-  const { aspectRatioPresets, CanvasRenderSize: CanvasRenderSizeSlot, models, project } = useGenerationUi();
+  const {
+    aspectRatioPresets,
+    CanvasRenderSize: CanvasRenderSizeSlot,
+    frameAspectOverride,
+    linkedFrame,
+    models,
+    project,
+  } = useGenerationUi();
+  const isAspectOverridden = useSyncExternalStore(
+    frameAspectOverride?.subscribe ?? subscribeToNothing,
+    frameAspectOverride?.getSnapshot ?? readNoAspectOverride
+  );
+  const frameDimensions = useSyncExternalStore(
+    linkedFrame?.dimensions.subscribe ?? subscribeToNothing,
+    linkedFrame?.dimensions.getSnapshot ?? readNoFrameDimensions
+  );
   const settings = useExternalStoreSelector(draft.subscribe, draft.getSnapshot, selectDimensionSettings);
   const secondsPerRun = useGenerationQueueInsights(selectSecondsPerRun);
   const [draftDimensions, setDraftDimensions] = useState<Dimensions | null>(null);
@@ -406,21 +427,32 @@ export const GenerateDimensionFields = ({
   const dimensionGrid = dimensions.grid;
   const dimensionMax = dimensions.max;
   const isRatioConstrained = isAspectRatioLocked(settings);
-  const displayDimensions = draftDimensions ?? { height: settings.height, width: settings.width };
+  const effectiveAspectLock = isRatioConstrained !== isAspectOverridden;
+  const committedHeight = frameDimensions?.height ?? settings.height;
+  const committedWidth = frameDimensions?.width ?? settings.width;
+  const displayDimensions = draftDimensions ?? { height: committedHeight, width: committedWidth };
   const onCommitRef = useRef(onCommit);
   const pendingDimensionsRef = useRef<Dimensions | null>(null);
   const projectIdRef = useRef(projectId);
-  const previousSettingsDimensionsRef = useRef<Dimensions>({ height: settings.height, width: settings.width });
+  const previousSettingsDimensionsRef = useRef<Dimensions>({ height: committedHeight, width: committedWidth });
   const dimensionRatio = displayDimensions.height > 0 ? displayDimensions.width / displayDimensions.height : 1;
 
   useEffect(() => {
     onCommitRef.current = onCommit;
   }, [onCommit]);
 
-  const commitDimensions = useCallback((dimensions: Dimensions) => {
-    pendingDimensionsRef.current = dimensions;
-    onCommitRef.current(dimensions);
-  }, []);
+  const commitDimensions = useCallback(
+    (dimensions: Dimensions) => {
+      if (linkedFrame && frameDimensions) {
+        setDraftDimensions(null);
+        linkedFrame.resize(projectId, dimensions);
+        return;
+      }
+      pendingDimensionsRef.current = dimensions;
+      onCommitRef.current(dimensions);
+    },
+    [frameDimensions, linkedFrame, projectId]
+  );
 
   useLayoutEffect(() => {
     if (projectIdRef.current === projectId) {
@@ -429,32 +461,32 @@ export const GenerateDimensionFields = ({
 
     projectIdRef.current = projectId;
     pendingDimensionsRef.current = null;
-    previousSettingsDimensionsRef.current = { height: settings.height, width: settings.width };
+    previousSettingsDimensionsRef.current = { height: committedHeight, width: committedWidth };
     setDraftDimensions(null);
-  }, [projectId, settings.height, settings.width]);
+  }, [projectId, committedHeight, committedWidth]);
 
   useEffect(() => {
     const previousSettingsDimensions = previousSettingsDimensionsRef.current;
-    previousSettingsDimensionsRef.current = { height: settings.height, width: settings.width };
+    previousSettingsDimensionsRef.current = { height: committedHeight, width: committedWidth };
 
     if (!draftDimensions) {
       return;
     }
 
-    if (settings.width === draftDimensions.width && settings.height === draftDimensions.height) {
+    if (committedWidth === draftDimensions.width && committedHeight === draftDimensions.height) {
       pendingDimensionsRef.current = null;
       // eslint-disable-next-line react/set-state-in-effect
       setDraftDimensions(null);
       return;
     }
 
-    if (settings.width === previousSettingsDimensions.width && settings.height === previousSettingsDimensions.height) {
+    if (committedWidth === previousSettingsDimensions.width && committedHeight === previousSettingsDimensions.height) {
       return;
     }
 
     pendingDimensionsRef.current = null;
     setDraftDimensions(null);
-  }, [draftDimensions, settings.height, settings.width]);
+  }, [draftDimensions, committedHeight, committedWidth]);
 
   const getNextDimensions = (key: 'height' | 'width', value: number, shouldSnap: boolean): Dimensions => {
     const nextValue = shouldSnap ? clampDimension(value, dimensionGrid, dimensionMax) : value;
@@ -483,10 +515,21 @@ export const GenerateDimensionFields = ({
     commitDimensions(dimensions);
   };
 
-  const commitSettings = (patch: Partial<GenerateSettings>) => {
+  const commitSettings = (patch: Partial<GenerateSettings>, send = onCommit) => {
     pendingDimensionsRef.current = null;
     setDraftDimensions(null);
-    onCommit(patch);
+    const { height, width, ...settingsPatch } = patch;
+    if (linkedFrame && frameDimensions && (height !== undefined || width !== undefined)) {
+      if (Object.keys(settingsPatch).length) {
+        onCommitAspectLock(settingsPatch);
+      }
+      linkedFrame.resize(projectId, {
+        height: height ?? frameDimensions.height,
+        width: width ?? frameDimensions.width,
+      });
+      return;
+    }
+    send(patch);
   };
 
   // Any ratio keeps the current pixel count, as a built-in always has; Reset size is where the model's optimum lives.
@@ -496,7 +539,7 @@ export const GenerateDimensionFields = ({
         aspectRatioId: 'Free',
         aspectRatioIsLocked: false,
         aspectRatioValue: displayDimensions.height > 0 ? displayDimensions.width / displayDimensions.height : 1,
-        ...displayDimensions,
+        ...(frameDimensions ? {} : displayDimensions),
       });
       return;
     }
@@ -509,24 +552,26 @@ export const GenerateDimensionFields = ({
 
   // Presets imply a lock; free ratios capture the current ratio. Unlocking selects Free.
   const toggleLock = () => {
+    const sizePatch = frameDimensions ? {} : displayDimensions;
     if (isRatioConstrained) {
-      commitSettings({
-        aspectRatioId: 'Free',
-        aspectRatioIsLocked: false,
-        aspectRatioValue: dimensionRatio,
-        ...displayDimensions,
-      });
+      commitSettings(
+        { aspectRatioId: 'Free', aspectRatioIsLocked: false, aspectRatioValue: dimensionRatio, ...sizePatch },
+        onCommitAspectLock
+      );
       return;
     }
 
     const id = deriveAspectRatioId(displayDimensions.width, displayDimensions.height);
 
-    commitSettings({
-      aspectRatioId: id,
-      aspectRatioIsLocked: true,
-      aspectRatioValue: id === 'Free' ? dimensionRatio : ASPECT_RATIO_MAP[id].ratio,
-      ...displayDimensions,
-    });
+    commitSettings(
+      {
+        aspectRatioId: id,
+        aspectRatioIsLocked: true,
+        aspectRatioValue: id === 'Free' ? dimensionRatio : ASPECT_RATIO_MAP[id].ratio,
+        ...sizePatch,
+      },
+      onCommitAspectLock
+    );
   };
 
   const swapDimensions = () => {
@@ -541,11 +586,7 @@ export const GenerateDimensionFields = ({
     });
   };
 
-  const resetSize = (patch: Partial<GenerateSettings>) => {
-    pendingDimensionsRef.current = null;
-    setDraftDimensions(null);
-    onResetSize(patch);
-  };
+  const resetSize = (patch: Partial<GenerateSettings>) => commitSettings(patch, onResetSize);
 
   const nativeSide = clampDimension(dimensions.optimal, dimensionGrid, dimensionMax);
   // The ratio the lock holds; a built-in's own value, so a drifted stored value cannot unmatch it.
@@ -700,11 +741,22 @@ export const GenerateDimensionFields = ({
         label={t('widgets.generate.size')}
         summary={[
           isResized ? `${frameLabel} → ${renderSize.width}×${renderSize.height}` : frameLabel,
-          isRatioConstrained ? (
+          effectiveAspectLock || isAspectOverridden ? (
             <>
-              <Icon as={LockIcon} aria-hidden boxSize="3" verticalAlign="-0.125em" />
+              <Icon
+                as={effectiveAspectLock ? LockIcon : LockOpenIcon}
+                aria-hidden
+                boxSize="3"
+                verticalAlign="-0.125em"
+              />
               <Text as="span" srOnly>
-                {t('widgets.generate.aspectRatioLocked')}
+                {t(
+                  isAspectOverridden
+                    ? effectiveAspectLock
+                      ? 'widgets.generate.aspectRatioTemporarilyLocked'
+                      : 'widgets.generate.aspectRatioTemporarilyUnlocked'
+                    : 'widgets.generate.aspectRatioLocked'
+                )}
               </Text>
             </>
           ) : null,
@@ -731,11 +783,16 @@ export const GenerateDimensionFields = ({
                     {dimensionField('width')}
                     {dimensionField('height')}
                   </Stack>
-                  <Box css={LOCK_BRACKET_CSS} data-locked={isRatioConstrained ? '' : undefined}>
+                  <Box css={LOCK_BRACKET_CSS} data-locked={effectiveAspectLock ? '' : undefined}>
                     <svg aria-hidden="true" data-part="bracket" viewBox="0 0 28 64">
                       <path d={LOCK_BRACKET_PATH} />
                     </svg>
-                    <AspectRatioLockButton isLocked={isRatioConstrained} size="sm" onToggle={toggleLock} />
+                    <AspectRatioLockButton
+                      isLocked={isRatioConstrained}
+                      isTemporarilyInverted={isAspectOverridden}
+                      size="sm"
+                      onToggle={toggleLock}
+                    />
                   </Box>
                 </HStack>
               </GenerateFieldContextMenu>

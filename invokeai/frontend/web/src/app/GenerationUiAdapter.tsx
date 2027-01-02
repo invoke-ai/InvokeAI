@@ -37,6 +37,7 @@ import { createProjectedExternalStore } from '@platform/state/projectedExternalS
 import { shallowEqual } from '@platform/state/selectors';
 import { createActionToast } from '@platform/ui/toaster';
 import { type QueryClient, QueryObserver, useQueryClient } from '@tanstack/react-query';
+import { resizeLinkedCanvasFrame } from '@workbench/canvasDimsSync';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
 import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
 import {
@@ -51,8 +52,10 @@ import {
   useActiveProjectSettingsSelector,
   useWorkbenchCommands,
   useWorkbenchInternalStore,
+  useWorkbenchLiveCanvasEngines,
 } from '@workbench/WorkbenchContext';
-import { lazy, useCallback, useMemo } from 'react';
+import i18next from 'i18next';
+import { lazy, useCallback, useMemo, useSyncExternalStore } from 'react';
 
 export const getGenerationSelectedGalleryImage = getSelectedGalleryImageFromValues;
 type GalleryItemSelection = ReturnType<typeof getSelectedGalleryImageFromValues>;
@@ -234,6 +237,32 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
     activeProjectId: activeProject.id,
     invocationSourceId: activeProject.invocation.sourceId,
   }));
+  const liveCanvasEngines = useWorkbenchLiveCanvasEngines();
+  const readFrameAspectOverride = () =>
+    projectState.invocationSourceId === 'canvas'
+      ? liveCanvasEngines.getFrameAspectOverride(projectState.activeProjectId)
+      : undefined;
+  const frameAspectOverride = useSyncExternalStore(liveCanvasEngines.subscribe, readFrameAspectOverride);
+  const linkedFrame = useMemo<NonNullable<GenerationUiAdapter['linkedFrame']>>(
+    () => ({
+      dimensions: createProjectedExternalStore({
+        isEqual: shallowEqual,
+        select: ({ activeProject }) => {
+          if (activeProject.invocation.sourceId !== 'canvas') {
+            return null;
+          }
+          const { height, width } = activeProject.canvas.document.bbox;
+          return { height, width };
+        },
+        source: store,
+      }),
+      resize: (projectId, size) =>
+        resizeLinkedCanvasFrame(store, projectId, size, (id, from, to) =>
+          liveCanvasEngines.commitFrame(id, from, to, i18next.t('widgets.canvas.commands.resizeFrame'))
+        ),
+    }),
+    [liveCanvasEngines, store]
+  );
   const showPromptSyntaxHighlighting = useWorkbenchPreferenceSelector(
     (preferences) => preferences.showPromptSyntaxHighlighting
   );
@@ -483,8 +512,10 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
       account: accountGroup,
       aspectRatioPresets,
       capabilities: capabilitiesGroup,
+      frameAspectOverride,
       gallery: galleryGroup,
       generateValues,
+      linkedFrame,
       models: modelsGroup,
       notifications: notificationsGroup,
       presets: presetsGroup,
@@ -499,8 +530,10 @@ export const GenerationUiAdapterProvider = ({ children }: { children: ReactNode 
       accountGroup,
       aspectRatioPresets,
       capabilitiesGroup,
+      frameAspectOverride,
       galleryGroup,
       generateValues,
+      linkedFrame,
       modelsGroup,
       notificationsGroup,
       presetsGroup,

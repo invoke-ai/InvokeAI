@@ -767,19 +767,40 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
 
 export interface AspectRatioLockButtonProps {
   isLocked: boolean;
+  isTemporarilyInverted?: boolean;
   size?: 'sm' | ControlSize;
   onToggle: () => void;
 }
 
 /** Companion lock for {@link AspectRatioPicker}: a labelled icon button, not a bare dot. */
-export const AspectRatioLockButton = ({ isLocked, size = 'md', onToggle }: AspectRatioLockButtonProps) => {
+export const AspectRatioLockButton = ({
+  isLocked,
+  isTemporarilyInverted = false,
+  size = 'md',
+  onToggle,
+}: AspectRatioLockButtonProps) => {
   const { t } = useTranslation();
   const label = isLocked ? t('widgets.generate.unlockAspectRatio') : t('widgets.generate.lockAspectRatio');
+  const effectiveLock = isLocked !== isTemporarilyInverted;
 
   return (
     <Tooltip content={label}>
-      <IconButton aria-label={label} size={size} variant={isLocked ? 'solid' : 'outline'} onClick={onToggle}>
-        {isLocked ? <LockIcon /> : <LockOpenIcon />}
+      <IconButton
+        aria-description={
+          isTemporarilyInverted
+            ? t(
+                effectiveLock
+                  ? 'widgets.generate.aspectRatioTemporarilyLocked'
+                  : 'widgets.generate.aspectRatioTemporarilyUnlocked'
+              )
+            : undefined
+        }
+        aria-label={label}
+        size={size}
+        variant={effectiveLock ? 'solid' : 'outline'}
+        onClick={onToggle}
+      >
+        {effectiveLock ? <LockIcon /> : <LockOpenIcon />}
       </IconButton>
     </Tooltip>
   );

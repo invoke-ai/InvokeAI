@@ -374,6 +374,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const interactionStores: { [K in keyof CanvasInteractionState]: ScalarStore<CanvasInteractionState[K]> } = {
     activeTool: stores.activeTool,
     bboxGrid: stores.bboxGrid,
+    bboxAspectOverridden: stores.bboxAspectOverridden,
     bboxOptions: stores.bboxOptions,
     bboxOverlay: stores.bboxOverlay,
     bboxPreview: stores.bboxPreview,
