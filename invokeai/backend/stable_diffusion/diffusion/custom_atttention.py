@@ -10,6 +10,7 @@ from invokeai.backend.stable_diffusion.extensions.ip_adapter import IPAdapterExt
 
 if TYPE_CHECKING:
     from invokeai.backend.stable_diffusion.diffusion.regional_ip_data import RegionalIPData
+    from invokeai.backend.stable_diffusion.diffusion.regional_lora_data import RegionalLoRAData
     from invokeai.backend.stable_diffusion.diffusion.regional_prompt_data import RegionalPromptData
     from invokeai.backend.stable_diffusion.extensions.ip_adapter import IPAdapterAttentionWeights
 
@@ -21,11 +22,13 @@ class CustomAttnProcessor2_0(AttnProcessor2_0):
     Supported custom features:
     - IP-Adapter
     - Regional prompt attention
+    - Regional LoRAs
     """
 
     def __init__(
         self,
         ip_adapter_attention_weights: Optional[List[IPAdapterAttentionWeights]] = None,
+        regional_lora_data: Optional[RegionalLoRAData] = None,
     ):
         """Initialize a CustomAttnProcessor2_0.
         Note: Arguments that are the same for all attention layers are passed to __call__(). Arguments that are
@@ -33,9 +36,11 @@ class CustomAttnProcessor2_0(AttnProcessor2_0):
         Args:
             ip_adapter_weights: The IP-Adapter attention weights. ip_adapter_weights[i] contains the attention weights
                 for the i'th IP-Adapter.
+            regional_lora_data: The regions of the region LoRAs, if any are applied.
         """
         super().__init__()
         self._ip_adapter_attention_weights = ip_adapter_attention_weights
+        self._regional_lora_data = regional_lora_data
 
     def __call__(
         self,
@@ -87,6 +92,11 @@ class CustomAttnProcessor2_0(AttnProcessor2_0):
                 regional_prompt_data,
                 percent_through,
             )
+            if self._regional_lora_data is not None:
+                encoder_hidden_states, attention_mask = self.apply_regional_loras(
+                    self._regional_lora_data, attention_mask, hidden_states, encoder_hidden_states
+                )
+                sequence_length = encoder_hidden_states.shape[1]
 
         # Start unmodified block from AttnProcessor2_0.
         # vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
@@ -154,6 +164,30 @@ class CustomAttnProcessor2_0(AttnProcessor2_0):
 
         # casting torch.Tensor to torch.FloatTensor to avoid type issues
         return cast(torch.FloatTensor, hidden_states)
+
+    def apply_regional_loras(
+        self,
+        regional_lora_data: RegionalLoRAData,
+        attention_mask: Optional[torch.Tensor],
+        hidden_states: torch.Tensor,
+        encoder_hidden_states: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Repeat the text once per region and extend the attention mask to match."""
+        batch_size, key_seq_len, _ = encoder_hidden_states.shape
+        bias = regional_lora_data.get_cross_attn_bias(
+            query_seq_len=hidden_states.shape[1],
+            key_seq_len=key_seq_len,
+            device=hidden_states.device,
+            dtype=hidden_states.dtype,
+        )
+        if attention_mask is None:
+            attention_mask = bias.expand(batch_size, -1, -1)
+        else:
+            attention_mask = attention_mask.repeat(1, 1, regional_lora_data.num_copies) + bias
+        return (
+            encoder_hidden_states.repeat(1, regional_lora_data.num_copies, 1),
+            attention_mask.to(dtype=hidden_states.dtype),
+        )
 
     def apply_regional_prompt_mask(
         self,

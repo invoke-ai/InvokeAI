@@ -11,6 +11,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import patch_tr
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
+from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
 from invokeai.backend.util import InvokeAILogger
@@ -170,6 +171,10 @@ class LayerPatcher:
         # patches own the norm; the CPU-cached adapter remains independent of model and generation.
         layers: dict[str, BaseLayerPatch] = {}
         for layer_key, layer in patch.layers.items():
+            # A region mask stays on what the layer under it turns into.
+            mask = None
+            if isinstance(layer, RegionMaskedLayerPatch) and isinstance(layer.layer, FusedInputDoRALayer):
+                mask, layer = layer.mask, layer.layer
             if layer_key.startswith(prefix) and isinstance(layer, FusedInputDoRALayer):
                 # A fused input-axis norm cannot be calculated from a partial group. Check lookup separately
                 # from bind so an AttributeError in the numerical code is not mistaken for a missing target.
@@ -187,7 +192,8 @@ class LayerPatcher:
                     continue
                 base_dtypes = tuple(
                     dtype
-                    if LayerPatcher._uses_sidecar(
+                    if mask is not None
+                    or LayerPatcher._uses_sidecar(
                         model.get_submodule(key), force_direct_patching, force_sidecar_patching
                     )
                     else None
@@ -200,10 +206,14 @@ class LayerPatcher:
                     logger.warning("Skipping fused input-axis DoRA group '%s': %s", layer_key, error)
                     continue
                 for key, split_layer in bound:
-                    layers[f"{prefix}{key}"] = split_layer
+                    layers[f"{prefix}{key}"] = (
+                        split_layer if mask is None else RegionMaskedLayerPatch(split_layer, mask)
+                    )
             else:
                 layers[layer_key] = layer
 
+        # Modules that cannot mask a residual, so their region-masked layers are left out.
+        unmaskable_keys: list[str] = []
         for layer_key, layer in layers.items():
             if not layer_key.startswith(prefix):
                 continue
@@ -231,7 +241,16 @@ class LayerPatcher:
             # and that the caller will set force_sidecar_patching=True if the layer is quantized.
             # TODO(ryand): Handle the case where we are running without a GPU. Should we set a config flag that allows
             # forcing full patching even on the CPU?
-            use_sidecar_patching = LayerPatcher._uses_sidecar(module, force_direct_patching, force_sidecar_patching)
+            if isinstance(layer, RegionMaskedLayerPatch):
+                # The mask applies to the module's output, so it can never be merged into the weights.
+                if force_direct_patching:
+                    raise ValueError("A region-masked LoRA cannot be applied with direct patching.")
+                if not getattr(module, "supports_region_masked_patches", False):
+                    unmaskable_keys.append(layer_key)
+                    continue
+                use_sidecar_patching = True
+            else:
+                use_sidecar_patching = LayerPatcher._uses_sidecar(module, force_direct_patching, force_sidecar_patching)
 
             if use_sidecar_patching:
                 LayerPatcher._apply_model_layer_wrapper_patch(
@@ -252,6 +271,12 @@ class LayerPatcher:
                     original_weights=original_weights,
                     shared_storage=shared_storage,
                 )
+
+        if unmaskable_keys:
+            InvokeAILogger.get_logger(LayerPatcher.__name__).warning(
+                f"Skipping {len(unmaskable_keys)} region LoRA layers whose modules cannot apply a mask, "
+                f"e.g. {unmaskable_keys[0]}."
+            )
 
     @staticmethod
     def _uses_sidecar(module: torch.nn.Module, force_direct: bool, force_sidecar: bool) -> bool:

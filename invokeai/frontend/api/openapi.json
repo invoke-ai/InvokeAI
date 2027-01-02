@@ -36205,7 +36205,7 @@
         "tags": ["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - SD1.5, SDXL",
         "type": "object",
-        "version": "1.9.1",
+        "version": "1.9.2",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -50877,6 +50877,9 @@
                   "$ref": "#/components/schemas/SDXLRefinerModelLoaderInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/SDXLRegionalLoRALoaderInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/SaveImageInvocation"
                 },
                 {
@@ -61896,6 +61899,9 @@
                 "$ref": "#/components/schemas/SDXLRefinerModelLoaderInvocation"
               },
               {
+                "$ref": "#/components/schemas/SDXLRegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/SaveImageInvocation"
               },
               {
@@ -63709,6 +63715,9 @@
                 "$ref": "#/components/schemas/SDXLRefinerModelLoaderInvocation"
               },
               {
+                "$ref": "#/components/schemas/SDXLRegionalLoRALoaderInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/SaveImageInvocation"
               },
               {
@@ -64986,6 +64995,9 @@
           "sdxl_refiner_model_loader": {
             "$ref": "#/components/schemas/SDXLRefinerModelLoaderOutput"
           },
+          "sdxl_regional_lora_loader": {
+            "$ref": "#/components/schemas/SDXLLoRALoaderOutput"
+          },
           "seamless": {
             "$ref": "#/components/schemas/SeamlessModeOutput"
           },
@@ -65510,6 +65522,7 @@
           "sdxl_pid_decode",
           "sdxl_refiner_compel_prompt",
           "sdxl_refiner_model_loader",
+          "sdxl_regional_lora_loader",
           "seamless",
           "seedream_image_generation",
           "segment_anything",
@@ -66619,6 +66632,9 @@
               },
               {
                 "$ref": "#/components/schemas/SDXLRefinerModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SDXLRegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/SaveImageInvocation"
@@ -67993,6 +68009,9 @@
               },
               {
                 "$ref": "#/components/schemas/SDXLRefinerModelLoaderInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SDXLRegionalLoRALoaderInvocation"
               },
               {
                 "$ref": "#/components/schemas/SaveImageInvocation"
@@ -119956,6 +119975,26 @@
         "title": "ReferenceImageRecallParameter",
         "description": "Global reference-image configuration for recall.\n\nUsed for reference images that feed directly into the main model rather\nthan through a separate IP-Adapter / ControlNet model \u2014 for example\nFLUX.2 Klein, FLUX Kontext, Qwen Image Edit and Qwen-Image-2.1. The\nreceiving frontend picks the correct config type (``flux2_reference_image`` /\n``qwen_image_reference_image`` / ``qwen_image_2_1_reference_image`` /\n``flux_kontext_reference_image``) based on the currently-selected main model."
       },
+      "RegionalLoRAField": {
+        "properties": {
+          "lora": {
+            "$ref": "#/components/schemas/ModelIdentifierField",
+            "description": "Info to load lora model"
+          },
+          "weight": {
+            "description": "Weight to apply to lora model",
+            "title": "Weight",
+            "type": "number"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/TensorField",
+            "description": "The region of the image the LoRA applies to"
+          }
+        },
+        "required": ["lora", "weight", "mask"],
+        "title": "RegionalLoRAField",
+        "type": "object"
+      },
       "RemoteModelFile": {
         "properties": {
           "url": {
@@ -122729,6 +122768,148 @@
         "required": ["output_meta", "unet", "clip2", "vae", "type", "type"],
         "title": "SDXLRefinerModelLoaderOutput",
         "type": "object"
+      },
+      "SDXLRegionalLoRALoaderInvocation": {
+        "category": "model",
+        "class": "invocation",
+        "classification": "prototype",
+        "description": "Applies a LoRA to the region of the image that the mask selects.\n\nThe UNet applies the LoRA inside the mask only. The text encoders have no image position, so the LoRA applies to\nall of what they encode: wire the CLIP outputs into the prompt node of this region, not into other prompts.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "lora": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "LoRA model to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "LoRA",
+            "ui_model_base": ["sdxl"],
+            "ui_model_type": ["lora"]
+          },
+          "weight": {
+            "default": 0.75,
+            "description": "The weight at which the LoRA is applied to each model",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 0.75,
+            "orig_required": false,
+            "title": "Weight",
+            "type": "number"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TensorField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The region the LoRA applies to.",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_required": true
+          },
+          "unet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UNetField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "UNet (scheduler, LoRAs)",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "UNet"
+          },
+          "clip": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CLIPField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "CLIP (tokenizer, text encoder, LoRAs) and skipped layer count",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "CLIP 1"
+          },
+          "clip2": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CLIPField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "CLIP (tokenizer, text encoder, LoRAs) and skipped layer count",
+            "field_kind": "input",
+            "input": "connection",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "CLIP 2"
+          },
+          "type": {
+            "const": "sdxl_regional_lora_loader",
+            "default": "sdxl_regional_lora_loader",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["model", "lora", "regional"],
+        "title": "Apply Regional LoRA - SDXL",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/SDXLLoRALoaderOutput"
+        }
       },
       "SQLiteDirection": {
         "type": "string",
@@ -133120,6 +133301,14 @@
             },
             "title": "Loras",
             "type": "array"
+          },
+          "regional_loras": {
+            "description": "LoRAs to apply to a region of the image only",
+            "items": {
+              "$ref": "#/components/schemas/RegionalLoRAField"
+            },
+            "title": "Regional Loras",
+            "type": "array"
           }
         },
         "required": ["transformer", "loras"],
@@ -133315,6 +133504,14 @@
             ],
             "default": null,
             "description": "FreeU configuration"
+          },
+          "regional_loras": {
+            "description": "LoRAs to apply to a region of the image only",
+            "items": {
+              "$ref": "#/components/schemas/RegionalLoRAField"
+            },
+            "title": "Regional Loras",
+            "type": "array"
           }
         },
         "required": ["unet", "scheduler", "loras"],

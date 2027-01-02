@@ -40,7 +40,12 @@ from invokeai.app.invocations.metadata import (
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import ModelIdentifierField, UNetField
+from invokeai.app.invocations.model import (
+    ModelIdentifierField,
+    RegionalLoRAField,
+    UNetField,
+    active_regional_loras,
+)
 from invokeai.app.invocations.sd.controlnet import ControlField
 from invokeai.app.invocations.sd.ip_adapter import IPAdapterField
 from invokeai.app.invocations.sd.t2i_adapter import T2IAdapterField
@@ -54,6 +59,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.model_patcher import ModelPatcher
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import mask_model_patch, token_grid_mask
 from invokeai.backend.stable_diffusion import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusers_pipeline import (
     ControlNetData,
@@ -69,6 +75,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     TextConditioningData,
     TextConditioningRegions,
 )
+from invokeai.backend.stable_diffusion.diffusion.regional_lora_data import RegionalLoRAData
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
 from invokeai.backend.stable_diffusion.hidiffusion_utils import hidiffusion_patch
 from invokeai.backend.stable_diffusion.schedulers import SCHEDULER_MAP
@@ -141,7 +148,7 @@ def get_scheduler(
     title="Denoise - SD1.5, SDXL",
     tags=["latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
     category="latents",
-    version="1.9.1",
+    version="1.9.2",
 )
 class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
     """Denoises noisy latents to decodable images"""
@@ -329,6 +336,29 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         mask = mask.unsqueeze(0)  # Shape: (1, h, w) -> (1, 1, h, w)
         resized_mask = tf(mask)
         return resized_mask
+
+    @staticmethod
+    def _prep_regional_loras(
+        context: InvocationContext,
+        regional_loras: list[RegionalLoRAField],
+        latent_height: int,
+        latent_width: int,
+    ) -> tuple[Optional[RegionalLoRAData], list[tuple[RegionalLoRAField, int]]]:
+        """Load the region masks and give every region LoRA the index of its region.
+
+        LoRAs with the same mask share a region, and so one copy of the text in cross-attention.
+        """
+        region_indices: dict[str, int] = {}
+        masks: list[torch.Tensor] = []
+        loras_and_regions: list[tuple[RegionalLoRAField, int]] = []
+        for lora in regional_loras:
+            tensor_name = lora.mask.tensor_name
+            if tensor_name not in region_indices:
+                region_indices[tensor_name] = len(masks)
+                mask = token_grid_mask(context.tensors.load(tensor_name), latent_height, latent_width)
+                masks.append(mask[None, None])
+            loras_and_regions.append((lora, region_indices[tensor_name]))
+        return (RegionalLoRAData(masks) if masks else None), loras_and_regions
 
     @staticmethod
     def _concat_regional_text_embeddings(
@@ -896,6 +926,8 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
         # Outside `SilenceWarnings`, which resets the process-wide warning filters when it exits.
         self.validate_hidiffusion_ratio_order()
+        if self.hidiffusion and active_regional_loras(self.unet.regional_loras):
+            raise ValueError("Regional LoRAs cannot be used with HiDiffusion, which changes the image token layout.")
         return self._denoise(context)
 
     @torch.no_grad()
@@ -941,12 +973,27 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
         def step_callback(state: PipelineIntermediateState) -> None:
             context.util.sd_step_callback(state, unet_config.base)
 
+        regional_lora_data, regional_loras = self._prep_regional_loras(
+            context, active_regional_loras(self.unet.regional_loras), latents.shape[-2], latents.shape[-1]
+        )
+
         def _lora_loader() -> Iterator[PatchSpec]:
             for lora in self.unet.loras:
                 lora_info = context.models.load(lora.lora)
                 assert isinstance(lora_info.model, ModelPatchRaw)
                 yield (lora_info.model, lora.weight, lora_info.model_in_ram())
-            return
+            # After the global LoRAs: a module that already has a sidecar would not merge them into its weights.
+            for lora, region in regional_loras:
+                assert regional_lora_data is not None
+                lora_info = context.models.load(lora.lora)
+                assert isinstance(lora_info.model, ModelPatchRaw)
+                masked_patch = mask_model_patch(
+                    lora_info.model,
+                    prefix="lora_unet_",
+                    name=lora.lora.name,
+                    mask_for_key=regional_lora_data.mask_for_key(region),
+                )
+                yield (masked_patch, lora.weight, lora_info.model_in_ram())
 
         with (
             ExitStack() as exit_stack,
@@ -1072,6 +1119,7 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
                         ip_adapter_data=ip_adapter_data,
                         t2i_adapter_data=t2i_adapter_data,
                         callback=step_callback,
+                        regional_lora_data=regional_lora_data,
                     )
 
         # https://discuss.huggingface.co/t/memory-usage-by-later-pipeline-stages/23699

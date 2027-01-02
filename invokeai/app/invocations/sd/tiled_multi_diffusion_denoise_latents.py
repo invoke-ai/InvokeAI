@@ -26,7 +26,7 @@ from invokeai.app.invocations.metadata import (
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import UNetField
+from invokeai.app.invocations.model import UNetField, active_regional_loras
 from invokeai.app.invocations.sd.controlnet import ControlField
 from invokeai.app.invocations.sd.denoise_latents import DenoiseLatentsInvocation, get_scheduler
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -221,6 +221,9 @@ class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
+        if active_regional_loras(self.unet.regional_loras):
+            raise ValueError("Regional LoRAs are not supported by tiled denoising.")
+
         # Convert tile image-space dimensions to latent-space dimensions.
         latent_tile_height = self.tile_height // LATENT_SCALE_FACTOR
         latent_tile_width = self.tile_width // LATENT_SCALE_FACTOR
