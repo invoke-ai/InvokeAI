@@ -33,7 +33,7 @@ from invokeai.app.services.shared.database.schema.fonts import fonts
 from invokeai.app.services.shared.database.schema.images import images
 from invokeai.app.services.shared.database.schema.media_references import media_references
 from invokeai.app.services.shared.database.schema.projects import project_workspaces, projects
-from invokeai.app.services.shared.database.schema.session_queue import session_queue
+from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_turns
 from invokeai.app.services.shared.database.schema.style_presets import style_presets
 from invokeai.app.services.shared.database.schema.system_prompts import system_prompts
 from invokeai.app.services.shared.database.schema.users import users
@@ -281,6 +281,7 @@ _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
 _RECORD_LOGIN = update(users).where(users.c.user_id == bindparam("target_user_id"))
 _DELETE = delete(users).where(users.c.user_id == bindparam("user_id"))
+_DELETE_TURN = delete(session_queue_turns).where(session_queue_turns.c.user_id == bindparam("user_id"))
 
 
 def _user(row: Sequence[Any]) -> UserDTO:
@@ -496,3 +497,4 @@ class UserQueries(QueryModule):
     @write
     def delete(self, conn: Connection, user_id: str) -> None:
         conn.execute(_DELETE, {"user_id": user_id})
+        conn.execute(_DELETE_TURN, {"user_id": user_id})

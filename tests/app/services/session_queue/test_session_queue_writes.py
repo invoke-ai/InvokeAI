@@ -7,8 +7,11 @@ cleanly. On SQLite every transaction excludes the others, so those tests pass th
 """
 
 import asyncio
+import itertools
 import json
 import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Optional, cast
 
@@ -35,6 +38,7 @@ from invokeai.app.services.shared.database.queries.locks import DatabaseLock
 from invokeai.app.services.shared.database.queries.session_queue import SessionQueueQueries
 from invokeai.app.services.shared.database.schema.session_queue import session_queue
 from invokeai.app.services.shared.database.schema.users import users
+from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from tests.fixtures.races import waiting, when_called, while_in_flight
@@ -125,6 +129,23 @@ def _row(database: Database, item_id: int) -> Optional[dict[str, Any]]:
     with database.begin(write=False) as conn:
         row = conn.execute(select(session_queue).where(session_queue.c.item_id == item_id)).first()
     return row._asdict() if row is not None else None
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every write happens a second after the one before: two claims within a millisecond would tie."""
+    seconds = itertools.count()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(queue_queries, "now_text", lambda: timestamp_text(start + timedelta(seconds=next(seconds))))
+
+
+def _serve(database: Database, user_id: str) -> int:
+    """Runs an item of the account to its end."""
+    item_id = _item(database, user_id=user_id)
+    queries = database.queries.session_queue
+    assert queries.claim(item_id, None) is not None
+    queries.transition(item_id, "completed")
+    return item_id
 
 
 def _status_events(events: TestEventService) -> list[tuple[int, str]]:
@@ -226,11 +247,11 @@ class TestDequeue:
         assert (other.device, mine.device) == ("other", "mine")
 
     def test_round_robin_serves_the_account_served_longest_ago(
-        self, database: Database, events: TestEventService, accounts: None
+        self, database: Database, events: TestEventService, accounts: None, clock: None
     ) -> None:
         queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
-        _item(database, user_id="alice", status="completed", started_at="2026-01-02 00:00:00.000")
-        _item(database, user_id="bob", status="completed", started_at="2026-01-01 00:00:00.000")
+        _serve(database, "bob")
+        _serve(database, "alice")
         _item(database, user_id="alice", priority=5)
         _item(database, user_id="bob", priority=0)
         bobs_best = _item(database, user_id="bob", priority=1)
@@ -238,6 +259,74 @@ class TestDequeue:
         served = queue.dequeue()
 
         assert served is not None and served.item_id == bobs_best
+
+    @pytest.mark.parametrize(
+        "forget",
+        [
+            pytest.param(lambda queue, item_id: queue.delete_queue_item(item_id), id="delete"),
+            pytest.param(lambda queue, item_id: queue.prune("default", user_id="bob"), id="prune"),
+            pytest.param(lambda queue, item_id: queue.clear("default", user_id="bob"), id="clear"),
+        ],
+    )
+    def test_removing_finished_items_does_not_change_whose_turn_it_is(
+        self,
+        database: Database,
+        events: TestEventService,
+        accounts: None,
+        clock: None,
+        forget: Callable[[SessionQueue, int], object],
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _serve(database, "alice")
+        bobs_finished = _serve(database, "bob")
+        forget(queue, bobs_finished)
+        assert _row(database, bobs_finished) is None
+        alices = _item(database, user_id="alice")
+        bobs = _item(database, user_id="bob", priority=5)
+
+        served = [queue.dequeue(), queue.dequeue()]
+
+        assert [item and item.item_id for item in served] == [alices, bobs]
+
+    def test_two_workers_start_items_of_one_account_side_by_side(self, database: Database, queue: SessionQueue) -> None:
+        # Both record the account's first turn: the second waits for the first, then both items run.
+        first_item, second_item = _item(database), _item(database)
+        outcomes: list[Any] = []
+
+        errors = while_in_flight(
+            database,
+            lambda q: q.session_queue.claim(first_item, "cuda:0"),
+            lambda: outcomes.append(database.queries.session_queue.claim(second_item, "cuda:1")),
+        )
+
+        assert errors == []
+        assert [outcome["status"] for outcome in outcomes] == ["in_progress"]
+
+    def test_an_account_never_served_goes_first(
+        self, database: Database, events: TestEventService, accounts: None, clock: None
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _serve(database, "alice")
+        _item(database, user_id="alice")
+        bobs = _item(database, user_id="bob")
+
+        served = queue.dequeue()
+
+        assert served is not None and served.item_id == bobs
+
+    def test_a_lost_claim_takes_no_turn(
+        self, database: Database, events: TestEventService, accounts: None, clock: None
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _serve(database, "alice")
+        canceled = _item(database, user_id="bob", status="canceled")
+        assert database.queries.session_queue.claim(canceled, None) is None
+        _item(database, user_id="alice")
+        bobs = _item(database, user_id="bob")
+
+        served = queue.dequeue()
+
+        assert served is not None and served.item_id == bobs
 
     def test_a_worker_prefers_an_item_whose_models_it_has_loaded(
         self, database: Database, events: TestEventService, accounts: None

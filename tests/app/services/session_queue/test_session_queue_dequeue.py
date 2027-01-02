@@ -806,14 +806,14 @@ def test_round_robin_dequeue_does_not_scan_full_history(
 ) -> None:
     """Round-robin dequeue cost must scale with active users, not retained queue history.
 
-    Regression guard for the scaling concern: the per-user "last served" lookup must be an
-    indexed seek (MAX(started_at) WHERE user_id = ?) rather than a GROUP BY / scan over every
-    historical started row. `max_queue_history` is unbounded by default, so a plan that scans
-    the full history makes each dequeue O(total history) instead of O(active users).
+    Regression guard for the scaling concern: the per-user "last served" lookup must be a seek
+    of the user's row in `session_queue_turns`, never a read of historical queue rows.
+    `max_queue_history` is unbounded by default, so a plan that scans the full history makes
+    each dequeue O(total history) instead of O(active users).
 
     We seed a large completed history across several users plus a few pending items, then assert
     the dequeue query plan never scans the `session_queue` base table and resolves the
-    last-served lookup via a seek on `idx_session_queue_user_started_at`.
+    last-served lookup by the user's key.
     """
     queue_id = "default"
     for u in ("user_a", "user_b", "user_c"):
@@ -832,14 +832,12 @@ def test_round_robin_dequeue_does_not_scan_full_history(
     offending = [d for d in details if d.startswith("SCAN session_queue")]
     assert not offending, f"dequeue plan scans full queue history: {offending}\nfull plan: {details}"
 
-    # The last-served lookup must use the started_at index as a per-user seek.
-    assert any("idx_session_queue_user_started_at" in d and "user_id=?" in d for d in details), (
-        f"last-served lookup is not an indexed seek; plan: {details}"
+    # The last-served lookup must be a per-user seek.
+    assert any(d.startswith("SEARCH session_queue_turns") and "user_id=?" in d for d in details), (
+        f"last-served lookup is not a per-user seek; plan: {details}"
     )
 
-    # And the dequeue must still return the least-recently-served user (correctness under history).
-    # user_a's history ends earliest only if seeded first; all three were seeded equal counts with
-    # identical timestamps, so item_id ASC tie-breaks to the first-inserted pending item (user_a).
+    # None of the three has had a turn, so item_id ASC tie-breaks to the first-inserted pending item (user_a).
     assert item is not None
     assert item.user_id == "user_a"
 

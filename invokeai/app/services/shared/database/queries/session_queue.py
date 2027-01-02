@@ -16,6 +16,7 @@ from typing import Any, NamedTuple, Optional
 from sqlalchemy import (
     ColumnElement,
     Connection,
+    Insert,
     Row,
     Select,
     String,
@@ -40,9 +41,14 @@ from invokeai.app.services.shared.database.dialect import (
     bound_set,
     fixed_limit,
     like_prefix,
+    upsert,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, locking, mapped, read, write
-from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
+from invokeai.app.services.shared.database.schema.session_queue import (
+    session_queue,
+    session_queue_enqueue_receipts,
+    session_queue_turns,
+)
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.database.types import now_text, timestamp_text
 
@@ -409,10 +415,11 @@ _RANKED_PENDING = (
     .where(_PENDING)
     .cte("user_next_item")
 )
-_SERVED = session_queue.alias("served")
-# The account served longest ago first: its latest start, a MAX over the account's started items (on SQLite an index
-# seek; on a server a scan of the account's history in its index). Accounts never served sort first.
-_LAST_SERVED = select(func.max(_SERVED.c.started_at)).where(_SERVED.c.user_id == _Q.user_id).scalar_subquery()
+# The account served longest ago first. Read from its turn, not from its started items: those can be deleted. Accounts
+# never served sort first.
+_LAST_SERVED = (
+    select(session_queue_turns.c.last_turn_at).where(session_queue_turns.c.user_id == _Q.user_id).scalar_subquery()
+)
 # The next item's id; its row is read by id. Sorting whole rows, sessions included, made MySQL copy every pending row
 # into a temporary table on each dequeue.
 _ROUND_ROBIN_NEXT = (
@@ -469,6 +476,11 @@ def _transition(stamp: Optional[str]) -> Update:
     if stamp is not None:
         values[stamp] = bindparam("now")
     return update(session_queue).where(_THE_ITEM, _NOT_FINISHED).values(values)
+
+
+@functools.cache
+def _record_turn(dialect_name: str) -> Insert:
+    return upsert(dialect_name, session_queue_turns, update=("last_turn_at",))
 
 
 def _stamp(status: str) -> Optional[str]:
@@ -715,6 +727,15 @@ def _cancel(conn: Connection, item_ids: Sequence[int], statuses: Sequence[str]) 
         parameters = {"item_ids": list(chunk), "statuses": list(statuses), "now": now}
         canceled += conn.execute(_CANCEL_IDS, parameters).rowcount
     return canceled
+
+
+def _started(conn: Connection, item_id: int, now: str) -> Row[Any]:
+    """Records the turn of the owner of an item this transaction just started; the item's status columns."""
+    row = conn.execute(_STATUS_ROW, {"item_id": item_id}).one()
+    # The owner read back, not the one the caller chose the item by: a transfer of single-user work can change it.
+    if row.user_id is not None:
+        conn.execute(_record_turn(conn.dialect.name), {"user_id": row.user_id, "last_turn_at": now})
+    return row
 
 
 def _delete(conn: Connection, item_ids: Iterable[int]) -> int:
@@ -1034,10 +1055,11 @@ class SessionQueueQueries(QueryModule):
     def claim(self, conn: Connection, item_id: int, device: Optional[str]) -> Optional[Row[Any]]:
         """Moves the item from pending to in progress for `device`; its status columns, or None if it is no longer
         pending (another worker claimed it, or it was canceled)."""
-        parameters = {"target_item_id": item_id, "new_device": device, "now": now_text()}
+        now = now_text()
+        parameters = {"target_item_id": item_id, "new_device": device, "now": now}
         if conn.execute(_CLAIM, parameters).rowcount == 0:
             return None
-        return conn.execute(_STATUS_ROW, {"item_id": item_id}).first()
+        return _started(conn, item_id, now)
 
     # --- Status changes ---------------------------------------------------------------------------------------------
 
@@ -1054,6 +1076,7 @@ class SessionQueueQueries(QueryModule):
         device: Optional[str] = None,
     ) -> Transition:
         """Moves the item to `status` unless it is finished (completed, failed or canceled)."""
+        now = now_text()
         parameters = {
             "target_item_id": item_id,
             "new_status": status,
@@ -1061,10 +1084,12 @@ class SessionQueueQueries(QueryModule):
             "new_error_message": error_message,
             "new_error_traceback": error_traceback,
             "new_device": device,
-            "now": now_text(),
+            "now": now,
         }
         if conn.execute(_transition(_stamp(status)), parameters).rowcount == 0:
             return Transition(exists=conn.execute(_ITEM_EXISTS, {"item_id": item_id}).first() is not None, changed=None)
+        if status == "in_progress":
+            return Transition(exists=True, changed=_status_row(_started(conn, item_id, now)))
         return Transition(exists=True, changed=_status_row(conn.execute(_STATUS_ROW, {"item_id": item_id}).first()))
 
     @write
