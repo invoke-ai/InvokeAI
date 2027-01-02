@@ -105,7 +105,9 @@ def _cogview4(encoder: PreTrainedModel) -> None:
 
 
 def _ltx2(encoder: PreTrainedModel) -> None:
-    encode_hidden_states(encoder, _tokenizer(), PROMPT, max_sequence_length=MAX_TOKENS, device=CPU)
+    # Nine tokens, one more than the sliding window. Padding does not count: both masks leave it out.
+    prompt = " ".join([PROMPT] * 3)
+    encode_hidden_states(encoder, _tokenizer(), prompt, max_sequence_length=MAX_TOKENS, device=CPU)
 
 
 def _pid(encoder: PreTrainedModel) -> None:
@@ -132,7 +134,7 @@ def _states(output: ModelOutput) -> tuple[torch.Tensor, ...]:
         pytest.param(lambda: Qwen3ForCausalLM(Qwen3Config(**TINY)), _z_image, id="z_image"),
         pytest.param(lambda: GlmModel(GlmConfig(**TINY)), _cogview4, id="cogview4"),
         pytest.param(
-            # The padded prompt is longer than the sliding window, so the two masks of this tower differ.
+            # The prompt is longer than the sliding window, so the two masks of this tower differ.
             lambda: Gemma4TextModel(
                 Gemma4TextConfig(
                     **TINY,
@@ -150,8 +152,9 @@ def _states(output: ModelOutput) -> tuple[torch.Tensor, ...]:
 def test_encodes_without_a_kv_cache_and_to_the_same_hidden_states(
     build_encoder: Callable[[], PreTrainedModel], encode: Callable[[PreTrainedModel], None]
 ) -> None:
-    torch.manual_seed(0)
-    encoder = build_encoder().eval()
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(0)
+        encoder = build_encoder().eval()
     forwards = []
     hook = encoder.register_forward_hook(
         lambda _module, args, kwargs, output: forwards.append((args, kwargs, output)), with_kwargs=True
