@@ -24,7 +24,7 @@ from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, Mod
     fp8_storage=Unimplemented("SenseNova FP8 Storage has not been validated."),
 )
 class SenseNovaModelLoader(ModelLoader):
-    """Load the unified model and its separately cached tokenizer."""
+    """Load the unified model, tokenizer and understanding vision tower."""
 
     _fixed_dtype = torch.bfloat16
 
@@ -35,6 +35,16 @@ class SenseNovaModelLoader(ModelLoader):
             return TokenizerSizing(model_path, TOKENIZER_RUNTIME_OVERHEAD_BYTES)
 
         return super()._tokenizer_sizing(config, model_path, submodel_type)
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.VisionEncoder:
+            from invokeai.backend.sensenova.checkpoint import get_sensenova_vision_encoder_size
+
+            return get_sensenova_vision_encoder_size(model_path)
+
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_SenseNova_Config):
@@ -47,6 +57,11 @@ class SenseNovaModelLoader(ModelLoader):
                 from invokeai.backend.sensenova.checkpoint import load_sensenova_checkpoint
 
                 return load_sensenova_checkpoint(path)
+
+            case SubModelType.VisionEncoder:
+                from invokeai.backend.sensenova.checkpoint import load_sensenova_vision_encoder
+
+                return load_sensenova_vision_encoder(path)
 
             case SubModelType.Tokenizer:
                 from transformers import AutoTokenizer

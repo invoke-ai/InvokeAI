@@ -14,8 +14,8 @@ export interface CanvasModeInput {
   /** Opaque coverage is alpha-scanned and contains no holes. */
   bboxFullyCovered: boolean;
   /**
-   * Some composited pixel in the bbox is not fully transparent. Local modes ignore it: content whose bounds overlap the
-   * frame keeps it an outpaint, as before. A hosted model's strategy reads it instead.
+   * Some composited pixel in the bbox is not fully transparent. The default mode detector uses bounds and opaque
+   * coverage instead; hosted and SenseNova submission strategies use this fact to recognize an empty frame.
    */
   bboxHasContent: boolean;
   hasActiveInpaintMask: boolean;

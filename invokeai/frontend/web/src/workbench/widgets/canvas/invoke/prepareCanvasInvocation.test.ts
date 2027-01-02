@@ -541,6 +541,57 @@ describe('runCanvasInvocation', () => {
     ]);
   });
 
+  describe('SenseNova Canvas alpha coverage', () => {
+    const model: MainModelConfig = { base: 'sensenova', key: 'sensenova', name: 'SenseNova', type: 'main' };
+    const references = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        config: {
+          image: { original: { image: { height: 512, image_name: `ref-${i}.png`, width: 512 } } },
+          type: 'sensenova_reference_image',
+        },
+        id: `ref-${i}`,
+        isEnabled: true,
+      }));
+
+    it('SenseNovaTransparent: generates from text with four authored references in an overlapping transparent frame', async () => {
+      const harness = makeHarness({ alpha: 0, generateValues: { referenceImages: references(4) }, model });
+
+      await runCanvasInvocation(harness.deps);
+
+      expect(harness.notices()).toEqual([]);
+      expect(harness.submittedGraphs()).toHaveLength(1);
+      const nodes = harness.submittedGraphs()[0]?.graph.backendGraph?.nodes;
+      expect(nodes?.pos_cond?.reference_images).toEqual(
+        Array.from({ length: 4 }, (_, i) => ({ image_name: `ref-${i}.png` }))
+      );
+      expect(nodes?.canvas_i2l).toBeUndefined();
+    });
+
+    it('uses the opaque frame as the first of four references', async () => {
+      const harness = makeHarness({ alpha: 255, generateValues: { referenceImages: references(3) }, model });
+
+      await runCanvasInvocation(harness.deps);
+
+      expect(harness.notices()).toEqual([]);
+      expect(harness.submittedGraphs()).toHaveLength(1);
+      expect(harness.submittedGraphs()[0]?.graph.backendGraph?.nodes.pos_cond?.reference_images).toEqual([
+        { image_name: 'composite-1.png' },
+        ...Array.from({ length: 3 }, (_, i) => ({ image_name: `ref-${i}.png` })),
+      ]);
+    });
+
+    it('refuses a partially transparent frame with an actionable outpainting message', async () => {
+      const harness = makeHarness({ alpha: 200, model });
+
+      await runCanvasInvocation(harness.deps);
+
+      expect(harness.submittedGraphs()).toEqual([]);
+      expect(harness.notices()).toMatchObject([
+        { message: expect.stringContaining('Fit the frame entirely inside opaque image content.') },
+      ]);
+    });
+  });
+
   it('discards provisional dedupe entries when synchronous queue dispatch fails', async () => {
     const dispatch = vi.fn((action: WorkbenchAction) => {
       if (action.type === 'submitCanvasInvocationSnapshot') {

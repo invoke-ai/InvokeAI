@@ -15,10 +15,11 @@ register(
     LatentSpaceFacet(SENSENOVA_RGB),
     ConditioningFacet(SenseNovaConditioningInfo),
     DefaultSettingsFacet({None: MainModelDefaultSettings(steps=50, cfg_scale=4.0, width=1024, height=1024)}),
-    ModalityFacet(frozenset({"txt2img"}), metadata_slug="sensenova"),
+    ModalityFacet(frozenset({"txt2img", "img2img"}), metadata_slug="sensenova"),
     FeaturesFacet(
         negative_prompt=NegativePrompt(visible=False, usage="never"),
         dimension_grid=32,
         guidance_label="CFG",
+        max_reference_images=4,
     ),
 )

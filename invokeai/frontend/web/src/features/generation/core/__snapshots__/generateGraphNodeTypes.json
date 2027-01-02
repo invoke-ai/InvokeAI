@@ -482,11 +482,13 @@
     },
     "sensenova": {
       "componentsFilled": {
-        "diffusers": []
+        "diffusers": [],
+        "canvas-img2img": []
       },
       "nodeTypes": [
         "core_metadata",
         "img_nsfw",
+        "img_resize",
         "img_watermark",
         "integer",
         "sensenova_denoise",
@@ -843,6 +845,7 @@
           "sd3_txt2img",
           "sdxl_img2img",
           "sdxl_txt2img",
+          "sensenova_img2img",
           "sensenova_txt2img",
           "txt2img",
           "wan_txt2img",
@@ -970,6 +973,9 @@
         ],
         "seamless_y": [
           false
+        ],
+        "sensenova_img_cfg_scale": [
+          1
         ],
         "sensenova_timestep_shift": [
           3
@@ -1945,6 +1951,27 @@
       "outputs": [
         "image"
       ]
+    },
+    "img_resize": {
+      "inputs": [
+        "image",
+        "metadata"
+      ],
+      "literalInputs": {
+        "height": [
+          512
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          false
+        ],
+        "width": [
+          512
+        ]
+      },
+      "outputs": []
     },
     "img_watermark": {
       "inputs": [
@@ -2994,6 +3021,9 @@
         "height": [
           1024
         ],
+        "img_cfg_scale": [
+          1
+        ],
         "is_intermediate": [
           true
         ],
@@ -3038,6 +3068,7 @@
         "is_intermediate": [
           true
         ],
+        "reference_images": [],
         "use_cache": [
           true
         ]

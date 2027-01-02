@@ -108,6 +108,7 @@ def test_reference_images_and_the_conditions_on_them() -> None:
         "anima",
         "qwen-image-2-1",
         "minimax-h3-image",
+        "sensenova",
     }
 
     needs_tower = {
@@ -132,6 +133,9 @@ def test_reference_images_and_the_conditions_on_them() -> None:
     # every install, so no variant or encoder check applies.
     h3_image = get(BaseModelType.MiniMaxH3Image, FeaturesFacet)
     assert h3_image is not None and h3_image.max_reference_images == 16
+
+    sensenova = get(BaseModelType.SenseNova, FeaturesFacet)
+    assert sensenova is not None and sensenova.max_reference_images == 4
 
 
 def test_regional_guidance_and_its_negative_subset() -> None:

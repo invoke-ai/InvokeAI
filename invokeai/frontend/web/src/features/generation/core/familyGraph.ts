@@ -25,6 +25,8 @@ export interface FamilyGraph {
   conditioning: FamilyConditioning | null;
   /** The node a layout base places regions on: MOSS-Image's and FLUX.3's layout prompt, Ideogram 4's caption builder. */
   layoutPrompt: BackendInvocationContract | null;
+  /** The native reference-conditioning node Canvas prepends its composite to; null for other families. */
+  canvasReferencePrompt: BackendInvocationContract | null;
 }
 
 export interface FamilyLatentSpace {

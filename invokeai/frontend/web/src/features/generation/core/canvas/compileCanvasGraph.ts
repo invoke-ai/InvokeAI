@@ -131,6 +131,16 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
     }
   }
 
+  if (model.base === 'sensenova') {
+    if (mode === 'inpaint') {
+      reasons.push(`${model.name} does not support inpainting on the canvas yet. Remove or disable the inpaint mask.`);
+    } else if (mode === 'outpaint') {
+      reasons.push(
+        `${model.name} does not support outpainting on the canvas. Fit the frame entirely inside opaque image content.`
+      );
+    }
+  }
+
   if (getIsPidActive(settings.pidMode, model.base)) {
     reasons.push(...getCanvasPidValidationReasons(input, processingSize));
   }
@@ -173,9 +183,10 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
       reasons.push('Canvas generation requires a composited source image.');
     }
 
-    // A provider edits at its own strength and FLUX Fill always denoises fully; only other local denoises read this.
+    // Hosted and SenseNova edits do not use latent strength; FLUX Fill always denoises fully.
     if (
       model.type !== 'external_image_generator' &&
+      model.base !== 'sensenova' &&
       !isFluxFillModel(model) &&
       (!Number.isFinite(strength) || strength <= 0 || strength > 1)
     ) {
@@ -1161,7 +1172,21 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
 
   let inpaint: CanvasInpaintSources | undefined;
   if (mode === 'img2img') {
-    graftImageToImage(family, model, settings, compositeImageName as string, strength, bbox);
+    const prompt = family.canvasReferencePrompt;
+    if (prompt) {
+      const references = prompt.reference_images;
+      // Keep the composite out of the authored reference list so Recall All cannot duplicate it.
+      prompt.reference_images = [
+        { image_name: compositeImageName as string },
+        ...(Array.isArray(references) ? references : []),
+      ];
+      const metadata = findMetadataNode(backendGraph);
+      if (metadata && typeof metadata.generation_mode === 'string') {
+        metadata.generation_mode = metadata.generation_mode.replace('txt2img', 'img2img');
+      }
+    } else {
+      graftImageToImage(family, model, settings, compositeImageName as string, strength, bbox);
+    }
   } else if (mode === 'inpaint' || mode === 'outpaint') {
     if (isFluxFillModel(model)) {
       inpaint = graftFluxFill(family, input, compositing, processingSize, mode);

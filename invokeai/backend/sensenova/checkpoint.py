@@ -1,6 +1,7 @@
 """Inspection and loading of native SenseNova BF16 checkpoints."""
 
 import json
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +14,10 @@ from invokeai.backend.model_manager.model_on_disk import (
 
 if TYPE_CHECKING:
     from invokeai.backend.sensenova._vendor.modeling_neo_chat import NEOChatModel
+    from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+
+
+_VISION_ENCODER_PREFIX = "vision_model."
 
 
 def checkpoint_shards(directory: Path) -> dict[Path, set[str]]:
@@ -109,6 +114,80 @@ def inspect_sensenova_checkpoint(
     return declared, shards, shapes
 
 
+def _validate_tensor_shapes(
+    expected: dict[str, list[int]],
+    actual: dict[str, list[int]],
+    *,
+    index_label: str,
+    tensor_label: str,
+) -> None:
+    """Validate the complete declared key set and tensor geometry before loading."""
+    missing = sorted(expected.keys() - actual.keys())
+    unexpected = sorted(actual.keys() - expected.keys())
+    if missing or unexpected:
+        raise ValueError(
+            f"{index_label} index does not match the model: missing={missing[:8]}, unexpected={unexpected[:8]}"
+        )
+
+    for name, shape in actual.items():
+        if shape != expected[name]:
+            raise ValueError(f"{tensor_label} tensor {name} has shape {shape}, expected {expected[name]}.")
+
+
+def get_sensenova_vision_encoder_size(directory: Path) -> int:
+    """Size the independently cached BF16 vision tower, not the checkpoint folder."""
+    _, _, shapes = inspect_sensenova_checkpoint(directory)
+    size = sum(2 * math.prod(shape) for name, shape in shapes.items() if name.startswith(_VISION_ENCODER_PREFIX))
+    if not size:
+        raise ValueError("SenseNova checkpoint has no understanding vision tower tensors.")
+    return size
+
+
+def load_sensenova_vision_encoder(directory: Path) -> "NEOVisionModel":
+    """Load the understanding vision tower without materializing the main model."""
+    import torch
+    from accelerate import init_empty_weights
+
+    from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
+    from invokeai.backend.sensenova._vendor.configuration_neo_chat import NEOChatConfig
+    from invokeai.backend.sensenova._vendor.modeling_neo_vit import NEOVisionModel
+    from invokeai.backend.util.state_dict_loading import reject_incomplete_load
+
+    declared, shards, shapes = inspect_sensenova_checkpoint(directory)
+    config = NEOChatConfig.from_dict(declared)
+
+    with torch.device("cpu"), init_empty_weights():
+        tower = NEOVisionModel(config.vision_config)
+
+    expected = {name: list(tensor.shape) for name, tensor in tower.state_dict().items()}
+    actual = {
+        name.removeprefix(_VISION_ENCODER_PREFIX): shape
+        for name, shape in shapes.items()
+        if name.startswith(_VISION_ENCODER_PREFIX)
+    }
+
+    _validate_tensor_shapes(expected, actual, index_label="SenseNova vision tower", tensor_label="SenseNova vision")
+
+    state_dict: dict[str, torch.Tensor] = {}
+    for shard, keys in shards.items():
+        wanted = {key for key in keys if key.startswith(_VISION_ENCODER_PREFIX)}
+        if not wanted:
+            continue
+        # Own the selected tensors so the tower does not retain a mapping of the main-model shard.
+        tensors = load_safetensors_checkpoint(
+            shard,
+            select=lambda names, wanted=wanted: {key: name for key, name in names.items() if key in wanted},
+            owned=True,
+        )
+        state_dict.update({key.removeprefix(_VISION_ENCODER_PREFIX): tensor for key, tensor in tensors.items()})
+        del tensors
+
+    tower.load_state_dict(state_dict, strict=True, assign=True)
+    del state_dict
+    reject_incomplete_load(tower, what="SenseNova vision tower")
+    return tower.eval()
+
+
 def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":
     """Load native BF16 weights on CPU for InvokeAI's model cache."""
     import torch
@@ -127,21 +206,11 @@ def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":
 
     expected = {name: list(tensor.shape) for name, tensor in model.state_dict().items()}
 
-    missing = sorted(expected.keys() - shapes.keys())
-    unexpected = sorted(shapes.keys() - expected.keys())
+    _validate_tensor_shapes(expected, shapes, index_label="SenseNova checkpoint", tensor_label="SenseNova")
 
-    if missing or unexpected:
-        raise ValueError(
-            f"SenseNova checkpoint index does not match the model: missing={missing[:8]}, unexpected={unexpected[:8]}"
-        )
-
-    for name, shape in shapes.items():
-        if shape != expected[name]:
-            raise ValueError(f"SenseNova tensor {name} has shape {shape}, expected {expected[name]}.")
-
-    # Text-to-image uses neither the understanding vision tower nor the
-    # language output head. Validate the full checkpoint above, but do not
-    # materialize these unused weights or admit them to the model cache.
+    # The understanding vision tower is cached separately for reference editing.
+    # Neither it nor the language output head is needed by the generation model.
+    # Validate the full checkpoint above without materializing those weights here.
     model.vision_model = None
     model.language_model.lm_head = None
 

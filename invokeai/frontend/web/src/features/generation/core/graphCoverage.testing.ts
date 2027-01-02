@@ -280,6 +280,10 @@ const tunedReferenceImagesFor = (
     return [{ config: { image, type: 'minimax_h3_image_reference_image' }, id: 'edit', isEnabled: true }];
   }
 
+  if (model.base === 'sensenova') {
+    return [{ config: { image, type: 'sensenova_reference_image' }, id: 'edit', isEnabled: true }];
+  }
+
   return undefined;
 };
 
@@ -397,6 +401,7 @@ const withRecallTuning = (
     pidSteps: 6,
     qwenImageEncoderQuantization: 'nf4',
     qwenImageShift: 2,
+    sensenovaImageCfgScale: 2.5,
     sensenovaTimestepShift: 4.5,
     scheduler: getSchedulerOptions(model)[1]!.value,
     seamlessXAxis: policy.seamlessVisible,

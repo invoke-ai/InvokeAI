@@ -752,6 +752,7 @@ const buildSdPipeline = (input: FamilyPipelineInput, extras: SdPipelineExtras = 
       vae: { field: 'vae', node: vaeSource },
     },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -895,6 +896,7 @@ const buildSD3Graph = (
     graph,
     latents: { encodeType: 'sd3_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -984,6 +986,7 @@ const buildFluxPipeline = (input: FamilyPipelineInput, extras: PipelineExtras = 
     graph,
     latents: { encodeType: 'flux_vae_encode', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -1117,6 +1120,7 @@ const buildFlux2Pipeline = (input: FamilyPipelineInput, extras: PipelineExtras =
     graph,
     latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -1178,6 +1182,7 @@ const buildCogView4Graph = (
     graph,
     latents: { encodeType: 'cogview4_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -1255,6 +1260,7 @@ const buildErnieImageGraph = (
     graph,
     latents: null,
     layoutPrompt: null,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -1338,6 +1344,7 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
     graph,
     latents: { encodeType: QWEN_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
     positiveEncoder: posCond,
   };
@@ -1516,6 +1523,7 @@ const buildZImagePipeline = (input: FamilyPipelineInput, extras: ConditionedPipe
     graph,
     latents: { encodeType: 'z_image_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -1645,6 +1653,7 @@ const buildAnimaPipeline = (input: FamilyPipelineInput) => {
     graph,
     latents: { encodeType: 'anima_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -1806,6 +1815,7 @@ const buildKrea2Pipeline = (input: FamilyPipelineInput, extras: Krea2PipelineExt
     graph,
     latents: { encodeType: QWEN_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -1951,6 +1961,7 @@ const buildQwenImage21Graph = (
     graph,
     latents: { encodeType: QWEN_IMAGE_2_1_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -2104,6 +2115,7 @@ const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
     graph,
     latents: { encodeType: MINIMAX_H3_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -2190,6 +2202,7 @@ const buildMossImagePipeline = (input: FamilyPipelineInput, extras: MossImagePip
     graph,
     latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null as BackendInvocationContract | null,
+    canvasReferencePrompt: null,
     output,
   };
 };
@@ -2346,6 +2359,7 @@ const buildFlux3Graph = (
     graph,
     latents: { encodeType: FLUX2_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
     layoutPrompt,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -2436,6 +2450,7 @@ const buildIdeogram4Graph = (
     graph,
     latents: null,
     layoutPrompt: captionBuilder,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -2508,6 +2523,7 @@ const buildWanGraph = (
     graph,
     latents: { encodeType: 'wan_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
+    canvasReferencePrompt: null,
   };
 };
 
@@ -2593,8 +2609,12 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     model,
     type: 'sensenova_model_loader',
   });
+  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'sensenova_reference_image').flatMap(
+    ({ config }) => (config.image ? [toImageField(config.image)] : [])
+  );
   const posCond = addNode(graph, {
     id: 'pos_cond',
+    ...(referenceImages.length > 0 ? { reference_images: referenceImages } : {}),
     type: 'sensenova_prompt',
   });
   const denoise = addNode(graph, {
@@ -2602,6 +2622,7 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     height: size.height,
     id: 'denoise_latents',
     steps: settings.steps,
+    img_cfg_scale: settings.sensenovaImageCfgScale,
     timestep_shift: settings.sensenovaTimestepShift,
     type: 'sensenova_denoise',
     width: size.width,
@@ -2615,15 +2636,25 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
 
-  addMetadata(graph, output, settings, model, 'sensenova_txt2img', projectSettings, {
-    clip_skip: undefined,
-    cfg_rescale_multiplier: undefined,
-    rand_device: undefined,
-    scheduler: undefined,
-    seamless_x: undefined,
-    seamless_y: undefined,
-    sensenova_timestep_shift: denoise.timestep_shift,
-  });
+  addMetadata(
+    graph,
+    output,
+    settings,
+    model,
+    referenceImages.length > 0 ? 'sensenova_img2img' : 'sensenova_txt2img',
+    projectSettings,
+    {
+      clip_skip: undefined,
+      cfg_rescale_multiplier: undefined,
+      rand_device: undefined,
+      scheduler: undefined,
+      seamless_x: undefined,
+      seamless_y: undefined,
+      sensenova_img_cfg_scale: denoise.img_cfg_scale,
+      sensenova_timestep_shift: denoise.timestep_shift,
+    }
+  );
+  addReferenceImageMetadata(graph, settings);
 
   // Queue prompt batching requires a negative-prompt input even when the model does not use it.
   addNode(graph, { id: 'negative_prompt', type: 'string' });
@@ -2635,6 +2666,7 @@ const buildSenseNovaGraph: GenerateGraphBuilder = (settings, model, outputIsInte
     graph,
     latents: null,
     layoutPrompt: null,
+    canvasReferencePrompt: posCond,
   };
 };
 

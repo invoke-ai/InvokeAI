@@ -874,9 +874,10 @@ Paths below are relative to `invokeai/frontend/web/src/features/generation/core/
        denoise,
        denoiseSize: { height: denoise.height, width: denoise.width },
        graph,
-       // Null when the architecture has no image-to-latents node; Canvas then refuses the image modes.
+       // Null when the architecture has no image-to-latents node.
        latents: { encodeType: 'new_model_i2l', vae: { field: 'vae', node: modelLoader } },
        layoutPrompt: null,
+       canvasReferencePrompt: null,
      };
    };
    ```
@@ -886,6 +887,7 @@ Paths below are relative to `invokeai/frontend/web/src/features/generation/core/
    - `latents`: the encode node type and the VAE the graph decodes with, the same source the decode reads. SD families also name the UNet and the fp32 switch.
    - `conditioning`: the global prompt nodes and collectors regional guidance copies and joins, plus any reference-image collectors the builder wired. Mask-based regional guidance requires this record to be non-null.
    - `layoutPrompt`: the node a layout architecture places regions on.
+   - `canvasReferencePrompt`: the native reference-conditioning node Canvas prepends its composite to for img2img (SenseNova), or null. When present, Canvas uses native reference conditioning instead of a latent encode.
 
    It still depends on these conventions:
    - Node ids `positive_prompt`, `negative_prompt` and `seed`.
@@ -917,7 +919,7 @@ Paths below are relative to `invokeai/frontend/web/src/features/generation/core/
 
 5. **Canvas**
 
-   - Name the encode node in the builder's `latents` record (step 3). Leave it `null` only when the architecture has no image-to-latents node.
+   - Name the encode node in the builder's `latents` record (step 3). Leave it `null` when the architecture has no image-to-latents node. For native reference-conditioned img2img, name the prompt node in `canvasReferencePrompt` instead; this does not enable inpaint or outpaint. A local family with neither record cannot compile img2img.
    - Record how its denoise clips `denoising_start` in `getDenoisingStartClipping` (`baseGenerationPolicies.ts`). Clipping by sigma value gives Canvas the `strength^0.2` curve; a node that clips by step index also records its sigmas and rounding, which Upscale aims Creativity with.
    - Add a case to `BASE_CASES` in `canvas/compileCanvasGraph.test.ts`.
 
@@ -965,7 +967,7 @@ Paths below are relative to `invokeai/frontend/web/src/features/generation/core/
 - [ ] `contracts.ts`, `supportedBases.ts` and its test
 - [ ] Builder in `graph.ts` and registered in `GRAPH_BUILDERS`
 - [ ] Component slot policy (per variant where only one needs it), encoder filters, new settings keys everywhere
-- [ ] `FamilyGraph` facts checked through `generateGraphCases`, with `latents` and Canvas `BASE_CASES`
+- [ ] `FamilyGraph` facts checked through `generateGraphCases`, with `latents` or `canvasReferencePrompt` as appropriate and Canvas `BASE_CASES`
 - [ ] Non-null `conditioning` naming the global prompt nodes and collectors for mask-based regional guidance
 - [ ] Loader component fields in `RECORDED_COMPONENT_FIELDS`, recall with an `IMAGE_RECALL_CONTRACT` entry for every metadata key the builder writes, and the write gate green
 - [ ] Model registry, labels, `en.json`

@@ -16,7 +16,12 @@ The vendored Python files originate from the pinned upstream source.
 InvokeAI-specific model loading, memory management and sampling
 integration belong outside the vendored package.
 
-The native sampling loop in `sampling.py` is adapted from `NEOChatModel.t2i_generate` at the same upstream revision. It is integrated with InvokeAI's conditioning and generation lifecycle.
+The native sampling loop in `sampling.py` is adapted from
+`NEOChatModel.t2i_generate` and `NEOChatModel.it2i_generate` at the
+same upstream revision. Reference conditioning in
+`editing_conditioning.py` is also adapted from the upstream editing
+implementation. Both are integrated with InvokeAI's conditioning
+and generation lifecycle.
 
 ## Local vendor modifications
 
@@ -51,8 +56,9 @@ The native sampling loop in `sampling.py` is adapted from `NEOChatModel.t2i_gene
 - `modeling_fm_modules.py`: removes unused normalization, convolutional
   smoothing and alternative patch decoder classes.
 
-- `modeling_neo_chat.py`: removes unused image-to-image and
+- `modeling_neo_chat.py`: removes the upstream image-to-image and
   interleaved-generation methods and their dedicated helpers.
+  Native image editing is implemented outside the vendored package.
   The upstream text-to-image method is retained for numerical
   regression testing.
 - Vendored Python files use absolute package imports and receive

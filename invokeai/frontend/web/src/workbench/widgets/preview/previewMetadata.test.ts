@@ -348,6 +348,15 @@ describe('record rows of newer keys', () => {
     );
   });
 
+  it('shows the SenseNova Image CFG when recorded', () => {
+    const entries = parsePreviewMetadata({ sensenova_img_cfg_scale: 2.5 }, image);
+
+    expect(entries.find((entry) => entry.key === 'sensenova_img_cfg_scale')).toMatchObject({
+      label: 'SenseNova Image CFG',
+      value: '2.5',
+    });
+  });
+
   it('shows the SenseNova timestep shift when recorded', () => {
     const entries = parsePreviewMetadata({ sensenova_timestep_shift: 3 }, image);
 

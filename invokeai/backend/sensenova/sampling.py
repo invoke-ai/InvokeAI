@@ -1,6 +1,6 @@
-"""Native text-to-image sampling for SenseNova."""
+"""Native text-to-image and reference-conditioned sampling for SenseNova."""
 
-# Adapted from NEOChatModel.t2i_generate in OpenSenseNova/SenseNova-U1,
+# Adapted from NEOChatModel.t2i_generate and it2i_generate in OpenSenseNova/SenseNova-U1,
 # commit 79389c582e6afa887207f0a377762b31c305c5de (Apache-2.0).
 # See NOTICE.md and LICENSE.txt.
 
@@ -9,12 +9,13 @@ from collections.abc import Callable
 
 import torch
 from transformers import PreTrainedTokenizerBase
+from transformers.cache_utils import Cache
 
 from invokeai.backend.sensenova._vendor.conversation import get_conv_template
 from invokeai.backend.sensenova._vendor.modeling_neo_chat import (
     NEOChatModel,
+    build_abs_positions_from_grid_hw,
     clear_flash_kv_cache,
-    prepare_flash_kv_cache,
 )
 from invokeai.backend.sensenova._vendor.modeling_qwen3 import create_block_causal_mask
 from invokeai.backend.sensenova._vendor.utils import SYSTEM_MESSAGE_FOR_GEN
@@ -90,6 +91,114 @@ def shifted_timesteps(
 
 
 @torch.no_grad()
+def prepare_edit_prefix(
+    model: NEOChatModel,
+    conditioning: SenseNovaConditioningInfo,
+    input_ids: torch.Tensor,
+    *,
+    device: torch.device,
+):
+    """Build a multimodal KV cache and return its dtype and next temporal position."""
+    # Adapted from the pinned upstream get_thw_indexes and _build_it2i_inputs.
+    # Token IDs are request-local rather than attributes of the cached model.
+    reference_embeds = conditioning.reference_embeds
+    grid_hw = conditioning.reference_grid_hw
+    context_id = conditioning.image_context_token_id
+    start_id = conditioning.image_start_token_id
+    if reference_embeds is None or grid_hw is None or context_id is None or start_id is None:
+        raise ValueError("SenseNova editing requires complete reference conditioning.")
+
+    input_ids = input_ids.to(device=device)
+    grid_hw = grid_hw.to(device=device)
+    tokens = input_ids[0]
+    selected = tokens == context_id
+    merge_size = int(1 / model.downsample_ratio)
+    abs_w, abs_h = build_abs_positions_from_grid_hw(grid_hw // merge_size, device=device)
+    if int(selected.sum().item()) != abs_w.numel() or reference_embeds.shape[0] != abs_w.numel():
+        raise ValueError("SenseNova image tokens and reference features do not match the patch grid.")
+
+    start_shift = torch.cat((torch.zeros_like(tokens[:1]), (tokens == start_id).long()))[:-1]
+    temporal = (start_shift + (~selected).long()).cumsum(0) - 1
+    height = torch.zeros_like(temporal)
+    width = torch.zeros_like(temporal)
+    height[selected] = abs_h
+    width[selected] = abs_w
+    indexes = torch.stack((temporal, height, width))
+
+    embeds = model.language_model.get_input_embeddings()(input_ids)
+    if reference_embeds.shape[1] != embeds.shape[-1]:
+        raise ValueError("SenseNova reference feature width does not match the language model.")
+    embeds[0, selected] = reference_embeds.to(device=embeds.device, dtype=embeds.dtype)
+    mask = {"full_attention": create_block_causal_mask(temporal)}
+    out = model.language_model.model(
+        inputs_embeds=embeds,
+        indexes=indexes,
+        attention_mask=mask,
+        use_cache=True,
+    )
+    hidden = out.last_hidden_state
+    if hidden.device != input_ids.device:
+        raise ValueError(f"SenseNova prefix output is on {hidden.device}, expected {input_ids.device}.")
+    # A block of reference tokens shares one temporal position, so sequence length is not the next position.
+    return out.past_key_values, hidden.dtype, int(temporal[-1].item()) + 1
+
+
+def guidance_branches(
+    conditioning: SenseNovaConditioningInfo, cfg_scale: float, img_cfg_scale: float
+) -> tuple[bool, bool]:
+    """Return whether image-only and unconditional prefixes are needed, respectively."""
+    if conditioning.image_input_ids is None:
+        return False, cfg_scale > 1
+    needs_image = (cfg_scale != 1 or img_cfg_scale != 1) and (img_cfg_scale == 1 or cfg_scale != img_cfg_scale)
+    return needs_image, img_cfg_scale != 1
+
+
+def _prepare_denoise_cache(
+    cache: Cache,
+    image_tokens: int,
+    check_cancel: Callable[[], None] | None = None,
+) -> None:
+    """Move prefix storage into the preallocated denoising buffers."""
+    for layer in cache.layers:
+        if check_cancel is not None:
+            check_cancel()
+
+        if layer.keys is None or layer.values is None:
+            raise ValueError("SenseNova denoising requires an initialized prefix cache.")
+
+        prefix_len = layer.keys.shape[2]
+        total_len = prefix_len + image_tokens
+        layer.flash_prefix_len = prefix_len
+        layer.flash_total_len = total_len
+
+        layer.flash_k_cache = layer.keys.new_empty(
+            (layer.keys.shape[0], total_len, layer.keys.shape[1], layer.keys.shape[3])
+        )
+        layer.flash_k_cache[:, :prefix_len].copy_(layer.keys.transpose(1, 2))
+
+        # Preserve prefix shape and release each original allocation before
+        # migrating the next tensor.
+        layer.keys = layer.flash_k_cache[:, :prefix_len].transpose(1, 2)
+
+        layer.flash_v_cache = layer.values.new_empty(
+            (layer.values.shape[0], total_len, layer.values.shape[1], layer.values.shape[3])
+        )
+        layer.flash_v_cache[:, :prefix_len].copy_(layer.values.transpose(1, 2))
+
+        layer.values = layer.flash_v_cache[:, :prefix_len].transpose(1, 2)
+
+
+def _release_denoise_cache(cache: Cache | None) -> None:
+    """Release both buffer ownership and prefix views."""
+    if cache is None:
+        return
+    clear_flash_kv_cache(cache)
+    for layer in cache.layers:
+        layer.keys = None
+        layer.values = None
+
+
+@torch.no_grad()
 def denoise(
     model: NEOChatModel,
     conditioning: SenseNovaConditioningInfo,
@@ -101,12 +210,20 @@ def denoise(
     seed: int,
     device: torch.device,
     timestep_shift: float = 3.0,
+    img_cfg_scale: float = 1.0,
     step_callback: Callable[[int, torch.Tensor], None] | None = None,
     check_cancel: Callable[[], None] | None = None,
 ) -> torch.Tensor:
-    """Generate a single normalized RGB image with a cache-locked model."""
+    """Generate a single normalized RGB image with a cache-locked model and optional references."""
     if not math.isfinite(cfg_scale) or cfg_scale < 1:
         raise ValueError("SenseNova CFG scale must be finite and at least 1.")
+
+    if not math.isfinite(img_cfg_scale) or img_cfg_scale < 1:
+        raise ValueError("SenseNova image CFG scale must be finite and at least 1.")
+
+    image_input_ids = conditioning.image_input_ids
+    editing = image_input_ids is not None
+    needs_image, needs_unconditional = guidance_branches(conditioning, cfg_scale, img_cfg_scale)
 
     merge_size = int(1 / model.downsample_ratio)
     patch_size = model.patch_size
@@ -143,6 +260,7 @@ def denoise(
         return cache, hidden
 
     positive_cache = None
+    image_cache = None
     unconditional_cache = None
 
     t_eps = 0.02
@@ -151,20 +269,28 @@ def denoise(
         if check_cancel is not None:
             check_cancel()
 
-        positive_cache, hidden = prepare_prefix(conditioning.positive_input_ids)
-        dtype = hidden.dtype
-        del hidden
+        if editing:
+            positive_cache, dtype, next_position = prepare_edit_prefix(
+                model, conditioning, conditioning.positive_input_ids, device=device
+            )
+        else:
+            positive_cache, hidden = prepare_prefix(conditioning.positive_input_ids)
+            dtype = hidden.dtype
+            del hidden
+            next_position = conditioning.positive_input_ids.shape[1]
 
-        positive_indexes = model._build_t2i_image_indexes(
-            token_h,
-            token_w,
-            conditioning.positive_input_ids.shape[1],
-            device=device,
-        )
+        positive_indexes = model._build_t2i_image_indexes(token_h, token_w, next_position, device=device)
+
+        image_indexes = None
+        if needs_image and image_input_ids is not None:
+            if check_cancel is not None:
+                check_cancel()
+            image_cache, _, next_position = prepare_edit_prefix(model, conditioning, image_input_ids, device=device)
+            image_indexes = model._build_t2i_image_indexes(token_h, token_w, next_position, device=device)
 
         unconditional_indexes = None
 
-        if cfg_scale > 1:
+        if needs_unconditional:
             if check_cancel is not None:
                 check_cancel()
 
@@ -178,10 +304,13 @@ def denoise(
                 device=device,
             )
 
-        prepare_flash_kv_cache(positive_cache, image_tokens, batch_size=1)
+        _prepare_denoise_cache(positive_cache, image_tokens, check_cancel)
+
+        if image_cache is not None:
+            _prepare_denoise_cache(image_cache, image_tokens, check_cancel)
 
         if unconditional_cache is not None:
-            prepare_flash_kv_cache(unconditional_cache, image_tokens, batch_size=1)
+            _prepare_denoise_cache(unconditional_cache, image_tokens, check_cancel)
 
         noise_scale = model.noise_scale
 
@@ -253,6 +382,20 @@ def denoise(
                 t_eps=t_eps,
             )
 
+            if image_cache is not None:
+                image_conditioned = model._t2i_predict_v(
+                    image_embeds,
+                    image_indexes,
+                    attention_mask,
+                    image_cache,
+                    t,
+                    z,
+                    image_tokens,
+                    timestep_embeddings=timestep_embeddings,
+                    image_size=image_size,
+                    t_eps=t_eps,
+                )
+
             if unconditional_cache is not None:
                 unconditional = model._t2i_predict_v(
                     image_embeds,
@@ -267,9 +410,21 @@ def denoise(
                     t_eps=t_eps,
                 )
 
-                velocity = unconditional + cfg_scale * (positive - unconditional)
+                if image_cache is not None:
+                    velocity = (
+                        unconditional
+                        + cfg_scale * (positive - image_conditioned)
+                        + img_cfg_scale * (image_conditioned - unconditional)
+                    )
+                else:
+                    velocity = unconditional + cfg_scale * (positive - unconditional)
+            elif image_cache is not None:
+                velocity = image_conditioned + cfg_scale * (positive - image_conditioned)
             else:
                 velocity = positive
+
+            if image_cache is not None:
+                del image_conditioned
 
             z = z + (t_next - t) * velocity
 
@@ -284,5 +439,6 @@ def denoise(
         return image
 
     finally:
-        clear_flash_kv_cache(positive_cache)
-        clear_flash_kv_cache(unconditional_cache)
+        _release_denoise_cache(positive_cache)
+        _release_denoise_cache(image_cache)
+        _release_denoise_cache(unconditional_cache)
