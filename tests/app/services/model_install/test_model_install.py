@@ -31,6 +31,7 @@ from requests import HTTPError, Request, Response, Timeout
 from requests.adapters import BaseAdapter
 from requests.exceptions import SSLError
 from requests_testadapter import TestAdapter
+from safetensors.torch import load_file as load_safetensors_file
 from safetensors.torch import save_file
 from urllib3.exceptions import MaxRetryError, ProtocolError
 from urllib3.exceptions import SSLError as Urllib3SSLError
@@ -320,6 +321,24 @@ def test_registration_meta(mm2_installer: ModelInstallServiceBase, embedding_fil
     assert model_record.description is None
     assert model_record.source is not None
     assert Path(model_record.source) == embedding_file
+
+
+def test_install_refuses_an_embedding_folder_that_holds_other_weights(
+    mm2_installer: ModelInstallServiceBase, tmp_path: Path
+) -> None:
+    source = tmp_path / "concept"
+    source.mkdir()
+    torch.save({"<cat-toy>": torch.zeros(768)}, source / "learned_embeds.bin")
+    torch.save({f"block.{i}.weight": torch.zeros(2, 2) for i in range(12)}, source / "other.ckpt")
+    before = {p.name: p.read_bytes() for p in source.iterdir()}
+    models_path = mm2_installer.app_config.models_path
+
+    with pytest.raises(InvalidModelConfigException, match=r"other\.ckpt"):
+        mm2_installer.install_path(source)
+
+    assert {p.name: p.read_bytes() for p in source.iterdir()} == before
+    assert not any(models_path.rglob("learned_embeds.bin"))
+    assert mm2_installer.record_store.all_models() == []
 
 
 def test_registration_meta_override_fail(mm2_installer: ModelInstallServiceBase, embedding_file: Path) -> None:
@@ -1943,6 +1962,14 @@ def test_stop_preserves_restored_downloads_without_a_multifile_job(
     assert not _claim_path(tmpdir).exists()
 
 
+_EMBEDDING_FOLDER_FILE = "learned_embeds.bin"
+
+
+def _write_embedding_folder(embedding_file: Path, folder: Path) -> None:
+    """Make `folder` an embedding folder (the layout the loader reads) holding the `embedding_file` fixture."""
+    torch.save(load_safetensors_file(embedding_file), folder / _EMBEDDING_FOLDER_FILE)
+
+
 def test_service_stop_waits_for_active_install_without_cancelling_it(
     mm2_installer: ModelInstallServiceBase,
     mm2_app_config: InvokeAIAppConfig,
@@ -1953,7 +1980,7 @@ def test_service_stop_waits_for_active_install_without_cancelling_it(
     installer = mm2_installer
     tmpdir = mm2_app_config.models_path / f"{TMPDIR_PREFIX}shutdown-{uuid.uuid4().hex}"
     tmpdir.mkdir()
-    shutil.copy2(embedding_file, tmpdir / embedding_file.name)
+    _write_embedding_folder(embedding_file, tmpdir)
     job = _queue_downloaded_job(installer, tmpdir, 996)
 
     transfer_started = threading.Event()
@@ -2014,7 +2041,7 @@ def test_service_stop_preserves_a_job_between_dequeue_and_worker_activation(
     installer = mm2_installer
     tmpdir = mm2_app_config.models_path / f"{TMPDIR_PREFIX}shutdown-dequeued-{uuid.uuid4().hex}"
     tmpdir.mkdir()
-    shutil.copy2(embedding_file, tmpdir / embedding_file.name)
+    _write_embedding_folder(embedding_file, tmpdir)
     installer._lock.acquire()
     job = _queue_downloaded_job(installer, tmpdir, 998)
     stop_finished = threading.Event()
@@ -2039,7 +2066,7 @@ def test_service_stop_preserves_a_job_between_dequeue_and_worker_activation(
         stop_thread.start()
         assert not stop_finished.wait(timeout=0.05)
         assert tmpdir.exists()
-        assert (tmpdir / embedding_file.name).exists()
+        assert (tmpdir / _EMBEDDING_FOLDER_FILE).exists()
     finally:
         installer._lock.release()
         if stop_thread.ident is not None:
@@ -2050,7 +2077,7 @@ def test_service_stop_preserves_a_job_between_dequeue_and_worker_activation(
     assert stop_finished.is_set()
     assert job.downloads_done
     assert tmpdir.exists()
-    assert (tmpdir / embedding_file.name).exists()
+    assert (tmpdir / _EMBEDDING_FOLDER_FILE).exists()
     marker = _read_marker(tmpdir)
     assert marker is not None
     assert marker["status"] == InstallStatus.DOWNLOADS_DONE.value
@@ -2066,7 +2093,7 @@ def test_cancel_during_install_preflight_waits_for_probe_then_cleans_safely(
     installer = mm2_installer
     tmpdir = mm2_app_config.models_path / f"{TMPDIR_PREFIX}cancel-preflight-{uuid.uuid4().hex}"
     tmpdir.mkdir()
-    shutil.copy2(embedding_file, tmpdir / embedding_file.name)
+    _write_embedding_folder(embedding_file, tmpdir)
     job = _queue_downloaded_job(installer, tmpdir, 997)
 
     probe_started = threading.Event()
@@ -2084,7 +2111,7 @@ def test_cancel_during_install_preflight_waits_for_probe_then_cleans_safely(
         assert probe_started.wait(timeout=5)
         installer.cancel_job(job)
         assert tmpdir.exists()
-        assert (tmpdir / embedding_file.name).exists()
+        assert (tmpdir / _EMBEDDING_FOLDER_FILE).exists()
         assert not _recovery_path(tmpdir).exists()
     finally:
         release_probe.set()
@@ -2135,7 +2162,7 @@ def test_registering_recovery_root_removes_its_sentinel(
     assert isinstance(mm2_installer, ModelInstallService)
     recovery_root = mm2_app_config.models_path / "recovered-model"
     recovery_root.mkdir()
-    shutil.copy2(embedding_file, recovery_root / embedding_file.name)
+    _write_embedding_folder(embedding_file, recovery_root)
     sentinel = _recovery_path(recovery_root)
     sentinel.write_text("preserve until registered", encoding="utf-8")
 
@@ -2151,14 +2178,14 @@ def test_installing_recovery_root_clears_source_sentinel_after_transfer(
     assert isinstance(mm2_installer, ModelInstallService)
     recovery_root = mm2_app_config.models_path / "recovery-source"
     recovery_root.mkdir()
-    shutil.copy2(embedding_file, recovery_root / embedding_file.name)
+    _write_embedding_folder(embedding_file, recovery_root)
     sentinel = _recovery_path(recovery_root)
     sentinel.write_text("preserve until transferred", encoding="utf-8")
 
     key = mm2_installer.install_path(recovery_root)
 
     assert mm2_installer.record_store.get_model(key).path == key
-    assert (mm2_app_config.models_path / key / embedding_file.name).exists()
+    assert (mm2_app_config.models_path / key / _EMBEDDING_FOLDER_FILE).exists()
     assert not sentinel.exists()
 
 
@@ -2168,7 +2195,7 @@ def test_startup_scan_skips_recovery_protected_root(
     assert isinstance(mm2_installer, ModelInstallService)
     recovery_root = mm2_app_config.models_path / "recovered-model"
     recovery_root.mkdir()
-    shutil.copy2(embedding_file, recovery_root / embedding_file.name)
+    _write_embedding_folder(embedding_file, recovery_root)
     sentinel = _recovery_path(recovery_root)
     sentinel.write_text("preserve until manually registered", encoding="utf-8")
 
@@ -2176,7 +2203,7 @@ def test_startup_scan_skips_recovery_protected_root(
 
     assert mm2_installer.record_store.all_models() == []
     assert sentinel.exists()
-    assert (recovery_root / embedding_file.name).exists()
+    assert (recovery_root / _EMBEDDING_FOLDER_FILE).exists()
 
 
 def test_startup_scan_skips_a_model_directory_holding_a_claimed_root(

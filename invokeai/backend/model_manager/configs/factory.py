@@ -293,9 +293,9 @@ _BUNDLED_COMPONENT_KEY_PREFIXES = ("cond_stage_model.", "conditioner.", "first_s
 # Where a diffusers folder keeps its denoiser. A single-component folder (a ControlNet) keeps it at the root.
 _DENOISER_SUBFOLDERS = frozenset({"transformer", "unet"})
 
-# The `.safetensors` twins of the LoRA/embedding markers in MODEL_FOLDER_MARKER_FILES. Not in that set: ModelSearch
-# treats these as single files. Identification still spares a folder that holds one.
-_SAFETENSORS_FOLDER_MARKERS = frozenset({"pytorch_lora_weights.safetensors", "learned_embeds.safetensors"})
+# The `.safetensors` twin of the LoRA marker in MODEL_FOLDER_MARKER_FILES. Not in that set: ModelSearch treats it
+# as a single file. Identification still spares a folder that holds one.
+_SAFETENSORS_FOLDER_MARKERS = frozenset({"pytorch_lora_weights.safetensors"})
 
 SettingsT = TypeVar("SettingsT", bound=BaseModel)
 
