@@ -349,9 +349,7 @@ class MossImageDiffusersModel(_MossImageTransformerLoading):
 
         with open(text_encoder_dir / "config.json", "r", encoding="utf-8") as f:
             text_config = qwen3_5_text_config_from_config_json(json.load(f))
-        # Only the shards the index names. The loader reads every language-model key of the files it is given, so a
-        # stale shard among them could replace tensors.
-        shards = list(moss_image_component_shards(text_encoder_dir))
+        shards = moss_image_component_shards(text_encoder_dir)
         # No FP8 Storage cast follows: text encoders never take it (`_FP8_EXCLUDED_SUBMODEL_TYPES`). `keep_fp8` only
         # keeps a raw-fp8 checkpoint packed for the fp8 matmul.
         keep_fp8, model_dtype = self._storage_format(config, SubModelType.TextEncoder)

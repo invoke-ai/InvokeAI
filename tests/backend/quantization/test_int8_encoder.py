@@ -34,6 +34,7 @@ the CPU, so they establish the policy and the routing, not how the kernels compu
 """
 
 import logging
+import math
 
 import numpy as np
 import pytest
@@ -46,10 +47,12 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     Int8ConvrotLinear,
+    Int8Rotation,
     build_regular_hadamard,
     dequantize_convrot_weight,
 )
 from invokeai.backend.util.triton_kernels import TritonKernelHealth
+from tests.backend.quantization.int8_cuda_cases import planned_int8_cuda_geometries
 
 GROUP = CONVROT_GROUP_SIZE
 CPU = torch.device("cpu")
@@ -57,12 +60,16 @@ CPU = torch.device("cpu")
 # --- Independent reference encoder, separate from the module under test. ---
 
 
+def _reference_hadamard() -> np.ndarray:
+    seed = np.ones((4, 4), dtype=np.float32) - 2 * np.eye(4, dtype=np.float32)[::-1]
+    h16 = np.kron(seed, seed)
+    return np.kron(h16, h16) / 16
+
+
 def _reference_encode(w: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     w = np.asarray(w, dtype=np.float32)
     assert w.ndim == 2 and w.shape[1] % 256 == 0 and np.isfinite(w).all()
-    seed = np.ones((4, 4), dtype=np.float32) - 2 * np.eye(4, dtype=np.float32)[::-1]
-    h16 = np.kron(seed, seed)
-    h = np.kron(h16, h16) / 16
+    h = _reference_hadamard()
     r = (w.reshape(-1, 256) @ h.T).reshape(w.shape)
     scale = np.maximum(np.abs(r).max(axis=1, keepdims=True), 1e-8) / 127
     q = np.rint(r / scale).clip(-127, 127).astype(np.int8)
@@ -204,6 +211,102 @@ def _served_by_the_kernels(caplog) -> bool:
 # --- The encoder: the numbers ------------------------------------------------------------------
 
 
+def test_halves_rotation_keeps_a_term_lost_by_full_accumulation_at_a_near_tie(monkeypatch) -> None:
+    h = _reference_hadamard()
+    columns = [0, 128, 129, 130]
+    weight = np.zeros((128, GROUP), dtype=np.float32)
+    weight[0, columns] = h[columns, 0] * 16 * [1032, 2**-14, -996, 4]
+    source = torch.from_numpy(weight).to(torch.bfloat16)
+    np.testing.assert_array_equal(source.float().numpy(), weight)
+
+    first, tiny, second, last = weight[0, columns, None] * h[columns]
+    full = ((first + tiny) + second) + last
+    split = first + ((tiny + second) + last)
+    assert abs(full).max() == abs(split).max() == 127
+    assert full[0] == 2.5 and split[0] == 2.5 + 2**-18
+    expected = np.rint(split).astype(np.int8)
+
+    second_halves = []
+
+    def add_second_half(accumulator: torch.Tensor, rows: torch.Tensor, matrix: torch.Tensor) -> torch.Tensor:
+        # Model the qualified CUDA kernel's separate second sum using real FP32 CPU arithmetic.
+        second_halves.append((rows.shape, matrix.shape))
+        return accumulator.add_(torch.bmm(rows, matrix))
+
+    monkeypatch.setattr(torch.Tensor, "baddbmm_", add_second_half)
+    payload = int8_convrot.quantize_dense_to_int8convrot(source, "near-tie", rotation_strategy=Int8Rotation.HALVES)
+
+    assert second_halves == [((1, 128, 128), (1, 128, 256))]
+    assert payload.weight_scale[0].item() == 1.0
+    assert payload.weight[0, 0].item() == 3
+    np.testing.assert_array_equal(payload.weight[0].numpy(), expected)
+
+
+def test_halves_rotation_matches_reference_on_exact_groups() -> None:
+    weight = _make_weight(128, 512, 1, "normal", torch.bfloat16)
+    payload = int8_convrot.quantize_dense_to_int8convrot(weight, "exact", rotation_strategy=Int8Rotation.HALVES)
+
+    q_ref, s_ref, _ = _reference_encode(weight.float().numpy())
+    np.testing.assert_array_equal(payload.weight.numpy(), q_ref)
+    np.testing.assert_array_equal(payload.weight_scale.numpy(), s_ref)
+
+
+@pytest.fixture
+def cold_rotation_probe():
+    int8_convrot._probe_int8_rotation.cache_clear()
+    yield
+    int8_convrot._probe_int8_rotation.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("terms_per_sum", "expected"),
+    [(256, Int8Rotation.FULL), (128, Int8Rotation.HALVES), (64, None)],
+    ids=["full", "halves", "quarters"],
+)
+def test_rotation_probe_classifies_only_supported_cpu_sums(
+    monkeypatch, cold_rotation_probe, terms_per_sum, expected
+) -> None:
+    calls = 0
+
+    def cpu_backend(source: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+        nonlocal calls
+        calls += 1
+        assert source.device == h.device == CPU
+        assert source.dtype == h.dtype == torch.float32
+        assert not torch.is_autocast_enabled("cpu")
+        assert torch.equal(source, source.to(torch.bfloat16).float())
+        rows, inverse = torch.unique(source, dim=0, return_inverse=True)
+        partials = []
+        for weights, matrix in zip(rows.split(terms_per_sum, 1), h.split(terms_per_sum), strict=True):
+            partial = torch.zeros_like(rows)
+            for column, signs in zip(weights.unbind(1), matrix.unbind(), strict=True):
+                partial += column[:, None] * signs
+            partials.append(partial)
+        return sum(partials[1:], partials[0])[inverse]
+
+    monkeypatch.setattr(torch.Tensor, "__matmul__", cpu_backend)
+    rng_state = torch.random.get_rng_state()
+    with torch.device("meta"), torch.inference_mode(), torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        assert int8_convrot.detect_int8_rotation() is expected
+        assert torch.is_autocast_enabled("cpu")
+    assert torch.equal(rng_state, torch.random.get_rng_state())
+
+    assert int8_convrot.detect_int8_rotation() is expected
+    assert calls == 1
+    monkeypatch.setattr(torch, "get_float32_matmul_precision", lambda: "high")
+    assert int8_convrot.detect_int8_rotation() is None
+    assert calls == 1
+
+
+def test_rotation_probe_propagates_a_cpu_matmul_failure(monkeypatch, cold_rotation_probe) -> None:
+    def failed_matmul(*args):
+        raise RuntimeError("CPU GEMM failed")
+
+    monkeypatch.setattr(torch.Tensor, "__matmul__", failed_matmul)
+    with pytest.raises(RuntimeError, match="CPU GEMM failed"):
+        int8_convrot.detect_int8_rotation()
+
+
 def test_an_exact_tie_rounds_to_even_and_the_codes_stay_within_127() -> None:
     """A rotated row of [127, 2.5] gives the scale exactly 1.0 and the second element the exact tie
     2.5: round-to-nearest-EVEN keeps it at 2 (round-half-up would give 3), and -2.5 keeps -2 (away
@@ -328,36 +431,47 @@ def test_no_byte_of_the_payload_depends_on_the_row_chunk_size(row_chunk: int, dt
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("cols", [2048, 4096, 8192, 16384])
-def test_integrated_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
-    """The measured GB10 and N1X paths keep CPU codes and scales across LTX widths and difficult values."""
+@pytest.mark.parametrize(("row_chunk", "cols"), sorted(planned_int8_cuda_geometries()))
+def test_integrated_cuda_candidate_matches_cpu_payload_bytes(monkeypatch, row_chunk: int, cols: int) -> None:
+    """GB10 and N1X must keep CPU codes and scales at every qualified CUDA chunk shape."""
     if not torch.cuda.is_available():
         pytest.skip("requires a validated integrated-CUDA PyTorch build and CUDA")
-    device = torch.device("cuda")
-    free_bytes = dense_weights._integrated_cuda_memory_free(device, "int8")
+    device = torch.device("cuda", torch.cuda.current_device())
+    free_bytes = dense_weights._cuda_conversion_memory_free(device, "int8")
     if free_bytes is None:
         pytest.skip("requires the validated GB10 or N1X build, device, and CuBLAS settings")
 
-    row_chunk = 4_194_304 // cols
-    rows = row_chunk
+    # Real projections have full CPU chunks even when a single CUDA chunk spans 640 or 1152 rows.
+    rows = math.lcm(row_chunk, 256)
     source_bytes = rows * cols * torch.bfloat16.itemsize
     elements = rows * cols
-    scratch = elements * 64 + GROUP**2 * torch.float32.itemsize
+    scratch = row_chunk * cols * 64 + GROUP**2 * torch.float32.itemsize
     peak = 2 * source_bytes + 2 * elements + 2 * rows * torch.float32.itemsize + scratch
     if free_bytes < peak + max(512 * 2**20, peak // 4):
         pytest.skip("insufficient integrated memory for the bounded integrated CUDA encoder check")
     generator = torch.Generator().manual_seed(cols)
-    exponents = torch.linspace(-24, 24, row_chunk).unsqueeze(1)
-    weight = (torch.randn(row_chunk, cols, generator=generator) * torch.exp2(exponents)).to(torch.bfloat16)
+    exponents = torch.linspace(-24, 24, rows).unsqueeze(1)
+    weight = (torch.randn(rows, cols, generator=generator) * torch.exp2(exponents)).to(torch.bfloat16)
     weight[:, ::5] *= 2**-14
     weight[:, 1::7] *= 2**12
-    weight[1].fill_(131072.0)
-    weight[0].zero_()
+    weight[:5].zero_()
     weight[0, : 7 * GROUP : GROUP] = torch.tensor(
         [2032.0, 39.75, 40.0, 40.25, -39.75, -40.0, -40.25], dtype=torch.bfloat16
     )
+    # Splitting the rotation into two sums would keep the tiny term and change the first code to 3.
+    weight[1, [0, 128, 129, 130]] = torch.tensor([1032, 2**-14, -996, 4], dtype=torch.bfloat16)
+    weight[2] = -weight[1]
+    weight[3].fill_(131072.0)
 
     cpu = int8_convrot.quantize_dense_to_int8convrot(weight, "integrated", row_chunk=256)
+    rotations = []
+    rotate = Int8Rotation._rotate
+
+    def observe_rotation(self: Int8Rotation, source: torch.Tensor, rotation: torch.Tensor) -> torch.Tensor:
+        rotations.append((source.device, source.shape, self))
+        return rotate(self, source, rotation)
+
+    monkeypatch.setattr(Int8Rotation, "_rotate", observe_rotation)
     with torch.autocast(device_type="cuda", dtype=torch.float16):
         cuda = dense_weights._encode_int8_weight(
             weight,
@@ -369,12 +483,16 @@ def test_integrated_cuda_candidate_matches_cpu_payload_bytes(cols: int) -> None:
         assert torch.is_autocast_enabled("cuda")
     torch.cuda.synchronize(device)
 
+    assert rotations == [(device, (row_chunk * cols // GROUP, GROUP), Int8Rotation.FULL)] * (rows // row_chunk)
     assert cuda is not None
     assert not torch.is_autocast_enabled("cuda")
-    assert cuda.weight.device.type == "cpu"
+    assert cuda.weight.device == cuda.weight_scale.device == CPU
+    assert cuda.weight.dtype == cpu.weight.dtype == torch.int8
+    assert cuda.weight_scale.dtype == cpu.weight_scale.dtype == torch.float32
     assert torch.equal(cuda.weight, cpu.weight)
     assert torch.equal(cuda.weight_scale.view(torch.int32), cpu.weight_scale.view(torch.int32))
     assert cuda.weight[0, : 7 * GROUP : GROUP].tolist() == [127, 2, 2, 3, -2, -2, -3]
+    assert cuda.weight[1:3, 0].tolist() == [2, -2]
 
 
 def test_int8_payload_validation_disables_ambient_cpu_autocast_and_restores_it() -> None:

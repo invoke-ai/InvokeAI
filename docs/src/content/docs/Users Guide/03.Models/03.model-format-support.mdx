@@ -169,8 +169,9 @@ models. Install the whole MOSS-Image Diffusers folder or a merged single file in
 The Qwen3.5 9B encoder also installs in ComfyUI's `int8_convrot` build. It keeps its quantized layers in int8 and
 widens the embedding when it loads; the vision tower, LM head and multi-token-prediction head in the file are not read.
 The files in Comfy-Org's MOSS-Image repository (`text_encoders/`) have the same tensors as the FLUX.3 prompt upsampler:
-a whole Qwen3.5 9B vision-language model. Such a file installs as a [Text LLM](#text-llms) and also serves as the
-Qwen3.5 9B encoder, whether it comes from a URL, a repository id or a local copy. Installed with the **Qwen3.5 9B
+a whole Qwen3.5 9B vision-language model. Such a file installs as a [Text LLM](#text-llms) whether it comes from a
+URL, a repository ID or a local copy. The Qwen3.5 9B encoder role and standalone encoder installation both require
+an unscaled final norm. Installed with the **Qwen3.5 9B
 Encoder (int8)** starter model, it is filed as a Qwen3.5 encoder and also serves as a Text LLM. An export without LM
 head or vision tower, such as ComfyUI's `moss-image-qwen35.safetensors`, is only an encoder. Roles are recorded when a
 model is installed or re-identified. w4a8, fp8 scaled, nvfp4 and mxfp8 builds are refused at install with a message. No
@@ -195,8 +196,8 @@ InvokeAI supplies the config, tokenizer and processor itself. Such a file in w4a
 refused at install with a message, and a GGUF of it is not recognized. The same layout at the 4B's width installs as a
 Qwen3.5 encoder, and other widths are not identified.
 
-A Qwen3.5 9B file also serves as the Qwen3.5 9B encoder of MOSS-Image (see above). The FLUX.3 prompt upsampler is a
-fine-tune: MOSS-Image lists it, but was trained on the stock encoder.
+A Qwen3.5 9B file with an unscaled final norm also serves as the Qwen3.5 9B encoder of MOSS-Image. The picker
+also lists the FLUX.3 prompt upsampler, a fine-tune of the stock encoder used to train MOSS-Image.
 
 A complete Qwen3 causal-language-model folder (a `config.json` declaring `Qwen3ForCausalLM`, tokenizer files and weights
 at the folder root, such as a download of `Qwen/Qwen3-4B`) installs as a Text LLM and also serves as the Qwen3 encoder
@@ -308,6 +309,21 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   its config must keep the FLUX.1 VAE's `act_fn`, `norm_num_groups`, block types and latent space (`latent_channels`,
   `scaling_factor`, `shift_factor`), with three input and three output channels, and it must downsample by 8x; `.bin` weights are refused (**R**). A
   pipeline folder without its `vae` folder is refused as incomplete (**R**).
+
+## Segmentation
+
+| Model | Hugging Face folder | Single file | GGUF and quantized |
+|---|---|---|---|
+| SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
+
+SAM 3 is the one segmentation model installed through the Model Manager; the Segment Anything 1 and 2 and Grounding
+DINO tools download their models on first use. The **Segment Anything 3** node in the workflow editor uses SAM 3. A
+SAM 3 folder is recognized by its `config.json` (a `Sam3VideoModel` or `Sam3Model`) and is installed only when it also
+holds its processor and tokenizer files and every detector tensor, unquantized, in `model.safetensors` or in shards listed
+by `model.safetensors.index.json`. The video tracker's tensors in the same files are ignored. A folder without weights, such as the `facebook/sam3.1` repository, which ships only a
+`.pt` checkpoint, is refused at install with a message that points to `facebook/sam3`. The `sam3.pt` file of
+`facebook/sam3` is not downloaded. The model is released under Meta's [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE) and is gated: request access on its Hugging Face page, wait for Meta's
+approval, then add your HuggingFace token under **API Keys** in the Model Manager.
 
 ## LoRAs and adapters
 

@@ -265,10 +265,19 @@ class TestTheCheckpointLoader:
             return original_install(*args, **kwargs)
 
         monkeypatch.setattr(single_file_checkpoint, "install_int8_convrot_layers", install)
-        run = prepare(SEAM, monkeypatch, state_dict=_int8_checkpoint(reference), geometry=_tiny_geometry)
+        state_dict = _int8_checkpoint(reference)
+        norm = "model.language_model.norm"
+        state_dict[f"{norm}.weight"] = torch.full((_HIDDEN,), 2, dtype=torch.int8)
+        state_dict[f"{norm}.weight_scale"] = torch.tensor(0.125)
+        state_dict[f"{norm}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+        expected_norm = torch.full((_HIDDEN,), 0.25)
+        with torch.no_grad():
+            reference.get_submodule(norm).weight.copy_(expected_norm)
+        run = prepare(SEAM, monkeypatch, state_dict=state_dict, geometry=_tiny_geometry)
 
         model = run.load(_config(tmp_path), None)
 
+        torch.testing.assert_close(model.get_submodule(norm).weight, expected_norm)
         assert seen["source_tensors_mapped"] is True
         kept = {name for name, module in model.named_modules() if isinstance(module, Int8ConvrotLinear)}
         assert kept == set(_QUANTIZED) - _WIDENED

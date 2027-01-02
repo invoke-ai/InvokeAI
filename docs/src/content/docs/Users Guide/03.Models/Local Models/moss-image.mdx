@@ -83,12 +83,13 @@ MOSS-Image needs three components:
 
 When a single-file MOSS-Image model is selected, the **Components** section next to the model asks for:
 
-- **Qwen3.5 Encoder**: a single-file Qwen3.5 9B encoder, such as the ComfyUI export
+- **Qwen3.5 Encoder**: a single-file Qwen3.5 9B encoder with an unscaled final norm, such as the ComfyUI export
   `moss-image-qwen35.safetensors`. A file that carries the vision tower as well loads; the vision tower stays
   on disk. The files in Comfy-Org's MOSS-Image repository (`text_encoders/`, bf16 and `int8_convrot`) serve as this encoder
   however they were installed: from their URL, from a repository id or from a local copy. A whole Qwen3.5 9B file with its vision tower and LM head is
-  filed as a [Text LLM](/users-guide/models/model-format-support/#text-llms) that also serves as the encoder, so it
-  appears in this picker. A model's roles are recorded when it is installed or re-identified. The shards of a sharded export, such as the files in the pipeline's `text_encoder/` folder, do not
+  filed as a [Text LLM](/users-guide/models/model-format-support/#text-llms). It also serves as the encoder and
+  appears in this picker if its final norm is unscaled. A model's roles are recorded when it is installed or
+  re-identified. The shards of a sharded export, such as the files in the pipeline's `text_encoder/` folder, do not
   work on their own: the first shard is refused at install with a message saying so, and the others install as
   unknown models. The shards in `transformer/` install as unknown models too. Install the whole Diffusers
   folder or a merged single file instead. Anima-3.8B uses the Qwen3.5 4B, which installs under the same encoder type. The two are
