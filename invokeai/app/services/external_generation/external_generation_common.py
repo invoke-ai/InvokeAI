@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from PIL.Image import Image as PILImageType
+from pydantic import BaseModel
 
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalGenerationMode
 
@@ -28,6 +29,8 @@ class ExternalGenerationRequest:
     reference_images: list[ExternalReferenceImage]
     metadata: dict[str, Any] | None
     provider_options: dict[str, Any] | None = None
+    # The model's catalog `protocol_profile`, validated by its protocol; the service attaches it.
+    protocol_profile: BaseModel | None = None
 
 
 @dataclass(frozen=True)
