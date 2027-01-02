@@ -35,11 +35,15 @@ def test_standalone_sd_vae_loads_offline(tmp_path: Path, monkeypatch: pytest.Mon
     loader = VAELoader.__new__(VAELoader)
     loader._torch_dtype = torch.bfloat16
     loader._torch_device = torch.device("cpu")
-    for config_cls in (VAE_Checkpoint_SD1_Config, VAE_Checkpoint_SD2_Config, VAE_Checkpoint_SDXL_Config):
+    for config_cls, scaling_factor in (
+        (VAE_Checkpoint_SD1_Config, 0.18215),
+        (VAE_Checkpoint_SD2_Config, 0.18215),
+        (VAE_Checkpoint_SDXL_Config, 0.13025),
+    ):
         model = loader._load_model(config_cls.model_construct(path=str(path), name="vae"))
         assert isinstance(model, AutoencoderKL)
         assert model.config.sample_size == 512
-        assert model.config.scaling_factor == 0.18215
+        assert model.config.scaling_factor == scaling_factor
         assert model.config.force_upcast
         assert all(p.dtype == torch.bfloat16 and not p.is_meta for p in model.parameters())
         assert torch.all(model.decoder.conv_out.weight == 1)
