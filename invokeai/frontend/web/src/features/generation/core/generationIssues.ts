@@ -28,7 +28,8 @@ export type GenerationIssueField =
   /** One reference image's card; the issue's `referenceImageId` names which. */
   | 'referenceImage'
   /** The reference images as a group: their count against the model's limit. */
-  | 'referenceImages';
+  | 'referenceImages'
+  | 'steps';
 
 /** Settings an issue can be fixed with in one step; `getGenerationIssueFixPatch` turns one into a settings patch. */
 export type GenerationIssueFix =

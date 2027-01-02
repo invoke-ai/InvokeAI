@@ -21,6 +21,7 @@ import {
 } from './batch';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, getWorkflowNodeProviderOptions } from './externalImageOptions';
 import {
   isDirectInputField,
   isNamedAutoBoard,
@@ -43,7 +44,7 @@ import {
   type WorkflowReadinessIssueKind,
   type WorkflowReadinessReason,
 } from './readinessIssues';
-import { isInvocationNode } from './types';
+import { EXTERNAL_OPTION_FIELD_PREFIX, isInvocationNode } from './types';
 
 /** Batch and generator nodes never reach the backend graph; the batch planner turns them into batch groups. */
 
@@ -275,6 +276,14 @@ export const compileProjectGraph = (
       .map(({ name }) => ({ name, value: undefined }));
 
     for (const instance of [...Object.values(node.data.inputs), ...absentBoards]) {
+      // Folded into `provider_options` below.
+      if (
+        node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+        instance.name.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)
+      ) {
+        continue;
+      }
+
       const inputTemplate = getNodeInputTemplate(node, template, instance.name);
 
       if (
@@ -317,6 +326,10 @@ export const compileProjectGraph = (
       graphNode.workflow_inputs = workflowInputs;
     }
 
+    if (node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE) {
+      graphNode.provider_options = getWorkflowNodeProviderOptions(node, document.edges);
+    }
+
     backendGraph.nodes[node.id] = graphNode as WorkflowBackendGraph['nodes'][string];
   }
 
@@ -353,6 +366,17 @@ export const compileProjectGraph = (
 
         if (workflowInputs && typeof workflowInputs === 'object') {
           delete (workflowInputs as Record<string, unknown>)[edge.destination.field];
+        }
+      } else if (
+        targetNode.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+        edge.destination.field.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)
+      ) {
+        const providerOptions = targetNode.provider_options;
+
+        if (providerOptions && typeof providerOptions === 'object') {
+          delete (providerOptions as Record<string, unknown>)[
+            edge.destination.field.slice(EXTERNAL_OPTION_FIELD_PREFIX.length)
+          ];
         }
       } else {
         delete targetNode[edge.destination.field];

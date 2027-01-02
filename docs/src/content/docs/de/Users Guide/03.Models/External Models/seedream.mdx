@@ -16,30 +16,33 @@ Invoke unterstützt die Bildgenerierungsfamilie **Seedream** von BytePlus über 
 
 ## Konfiguration
 
-Fügen Sie Ihren Schlüssel zu `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
+Tragen Sie Ihren Schlüssel im Modell-Manager unter **API-Schlüssel** ein oder fügen Sie ihn in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
 
 ```yaml
-external_seedream_api_key: "your-seedream-api-key"
-
-# Optional — change only if you need a different regional endpoint
-external_seedream_base_url: "https://ark.ap-southeast.bytepluses.com"
+external_providers:
+  seedream:
+    api_key: "your-seedream-api-key"
+    # Optional — change only if you need a different regional endpoint
+    base_url: "https://ark.ap-southeast.bytepluses.com"
 ```
 
-Starten Sie Invoke neu, damit die Änderung wirksam wird.
+Starten Sie Invoke nach dem Bearbeiten der Datei von Hand neu. [Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt Umgebungsvariablen und die Reihenfolge, in der Einstellungen gelten.
 
 ## Verfügbare Modelle
 
 | Modell | Modi | Referenzbilder | Batch | Native Größe |
 | --- | --- | --- | --- | --- |
+| **Seedream 5.5** | txt2img, img2img | bis zu 10 | 1 | 2K |
+| **Seedream 5.0 Pro** | txt2img, img2img | bis zu 10 | 1 | 2K |
+| **Seedream 5.0 Flash** | txt2img, img2img | bis zu 10 | 1 | 2K |
 | **Seedream 5.0** | txt2img, img2img | bis zu 14 | bis zu 15 | 2K |
-| **Seedream 5.0 Lite** | txt2img, img2img | bis zu 14 | bis zu 15 | 2K |
 | **Seedream 4.5** | txt2img, img2img | bis zu 14 | bis zu 15 | 2K |
-| **Seedream 4.0** | txt2img, img2img | bis zu 14 | bis zu 15 | 2K |
+| **Seedream 4.0** (zwei datierte Versionen) | txt2img, img2img | bis zu 14 | bis zu 15 | 2K |
 
-Die 4.x-/5.x-Modelle unterstützen Batches und akzeptieren bis zu 14 Referenzbilder pro Anfrage.
+Seedream 5.0, 4.5 und 4.0 sind batchfähig und akzeptieren pro Anfrage bis zu 14 Referenzbilder. 5.5, 5.0 Pro und 5.0 Flash erzeugen ein Bild pro Anfrage (sie kennen keine sequenzielle Generierung) und akzeptieren bis zu 10 Referenzbilder. Seedream 5.0 Lite steht nicht mehr in der Liste des Anbieters und nicht mehr in der von Invoke.
 
 :::note[Modell-IDs]
-BytePlus verwendet Modell-IDs mit Datumsstempel (z. B. `seedream-5-0-260128`). Wenn BytePlus eine neue datierte Revision veröffentlicht, müssen die Modell-IDs der Starter-Modelle in Invoke aktualisiert werden. Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) wurde von BytePlus abgekündigt und durch Seedream 4.0 ersetzt.
+BytePlus verwendet datierte Modell-IDs (z. B. `seedream-5-0-260128`). Veröffentlicht BytePlus eine neue datierte Revision, bekommt der Katalog einen neuen Eintrag. Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) wurde von BytePlus abgekündigt und durch Seedream 4.0 ersetzt.
 :::
 
 ### Unterstützte Seitenverhältnisse
@@ -63,12 +66,12 @@ Seedream-Modelle geben `img2img` an und können daher vom Canvas aus generieren:
 
 ## Referenzbilder
 
-Seedream-Modelle der Versionen 4.x und 5.x akzeptieren bis zu 14 Referenzbilder zusätzlich zum Prompt. Dabei wird das Standard-Referenzbild-Panel von Invoke verwendet – ziehen Sie Bilder hinein, und sie werden als Base64-PNGs an die API weitergeleitet.
+Seedream-Modelle der Reihen 4.x und 5.x akzeptieren Referenzbilder zusammen mit dem Prompt (bis zu 14, bei 5.5, 5.0 Pro und 5.0 Flash bis zu 10). Das Ausgangsbild zählt als eines. Das Standard-Referenzbild-Panel von Invoke wird verwendet — ziehen Sie Bilder hinein, und sie werden als Base64-PNGs an die API weitergegeben.
 
 ## Tipps
 
 <Steps>
 1. Für die Komposition aus mehreren Bildern (z. B. Figur + Produkt) ist Seedream 4.5 eine gute Standardwahl.
-2. Bei großen Batches (`num_images > 1` bei 4.x / 5.x) verwendet Invoke das API-Flag `sequential_image_generation` – jedes Bild wird zurückgegeben, sobald es fertig ist.
+2. Bei großen Batches (`num_images > 1` bei 4.0, 4.5 und 5.0) verwendet Invoke das API-Flag `sequential_image_generation` — jedes Bild wird zurückgegeben, sobald es fertig ist.
 3. Setzen Sie `external_seedream_base_url`, wenn Sie über einen regionsspezifischen Ark-Endpunkt routen müssen.
 </Steps>

@@ -28,6 +28,12 @@ Para scripts y clientes de la API:
 
 En la línea de comandos, `invoke-usermod` e `invoke-userdel` aceptan `--user`; `--email` se sigue aceptando.
 
+## Modelos externos añadidos por su ID
+
+Invoke 7.0 aceptaba mediante la API de instalación cualquier ID de modelo de un proveedor externo, también uno que no mostraba en su lista. A partir de Invoke 7.1, un modelo externo solo genera cuando un archivo de la [carpeta de modelos externos](/users-guide/models/external-models/introduction/#the-external-models-folder) lo define. Un modelo que ningún archivo define sigue instalado después de la actualización, marcado como **Falta la definición**, y no puede generar hasta que [añada una entrada para él](/users-guide/models/external-models/introduction/#models-that-lose-their-definition).
+
+Lo mismo ocurre con un modelo que Invoke 7.0 incluía en su lista y una versión más reciente ya no, como `qwen-image-edit-max` de Alibaba Cloud: queda bloqueado y puede borrarlo. Sus claves de API siguen funcionando; [Configurar las claves de API](/users-guide/models/external-models/introduction/#configuring-api-keys) describe el nuevo formato en el que se guardan y lo que supone para ellas volver a la 7.0.
+
 ## Acceso de red con Docker Compose
 
 Después de actualizar los archivos de Compose, los demás dispositivos ya no pueden conectarse a Invoke. Para volver a compartirlo, consulta [Ejecutar el contenedor](/configuration/docker/#run-the-container).

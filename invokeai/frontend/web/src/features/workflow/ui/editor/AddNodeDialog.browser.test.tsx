@@ -40,6 +40,7 @@ const TEMPLATES = Object.fromEntries(
     template('img_resize', 'Resize Image', 'image'),
     template('i2l', 'Image to Latents', 'latents'),
     template('l2i', 'Latents to Pixels', 'latents', ['image']),
+    { ...template('legacy_resize', 'Legacy Resize Image', 'image', ['external']), classification: 'deprecated' },
   ].map((entry) => [entry.type, entry])
 );
 
@@ -210,6 +211,16 @@ describe('AddNodeDialog search', () => {
     await act(() => userEvent.type(search, 'integer'));
 
     expect(listedRows()).toEqual(['# Primitives', 'Integer', 'Integer Collection', '# Math', 'Add Integers']);
+  });
+
+  it('does not offer the deprecated provider nodes, but keeps other deprecated nodes', async () => {
+    const other = { ...template('old_resize', 'Old Resize Mask', 'mask'), classification: 'deprecated' as const };
+    templatesStore.set({ error: null, status: 'loaded', templates: { ...TEMPLATES, [other.type]: other } });
+    const { search } = await renderOpen({ groupByCategory: false });
+
+    await act(() => userEvent.type(search, 'resize'));
+
+    expect(listedRows()).toEqual(['Resize Image', 'Old Resize Mask']);
   });
 
   it('lists one ranked list without category headers when grouping is off', async () => {

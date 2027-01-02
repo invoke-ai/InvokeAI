@@ -55,6 +55,10 @@ from invokeai.backend.model_manager.configs.default_settings import (
     MainModelDefaultSettings,
     resolve_weight_storage,
 )
+from invokeai.backend.model_manager.configs.external_api import (
+    EXTERNAL_CATALOG_ONLY_CAPABILITIES,
+    ExternalApiModelConfig,
+)
 from invokeai.backend.model_manager.configs.factory import (
     SINGLE_FILE_MODEL_SUFFIXES,
     AnyModelConfig,
@@ -185,11 +189,36 @@ def _validate_new_weight_storage(record: AnyModelConfig, previous: tuple[str, tu
         raise ValueError(reason)
 
 
+# What an older Invoke (7.0, `extra="forbid"`) accepts of an external record's fields. The catalog overlays everything
+# else at runtime, so none of it needs storing, and an unknown key (even a null) would make that build drop the record.
+_OLD_PANEL_CONTROLS = frozenset({"reference_images", "dimensions", "seed"})
+_OVERLAID_CAPABILITIES = ("supports_strength", "min_input_images")
+_OVERLAID_DEFAULT_SETTINGS = ("steps", "guidance", "strength")
+
+
 def _stored_json(config: AnyModelConfig) -> str:
     """The JSON a record is stored as. Empty roles are left out: a config with `extra="forbid"` would make an older
-    build, which has no `roles` field, drop the record. The response-only `weight_storage_options` is never stored."""
-    excluded = {"weight_storage_options"} if config.roles else {"roles", "weight_storage_options"}
-    return config.model_dump_json(exclude=excluded)
+    build, which has no `roles` field, drop the record. The response-only `weight_storage_options` is never stored.
+    An external model's `options` and its definition status (`definition_missing`, `definition_error`,
+    `overridden_by`, `locked_version`) are an API overlay from the catalog and are never stored, nor are the
+    capability, default setting and panel control fields an older build does not know (`max_total_images`,
+    `max_input_images`, `min_image_pixels`, `max_aspect_ratio`, `supports_strength`, `min_input_images`, `steps`,
+    `guidance`, `strength`): they come from the catalog at runtime."""
+    exclude: dict[str, object] = {"weight_storage_options": True}
+    if not config.roles:
+        exclude["roles"] = True
+    if not isinstance(config, ExternalApiModelConfig):
+        return config.model_dump_json(exclude=exclude)
+    exclude["options"] = True
+    exclude.update(dict.fromkeys(("definition_missing", "definition_error", "overridden_by", "locked_version"), True))
+    exclude["capabilities"] = dict.fromkeys((*EXTERNAL_CATALOG_ONLY_CAPABILITIES, *_OVERLAID_CAPABILITIES), True)
+    exclude["default_settings"] = dict.fromkeys(_OVERLAID_DEFAULT_SETTINGS, True)
+    document = config.model_dump(mode="json", exclude=exclude)
+    panel_schema = document.get("panel_schema")
+    if panel_schema:
+        for section, controls in panel_schema.items():
+            panel_schema[section] = [c for c in controls if c["name"] in _OLD_PANEL_CONTROLS]
+    return json.dumps(document)
 
 
 def _parse(config: str) -> AnyModelConfig:

@@ -14,6 +14,7 @@ import type {
 import { sortJsonKeys } from './batch';
 import { clearSavedWorkflowDynamicFields } from './callSavedWorkflow';
 import { createWorkflowForm, createWorkflowId, isWorkflowGroupFrame, restoreWorkflowGroupFrames } from './document';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE, foldExternalProviderOptions } from './externalImageOptions';
 import { isInvocationNode, normalizeCurrentImageSize } from './types';
 
 /** Round-trips legacy WorkflowV3 files; unknown elements and dangling edges recover as warnings. */
@@ -477,15 +478,18 @@ const serializeInvocationNode = (node: Extract<WorkflowNode, { type: 'invocation
 
 /**
  * A Call Saved Workflow node still switching holds the previous workflow's dynamic inputs, which JSON cannot mark, so
- * it is written as a fresh selection that a reopen rebuilds from the selected workflow.
+ * it is written as a fresh selection that a reopen rebuilds from the selected workflow. A generic external node's
+ * options are written into `provider_options`, the input a child run (`call_saved_workflow`) reads.
  */
 const toPortableDocument = (document: ProjectGraphState): ProjectGraphState =>
-  document.nodes.reduce(
-    (portable, node) =>
-      isInvocationNode(node) && node.data.callSavedWorkflowFieldsFrom !== undefined
-        ? clearSavedWorkflowDynamicFields(portable, node.id)
-        : portable,
-    document
+  foldExternalProviderOptions(
+    document.nodes.reduce(
+      (portable, node) =>
+        isInvocationNode(node) && node.data.callSavedWorkflowFieldsFrom !== undefined
+          ? clearSavedWorkflowDynamicFields(portable, node.id)
+          : portable,
+      document
+    )
   );
 
 const buildSerializedWorkflowJson = (
@@ -582,7 +586,8 @@ export const serializeWorkflowJsonForSubmission = (document: ProjectGraphState):
         }
 
         const { dynamicInputTemplates: _dynamicInputTemplates, ...data } = node.data;
-        return node.data.type === 'call_saved_workflow' && isRecord(_dynamicInputTemplates)
+        return (node.data.type === 'call_saved_workflow' || node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE) &&
+          isRecord(_dynamicInputTemplates)
           ? { ...node, data: { ...data, dynamicInputTemplates: _dynamicInputTemplates } }
           : { ...node, data };
       }),

@@ -20,3 +20,31 @@ def decode_image_base64(encoded: str) -> PILImageType:
     if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
         return image.convert("RGBA")
     return image.convert("RGB")
+
+
+_MASK_THRESHOLD = 128
+
+
+def mask_to_provider_format(mask: PILImageType, init_image: PILImageType, mask_format: str) -> PILImageType | None:
+    """Convert a mask in Invoke's convention (black regenerates, white keeps) to the form a provider takes, at the
+    size of the init image. Returns None when the mask regenerates nothing.
+
+    - `alpha`: an RGBA copy of the init image whose alpha is 0 where the model regenerates and 255 where it keeps.
+    - `binary`: white where the model regenerates, black where it keeps.
+    - `none`: the mask as given.
+
+    The mask is thresholded at 128, so feathered edges become hard edges: no provider takes a soft mask.
+    """
+    if mask_format == "none":
+        return mask
+    keep = mask.convert("L")
+    if keep.size != init_image.size:
+        keep = keep.resize(init_image.size, Image.Resampling.LANCZOS)
+    keep = keep.point(lambda value: 255 if value >= _MASK_THRESHOLD else 0)
+    if keep.getextrema()[0] != 0:
+        return None
+    if mask_format == "binary":
+        return keep.point(lambda value: 255 - value)
+    rgba = init_image.convert("RGBA")
+    rgba.putalpha(keep)
+    return rgba

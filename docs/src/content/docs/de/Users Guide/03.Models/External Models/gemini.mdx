@@ -16,26 +16,33 @@ Invoke unterstützt die Bildgenerierungsmodelle Gemini von Google über die Gemi
 
 ## Konfiguration
 
-Tragen Sie Ihren Schlüssel in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis ein:
+Tragen Sie Ihren Schlüssel im Modell-Manager unter **API-Schlüssel** ein oder fügen Sie ihn in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
 
 ```yaml
-external_gemini_api_key: "your-gemini-api-key"
-
-# Optional — only set this if you need to route requests through a different endpoint
-external_gemini_base_url: "https://generativelanguage.googleapis.com"
+external_providers:
+  gemini:
+    api_key: "your-gemini-api-key"
+    # Optional — only set this if you need to route requests through a different endpoint
+    base_url: "https://generativelanguage.googleapis.com"
 ```
 
-Starten Sie Invoke neu, damit die Änderung wirksam wird.
+Starten Sie Invoke nach dem Bearbeiten der Datei von Hand neu. [Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt Umgebungsvariablen und die Reihenfolge, in der Einstellungen gelten.
 
 ## Verfügbare Modelle
 
 | Modell | Modi | Referenzbilder | Hinweise |
 | --- | --- | --- | --- |
-| **Gemini 2.5 Flash Image** | txt2img | Ja | 10 Seitenverhältnisse, feste Auflösungen pro Verhältnis. |
-| **Gemini 3 Pro Image Preview** | txt2img | Bis zu 14 (6 Objekte + 5 Figuren) | Auflösungsvorgaben 1K / 2K / 4K. |
-| **Gemini 3.1 Flash Image Preview** | txt2img | Bis zu 14 (10 Objekte + 4 Figuren) | Auflösungsvorgaben 512 / 1K / 2K / 4K. |
+| **Gemini Nano Banana 3** | txt2img, img2img, inpaint | Bis zu 14 | Voreinstellungen 1K / 2K / 4K, Verhältnisse von 1:8 bis 8:1. Bearbeitet unter einer Maske. |
+| **Gemini Nano Banana 2.1** | txt2img, img2img | Bis zu 14 | Voreinstellungen 1K / 2K / 4K, Verhältnisse von 1:8 bis 8:1. |
+| **Gemini 3 Pro Image** | txt2img, img2img | Bis zu 14 (6 Objekte + 5 Figuren) | Auflösungs-Voreinstellungen 1K / 2K / 4K. |
+| **Gemini 3.1 Flash Image** | txt2img, img2img | Bis zu 14 (10 Objekte + 4 Figuren) | Voreinstellungen 512 / 1K / 2K / 4K, Verhältnisse von 1:8 bis 8:1. |
+| **Gemini 3.1 Flash Lite Image** | txt2img, img2img | Ja | Feste Auflösungen je Seitenverhältnis. |
+| **Gemini 2.5 Flash Image** | txt2img, img2img | Ja | 10 Seitenverhältnisse, feste Auflösungen je Seitenverhältnis. |
+| **Gemini 3 Pro Image Preview**, **Gemini 3.1 Flash Image Preview** | txt2img, img2img | Bis zu 14 | Von Google abgekündigt, ersetzt durch die beiden Modelle darüber. Antworten noch. |
 
-Referenzbilder dienen zur Konditionierung der Generierung, zählen aber als txt2img – weder img2img (Denoising-Stärke) noch Inpainting (Maske) wird für Gemini unterstützt.
+Gemini bearbeitet ein Ausgangsbild, indem es den Prompt als Anweisung befolgt. Es gibt keine Denoising-Stärke.
+
+**Gemini Nano Banana 3** bearbeitet auch unter einer Maske, was Inpaint und Outpaint auf dem Canvas möglich macht. Invoke sendet das Ausgangsbild und die Maske als markierte Teile der Anfrage; die Maske ist ein PNG in der Größe des Ausgangsbilds, weiß dort, wo das Modell neu generiert. Das Ausgangsbild muss mindestens 512×512 groß sein und ein Verhältnis von höchstens 8:1 haben. Die Größe 8K wird nicht angeboten.
 
 Alle Gemini-Modelle erzeugen ein Bild pro Anfrage – die Batch-Größe ist fest auf 1 gesetzt. Um mehrere Variationen zu generieren, stellen Sie mehrere Aufrufe in die Warteschlange.
 
@@ -50,7 +57,7 @@ Gemini-3-Modelle führen ihre Auflösungsvorgaben unter **Provider size** im Abs
 
 ## Canvas
 
-Gemini-Modelle generieren nur aus Text, daher muss auf dem Canvas der Generierungsrahmen frei von Rasterinhalten sein: Blenden Sie Raster-Layer aus oder verschieben Sie ihren Inhalt aus dem Rahmen, um zu generieren. Invoke fordert die Größe an, deren Seitenverhältnis dem des Generierungsrahmens am nächsten kommt; bei Gemini 3 ist das die kleinste benannte Größe, die den Rahmen in diesem Verhältnis abdeckt, etwa `2K` für einen Rahmen von 2000×2000. Das Ergebnis wird so skaliert, dass es den Generierungsrahmen abdeckt, und von der Mitte aus darauf zugeschnitten, sodass es nie verzerrt wird.
+Gemini-Modelle generieren vom Canvas aus: Ein leerer Generierungsrahmen führt Text-zu-Bild aus, und ein gefüllter sendet den zusammengesetzten Generierungsrahmen als Ausgangsbild zum Bearbeiten. Nano Banana 3 kann zudem Inpaint und Outpaint (siehe oben). Invoke fordert die Größe an, deren Seitenverhältnis dem des Generierungsrahmens am nächsten kommt; bei Gemini 3 ist das die kleinste benannte Größe, die den Rahmen bei diesem Verhältnis abdeckt, etwa `2K` für einen Rahmen von 2000×2000. Ein Text-zu-Bild-Ergebnis wird so skaliert, dass es den Generierungsrahmen abdeckt, und von der Mitte aus darauf zugeschnitten, sodass es nie verzerrt wird.
 
 ## Tipps
 

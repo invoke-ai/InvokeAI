@@ -4,10 +4,10 @@ title: OpenAI
 
 import { Steps } from '@astrojs/starlight/components'
 
-Invoke supports OpenAI's image generation models — the GPT Image family and DALL·E 3 — through the OpenAI API.
+Invoke supports OpenAI's GPT Image models through the OpenAI API.
 
-:::note[DALL·E 2 removed]
-DALL·E 2 was deprecated by OpenAI and is scheduled for shutdown on 2026-05-12. It is no longer offered as a starter model in Invoke.
+:::note[Retired models removed]
+OpenAI has shut down DALL·E 2 and 3 and GPT Image 1, 1 Mini and 1.5. They are no longer offered in Invoke. An installed one shows **Definition missing**; delete it and install GPT Image 2 or a newer one.
 :::
 
 ## Getting an API Key
@@ -20,37 +20,36 @@ DALL·E 2 was deprecated by OpenAI and is scheduled for shutdown on 2026-05-12. 
 
 ## Configuration
 
-Add your key to `api_keys.yaml` in your Invoke root directory:
+Enter your key under **API Keys** in the Model Manager, or add it to `api_keys.yaml` in your Invoke root directory:
 
 ```yaml
-external_openai_api_key: "sk-..."
-
-# Optional — use this to point at a compatible proxy or Azure OpenAI deployment
-external_openai_base_url: "https://api.openai.com"
+external_providers:
+  openai:
+    api_key: "sk-..."
+    # Optional — use this to point at a compatible proxy or Azure OpenAI deployment
+    base_url: "https://api.openai.com"
 ```
 
-Restart Invoke for the change to take effect.
+Restart Invoke after editing the file by hand. [Using external models](/users-guide/models/external-models/introduction/) covers environment variables and the order in which settings apply.
 
 ## Available Models
 
 | Model | Modes | Aspect Ratios | Batch | Notes |
 | --- | --- | --- | --- | --- |
-| **GPT Image 1.5** | txt2img, img2img | 1:1, 3:2, 2:3 | up to 10 | Fastest and cheapest GPT Image model. |
-| **GPT Image 1** | txt2img, img2img | 1:1, 3:2, 2:3 | up to 10 | Highest quality of the GPT Image family. |
-| **GPT Image 1 Mini** | txt2img, img2img | 1:1, 3:2, 2:3 | up to 10 | ~80% cheaper than GPT Image 1. |
-| **DALL·E 3** | txt2img only | 1:1, 7:4, 4:7 | 1 | No reference-image / edit support. |
+| **GPT Image 2** | txt2img, img2img, inpaint | 1:1, 3:2, 2:3, 4:3, 3:4, 16:9, 9:16, 2:1, 1:2 | up to 10 | Up to 16 input images. |
+| **GPT Image 2.5 Sunburst / Flare** | txt2img, img2img, inpaint | same as GPT Image 2 | up to 10 | Up to 16 input images. |
+| **GPT Image 2.6 Sunburst / Flare** | txt2img, img2img, inpaint | 1:1, 3:2, 2:3 | up to 10 | Up to 16 input images. Only the standard sizes are offered. |
 
-Inpainting (mask-based editing) is not currently supported for any OpenAI model in Invoke. img2img on the GPT Image family routes through the `/v1/images/edits` endpoint without a mask.
+The provider takes free sizes (multiples of 16, ratio between 1:3 and 3:1); Invoke offers a table of common ratios so every size stays valid. Inpaint and outpaint send the init image and a mask to `/v1/images/edits`. The mask is a PNG with an alpha channel the size of the init image, fully transparent where the model regenerates.
 
 ## Provider-Specific Options
 
 Selecting a GPT Image model adds a **Provider options** section to the Generate panel:
 
 - **Quality** — `low`, `medium`, `high`, or `auto`. Higher quality costs more and takes longer.
-- **Background** — `auto`, `transparent`, or `opaque`. Use `transparent` for PNG output with an alpha channel.
-- **Input fidelity** — `low` or `high`, offered only for models that take image inputs (img2img or reference images). Leave it on the provider default to let OpenAI choose.
+- **Background** — `auto` or `opaque`. `opaque` forces a solid background; transparent backgrounds are not offered, because no current GPT Image model is known to support them.
 
-DALL·E 2 and DALL·E 3 do not expose these options.
+The GPT Image 2 models do not take an input fidelity setting, so it is not offered.
 
 These are recorded in the image metadata, so **Recall All** and **Remix** restore them when the image's model is selected.
 
@@ -58,9 +57,7 @@ The **Size** section lists the provider's fixed sizes per aspect ratio (**Provid
 
 ## Canvas
 
-GPT Image models that advertise `img2img` can generate from the Canvas: an empty bounding box runs text-to-image, and a filled one sends the composited bounding box as the init image. Invoke asks for the provider size whose aspect ratio is closest to the bounding box's, such as 1536×1024 for a 640×512 box. A text-to-image result is scaled to cover the bounding box and cropped to it from the center, so it is never stretched; when the shapes differ, a strip at two opposite edges is cut off. For image-to-image, the init image is resized to the provider size and the result is resized back to the exact bounding box. The render size, denoising strength, control layers and regional guidance do not apply and are not offered. Inpainting and outpainting are not available for OpenAI models.
-
-DALL·E 3 generates only from text: on the Canvas, hide raster layers or move their content out of the bounding box to generate with it.
+GPT Image models can generate from the Canvas: an empty bounding box runs text-to-image, and a filled one sends the composited bounding box as the init image. With a mask on an inpaint mask layer, or with transparent areas around the content (outpaint), the model regenerates only the masked or transparent part and the result is pasted back. Invoke asks for the provider size whose aspect ratio is closest to the bounding box's, such as 1536×1024 for a 640×512 box. A text-to-image result is scaled to cover the bounding box and cropped to it from the center, so it is never stretched; when the shapes differ, a strip at two opposite edges is cut off. For image-to-image, the init image is resized to the provider size and the result is resized back to the exact bounding box. The render size, denoising strength, control layers and regional guidance do not apply and are not offered.
 
 ## How Requests Are Routed
 
@@ -71,6 +68,6 @@ DALL·E 3 generates only from text: on the Canvas, hide raster layers or move th
 
 <Steps>
 1. Batching on GPT Image tops out at 10 per request. Larger batches are split into multiple API calls.
-2. Costs can climb quickly with high-quality GPT Image generations. Start with GPT Image 1 Mini when iterating on prompts.
+2. Costs can climb quickly with high-quality GPT Image generations. Use the **low** quality setting when iterating on prompts.
 3. Rate limits from OpenAI surface as failed invocations — retry after a short wait.
 </Steps>

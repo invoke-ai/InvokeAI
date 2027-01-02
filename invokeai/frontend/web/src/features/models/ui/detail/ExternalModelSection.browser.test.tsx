@@ -47,6 +47,7 @@ const gptImage: ExternalModelSettingsModel = {
     allowed_aspect_ratios: ['1:1', '3:2', '2:3'],
     max_images_per_request: 10,
     modes: ['txt2img', 'img2img'],
+    supports_negative_prompt: true,
     supports_reference_images: true,
   },
   default_settings: { height: 1024, num_images: 1, width: 1024 },
@@ -136,6 +137,16 @@ describe('ExternalModelSection', () => {
     await act(() => root.unmount());
     host.remove();
     accountLifecycle.invalidate();
+  });
+
+  it('tells a missing model entry from a missing provider', async () => {
+    await render({ ...gptImage, definition_missing: true });
+    await vi.waitFor(() => expect(host.textContent).toContain('models.externalLock.definitionMissingDetail'));
+    expect(host.textContent).not.toContain('models.externalLock.providerMissingDetail');
+
+    await render({ ...gptImage, definition_missing: true, provider_id: 'gone' });
+    await vi.waitFor(() => expect(host.textContent).toContain('models.externalLock.providerMissingDetail'));
+    expect(host.textContent).not.toContain('models.externalLock.definitionMissingDetail');
   });
 
   it('shows the record and keeps Save disabled until something changes', async () => {

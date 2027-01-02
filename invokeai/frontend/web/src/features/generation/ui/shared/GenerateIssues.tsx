@@ -113,6 +113,8 @@ export const ISSUE_FIELD_RENDERERS: Record<
   // On the card of the reference image it names.
   referenceImage: 'notes',
   referenceImages: 'notes',
+  // The steps scrubber shows the message itself.
+  steps: 'own message',
 };
 
 const FIX_BUTTON_SELECTOR = '[data-issue-fix]';

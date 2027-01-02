@@ -7,7 +7,7 @@ import { ScrubberField } from '@platform/ui/ScrubberField';
 import {
   CANVAS_DENOISING_STRENGTH_KEY,
   clampCanvasDenoisingStrength,
-  DEFAULT_CANVAS_DENOISING_STRENGTH,
+  getCanvasStrengthDefault,
   MAX_CANVAS_DENOISING_STRENGTH,
   MIN_CANVAS_DENOISING_STRENGTH,
   readCanvasDenoisingStrength,
@@ -23,8 +23,11 @@ const STRENGTH_DEBOUNCE_MS = 250;
 
 const formatStrengthPercent = (value: number): string => `${Math.round(value * 100)}%`;
 
+const selectStrengthDefault = (project: Parameters<typeof getProjectWidgetValues>[0]): number =>
+  getCanvasStrengthDefault(getProjectWidgetValues(project, 'generate'));
+
 const selectCanvasStrength = (project: Parameters<typeof getProjectWidgetValues>[0]): number =>
-  readCanvasDenoisingStrength(getProjectWidgetValues(project, 'canvas'));
+  readCanvasDenoisingStrength(getProjectWidgetValues(project, 'canvas'), selectStrengthDefault(project));
 
 interface StrengthDraft {
   value: number;
@@ -84,9 +87,10 @@ const StrengthSummary = () => {
 const StrengthField = () => {
   const { t } = useTranslation();
   const { setValue, value } = useStrengthDraft();
+  const defaultValue = useActiveProjectSelector(selectStrengthDefault);
   return (
     <ScrubberField
-      defaultValue={DEFAULT_CANVAS_DENOISING_STRENGTH}
+      defaultValue={defaultValue}
       formatValue={formatStrengthPercent}
       hint="denoisingStrength"
       label={t('widgets.generate.denoisingStrength')}

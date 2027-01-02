@@ -16,26 +16,33 @@ Invoke, Gemini API के ज़रिए Google के Gemini इमेज ज�
 
 ## कॉन्फ़िगरेशन
 
-अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में अपनी key जोड़ें:
+अपनी कुंजी मॉडल मैनेजर में **API कुंजियाँ** के अंतर्गत दर्ज करें, या उसे अपनी Invoke रूट डायरेक्टरी की `api_keys.yaml` में जोड़ें:
 
 ```yaml
-external_gemini_api_key: "your-gemini-api-key"
-
-# Optional — only set this if you need to route requests through a different endpoint
-external_gemini_base_url: "https://generativelanguage.googleapis.com"
+external_providers:
+  gemini:
+    api_key: "your-gemini-api-key"
+    # Optional — only set this if you need to route requests through a different endpoint
+    base_url: "https://generativelanguage.googleapis.com"
 ```
 
-बदलाव लागू करने के लिए Invoke को रीस्टार्ट करें।
+फ़ाइल को हाथ से संपादित करने के बाद Invoke को रीस्टार्ट करें। [बाहरी मॉडल का उपयोग](/users-guide/models/external-models/introduction/) में एनवायरनमेंट वेरिएबल और सेटिंग्स लागू होने का क्रम बताया गया है।
 
 ## उपलब्ध Models
 
 | Model | Modes | Reference Images | नोट्स |
 | --- | --- | --- | --- |
-| **Gemini 2.5 Flash Image** | txt2img | हाँ | 10 aspect ratios, हर ratio के लिए तय resolutions। |
-| **Gemini 3 Pro Image Preview** | txt2img | 14 तक (6 object + 5 character) | 1K / 2K / 4K resolution presets। |
-| **Gemini 3.1 Flash Image Preview** | txt2img | 14 तक (10 object + 4 character) | 512 / 1K / 2K / 4K resolution presets। |
+| **Gemini Nano Banana 3** | txt2img, img2img, inpaint | 14 तक | 1K / 2K / 4K presets, अनुपात 1:8 से 8:1। Mask के नीचे edit करता है। |
+| **Gemini Nano Banana 2.1** | txt2img, img2img | 14 तक | 1K / 2K / 4K presets, अनुपात 1:8 से 8:1। |
+| **Gemini 3 Pro Image** | txt2img, img2img | 14 तक (6 object + 5 character) | 1K / 2K / 4K resolution presets। |
+| **Gemini 3.1 Flash Image** | txt2img, img2img | 14 तक (10 object + 4 character) | 512 / 1K / 2K / 4K presets, अनुपात 1:8 से 8:1। |
+| **Gemini 3.1 Flash Lite Image** | txt2img, img2img | हाँ | हर aspect ratio के लिए तय resolutions। |
+| **Gemini 2.5 Flash Image** | txt2img, img2img | हाँ | 10 aspect ratios, हर ratio के लिए तय resolutions। |
+| **Gemini 3 Pro Image Preview**, **Gemini 3.1 Flash Image Preview** | txt2img, img2img | 14 तक | Google द्वारा deprecated, ऊपर के दो मॉडलों से बदले गए। अभी भी जवाब देते हैं। |
 
-Reference-image input का इस्तेमाल जनरेशन को condition करने के लिए होता है, लेकिन यह txt2img ही गिना जाता है — Gemini के लिए न img2img (denoising strength) सपोर्टेड है, न inpaint (mask)।
+Gemini prompt को निर्देश मानकर init इमेज को edit करता है। कोई denoising strength नहीं है।
+
+**Gemini Nano Banana 3** mask के नीचे भी edit करता है, जिससे Canvas पर inpaint और outpaint संभव होते हैं। Invoke init इमेज और mask को request के tag किए हुए हिस्सों के रूप में भेजता है; mask init इमेज के आकार का PNG है, सफ़ेद वहाँ जहाँ मॉडल दोबारा generate करता है। Init इमेज कम से कम 512×512 की और अनुपात अधिकतम 8:1 होना चाहिए। 8K size नहीं दिया जाता।
 
 सभी Gemini models हर request में एक ही इमेज बनाते हैं — batch size 1 पर तय है। कई variations जनरेट करने के लिए, कई invocations queue करें।
 
@@ -50,7 +57,7 @@ Gemini 3 models अपने resolution presets Size सेक्शन मे�
 
 ## Canvas
 
-Gemini models सिर्फ़ text से जनरेट करते हैं, इसलिए Canvas पर bounding box में कोई raster content नहीं होना चाहिए: जनरेट करने के लिए raster layers छिपाएँ या उनका content box से बाहर ले जाएँ। Invoke वह size माँगता है जिसका aspect ratio bounding box के सबसे करीब हो; Gemini 3 के लिए यह सबसे छोटा नामित size है जो उस ratio पर box को ढक ले, जैसे 2000×2000 box के लिए `2K`। नतीजे को bounding box ढकने तक scale किया जाता है और बीच से उसी के अनुसार crop किया जाता है, इसलिए वह कभी खिंचता नहीं है।
+Gemini मॉडल Canvas से generate करते हैं: खाली bounding box text-to-image चलाता है, और भरा हुआ bounding box composited bounding box को edit करने के लिए init इमेज के रूप में भेजता है। Nano Banana 3 inpaint और outpaint भी कर सकता है (ऊपर देखें)। Invoke वह size माँगता है जिसका aspect ratio bounding box के सबसे क़रीब हो; Gemini 3 के लिए यह उस ratio पर box को ढकने वाला सबसे छोटा named size है, जैसे 2000×2000 के box के लिए `2K`। Text-to-image नतीजा bounding box को ढकने के लिए scale किया जाता है और बीच से उस पर crop किया जाता है, इसलिए वह कभी खिंचता नहीं।
 
 ## सुझाव
 
