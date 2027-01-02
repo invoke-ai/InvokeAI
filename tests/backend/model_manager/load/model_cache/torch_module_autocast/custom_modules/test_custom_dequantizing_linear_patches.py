@@ -27,8 +27,10 @@ from invokeai.backend.patches.layers.loha_layer import LoHALayer
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
+from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import RegionMask
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_rowwise import FP8_ROWWISE_WEIGHT_DTYPE, Fp8Linear
 from invokeai.backend.quantization.int8_convrot import Int4ConvrotLinear, Int8ConvrotLinear
@@ -340,3 +342,31 @@ def test_a_value_reading_patch_gets_the_weight_in_the_inputs_dtype_and_device() 
         model.proj(x)
 
     assert spy.requests and all(request == (x.device, torch.float64) for request in spy.requests)
+
+
+class _FirstRows(RegionMask):
+    """The first two rows of a `(rows, features)` output."""
+
+    def for_output(self, output: torch.Tensor) -> torch.Tensor:
+        return (torch.arange(output.shape[0]) < 2).to(output.dtype).reshape(-1, 1)
+
+
+@pytest.mark.parametrize("kind", ["lora", "dora"])
+@pytest.mark.parametrize("name", BUILDERS)
+def test_a_region_masked_patch_on_a_quantized_linear_applies_inside_the_mask_only(name: str, kind: str) -> None:
+    model, dense = _wrapped(name)
+    out_features, in_features = dense.shape
+    if kind == "lora":
+        layer: BaseLayerPatch = _lora(out_features, in_features)
+    else:
+        layer = _dora(out_features, in_features, out_axis=True)
+    x = torch.randn(5, in_features)
+
+    plain = model.proj(x)
+    with _apply(model, [(layer, 0.8)]):
+        everywhere = model.proj(x)
+    with _apply(model, [(RegionMaskedLayerPatch(layer, _FirstRows()), 0.8)]):
+        regional = model.proj(x)
+
+    assert not torch.allclose(everywhere, plain, atol=1e-2)
+    torch.testing.assert_close(regional, torch.cat([everywhere[:2], plain[2:]]), atol=1e-4, rtol=1e-4)

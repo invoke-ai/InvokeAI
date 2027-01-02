@@ -13,8 +13,15 @@ from invokeai.app.invocations.baseinvocation import (
     invocation,
     invocation_output,
 )
-from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField
-from invokeai.app.invocations.model import LoRAField, ModelIdentifierField, Qwen3EncoderField, TransformerField
+from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField, TensorField
+from invokeai.app.invocations.model import (
+    LoRAField,
+    ModelIdentifierField,
+    Qwen3EncoderField,
+    RegionalLoRAField,
+    TransformerField,
+    check_regional_lora_family,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Flux2VariantType, ModelType
 
@@ -32,6 +39,19 @@ def _assert_not_dev_lora(context: InvocationContext, lora_config) -> None:
         raise ValueError(
             f"LoRA '{lora_config.name}' is a FLUX.2 [dev] LoRA and cannot be applied via the "
             "FLUX.2 Klein LoRA loader. Use the FLUX.2 [dev] LoRA loader for dev LoRAs."
+        )
+
+
+def _warn_on_variant_mismatch(context: InvocationContext, lora_config, transformer: Optional[TransformerField]) -> None:
+    """Warn if a Klein LoRA's variant is not the transformer's (4B against 9B)."""
+    lora_variant = getattr(lora_config, "variant", None)
+    if not lora_variant or transformer is None:
+        return
+    transformer_variant = getattr(context.models.get_config(transformer.transformer.key), "variant", None)
+    if transformer_variant and lora_variant != transformer_variant:
+        context.logger.warning(
+            f"LoRA variant mismatch: LoRA '{lora_config.name}' is for {lora_variant.value} "
+            f"but transformer is {transformer_variant.value}. This may cause shape errors."
         )
 
 
@@ -88,16 +108,7 @@ class Flux2KleinLoRALoaderInvocation(BaseInvocation):
         # Reject cross-family (dev) LoRAs regardless of which input they're wired to.
         _assert_not_dev_lora(context, lora_config)
 
-        # Warn if LoRA variant doesn't match transformer variant (intra-Klein 4B/9B).
-        lora_variant = getattr(lora_config, "variant", None)
-        if lora_variant and self.transformer is not None:
-            transformer_config = context.models.get_config(self.transformer.transformer.key)
-            transformer_variant = getattr(transformer_config, "variant", None)
-            if transformer_variant and lora_variant != transformer_variant:
-                context.logger.warning(
-                    f"LoRA variant mismatch: LoRA '{lora_config.name}' is for {lora_variant.value} "
-                    f"but transformer is {transformer_variant.value}. This may cause shape errors."
-                )
+        _warn_on_variant_mismatch(context, lora_config, self.transformer)
 
         # Check for existing LoRAs with the same key.
         if self.transformer and any(lora.lora.key == lora_key for lora in self.transformer.loras):
@@ -125,6 +136,71 @@ class Flux2KleinLoRALoaderInvocation(BaseInvocation):
                 )
             )
 
+        return output
+
+
+@invocation(
+    "flux2_klein_regional_lora_loader",
+    title="Apply Regional LoRA - Flux2 Klein",
+    tags=["lora", "model", "regional", "flux", "klein", "flux2"],
+    category="model",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class Flux2KleinRegionalLoRALoaderInvocation(BaseInvocation):
+    """Applies a LoRA to the region of the image that the mask selects.
+
+    The transformer applies the LoRA inside the mask and to the text of prompts that lie in it. The text encoder has no
+    image position, so the LoRA applies to all of what it encodes: wire the encoder output into the prompt node of this
+    region, not into other prompts. Give the region a prompt with the same mask: without one the LoRA hardly acts.
+    """
+
+    lora: ModelIdentifierField = InputField(
+        description=FieldDescriptions.lora_model,
+        title="LoRA",
+        ui_model_base=BaseModelType.Flux2,
+        ui_model_type=ModelType.LoRA,
+    )
+    weight: float = InputField(default=0.75, description=FieldDescriptions.lora_weight)
+    mask: TensorField = InputField(description="The region the LoRA applies to.", input=Input.Connection)
+    transformer: TransformerField | None = InputField(
+        default=None,
+        description=FieldDescriptions.transformer,
+        input=Input.Connection,
+        title="Transformer",
+    )
+    qwen3_encoder: Qwen3EncoderField | None = InputField(
+        default=None,
+        title="Qwen3 Encoder",
+        description=FieldDescriptions.qwen3_encoder,
+        input=Input.Connection,
+    )
+
+    def invoke(self, context: InvocationContext) -> Flux2KleinLoRALoaderOutput:
+        lora_key = self.lora.key
+
+        if not context.models.exists(lora_key):
+            raise ValueError(f"Unknown lora: {lora_key}!")
+        check_regional_lora_family(
+            BaseModelType.Flux2,
+            lora=self.lora,
+            model=None if self.transformer is None else self.transformer.transformer,
+        )
+        lora_config = context.models.get_config(lora_key)
+        _assert_not_dev_lora(context, lora_config)
+        _warn_on_variant_mismatch(context, lora_config, self.transformer)
+        if self.qwen3_encoder and any(lora.lora.key == lora_key for lora in self.qwen3_encoder.loras):
+            raise ValueError(f'LoRA "{lora_key}" already applied to Qwen3 encoder.')
+
+        output = Flux2KleinLoRALoaderOutput()
+        if self.transformer is not None:
+            output.transformer = self.transformer.model_copy(deep=True)
+            output.transformer.regional_loras.append(
+                RegionalLoRAField(lora=self.lora, weight=self.weight, mask=self.mask)
+            )
+        if self.qwen3_encoder is not None:
+            output.qwen3_encoder = self.qwen3_encoder.model_copy(deep=True)
+            output.qwen3_encoder.loras.append(LoRAField(lora=self.lora, weight=self.weight))
         return output
 
 
@@ -190,16 +266,7 @@ class Flux2KleinLoRACollectionLoader(BaseInvocation):
             # Reject cross-family (dev) LoRAs, matching the single-LoRA loader above.
             _assert_not_dev_lora(context, lora_config)
 
-            # Warn if LoRA variant doesn't match transformer variant (intra-Klein 4B/9B).
-            lora_variant = getattr(lora_config, "variant", None)
-            if lora_variant and self.transformer is not None:
-                transformer_config = context.models.get_config(self.transformer.transformer.key)
-                transformer_variant = getattr(transformer_config, "variant", None)
-                if transformer_variant and lora_variant != transformer_variant:
-                    context.logger.warning(
-                        f"LoRA variant mismatch: LoRA '{lora_config.name}' is for {lora_variant.value} "
-                        f"but transformer is {transformer_variant.value}. This may cause shape errors."
-                    )
+            _warn_on_variant_mismatch(context, lora_config, self.transformer)
 
             added_loras.append(lora.lora.key)
 
