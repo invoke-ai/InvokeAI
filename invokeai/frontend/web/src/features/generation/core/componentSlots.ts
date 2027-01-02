@@ -53,6 +53,13 @@ const COMPONENT_SLOT_ROWS = [
     setting: 'qwen3VLVisionTowerModel',
   },
   { holds: 'component', label: 'Qwen3.5 encoder', persistenceKey: 'qwen3_5_encoder', setting: 'qwen35EncoderModel' },
+  // A standalone MOSS-TARD table; empty uses the table embedded in the main model, where it has one.
+  {
+    holds: 'component',
+    label: 'Artist engrams',
+    persistenceKey: 'moss_image_engram_model',
+    setting: 'mossImageEngramModel',
+  },
   // Only Canvas inpaint and outpaint read it.
   {
     holds: 'component',

@@ -304,6 +304,46 @@ caption और layout के बीच सही चुनाव किया �
 models, इस system prompt के लिए सुझाए नहीं जाते: वे लगभग हर request के लिए layouts लिखते हैं, और उनके
 drafts अक्सर invalid होते हैं।
 
+## MOSS-TARD artist engrams
+
+[MOSS-TARD](https://huggingface.co/lylogummy/MOSS-TARD-v1) lylogummy का बनाया MOSS-Image finetune है, जो 5002 artists को उनके Danbooru नामों से जानता है। हर artist 4 vectors के रूप में, यानी एक *engram* के रूप में, Qwen3.5 9B encoder के output के space में सहेजा गया है। जब prompt किसी artist का नाम लेता है, तो InvokeAI उस artist का engram prompt की encoding के आगे जोड़ देता है।
+
+Engram table दो तरह की फ़ाइलों में आती है:
+
+- **MOSS-TARD checkpoints**, जिनमें table अंदर जुड़ी होती है: `MossTard_v1_bf16.safetensors` (dense) और `MossTard_v1_int8_convrot.safetensors` (int8)। ये बाकी single-file MOSS-Image transformers की तरह install और load होते हैं और अपनी table अपने-आप इस्तेमाल करते हैं।
+- **अलग table** `MossTard_v1_engrams_only_bf16.safetensors` MOSS-Image embedding (base `moss-image`) के रूप में install होती है। यह सिर्फ़ MOSS-Image के साथ चलती है। जो table पहले के version में Unknown के रूप में install हुई थी, उसे model manager में **Re-identify model** से ठीक किया जा सकता है; पहले install हुए checkpoints की table startup पर database migration से पहचान ली जाती है, इसके लिए कुछ करना नहीं पड़ता। जिस checkpoint की file उस पहले startup पर पहुँच में नहीं थी (जैसे unplugged drive पर), वह बिना table के दर्ज हो जाता है: file वापस आने पर उस पर **Re-identify model** चलाएँ।
+
+Qwen3.5 encoder और VAE के बगल वाले **Artist Engrams** component (Generate tab) में, या **Main Model - MOSS-Image** node के **Artist Engrams** field में, अलग table चुनने पर वह checkpoint की अपनी table की जगह ले लेती है। इससे MOSS-Image Base जैसे दूसरे MOSS-Image models भी artists इस्तेमाल कर सकते हैं। model के लेखक उन models पर, जिन पर MOSS-TARD को train नहीं किया गया, ज़्यादा strength (लगभग 1.5) सुझाते हैं, लेकिन InvokeAI के MOSS-Image Base पर किए tests में artifacts 1 पर ही दिख गए। component के ठीक नीचे का **Engram strength** slider (सिर्फ़ तब दिखता है जब कोई table लागू हो) या node का **Engram Strength** field हर artist के weight को 0 से 2.5 तक scale करता है, default 1। 0 पर triggers फिर भी prompt से हटा दिए जाते हैं, लेकिन कोई engram लागू नहीं होता। table न हो तो prompt बिना बदलाव के encode होता है।
+
+### Artist triggers
+
+Triggers positive और negative prompt दोनों में चलते हैं और ComfyUI के MOSS-TARD nodes से मेल खाते हैं। कई artists को मिलाया जा सकता है।
+
+| लिखें | मतलब |
+| ----- | ---- |
+| `by wlop` | artist `wlop`, weight 1 |
+| `@wlop` | वही |
+| `<artist:wlop:1.2>` या `<engram:wlop:1.2>` | artist, weight 1.2 |
+| `(by wlop:0.8)` या `(@wlop:0.8)` | artist, weight 0.8 |
+| `wlop:0.8`, comma से अलग किए अपने हिस्से के रूप में | artist, weight 0.8 |
+| `wlop`, comma से अलग किए अपने हिस्से के रूप में | artist, weight 1, अगर नाम table में है। आम tags एक stopword सूची से सुरक्षित हैं, लेकिन कुछ tags और छोटे `by` वाक्यांश फिर भी किसी artist से मेल खा जाते हैं (नीचे देखें)। |
+
+छोटी टाइपिंग की गलतियाँ चल जाती हैं: `by wlpo` से `wlop` मिल जाता है। नाम table की vocabulary के Danbooru नाम हैं, जैसे `wlop`, `mika pikazo`, `chen bin` या `kantoku`। autocomplete अभी नहीं है।
+
+पहचाने गए triggers encode करने से पहले prompt से हटा दिए जाते हैं; बाकी prompt ठीक वैसा ही रहता है जैसा लिखा गया था। JSON layout prompt में (Canvas regional guidance, हाथ से लिखा compiled layout या compiled draft) triggers सिर्फ़ `caption` texts से पढ़े जाते हैं; JSON का बाकी हिस्सा जैसा है वैसा ही रहता है। जिस caption में सिर्फ़ trigger था, वह खाली हो जाता है। किसी region के caption में trigger पूरी इमेज पर artist लागू करता है: engrams global prefix हैं, regional नहीं।
+
+कुछ आम tags ऐसे artists तक पहुँच जाते हैं जिनके handle में वही tag कोष्ठक में होता है, जैसे `wave` → `by hhh (wave)`, `color` → `by kara (color)`, `cotton` → `by mocha (cotton)`, `sunset beach` → `by hammer (sunset beach)`, `silver fox` → `by ginko (silver fox)` या `royal milk` → `by miko (royal milk)`। छोटे `by X` वाक्यांश prefix से भी मेल खा सकते हैं: `by night` से `by nightcat` मिल जाता है। server log की पंक्ति `MOSS-TARD engram: …` हर मेल का नाम देती है; जब कोई tag prompt से गायब हो जाए या अनचाहा style दिखे, तो उसे देखें।
+
+### यह कैसे काम करता है और क्या उम्मीद रखें
+
+हर पहचाने गए artist के 4 vectors prompt की encoding के आगे रखे जाते हैं। 1 से अलग weight, या लंबा prompt (लगभग 64 tokens से ज़्यादा, जो engrams को पतला कर देता है), इन vectors पर attention को बढ़ाने या घटाने वाला एक bias भी जोड़ता है, जैसा ComfyUI करता है। इस bias से generation में कुछ प्रतिशत ज़्यादा समय लगता है।
+
+RTX 4090 पर InvokeAI के tests में:
+
+- लगभग 1 से ऊपर की strength या weights style को अक्सर ज़रूरत से ज़्यादा उभार देते हैं: बाहरी चीज़ें, अक्षरों जैसे artifacts या एकरंगा रूप।
+- लंबे tag prompts छोटे prompts से ज़्यादा साफ़ दिखते हैं।
+- कोई artist कितना उभरता है, यह artists के बीच काफ़ी अलग होता है।
+
 ## LoRA
 
 MOSS-Image LoRAs किसी भी दूसरे LoRA की तरह इंस्टॉल होते हैं और Generate पैनल में **Concepts** के अंतर्गत दिखते हैं। वे Base और
@@ -335,7 +375,7 @@ weights में merge होने के बजाय उनके साथ-
 ## अपस्केलिंग
 
 [Upscale panel](/users-guide/image-generation/upscale/) MOSS-Image के साथ refine करता है, enabled LoRAs समेत। इसका
-MOSS-Image टैब उन components और defaults को सूचीबद्ध करता है जिन्हें detail pass इस्तेमाल करता है।
+MOSS-Image टैब उन components और defaults को सूचीबद्ध करता है जिन्हें detail pass इस्तेमाल करता है। Upscale में engram picker नहीं है: यह MOSS-TARD checkpoint की अपनी table को strength 1 पर इस्तेमाल करता है। दूसरे MOSS-Image models पर artist triggers text में ही रहते हैं।
 
 ## सीमाएँ
 
@@ -347,7 +387,7 @@ MOSS-Image टैब उन components और defaults को सूचीबद
 
 | Node                              | उद्देश्य                                                                    |
 | --------------------------------- | -------------------------------------------------------------------------- |
-| **Main Model - MOSS-Image**       | Transformer को, और Qwen3.5 9B encoder और VAE को pipeline से या चुने गए standalone models से लोड करता है |
+| **Main Model - MOSS-Image**       | Transformer को, और Qwen3.5 9B encoder और VAE को pipeline से या चुने गए standalone models से लोड करता है। इसके inputs **Artist Engrams** (अलग table) और **Engram Strength** output **Artist Engrams** को भरते हैं, जिसे आप हर **Prompt - MOSS-Image** node (positive और negative) के **Artist Engrams** input से जोड़ते हैं। इस wiring के बिना कोई engram लागू नहीं होता और triggers text में ही रहते हैं |
 | **Layout Prompt - MOSS-Image**    | Model जिस prompt को encode करता है उसे एक prompt, इमेज size और regions की एक सूची से बनाता है, जिनमें हर एक का type, caption, text regions के लिए visible text, और इमेज के top-left से एक pixel box `[x1, y1, x2, y2]` होता है। दिए गए size पर layout draft compile करता है। Generate टैब और Canvas का हर MOSS-Image graph इसे इस्तेमाल करता है; इसके regions input का कोई editor widget नहीं है |
 | **Prompt - MOSS-Image**           | Qwen3.5 9B encoder से prompt encode करता है                               |
 | **Apply LoRA - MOSS-Image** / **Apply LoRA Collection - MOSS-Image** | Transformer पर एक LoRA, या उनका collection, लागू करते हैं |

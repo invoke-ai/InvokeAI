@@ -76,12 +76,14 @@ def _rotate(x, rope):
     return x * cos + torch.cat((-b, a), -1) * sin
 
 
-def _attention(q, k, v, rope, heads):
+def _attention(q, k, v, rope, heads, attn_bias=None):  # InvokeAI: attn_bias
     shape = (*q.shape[:2], heads, q.shape[-1] // heads)
     q = _rotate(q.reshape(shape), rope).transpose(1, 2)
     k = _rotate(k.reshape(shape), rope).transpose(1, 2)
     v = v.reshape(shape).transpose(1, 2)
-    return F.scaled_dot_product_attention(q.to(v.dtype), k.to(v.dtype), v).transpose(1, 2).flatten(2)
+    # InvokeAI: an optional additive logit bias on the keys; without one SDPA gets no attn_mask, as upstream.
+    mask = None if attn_bias is None else attn_bias.to(v.dtype)
+    return F.scaled_dot_product_attention(q.to(v.dtype), k.to(v.dtype), v, attn_mask=mask).transpose(1, 2).flatten(2)  # InvokeAI: attn_mask
 
 
 class _TextBlock(nn.Module):
@@ -95,11 +97,11 @@ class _TextBlock(nn.Module):
         self.ffn_gate, self.ffn_up = nn.Linear(dim, ffn_dim), nn.Linear(dim, ffn_dim)
         self.ffn_down = nn.Linear(ffn_dim, dim)
 
-    def forward(self, x, rope):
+    def forward(self, x, rope, attn_bias=None):  # InvokeAI: attn_bias
         q, k, v = self.qkv(self.norm1(x)).chunk(3, -1)
         q = self.q_norm(q.unflatten(-1, (self.heads, -1))).flatten(2)
         k = self.k_norm(k.unflatten(-1, (self.heads, -1))).flatten(2)
-        x = x + self.proj(_attention(q, k, v, rope, self.heads))
+        x = x + self.proj(_attention(q, k, v, rope, self.heads, attn_bias))  # InvokeAI: attn_bias
         y = self.norm2(x)
         return x + self.ffn_down(_situ(self.ffn_up(y), self.ffn_gate(y)))
 
@@ -110,10 +112,10 @@ class _TextProjection(nn.Module):
         self.proj = nn.Linear(text_dim, dim)
         self.blocks = nn.ModuleList([_TextBlock(dim, ffn_dim, heads) for _ in range(2)])
 
-    def forward(self, x, rope):
+    def forward(self, x, rope, attn_bias=None):  # InvokeAI: attn_bias
         x = self.proj(x.to(self.proj.weight.dtype))
         for block in self.blocks:
-            x = block(x, rope)
+            x = block(x, rope, attn_bias)  # InvokeAI: attn_bias
         return x
 
 
@@ -129,14 +131,14 @@ class _Block(nn.Module):
         self.proj['ffn_up_gate'] = nn.Linear(dim, 2 * ffn_dim, bias=False)
         self.proj['ffn_down'] = nn.Linear(ffn_dim, dim, bias=False)
 
-    def forward(self, x, rope, modulation):
+    def forward(self, x, rope, modulation, attn_bias=None):  # InvokeAI: attn_bias
         shift_a, scale_a, gate_a, shift_f, scale_f, gate_f = modulation.unbind(1)
         y = self.norm1(x) * (1 + scale_a[:, None]) + shift_a[:, None]
         dtype = self.proj['q'].weight.dtype
         y = y.to(dtype)
         q = self.q_norm(self.proj['q'](y).unflatten(-1, (self.heads, -1))).flatten(2)
         k = self.k_norm(self.proj['k'](y).unflatten(-1, (self.heads, -1))).flatten(2)
-        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads)) * gate_a[:, None]
+        x = x + self.proj['o'](_attention(q, k, self.proj['v'](y), rope, self.heads, attn_bias)) * gate_a[:, None]  # InvokeAI: attn_bias
         y = self.norm2(x) * (1 + scale_f[:, None]) + shift_f[:, None]
         hidden, gate = self.proj['ffn_up_gate'](y.to(dtype)).chunk(2, -1)
         return x + self.proj['ffn_down'](_situ(hidden, gate)) * gate_f[:, None]
@@ -216,7 +218,7 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin):
         return self.load_state_dict(state_dict, strict=True)
 
     def forward(self, hidden_states, timestep, encoder_hidden_states,
-                encoder_attention_mask=None, return_dict=True, skip_layers=None):
+                encoder_attention_mask=None, return_dict=True, skip_layers=None, encoder_attention_bias=None):  # InvokeAI: encoder_attention_bias
         skip_layers = _validate_skip_layers(skip_layers, len(self.layers))
         if hidden_states.ndim != 4 or hidden_states.shape[1] != self.config.latent_channels:
             raise ValueError('hidden_states must be [B, latent_channels, H, W].')
@@ -228,6 +230,10 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin):
             mask = torch.ones(encoder_hidden_states.shape[:2], dtype=torch.bool, device=hidden_states.device)
         if mask.shape != encoder_hidden_states.shape[:2] or not torch.all((mask == 0) | (mask == 1)):
             raise ValueError('encoder_attention_mask must be a binary [B, S] mask.')
+        # InvokeAI: encoder_attention_bias is an additive attention-logit bias [B, S] on the text tokens as keys.
+        bias = encoder_attention_bias
+        if bias is not None and (bias.shape != encoder_hidden_states.shape[:2] or not bias.is_floating_point()):
+            raise ValueError('encoder_attention_bias must be a floating-point [B, S] tensor aligned with encoder_hidden_states.')
         times = torch.as_tensor(timestep, device=hidden_states.device, dtype=torch.float32).reshape(-1)
         times = times.expand(batch)
         # Training computes the sinusoid in float64 and feeds float32 into its MLP.
@@ -249,11 +255,17 @@ class MOSSImageTransformer(ModelMixin, ConfigMixin):
             video = self.video_embedder(video.to(self.video_embedder.weight.dtype).contiguous())
             # Match the reference activation dtype under fp32 weights + autocast.
             rope = self.rope(height, width, context.shape[1], hidden_states.device).to(video.dtype)
-            text = self.text_embedder(context, rope[:, height * width:])
+            # InvokeAI: the text refiner sees the bias on its text keys; the joint blocks see it behind zeros for the
+            # image tokens (the sequence is image first, then text).
+            text_bias = joint_bias = None
+            if bias is not None:
+                text_bias = bias[index:index + 1, mask[index].bool()][:, None, None]
+                joint_bias = F.pad(text_bias, (height * width, 0))
+            text = self.text_embedder(context, rope[:, height * width:], text_bias)
             x = torch.cat((video, text), 1)
             for layer_index, layer in enumerate(self.layers):
                 if layer_index not in skip_layers:
-                    x = layer(x, rope, mod[index:index + 1])
+                    x = layer(x, rope, mod[index:index + 1], joint_bias)  # InvokeAI: joint_bias
             x = self.final_norm_video(x[:, :height * width].to(self.final_norm_video.weight.dtype))
             x = x * (1 + head[index:index + 1, 1, None]) + head[index:index + 1, 0, None]
             x = self.final_linear_video(x.to(self.final_linear_video.weight.dtype))

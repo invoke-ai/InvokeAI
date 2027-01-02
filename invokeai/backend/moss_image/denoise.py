@@ -30,6 +30,8 @@ def denoise(
     uncond_skip_layers: Sequence[int],
     step_callback: Callable[[PipelineIntermediateState], None],
     inpaint_extension: RectifiedFlowInpaintExtension | None = None,
+    positive_bias: torch.Tensor | None = None,
+    negative_bias: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Denoise model-space latents along `sigmas`.
 
@@ -45,6 +47,9 @@ def denoise(
         step_callback: Called after every step with that step's x0 estimate, unpatchified to (B, 32, H/8, W/8) and
             still BN-normalized. Cancelling is up to the callback: InvokeAI's step callbacks raise on cancel.
         inpaint_extension: Model-space inpainting state, merged into the latents after every step.
+        positive_bias: Additive attention-logit bias (B, L) on the positive text tokens as keys, aligned with
+            `positive`; None adds none.
+        negative_bias: The same for `negative`, applied to the negative branch only.
 
     Returns:
         float32 model-space latents at `sigmas[-1]`.
@@ -62,9 +67,11 @@ def denoise(
         timestep = timesteps[step_index]
 
         # Guidance combines float32 predictions even when the DiT runs in bf16, as the reference does.
-        pred = transformer(latents, timestep, positive).sample.float()
+        pred = transformer(latents, timestep, positive, encoder_attention_bias=positive_bias).sample.float()
         if uncond_embeddings is not None:
-            uncond = transformer(latents, timestep, uncond_embeddings, skip_layers=skip_layers).sample.float()
+            uncond = transformer(
+                latents, timestep, uncond_embeddings, skip_layers=skip_layers, encoder_attention_bias=negative_bias
+            ).sample.float()
             pred = uncond + cfg_scale * (pred - uncond)
 
         preview = latents - sigma * pred

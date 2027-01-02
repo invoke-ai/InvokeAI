@@ -92,6 +92,7 @@ class _Context:
         loras: dict[str, Any] | None = None,
         lora_base: BaseModelType = BaseModelType.MossImage,
         model_format: ModelFormat = ModelFormat.Checkpoint,
+        biases: dict[str, torch.Tensor] | None = None,
     ) -> None:
         self.transformer = _Loaded(_transformer())
         # As the model cache holds it, so the patcher can wrap a layer in a sidecar.
@@ -110,7 +111,10 @@ class _Context:
         conditionings = {
             name: ConditioningFieldData(
                 conditionings=[
-                    MossImageConditioningInfo(prompt_embeds=torch.randn(length, text_dim, generator=generator))
+                    MossImageConditioningInfo(
+                        prompt_embeds=torch.randn(length, text_dim, generator=generator),
+                        text_attention_bias=(biases or {}).get(name),
+                    )
                 ]
             )
             for name, length in (("pos", 7), ("neg", 3))
@@ -300,6 +304,48 @@ def test_init_latents_of_another_size_or_layout_are_refused(shape: tuple[int, ..
         _invocation(latents=LatentsField(latents_name="init")).invoke(context)  # type: ignore[arg-type]
 
 
+def test_each_branch_gets_its_own_attention_bias_as_a_float32_batch_of_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def capture(**kwargs: Any) -> torch.Tensor:
+        captured.update(kwargs)
+        return kwargs["latents"]
+
+    monkeypatch.setattr(node_module, "denoise", capture)
+    positive_bias = torch.linspace(0.0, 3.0, 7)  # the "pos" prompt has 7 tokens
+    negative_bias = torch.tensor([0.5, 0.0, -1.0])  # the "neg" prompt has 3
+
+    _run(_Context(biases={"pos": positive_bias, "neg": negative_bias}))
+
+    assert captured["positive_bias"].shape == (1, 7) and captured["positive_bias"].dtype is torch.float32
+    assert torch.equal(captured["positive_bias"][0], positive_bias)
+    assert torch.equal(captured["negative_bias"][0], negative_bias)
+
+    captured.clear()
+    _run(_Context(biases={"pos": positive_bias}))
+    assert captured["negative_bias"] is None
+    captured.clear()
+    _run(_Context(biases={"pos": positive_bias}), cfg_scale=1.0, negative_conditioning=None)
+    assert captured["negative_bias"] is None and captured["positive_bias"] is not None
+
+
+def test_a_prompt_without_a_bias_hands_the_loop_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(node_module, "denoise", lambda **kwargs: captured.update(kwargs) or kwargs["latents"])
+
+    _run(_Context())
+
+    assert captured["positive_bias"] is None and captured["negative_bias"] is None
+
+
+def test_a_bias_that_does_not_match_the_prompt_length_is_refused() -> None:
+    context = _Context(biases={"pos": torch.zeros(6)})  # the prompt has 7 tokens
+
+    with pytest.raises(ValueError, match="6 entries for 7 text tokens"):
+        _invocation().invoke(context)  # type: ignore[arg-type]
+    assert context.transformer.reservations == []
+
+
 def test_cfg_needs_a_negative_conditioning() -> None:
     with pytest.raises(ValueError, match="needs negative conditioning when cfg_scale > 1"):
         _invocation(negative_conditioning=None).invoke(_Context())  # type: ignore[arg-type]
@@ -452,3 +498,21 @@ def test_the_reservation_prices_the_loras_the_sampling_applies(float32: None) ->
     assert features["without"]["lora_sidecar_bytes"] == features["at-zero"]["lora_sidecar_bytes"] == 0
     # What the estimator makes of it is `test_working_memory.py`'s; here it is only handed the LoRA and the format.
     assert features["applied"]["lora_sidecar_bytes"] > 0
+
+
+def test_the_reservation_prices_the_unfused_attention_a_bias_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a build with no fused SDPA kernel for a masked call, the bias of either prompt makes the score matrix
+    count; without a bias the call is unmasked and fused."""
+    monkeypatch.setattr(
+        working_memory_module, "sdpa_score_matrix_bytes", lambda **kwargs: 1 << 20 if kwargs["has_attn_mask"] else 0
+    )
+    contexts = {
+        "none": _Context(),
+        "positive": _Context(biases={"pos": torch.zeros(7)}),
+        "negative": _Context(biases={"neg": torch.zeros(3)}),
+    }
+    for context in contexts.values():
+        _run(context)
+    score_bytes = {name: c.transformer.reservations[0].features["score_matrix_bytes"] for name, c in contexts.items()}
+
+    assert score_bytes == {"none": 0, "positive": 1 << 20, "negative": 1 << 20}

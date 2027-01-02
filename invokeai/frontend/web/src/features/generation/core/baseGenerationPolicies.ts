@@ -60,6 +60,7 @@ import {
   bundlesMiniMaxH3ImageEncoder,
   isComponentsOnlyMain,
   isMiniMaxH3ImageEncoder,
+  isMossImageEngramTable,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
   doesWanSourceSupplyVae,
@@ -129,6 +130,7 @@ import {
   DEFAULT_KREA2_SEED_VARIANCE_RANDOMIZE_PERCENT,
   DEFAULT_KREA2_SEED_VARIANCE_STRENGTH,
   DEFAULT_KREA2_STYLE_STRENGTH,
+  DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH,
   DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS,
   DEFAULT_REFERENCE_IMAGE_LIMIT,
   DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
@@ -667,6 +669,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     qwenImageShift: null,
     sensenovaTimestepShift: DEFAULT_SENSENOVA_TIMESTEP_SHIFT,
     qwenImageEncoderQuantization: 'none',
+    mossImageEngramStrength: DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH,
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],
     pidMode: 'off',
     pidSteps: DEFAULT_PID_STEPS,
@@ -798,6 +801,10 @@ export interface ComponentSlotPolicy {
   helpText?: string;
   /** Shown while the slot is empty and not required; a required slot always asks for a component. */
   placeholder?: string;
+  /** Translation keys the views show in place of `label`, `helpText` and `placeholder`, where a slot has them. */
+  labelKey?: string;
+  helpTextKey?: string;
+  placeholderKey?: string;
   defaultOpen?: boolean;
   filter?: (candidate: ModelConfig, ctx: ComponentPolicyContext) => boolean;
   required?: (ctx: ComponentPolicyContext) => boolean;
@@ -860,6 +867,7 @@ const TYPE_QWEN_VL: ModelTaxonomyType[] = ['qwen_vl_encoder'];
 const TYPE_QWEN3_VL: ModelTaxonomyType[] = ['qwen3_vl_encoder'];
 const TYPE_QWEN3_VL_VISION_TOWER: ModelTaxonomyType[] = ['qwen3_vl_vision_tower'];
 const TYPE_QWEN35: ModelTaxonomyType[] = ['qwen3_5_encoder'];
+const TYPE_EMBEDDING: ModelTaxonomyType[] = ['embedding'];
 const TYPE_WAN_T5: ModelTaxonomyType[] = ['wan_t5_encoder'];
 const TYPE_CONTROLNET: ModelTaxonomyType[] = ['controlnet'];
 const TYPE_TEXT_LLM: ModelTaxonomyType[] = ['text_llm'];
@@ -947,6 +955,23 @@ const qwen35EncoderSlot = (helpText: string, filter: GenerateComponentFilter): C
     valueKind: 'component',
     helpText,
     filter: wrapFilter(filter),
+  });
+
+/** Optional. Empty uses the table a MOSS-TARD checkpoint embeds, so the placeholder says whether the model has one. */
+const mossImageEngramSlot = (model: GenerateModelConfig): ComponentSlotPolicy =>
+  slot({
+    key: 'mossImageEngramModel',
+    label: 'Artist Engrams',
+    labelKey: 'widgets.generate.mossImageEngramModel',
+    modelTypes: TYPE_EMBEDDING,
+    valueKind: 'component',
+    helpText:
+      'A MOSS-TARD artist engram table. It teaches the model the artists a prompt names (by wlop, @wlop). A pick ' +
+      'replaces the table embedded in a MOSS-TARD checkpoint.',
+    helpTextKey: 'widgets.generate.mossImageEngramModelHelp',
+    placeholder: model.has_artist_engrams === true ? 'Embedded in model' : 'None',
+    placeholderKey: model.has_artist_engrams === true ? 'widgets.generate.mossImageEngramEmbedded' : 'common.none',
+    filter: wrapFilter(isMossImageEngramTable),
   });
 
 /** Optional; only the canvas inpaint/outpaint graphs read it, so it is never required. */
@@ -1677,6 +1702,7 @@ const getBaseComponentSectionPolicy = (
           required: (ctx) => ctx.model.format !== 'diffusers',
           missingMessage: 'Generate needs a VAE for non-Diffusers MOSS-Image models.',
         },
+        mossImageEngramSlot(model),
       ]);
     case 'minimax-h3-image': {
       const isDiffusers = model.format === 'diffusers';
@@ -2034,8 +2060,10 @@ export const getModelDefaultComponents = (
 /** A component slot Generate offers `model`, as the Model Manager lists it among the model's default components. */
 export interface DefaultComponentSlotPolicy {
   helpText?: string;
+  helpTextKey?: string;
   filter: (candidate: ModelConfig) => boolean;
   label: string;
+  labelKey?: string;
   modelTypes: readonly ModelTaxonomyType[];
   persistenceKey: string;
 }
@@ -2066,7 +2094,9 @@ export const getDefaultComponentSlotPolicies = (
               (slot.modelTypes as readonly string[]).some((type) => servesAsType(candidate, type)) &&
               (!slot.filter || slot.filter(candidate, context)),
             helpText: slot.helpText,
+            helpTextKey: slot.helpTextKey,
             label: slot.label,
+            labelKey: slot.labelKey,
             modelTypes: slot.modelTypes,
             persistenceKey,
           },

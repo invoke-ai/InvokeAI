@@ -10,20 +10,24 @@ import {
   type ComponentPolicyContext,
   type ComponentSlotPolicy,
 } from '@features/generation/core/baseGenerationPolicies';
+import { getMossImageEngramTable } from '@features/generation/core/componentCompatibility';
 import { GENERATE_COMPONENT_VALUE_KEYS } from '@features/generation/core/componentSlots';
 import { describeGenerationIssue } from '@features/generation/core/generationIssues';
 import {
+  clampMossImageEngramStrength,
   DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
+  DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH,
   isMainModelConfig,
   isModelIdentifierConfig,
   isVaeModelConfig,
   MAX_ANIMA_INPAINT_ADAPTER_WEIGHT,
+  MAX_MOSS_IMAGE_ENGRAM_STRENGTH,
   MIN_ANIMA_INPAINT_ADAPTER_WEIGHT,
 } from '@features/generation/core/settings';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Field } from '@platform/ui';
 import { ScrubberField } from '@platform/ui/ScrubberField';
-import { useCallback, useMemo } from 'react';
+import { Fragment, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { type GenerateDraft, pickGenerateSettings } from './generateDebounce';
@@ -46,6 +50,7 @@ const selectComponentSettings = pickGenerateSettings([
   'animaInpaintAdapterEnabled',
   'animaInpaintAdapterWeight',
   'flux3PromptUpsamplerEnabled',
+  'mossImageEngramStrength',
   'pidMode',
 ]);
 
@@ -76,16 +81,19 @@ const ComponentPicker = ({
   // A slot that names an incompatible selection keeps it visible, so the error has a value to point at and clear.
   const selectedValue = value && (!isIncompatible || slot.incompatibleMessage) ? value.key : null;
   const supplier = getEmptyComponentSupplier(ctx.model, ctx.selectedComponents, slot.key);
+  const label = slot.labelKey ? t(slot.labelKey) : slot.label;
+  const helpText = slot.helpTextKey ? t(slot.helpTextKey) : slot.helpText;
+  const placeholder = slot.placeholderKey ? t(slot.placeholderKey) : slot.placeholder;
   const emptyPlaceholder =
-    slot.placeholder ??
+    placeholder ??
     (supplier ? t('widgets.generate.componentFrom', { name: supplier.name }) : t('widgets.generate.modelDefault'));
 
   return (
     // A fix button carries the issue id itself; without one this wrapper does, so a reveal lands on the slot.
     <Box data-issue-id={shownIssue && !shownIssue.fix ? shownIssue.id : undefined}>
-      <Field label={slot.label} labelPlacement="inside" helpText={slot.helpText} error={error}>
+      <Field label={label} labelPlacement="inside" helpText={helpText} error={error}>
         <ModelSelect
-          emptyLabel={!isRequired && (slot.placeholder || supplier) ? emptyPlaceholder : undefined}
+          emptyLabel={!isRequired && (placeholder || supplier) ? emptyPlaceholder : undefined}
           filter={slot.filter ? filter : undefined}
           invalid={Boolean(error)}
           isClearable
@@ -126,6 +134,15 @@ export const GenerateComponentsSection = ({ draft, onCommit, selectedModel }: Ge
     [onCommit]
   );
 
+  const onEngramStrengthChange = useCallback(
+    (value: number) => {
+      if (Number.isFinite(value)) {
+        onCommit({ mossImageEngramStrength: clampMossImageEngramStrength(value) });
+      }
+    },
+    [onCommit]
+  );
+
   if (!selectedModel || selectedModel.type === 'external_image_generator') {
     return null;
   }
@@ -144,7 +161,23 @@ export const GenerateComponentsSection = ({ draft, onCommit, selectedModel }: Ge
     >
       <Stack gap="2.5">
         {policy.slots.map((slot) => (
-          <ComponentPickerRow key={slot.key} commitSlotValue={commitSlotValue} ctx={ctx!} slot={slot} />
+          <Fragment key={slot.key}>
+            <ComponentPickerRow commitSlotValue={commitSlotValue} ctx={ctx!} slot={slot} />
+            {slot.key === 'mossImageEngramModel' &&
+            getMossImageEngramTable(selectedModel, settings.mossImageEngramModel) !== null ? (
+              <ScrubberField
+                defaultValue={DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH}
+                helpText={t('widgets.generate.mossImageEngramStrengthHelp')}
+                label={t('widgets.generate.mossImageEngramStrength')}
+                marks={MOSS_IMAGE_ENGRAM_STRENGTH_MARKS}
+                max={MAX_MOSS_IMAGE_ENGRAM_STRENGTH}
+                min={0}
+                step={0.05}
+                value={settings.mossImageEngramStrength}
+                onChange={onEngramStrengthChange}
+              />
+            ) : null}
+          </Fragment>
         ))}
         {settings.animaInpaintAdapterModel && policy.slots.some((slot) => slot.key === 'animaInpaintAdapterModel') ? (
           <AnimaInpaintAdapterControls
@@ -158,6 +191,8 @@ export const GenerateComponentsSection = ({ draft, onCommit, selectedModel }: Ge
     </GenerateCollapsibleSection>
   );
 };
+
+const MOSS_IMAGE_ENGRAM_STRENGTH_MARKS = [0, 1, 2.5];
 
 /** The legacy slider spanned 0 to 2 with these stops; typed values may use the node's full range. */
 const ANIMA_INPAINT_ADAPTER_WEIGHT_MARKS = [0, 1, 2];

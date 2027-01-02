@@ -58,6 +58,7 @@ error del lector; si el archivo está incompleto o dañado, vuelve a descargarlo
 
 SenseNova solo admite el checkpoint BF16 original dividido en varios archivos. No se admiten las versiones FP8, INT8-ConvRot ni GGUF.
 
+- Los archivos únicos de **MOSS-TARD** (`lylogummy/MOSS-TARD-v1`, un finetune de MOSS-Image), densos e int8, se cargan y usan la tabla de engrams de artistas que incluyen. La tabla independiente `MossTard_v1_engrams_only_bf16.safetensors` es un embedding de MOSS-Image (consulta [MOSS-Image](/users-guide/models/local-models/moss-image/#moss-tard-artist-engrams)).
 - **int8** se refiere a las versiones `int8_convrot` (`int8_tensorwise`) de ComfyUI; en las GPU NVIDIA, [int8 Compute](/configuration/optimization/int8-compute/)
   las ejecuta en los núcleos tensoriales int8. **int4** se refiere a sus equivalentes empaquetados de 4 bits, `convrot_w4a4` e
   `int4_tensorwise`, que la mayoría de las versiones mezclan con capas int8. **nvfp4** y **fp8 escalado** se refieren a los formatos de checkpoint
@@ -320,7 +321,7 @@ de Meta y añade después tu token de HuggingFace en **API Keys**, en el Model M
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; también LoKR y LoHA; DoRA se rechaza) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; también CLIP-L/G; DoRA se rechaza; en modelos principales Diffusers, safetensors nativos y GGUF) | ✗ | |
 | Ideogram 4 | ✓ (archivos de ai-toolkit/ComfyUI, kohya y diffusers y carpetas Diffusers, también LoKR; DoRA se rechaza, LoHA no se reconoce; se aplica la escala de la cabecera de un archivo de diffusers, y se rechazan las cabeceras con `rank_pattern`/`alpha_pattern`, un `peft_type` que no sea LoRA o JSON mal formado) | ✗ | |
-| MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | |
+| MOSS-Image | ✓ (archivos de diffusers/PEFT, ComfyUI/ai-toolkit y kohya y carpetas Diffusers; también LyCORIS LoKr y LoHa y DoRA, como se indica en la página de la familia) | ✗ | tablas de engrams de artistas (embedding, con MOSS-TARD) |
 | SenseNova | ✗ | ✗ | |
 | CogView4 | ✗ | ✗ | |
 

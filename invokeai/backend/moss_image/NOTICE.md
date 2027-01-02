@@ -27,6 +27,35 @@ regions instead of compiling a whole draft; the differences are listed in the mo
 (`invokeai/app/services/shared/sqlite_migrator/migrations/migration_2026_10_28_add_moss_image_enhancer_system_prompt.py`)
 is derived from that skill's `SKILL.md` and `references/layout.md` at the same commit, under the same terms.
 
+`engram_triggers.py` and `engrams.py` port the artist trigger parser and the engram conditioning of
+GumGum10/ComfyUI-MossTard, https://github.com/GumGum10/ComfyUI-MossTard (files
+`mosstard_core/fuzzy_tokenizer.py` and `mosstard_core/engram_store.py`, commit
+`286d779d86850c5ee606e74428cd21ab7476f8ad`), which is licensed under the MIT License:
+
+    MIT License
+
+    Copyright (c) 2026 GumGum10 / lylogummy
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+The differences from the reference are listed in the two modules' docstrings.
+
 The remaining modules in this package are original InvokeAI code that drives the vendored model
 in InvokeAI invocations.
 

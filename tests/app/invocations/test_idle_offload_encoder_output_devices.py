@@ -167,7 +167,7 @@ def test_moss_image_conditioning_is_saved_on_cpu(monkeypatch):
 
     cpu_embeds = MagicMock(spec=torch.Tensor)
     gpu_embeds = _gpu_tensor_yielding(cpu_embeds)
-    monkeypatch.setattr(invocation, "_encode", lambda context: gpu_embeds)
+    monkeypatch.setattr(invocation, "_encode", lambda context, prompt: gpu_embeds)
 
     context = MagicMock()
     context.conditioning.save.return_value = "cond-name"

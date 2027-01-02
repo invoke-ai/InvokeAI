@@ -14,6 +14,7 @@ import { architectureCapabilitiesFixture } from '@features/models/core/architect
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { createExternalStoreCore, type ExternalStoreCore } from '@platform/state/externalStoreCore';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
+import { useInsideFieldLabel } from '@platform/ui/Field';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act, Fragment } from 'react';
@@ -127,8 +128,11 @@ const MainModelPicker = ({
   onChange,
   placeholder,
   value,
-}: GenerationModelSelectProps) =>
-  modelTypes.includes('external_image_generator') ? (
+}: GenerationModelSelectProps) => {
+  // The picker draws its field's inside label itself.
+  const label = useInsideFieldLabel()?.text;
+
+  return modelTypes.includes('external_image_generator') ? (
     <>
       {/* The trigger the card's "Choose another model" opens. */}
       <button id={id} data-main-picker-trigger="" type="button" onClick={mainPickerOpened}>
@@ -144,6 +148,7 @@ const MainModelPicker = ({
     <div
       aria-invalid={invalid}
       data-component-empty-label={emptyLabel}
+      data-component-label={label}
       data-component-placeholder={placeholder}
       data-component-types={modelTypes.join(',')}
       data-component-value={value ?? ''}
@@ -163,6 +168,7 @@ const MainModelPicker = ({
         ))}
     </div>
   );
+};
 const INITIAL_VALUES: Record<string, unknown> = {
   ...getDefaultGenerateSettings(MODEL as never),
   modelKey: MODEL.key,
@@ -447,6 +453,94 @@ describe('GenerateSettingsForm Anima inpaint adapter', () => {
       animaInpaintAdapterWeight: 0.6,
     });
     expect(sliderNamed(weightLabel).getAttribute('aria-disabled')).toBeNull();
+  });
+});
+
+describe('GenerateSettingsForm MOSS-Image artist engrams', () => {
+  const moss = (key: string, hasEngrams: boolean) =>
+    ({
+      ...MODEL,
+      base: 'moss-image',
+      format: 'checkpoint',
+      has_artist_engrams: hasEngrams,
+      key,
+      name: key,
+    }) as GenerationModelCatalogItem;
+  const embedded = moss('moss-tard', true);
+  const plain = moss('moss-base', false);
+  const table = {
+    base: 'moss-image',
+    key: 'engrams',
+    name: 'Engrams',
+    type: 'embedding',
+  } as GenerationModelCatalogItem;
+  const slot = () => host!.querySelector<HTMLElement>('[data-component-types="embedding"]');
+  const strengthLabel = 'widgets.generate.mossImageEngramStrength';
+  const hasStrength = () => host!.textContent?.includes(strengthLabel) ?? false;
+  /** The direct child of the components stack that holds `element`. */
+  const stackChild = (element: Element, stack: Element) => {
+    let child: Element | null = element;
+    while (child && child.parentElement !== stack) {
+      child = child.parentElement;
+    }
+    return child;
+  };
+  const selectModel = (model: GenerationModelCatalogItem) =>
+    settle(() => storedValues().patchSnapshot({ ...getDefaultGenerateSettings(model as never), modelKey: model.key }));
+
+  // The mocked `t` returns keys, as any locale but English would return other words than the policy's plain strings.
+  it("takes the picker's texts from the locale", async () => {
+    stableGroups.models.catalog = [MODEL, embedded, plain, table];
+    await renderAdapter(buildAdapter());
+    const field = () => slot()!.closest('[data-scope="field"]')!;
+
+    await selectModel(embedded);
+    expect(slot()?.getAttribute('data-component-label')).toBe('widgets.generate.mossImageEngramModel');
+    expect(field().textContent).toContain('widgets.generate.mossImageEngramModelHelp');
+    for (const attribute of ['data-component-placeholder', 'data-component-empty-label']) {
+      expect(slot()?.getAttribute(attribute)).toBe('widgets.generate.mossImageEngramEmbedded');
+    }
+
+    await selectModel(plain);
+    for (const attribute of ['data-component-placeholder', 'data-component-empty-label']) {
+      expect(slot()?.getAttribute(attribute)).toBe('common.none');
+    }
+  });
+
+  it('shows the strength only while a table applies', async () => {
+    stableGroups.models.catalog = [MODEL, embedded, plain, table];
+    await renderAdapter(buildAdapter());
+
+    await selectModel(embedded);
+    expect(hasStrength()).toBe(true);
+    // The strength sits directly under the table picker, not at the end of the section.
+    const picker = slot()!;
+    const strength = sliderNamed(strengthLabel);
+    let stack = picker.parentElement;
+    while (stack && !stack.contains(strength)) {
+      stack = stack.parentElement;
+    }
+    expect(stackChild(picker, stack!)?.nextElementSibling).toBe(stackChild(strength, stack!));
+
+    await selectModel(plain);
+    expect(hasStrength()).toBe(false);
+
+    await settle(() => storedValues().patchSnapshot({ mossImageEngramModel: table as never }));
+    expect(slot()?.getAttribute('data-component-value')).toBe(table.key);
+    expect(hasStrength()).toBe(true);
+  });
+
+  it('commits the strength from the keyboard', async () => {
+    stableGroups.models.catalog = [MODEL, embedded];
+    await renderAdapter(buildAdapter());
+    await selectModel(embedded);
+
+    await settle(() =>
+      sliderNamed(strengthLabel).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
+    );
+    await settle(flushGenerateDrafts);
+
+    expect(storedValues().getSnapshot().mossImageEngramStrength).toBeCloseTo(1.05);
   });
 });
 

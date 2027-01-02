@@ -15,6 +15,12 @@ Apache-2.0 (see ``NOTICE.md``). The local changes, and the only ones:
   device without float64 (MPS, through the added ``_supports_float64``), and moves only its float32
   result to the device. Every other device keeps the upstream on-device float64 path, bit for bit.
   Both places are marked with an ``# InvokeAI:`` comment.
+- ``MOSSImageTransformer.forward`` takes an optional ``encoder_attention_bias`` (float ``[B, S]``, aligned with
+  ``encoder_hidden_states``): an additive attention-logit bias on the text tokens as keys, as ComfyUI's
+  ``context_attention_bias`` does. It is threaded through ``_TextProjection``, ``_TextBlock``, ``_Block`` and
+  ``_attention`` as an optional ``attn_bias`` and reaches SDPA as ``attn_mask``: ``[1, 1, 1, L]`` in the text
+  refiner, zero-padded for the image tokens in the joint blocks. Without a bias no ``attn_mask`` is passed, so
+  that path and its numbers are unchanged. Every changed line carries an ``# InvokeAI:`` comment or sits under one.
 
 The module docstring still describes the upstream pipeline API, which this copy does not contain.
 Keep the file otherwise byte-identical to upstream: it is excluded from ``ruff format`` and keeps

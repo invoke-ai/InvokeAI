@@ -139,6 +139,7 @@ const createValues = (overrides: Partial<GenerateWidgetValues> = {}): GenerateWi
   qwen3VLEncoderModel: null,
   qwen3VLVisionTowerModel: null,
   qwen35EncoderModel: null,
+  mossImageEngramModel: null,
   animaInpaintAdapterModel: null,
   animaInpaintAdapterEnabled: true,
   animaInpaintAdapterWeight: 1,
@@ -179,6 +180,7 @@ const createValues = (overrides: Partial<GenerateWidgetValues> = {}): GenerateWi
   sensenovaTimestepShift: 3,
   qwenImageEncoderQuantization: 'none',
   mossImageUncondSkipLayers: [22],
+  mossImageEngramStrength: 1,
   referenceImages: [],
   scheduler: 'euler_a',
   seamlessXAxis: false,
@@ -1177,6 +1179,13 @@ describe('recall offered for a single recallable delta', () => {
       current: { model: mossImageModel },
       label: 'the MOSS-Image skip layers',
       metadata: { moss_image_uncond_skip_layers: [] },
+      models: [],
+      offered: true,
+    },
+    {
+      current: { model: mossImageModel },
+      label: 'the MOSS-Image engram strength',
+      metadata: { moss_image_engram_strength: 1.5 },
       models: [],
       offered: true,
     },
@@ -2433,7 +2442,7 @@ describe('Diffusers main that supplied its own VAE', () => {
     ['flux2', { variant: 'dev' }, ['mistralEncoderModel', 'vae']],
     ['krea-2', {}, ['qwen3VLEncoderModel', 'vae']],
     ['flux3', {}, ['qwen3VLEncoderModel', 'vae']],
-    ['moss-image', {}, ['qwen35EncoderModel', 'vae']],
+    ['moss-image', {}, ['mossImageEngramModel', 'qwen35EncoderModel', 'vae']],
     ['qwen-image-2-1', {}, ['qwen3VLEncoderModel', 'vae']],
     ['ernie-image', {}, ['mistralEncoderModel', 'vae']],
     ['ideogram-4', {}, ['ideogram4UnconditionalModel', 'qwen3VLEncoderModel', 'vae']],
@@ -3324,6 +3333,34 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(values.qwenVLEncoderModel).toBeNull();
       expect(values.vae).toBeNull();
     });
+
+    it.each([0, 2])(
+      'sets the engram strength a Refine upscale ran at over a panel at %s',
+      (mossImageEngramStrength) => {
+        const testCase = UPSCALE_CASES.find(({ label }) => label === 'moss-image')!;
+        const main = { ...testCase.main, has_artist_engrams: true };
+        const model = main as MainModelConfig;
+        const { installed, values: upscale } = valuesForCase({ ...testCase, main });
+        const metadata = compileUpscaleGraph(upscale, 'gallery', { useCpuNoise: true }).backendGraph.nodes
+          .core_metadata!;
+        const values = buildImageRecallSettings({
+          mayBeWorkflowRun: false,
+          currentValues: createValues({
+            model,
+            modelKey: model.key,
+            mossImageEngramStrength,
+          }),
+          image,
+          kind: 'all',
+          metadata,
+          models: [...installed],
+          supportedModels: [model],
+          vaeModels: [],
+        })!.values;
+
+        expect(values.mossImageEngramStrength).toBe(1);
+      }
+    );
 
     it('keeps the panel components of a Model only upscale, whose copy cannot say whether its source ran a workflow', () => {
       const { model, settings } = qwenImage;

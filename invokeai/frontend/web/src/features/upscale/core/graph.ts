@@ -21,7 +21,7 @@ import {
   toMetadataReferenceImage,
   toModelIdentifier,
 } from '@features/generation/graph';
-import { getDenoisingStartClipping } from '@features/generation/settings';
+import { DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH, getDenoisingStartClipping } from '@features/generation/settings';
 
 import type { UpscaleTileControlNet } from './settings';
 import type { CompiledUpscaleGraph, SpandrelModelConfig, UpscaleWidgetValues } from './types';
@@ -119,6 +119,10 @@ const addUpscaleMetadata = (
 
   const tileControlKind = upscaleArchitectureFor(settings.model)?.tileControlNet?.kind;
   const tileControlModel = Object.values(graph.nodes).find((node) => node.type === tileControlKind)?.control_model;
+  // The MOSS-Image loader gets a strength exactly when an artist engram table applies.
+  const engramStrength = Object.values(graph.nodes).find(
+    (node) => node.type === 'moss_image_model_loader'
+  )?.engram_strength;
   // FLUX calls this guidance, not CFG.
   const guidanceField =
     upscaleNegativePromptUsage(settings.model) === 'never'
@@ -135,6 +139,7 @@ const addUpscaleMetadata = (
     // Runs after the pipeline, so the graph already holds the LoRAs this architecture loads.
     loras: getLoadedLoras(graph),
     model: toModelIdentifier(settings.model),
+    ...(engramStrength === undefined ? {} : { moss_image_engram_strength: engramStrength }),
     rand_device: randDevice,
     scheduler: coerceUpscaleScheduler(settings.model, settings.scheduler),
     steps: settings.steps,
@@ -194,6 +199,9 @@ const toPipelineSettings = (settings: UpscaleWidgetValues, model: MainModelConfi
     componentSourceModel: null,
     loras: settings.loras,
     mistralEncoderModel: components.mistralEncoderModel,
+    // A MOSS-TARD checkpoint's own table applies at the default strength; Upscale offers no picker for it.
+    mossImageEngramModel: null,
+    mossImageEngramStrength: DEFAULT_MOSS_IMAGE_ENGRAM_STRENGTH,
     qwen35EncoderModel: components.qwen35EncoderModel,
     qwen3EncoderModel: components.qwen3EncoderModel,
     qwen3VLEncoderModel: components.qwen3VlEncoderModel,

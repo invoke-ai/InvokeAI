@@ -58,6 +58,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
 
 SenseNova केवल मूल, कई फ़ाइलों में विभाजित BF16 चेकपॉइंट का समर्थन करता है। FP8, INT8-ConvRot और GGUF संस्करण समर्थित नहीं हैं।
 
+- **MOSS-TARD** (`lylogummy/MOSS-TARD-v1`, MOSS-Image का एक finetune) की single files, dense और int8, load होती हैं और अपने साथ आई artist engram table इस्तेमाल करती हैं। अलग table `MossTard_v1_engrams_only_bf16.safetensors` MOSS-Image का embedding है (देखें [MOSS-Image](/users-guide/models/local-models/moss-image/#moss-tard-artist-engrams))।
 - **int8** का मतलब ComfyUI के `int8_convrot` (`int8_tensorwise`) builds हैं; NVIDIA GPUs पर [int8 Compute](/configuration/optimization/int8-compute/)
   उन्हें int8 tensor cores पर चलाता है। **int4** का मतलब उनके packed 4-bit समकक्ष हैं, `convrot_w4a4` और
   `int4_tensorwise`, जिन्हें ज़्यादातर builds int8 layers के साथ मिलाते हैं। **nvfp4** और **fp8 scaled** का मतलब ComfyUI के checkpoint
@@ -320,7 +321,7 @@ SAM 3 फ़ोल्डर अपनी `config.json` से पहचाना
 | ERNIE-Image | ✓ (ai-toolkit/ComfyUI, diffusers/PEFT; LoKR और LoHA भी, DoRA अस्वीकार किया जाता है) | ✗ | |
 | SD 3 / 3.5 | ✓ (diffusers, PEFT, SimpleTuner LyCORIS, kohya; CLIP-L/G भी; DoRA अस्वीकार किया जाता है; Diffusers, native safetensors और GGUF main models पर) | ✗ | |
 | Ideogram 4 | ✓ (ai-toolkit/ComfyUI, kohya और diffusers फ़ाइलें और Diffusers फ़ोल्डर, LoKR भी; DoRA अस्वीकार किया जाता है, LoHA पहचाना नहीं जाता; diffusers फ़ाइल के header का scale लागू होता है, और `rank_pattern`/`alpha_pattern`, non-LoRA `peft_type` या खराब JSON वाले header अस्वीकार किए जाते हैं) | ✗ | |
-| MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | |
+| MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit और kohya फ़ाइलें और Diffusers फ़ोल्डर; LyCORIS LoKr और LoHa और DoRA भी, जैसा family पेज पर बताया गया है) | ✗ | artist engram tables (embedding, MOSS-TARD के साथ) |
 | SenseNova | ✗ | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
