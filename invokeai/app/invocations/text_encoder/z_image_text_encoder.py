@@ -181,6 +181,7 @@ class ZImageTextEncoderInvocation(BaseInvocation):
                 text_input_ids.to(device),
                 attention_mask=prompt_mask,
                 output_hidden_states=True,
+                use_cache=False,
             )
 
             # Validate hidden_states output

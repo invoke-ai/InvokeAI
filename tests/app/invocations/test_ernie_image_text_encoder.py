@@ -80,13 +80,18 @@ class _LoadedModel:
 
 @pytest.mark.parametrize("prompt", ["a fox", ""])
 @pytest.mark.parametrize("build_encoder", [_standalone_encoder, _pipeline_encoder])
-def test_encodes_on_the_compute_device_with_the_weights_in_ram(build_encoder, prompt: str) -> None:
+def test_encodes_on_the_compute_device_with_the_weights_in_ram(
+    monkeypatch: pytest.MonkeyPatch, build_encoder, prompt: str
+) -> None:
     encoder = build_encoder().eval()
     apply_custom_layers_to_model(encoder)
     # "meta" stands in for an accelerator: like one, it refuses to compute with tensors from two devices.
     accelerator = torch.device("meta")
     CachedModelWithPartialLoad(encoder, accelerator).partial_load_to_vram(0)
     assert encoder.device.type == "cpu"  # what makes the encoder's own `.device` the wrong answer
+    # Without a KV cache transformers reads the position ids to tell packed sequences apart. "meta" has no values to
+    # read; the answer for one prompt is None.
+    monkeypatch.setattr("transformers.masking_utils.find_packed_sequence_indices", lambda position_ids: None)
 
     context = MagicMock()
     context.models.load.side_effect = [

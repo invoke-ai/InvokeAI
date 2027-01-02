@@ -11,35 +11,77 @@ The two stages are split across two functions because they are two models: the c
 prompt encode holds one of them on the device at a time.
 """
 
+from collections.abc import Mapping
+from typing import Optional, cast
+
 import torch
 
+from invokeai.backend.quantization.gguf.ggml_tensor import peak_ggml_linear_dequant_transient_bytes
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import LTX2ConditioningInfo
+from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
+from invokeai.backend.working_memory.fit import Line, off_line_reasons
+from invokeai.backend.working_memory.spec import EstimatorSpec, register
 
-# Fixed costs of each stage's own activations, beside the per-layer states both of them carry.
-# Measured on a W7900 (gfx1100, released int8 Gemma-4 and bf16 connectors) at 1024 tokens, as peak
-# *reserved* minus the model: the tower needs 1.92 GiB against 0.72 GiB of states, the connectors
-# 1.74 GiB against 0.36 GiB. The multipliers below count the copies each stage holds at once -- the
-# tower keeps every layer's output and then the stacked tensor, the connectors normalize, scale and
-# project the stack per modality -- and the bases cover the rest, with 16-26% margin.
-_TOWER_STATE_COPIES = 2
-_TOWER_BASE_BYTES = 1536 * 2**20
+# The connectors' own activations, beside the stacked states they carry. Measured on a W7900 (gfx1100, bf16 connectors)
+# at 1024 tokens, as peak *reserved* minus the model: 1.74 GiB against 0.36 GiB of states. The multiplier counts the
+# copies they hold at once (they normalize, scale and project the stack per modality), the base covers the rest, with
+# 26% margin.
 _CONNECTOR_STATE_COPIES = 4
 _CONNECTOR_BASE_BYTES = 768 * 2**20
 
 
-def estimate_tower_working_memory(text_encoder, max_sequence_length: int) -> int:
-    """Estimate the working memory for one Gemma-4 prompt encode.
+def _tower_terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) -> tuple[WorkingMemoryTerm, ...]:
+    weights = features["weights"]
+    return (
+        WorkingMemoryTerm.fitted("activations", f"k_{weights}", 1, values),
+        WorkingMemoryTerm.fitted("encode_base", f"b_{weights}", 1, values),
+        # Analytic: the dequantized copy of a GGUF tower's largest Linear, which depends on its quantization type. Zero
+        # for the others: what the int8 tower dequantizes is in the figure measured on it.
+        WorkingMemoryTerm("dequant_transient", cast(int, features["dequant_bytes"]), True),
+    )
 
-    Unlike the encoders every other architecture here runs, this one keeps *every* layer's hidden
-    state and then stacks them: at 48 layers, 3840 wide and 1024 tokens that is 368 MiB twice over,
-    which the cache would otherwise pack VRAM straight through.
+
+def _tower_line(features: Mapping[str, FeatureValue]) -> Optional[Line]:
+    """The tower's line, `int8` or `gguf`, over one prompt encode: the only size there is. A GGUF tower's demand includes
+    its dequantized copy, so its measurements check the line rather than fit it."""
+    weights = features.get("weights")
+    if not isinstance(weights, str):
+        return None
+    off_line = off_line_reasons(_tower_terms, features, LTX2_TEXT_TOWER_SPEC.coefficients)
+    return Line(weights, 1, not off_line, "-".join((weights, *off_line)))
+
+
+LTX2_TEXT_TOWER_SPEC = register(
+    EstimatorSpec(
+        id="ltx2.text_tower",
+        version=1,
+        coefficients=frozenset({"k_int8", "b_int8", "k_gguf", "b_gguf"}),
+        # The allocator decides most of what the encode takes beyond its tensors.
+        platform_keys=("conv_backend", "allocator"),
+        terms=_tower_terms,
+        line=_tower_line,
+    )
+)
+
+
+def estimate_tower_working_memory(text_encoder: torch.nn.Module, device: torch.device) -> WorkingMemoryEstimate:
+    """What encoding prompts one after the other with the Gemma-4 tower needs on `device`, its weights aside.
+
+    Unlike the encoders every other architecture here runs, this one keeps *every* layer's hidden state and then stacks
+    them: 368 MiB twice over, which the cache would otherwise pack VRAM straight through.
+
+    A constant per platform, in `invokeai/backend/working_memory/data/ltx2.json` with the points it was measured on. The
+    connectors fix the tower's depth and width, and every prompt is padded to `max_sequence_length`. The figures are for
+    its largest value and default, 1024 tokens; a shorter one needs less and reserves the same.
+
+    The weights decide which of two figures applies. A GGUF tower dequantizes each Linear into a new tensor per
+    forward, and under `cudaMallocAsync` the driver's pool grows well past what they take. A bf16 tower has no such
+    copies and reserves the int8 figure, which includes that tower's own. The figures cover a tower that is only partly
+    resident: that pool grows with the weights streamed through it too.
     """
-    config = getattr(text_encoder, "config", None)
-    layers = int(getattr(config, "num_hidden_layers", 48)) + 1
-    hidden = int(getattr(config, "hidden_size", 3840))
-    dtype = getattr(text_encoder, "dtype", torch.bfloat16)
-
-    return _TOWER_BASE_BYTES + _TOWER_STATE_COPIES * layers * max_sequence_length * hidden * dtype.itemsize
+    dequant_bytes = peak_ggml_linear_dequant_transient_bytes(text_encoder)
+    features: dict[str, FeatureValue] = {"weights": "gguf" if dequant_bytes else "int8", "dequant_bytes": dequant_bytes}
+    return LTX2_TEXT_TOWER_SPEC.estimate(features, device)
 
 
 def estimate_connector_working_memory(hidden_states: torch.Tensor) -> int:
@@ -82,6 +124,7 @@ def encode_hidden_states(
         input_ids=inputs.input_ids.to(device),
         attention_mask=attention_mask,
         output_hidden_states=True,
+        use_cache=False,
     )
     return torch.stack(outputs.hidden_states, dim=-1).flatten(2, 3), attention_mask
 

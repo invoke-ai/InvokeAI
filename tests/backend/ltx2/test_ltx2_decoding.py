@@ -6,10 +6,7 @@ import pytest
 import torch
 
 from invokeai.app.services.session_processor.session_processor_common import CanceledException
-from invokeai.backend.ltx2.text_conditioning import (
-    estimate_connector_working_memory,
-    estimate_tower_working_memory,
-)
+from invokeai.backend.ltx2.text_conditioning import estimate_connector_working_memory
 from invokeai.backend.ltx2.video_decoding import decode_audio_latents, decode_video_latents, scoped_ltx2_tiling
 from invokeai.backend.util.vae_working_memory import (
     estimate_audio_working_memory_ltx2,
@@ -219,19 +216,8 @@ def test_the_audio_reservation_is_a_line_in_the_clip_length() -> None:
     assert estimate_audio_working_memory_ltx2(12025) > 70 * 2**30
 
 
-def test_the_prompt_encode_reservations_cover_what_each_stage_holds() -> None:
-    """The Gemma tower is the only encoder here that keeps every layer's hidden state and then
-    stacks them, so its reservation has to follow the layer count and the padded length rather than
-    being a constant -- and the connectors then hold that whole stack again, per modality."""
-    tower = SimpleNamespace(config=SimpleNamespace(num_hidden_layers=48, hidden_size=3840), dtype=torch.bfloat16)
-
-    # Measured on a W7900 at 1024 tokens: 1.92 GiB for the tower, 1.74 GiB for the connectors.
-    at_1024 = estimate_tower_working_memory(tower, 1024)
-    assert at_1024 / 2**30 > 1.92
-    assert at_1024 > estimate_tower_working_memory(tower, 512)
-
-    smaller = SimpleNamespace(config=SimpleNamespace(num_hidden_layers=24, hidden_size=3840), dtype=torch.bfloat16)
-    assert estimate_tower_working_memory(smaller, 1024) < at_1024
-
+def test_the_connector_reservation_covers_what_they_hold() -> None:
+    """The connectors hold the tower's whole stack of hidden states again, per modality."""
+    # Measured on a W7900 at 1024 tokens: 1.74 GiB.
     states = torch.zeros(1, 1024, 3840 * 49, dtype=torch.bfloat16)
     assert estimate_connector_working_memory(states) / 2**30 > 1.74
