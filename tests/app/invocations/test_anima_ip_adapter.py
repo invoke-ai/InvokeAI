@@ -176,7 +176,7 @@ def _denoise(
 
     invocation = AnimaDenoiseInvocation.model_construct(
         latents=None, noise=None, denoise_mask=None, denoising_start=0.0, denoising_end=1.0, add_noise=True,
-        transformer=SimpleNamespace(transformer=transformer_id, loras=[]),
+        transformer=SimpleNamespace(transformer=transformer_id, loras=[], regional_loras=[]),
         positive_conditioning=AnimaConditioningField(conditioning_name="pos"),
         negative_conditioning=AnimaConditioningField(conditioning_name="neg"),
         guidance_scale=6.0, width=64, height=64, steps=steps, seed=0, control_lllite=None, scheduler=scheduler,

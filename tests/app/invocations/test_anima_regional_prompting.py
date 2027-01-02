@@ -107,7 +107,7 @@ def _run(
             AnimaConditioningField(conditioning_name="neg-region", mask=TensorField(tensor_name="neg-mask"))
         )
     invocation = AnimaDenoiseInvocation.model_construct(
-        transformer=SimpleNamespace(transformer=object(), loras=[]),
+        transformer=SimpleNamespace(transformer=object(), loras=[], regional_loras=[]),
         positive_conditioning=positive, negative_conditioning=negative, guidance_scale=cfg,
         width=32, height=16, steps=2, seed=0, scheduler=scheduler,
     )  # fmt: skip
