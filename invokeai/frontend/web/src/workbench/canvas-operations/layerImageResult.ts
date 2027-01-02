@@ -9,11 +9,20 @@ import type { SamInput, SamModel } from '@workbench/canvas-operations/samGraph';
 import { UtilityQueueError } from '@features/queue/utility';
 import { buildSamGraph, documentToExportLocalSamInput, isSamInputValid } from '@workbench/canvas-operations/samGraph';
 
+/** One detected object: its mask image cut to the painted area, and where it sits in the document. */
+export interface SelectedObject {
+  image: CanvasImageRef;
+  rect: Rect;
+  label: string | null;
+}
+
 export interface SelectObjectReadyResult {
   status: 'ready';
   image: CanvasImageRef;
   rect: Rect;
   guard: LayerExportGuard;
+  /** Detect mode only: the objects the union `image` is made of. */
+  objects?: readonly SelectedObject[];
 }
 
 export type SelectObjectRunResult =
@@ -23,13 +32,16 @@ export type SelectObjectRunResult =
     }
   | AdjustmentRefusal
   | { status: 'invalid-input' }
+  | { status: 'nothing-found' }
   | { status: 'dimension-mismatch'; message: string }
   | { status: 'failed'; message: string; code: SamSessionErrorCode };
 
 export interface SelectObjectRunnerDeps {
   exportSource(): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ height: number; imageName: string; width: number }>;
-  runGraph(options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'signal'>): Promise<UtilityGraphResult>;
+  runGraph(
+    options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'resultNodeIds' | 'signal'>
+  ): Promise<Pick<UtilityGraphResult, 'height' | 'imageName' | 'results' | 'width'>>;
 }
 
 const isAbortError = (error: unknown): boolean => error instanceof Error && error.name === 'AbortError';
@@ -125,6 +137,47 @@ const hasExactDimensions = (
   value.width === expected.width &&
   value.height === expected.height;
 
+/**
+ * The `crop_masks` result as document-space objects, or null when any part of it is wrong: a partial set of masks is
+ * never returned.
+ */
+const parseSelectedObjects = (result: unknown, source: Rect): SelectedObject[] | null => {
+  const output = result as { bounding_boxes?: unknown; collection?: unknown } | null | undefined;
+  const images = output?.collection;
+  const boxes = output?.bounding_boxes;
+  if (!Array.isArray(images) || !Array.isArray(boxes) || images.length !== boxes.length) {
+    return null;
+  }
+  const objects: SelectedObject[] = [];
+  for (const [index, box] of boxes.entries()) {
+    const imageName = (images[index] as { image_name?: unknown } | null)?.image_name;
+    const { label, x_max, x_min, y_max, y_min } = (box ?? {}) as Record<string, unknown>;
+    if (
+      typeof imageName !== 'string' ||
+      !imageName ||
+      !(label === undefined || label === null || typeof label === 'string') ||
+      !Number.isInteger(x_min) ||
+      !Number.isInteger(y_min) ||
+      !Number.isInteger(x_max) ||
+      !Number.isInteger(y_max)
+    ) {
+      return null;
+    }
+    const [left, top, right, bottom] = [x_min, y_min, x_max, y_max] as number[] as [number, number, number, number];
+    if (left < 0 || top < 0 || right <= left || bottom <= top || right > source.width || bottom > source.height) {
+      return null;
+    }
+    const width = right - left;
+    const height = bottom - top;
+    objects.push({
+      image: { height, imageName, width },
+      label: label ?? null,
+      rect: { height, width, x: source.x + left, y: source.y + top },
+    });
+  }
+  return objects;
+};
+
 export const processSelectObjectSource = async (
   options: ProcessSelectObjectSourceOptions
 ): Promise<SelectObjectRunResult> => {
@@ -153,6 +206,7 @@ export const processSelectObjectSource = async (
     const output = await options.runGraph({
       graph: built.graph,
       outputNodeId: built.outputNodeId,
+      ...(built.resultNodeIds ? { resultNodeIds: built.resultNodeIds } : {}),
       signal: options.signal,
     });
     if (options.signal?.aborted) {
@@ -164,6 +218,17 @@ export const processSelectObjectSource = async (
         status: 'dimension-mismatch',
       };
     }
+    let objects: SelectedObject[] | undefined;
+    if (built.resultNodeIds) {
+      const parsed = parseSelectedObjects(output.results?.[built.resultNodeIds[0]!], options.source.rect);
+      if (!parsed) {
+        return { code: 'no-output', message: 'The detected objects came back malformed.', status: 'failed' };
+      }
+      if (parsed.length === 0) {
+        return { status: 'nothing-found' };
+      }
+      objects = parsed;
+    }
     return {
       guard: options.source.guard,
       image: {
@@ -171,6 +236,7 @@ export const processSelectObjectSource = async (
         imageName: output.imageName,
         width: output.width,
       },
+      ...(objects ? { objects } : {}),
       rect: options.source.rect,
       status: 'ready',
     };

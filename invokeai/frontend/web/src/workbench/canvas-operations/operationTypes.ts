@@ -23,6 +23,8 @@ export type SamSessionErrorCode =
   | 'upload'
   | 'queue'
   | 'no-output'
+  /** Detection ran and found nothing above the minimum score; running the same input again finds nothing again. */
+  | 'nothing-found'
   | 'reconcile'
   | 'output-dimension'
   | 'decode'
@@ -36,12 +38,35 @@ export interface SamSessionError {
   code: SamSessionErrorCode;
   detail?: string;
 }
+/** An installed object detector, as graphs name it, with the classes it knows. */
+export interface ObjectDetectorRef {
+  key: string;
+  hash: string;
+  name: string;
+  base: string;
+  type: 'object_detector';
+  /** Null when the detector finds what a text describes instead of fixed classes. */
+  labels: readonly string[] | null;
+}
+export interface SamDetectInput {
+  type: 'detect';
+  detector: ObjectDetectorRef | null;
+  /** Classes picked from the detector's list; unused by a text detector. */
+  labels: readonly string[];
+  /** What a text detector looks for, commas between things; unused by a class detector. */
+  text: string;
+  scoreThreshold: number;
+  /** Trace each object's exact outline with Segment Anything instead of taking the detector's own mask. */
+  outline: boolean;
+}
 export type SamInput =
   | { type: 'prompt'; prompt: string }
-  | { type: 'visual'; includePoints: readonly Vec2[]; excludePoints: readonly Vec2[]; bbox?: Rect | null };
+  | { type: 'visual'; includePoints: readonly Vec2[]; excludePoints: readonly Vec2[]; bbox?: Rect | null }
+  | SamDetectInput;
 export type SamSessionInput =
   | SamVisualInput
-  | { type: 'prompt'; prompt: string; includePoints?: never; excludePoints?: never; bbox?: never };
+  | { type: 'prompt'; prompt: string; includePoints?: never; excludePoints?: never; bbox?: never }
+  | (SamDetectInput & { includePoints?: never; excludePoints?: never; bbox?: never });
 export interface SamSessionSnapshot {
   sourceRect: Rect;
   layerName: string;
@@ -53,6 +78,10 @@ export interface SamSessionSnapshot {
   applyPolygonRefinement: boolean;
   autoProcess: boolean;
   isolatedPreview: boolean;
+  /** Detect mode: add one mask per object, or one for all of them. Only decides how a result is added. */
+  separateObjects: boolean;
+  /** How many objects the detect preview holds; null without one. */
+  objectCount: number | null;
   status:
     | 'ready'
     | 'scheduled'

@@ -9,9 +9,9 @@ import type {
 import type { SamSessionError, SamSessionErrorCode } from '@workbench/canvas-operations/operationTypes';
 import type { SamInput, SamModel } from '@workbench/canvas-operations/samGraph';
 
-import { isSamDocumentInputValid } from '@workbench/canvas-operations/samGraph';
+import { carryDetectLabels, isSamDocumentInputValid } from '@workbench/canvas-operations/samGraph';
 
-import type { SelectObjectPreparedSource, SelectObjectReadyResult } from './layerImageResult';
+import type { SelectedObject, SelectObjectPreparedSource, SelectObjectReadyResult } from './layerImageResult';
 
 import { prepareSelectObjectSource, processSelectObjectSource } from './layerImageResult';
 
@@ -33,6 +33,8 @@ export interface SelectObjectSessionPreview<T> {
   isolated: boolean;
   rect: Rect;
   sourceImageName: string;
+  /** Detect mode only: the objects the union `image` is made of. */
+  objects?: readonly SelectedObject[];
 }
 
 export interface SelectObjectSessionState<T> {
@@ -42,6 +44,7 @@ export interface SelectObjectSessionState<T> {
   applyPolygonRefinement: boolean;
   autoProcess: boolean;
   isolatedPreview: boolean;
+  separateObjects: boolean;
   status: SelectObjectSessionStatus;
   error: SamSessionError | null;
   /** A `process()` asked for while a run's error showed is still in flight (see `SamSessionSnapshot.retrying`). */
@@ -61,6 +64,7 @@ const SAM_ERROR_FROM_RUN: Record<SamSessionErrorCode, boolean> = {
   locked: false,
   'no-output': true,
   'not-ready': true,
+  'nothing-found': false,
   'output-dimension': true,
   queue: true,
   reconcile: true,
@@ -80,7 +84,9 @@ export interface SelectObjectSessionDeps<T> {
   controller: CanvasOperationController;
   exportSource(): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ height: number; imageName: string; width: number }>;
-  runGraph(options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'signal'>): Promise<UtilityGraphResult>;
+  runGraph(
+    options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'resultNodeIds' | 'signal'>
+  ): Promise<Pick<UtilityGraphResult, 'height' | 'imageName' | 'results' | 'width'>>;
   decodePreview(result: SelectObjectReadyResult, signal: AbortSignal): Promise<T>;
   publishPreview(preview: SelectObjectSessionPreview<T>): undefined;
   cleanupPreview(): void;
@@ -99,12 +105,12 @@ export type SelectObjectSessionProcessResult = CanvasOperationRunResult | 'dedup
 export type SelectObjectSessionChanges<T> = Partial<
   Pick<
     SelectObjectSessionState<T>,
-    'applyPolygonRefinement' | 'autoProcess' | 'input' | 'invert' | 'isolatedPreview' | 'model'
+    'applyPolygonRefinement' | 'autoProcess' | 'input' | 'invert' | 'isolatedPreview' | 'model' | 'separateObjects'
   >
 > & {
   /**
-   * Switches between visual and prompt input: the current input is kept aside and the requested type's last input (or
-   * an empty one) comes back. An explicit `input` in the same update wins; one of the other type is a switch too.
+   * Switches between visual, prompt and detect input: the current input is kept aside and the requested type's last
+   * input (or an empty one) comes back. An explicit `input` in the same update wins; one of the other type is a switch too.
    */
   inputType?: SamInput['type'];
 };
@@ -123,6 +129,7 @@ export interface SelectObjectSession<T> {
 type StashedSamInputs = { [K in SamInput['type']]?: Extract<SamInput, { type: K }> };
 
 const EMPTY_INPUTS: Required<StashedSamInputs> = {
+  detect: { detector: null, labels: [], outline: false, scoreThreshold: 0.4, text: '', type: 'detect' },
   prompt: { prompt: '', type: 'prompt' },
   visual: { bbox: null, excludePoints: [], includePoints: [], type: 'visual' },
 };
@@ -137,11 +144,27 @@ const defaultState = <T>(autoProcess: boolean): SelectObjectSessionState<T> => (
   model: 'segment-anything-2-large',
   preview: null,
   retrying: false,
+  separateObjects: true,
   sourceGuard: null,
   status: 'ready',
 });
 
+/** Detected objects are always shown over the image: a cut-out would hide what the detector missed. */
+const isPreviewIsolated = <T>(state: SelectObjectSessionState<T>): boolean =>
+  state.input.type !== 'detect' && state.isolatedPreview;
+
 const stableInputHash = <T>(state: SelectObjectSessionState<T>): string => {
+  if (state.input.type === 'detect') {
+    const { detector, labels, outline, scoreThreshold, text } = state.input;
+    return JSON.stringify([
+      'detect',
+      detector ? [detector.key, detector.hash] : null,
+      detector?.labels === null ? text.trim() : [...labels].sort(),
+      scoreThreshold,
+      // The detect graph never inverts, and Segment Anything only takes part while tracing outlines.
+      outline ? state.model : null,
+    ]);
+  }
   const input =
     state.input.type === 'prompt'
       ? ['prompt', state.input.prompt.trim()]
@@ -187,6 +210,9 @@ const getProcessedSourceError = (
 ): SamSessionError => {
   if (result.status === 'invalid-input') {
     return { code: 'invalid' };
+  }
+  if (result.status === 'nothing-found') {
+    return { code: 'nothing-found' };
   }
   if (result.status === 'dimension-mismatch') {
     return withDetail('output-dimension', result.message);
@@ -387,7 +413,8 @@ export const createSelectObjectSession = <T>(options: CreateSelectObjectSessionO
               image: processed.image,
               inputHash: hash,
               previewId: token,
-              isolated: requestState.isolatedPreview,
+              isolated: isPreviewIsolated(requestState),
+              ...(processed.objects ? { objects: processed.objects } : {}),
               rect: processed.rect,
               sourceImageName: preparedSource.imageName,
             } satisfies SelectObjectSessionPreview<T>;
@@ -402,8 +429,8 @@ export const createSelectObjectSession = <T>(options: CreateSelectObjectSessionO
           if (!isGuardCurrent(preview.guard)) {
             throw new DOMException('Select Object preview became stale.', 'AbortError');
           }
-          const publishedPreview =
-            preview.isolated === state.isolatedPreview ? preview : { ...preview, isolated: state.isolatedPreview };
+          const isolated = isPreviewIsolated(state);
+          const publishedPreview = preview.isolated === isolated ? preview : { ...preview, isolated };
           deps.publishPreview(publishedPreview);
           lastPublishedHash = hash;
           publishState({
@@ -593,30 +620,44 @@ export const createSelectObjectSession = <T>(options: CreateSelectObjectSessionO
       !('input' in requested)
         ? { ...requested, input: stashedInputs[inputType] ?? EMPTY_INPUTS[inputType] }
         : requested;
+      // Another detector keeps only the picked classes it has too; without one the picks wait for the next.
+      const nextInput = changes.input;
+      if (
+        nextInput?.type === 'detect' &&
+        state.input.type === 'detect' &&
+        nextInput.detector &&
+        nextInput.detector !== state.input.detector
+      ) {
+        changes.input = { ...nextInput, labels: carryDetectLabels(nextInput.labels, nextInput.detector) };
+      }
       // Any switch of input type keeps the outgoing input, an explicit cross-type input included.
       if (changes.input && changes.input.type !== state.input.type) {
         stashedInputs = { ...stashedInputs, [state.input.type]: state.input };
       }
+      const input = changes.input ?? state.input;
+      const usesInvert = input.type !== 'detect';
+      const usesSam = input.type !== 'detect' || input.outline;
       const processingChanged =
         ('input' in changes && changes.input !== state.input) ||
-        ('model' in changes && changes.model !== state.model) ||
-        ('invert' in changes && changes.invert !== state.invert) ||
-        ('applyPolygonRefinement' in changes && changes.applyPolygonRefinement !== state.applyPolygonRefinement);
-      const isolationChanged = 'isolatedPreview' in changes && changes.isolatedPreview !== state.isolatedPreview;
+        (usesSam && 'model' in changes && changes.model !== state.model) ||
+        (usesInvert && 'invert' in changes && changes.invert !== state.invert) ||
+        (input.type !== 'detect' &&
+          'applyPolygonRefinement' in changes &&
+          changes.applyPolygonRefinement !== state.applyPolygonRefinement);
       if (processingChanged) {
         invalidateProcessingState();
       }
+      const isolated = isPreviewIsolated({ ...state, ...changes });
       const preview =
-        isolationChanged && state.preview
-          ? { ...state.preview, isolated: changes.isolatedPreview ?? state.isolatedPreview }
-          : state.preview;
-      if (preview && preview !== state.preview) {
+        state.preview && state.preview.isolated !== isolated ? { ...state.preview, isolated } : state.preview;
+      if (!processingChanged && preview && preview !== state.preview) {
         deps.publishPreview(preview);
       }
       publishState({
         ...state,
         ...changes,
-        error: null,
+        // A change the run does not depend on leaves what it reported standing.
+        error: processingChanged ? null : state.error,
         preview: processingChanged ? null : preview,
         status: processingChanged ? 'ready' : state.status,
       });

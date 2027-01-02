@@ -262,6 +262,38 @@ starter models करते हैं, उसे किसी नाम की �
 - Diffusers `AutoencoderTiny` फ़ोल्डर (उदाहरण के लिए पूरी `madebyollin/taesdxl` repository) VAE के रूप में
   इंस्टॉल होता है और previews के लिए इस्तेमाल नहीं होता। इसकी जगह single file इंस्टॉल करें।
 
+## Object detection
+
+**Detect Objects** workflow node किसी इमेज में objects ढूँढता है और उनके bounding boxes और एक mask लौटाता है। Detector को
+Hugging Face फ़ोल्डर के रूप में इंस्टॉल करें।
+
+| Detector | क्या ढूँढता है | Output | फ़ोल्डर | Single file, GGUF, quantized |
+|---|---|---|---|---|
+| D-FINE | वे classes जिन पर उसे train किया गया | boxes | ✓ | ✗ |
+| RF-DETR | वे classes जिन पर उसे train किया गया | boxes | ✓ | ✗ |
+| RF-DETR Seg | वे classes जिन पर उसे train किया गया | boxes और outlines | ✓ | ✗ |
+| Grounding DINO | जो `labels` के text में बताया गया है | boxes | ✓ | ✗ |
+
+Canvas इन्हीं detectors का उपयोग **Detect** वाले **Select object** में करता है; [Canvas गाइड](/users-guide/canvas/canvas-guide/#filters-and-object-selection) देखें।
+
+- D-FINE और RF-DETR की classes तय होती हैं। `labels` में उनके सटीक नाम comma से अलग करके लिखें, अक्षरों के case से फ़र्क
+  नहीं पड़ता; खाली होने का मतलब है सभी classes। अनजान नाम को ज्ञात नामों की सूची के साथ अस्वीकार कर दिया जाता है। जिस
+  नाम में खुद comma हो, उसे अकेले नहीं चुना जा सकता।
+- `tinylens/face-hand-person-detector-base`, जो एक D-FINE model है, चेहरे, हाथ और लोग ढूँढता है। `face` prompt के साथ
+  Grounding DINO जानवरों को भी बताता है; यह model ऐसा बहुत कम करता है। इसके model card में drawings और anime के लिए कोई
+  माप नहीं है। COCO पर train किए गए models `person` को पहचानते हैं, पर चेहरों या हाथों को नहीं।
+- Grounding DINO `labels` के हर term के लिए एक अलग pass चलाता है, इसलिए ज़्यादा terms में ज़्यादा समय लगता है।
+- किसी object की outline केवल RF-DETR Seg देता है। बाकी हर detector के साथ mask एक भरा हुआ rectangle होता है। सटीक mask
+  के लिए `bounding_boxes` को **Segment Anything** node से जोड़ें।
+- **Max Objects** सबसे ऊँचे score से शुरू करके केवल उतने objects रखता है (0 सभी रखता है)। **Separate Masks** चालू होने पर node `masks` में हर object का एक अलग mask भी लौटाता है, और **Crop Masks** node हर mask को उसके painted हिस्से तक काटकर इमेज के रूप में सेव करता है।
+- quantized weights वाला, अपनी processor फ़ाइलों के बिना या safetensors weights के बिना फ़ोल्डर एक संदेश के साथ अस्वीकार
+  कर दिया जाता है। `rfdetr` package की `.pth` फ़ाइलें समर्थित नहीं हैं।
+- starter models में शामिल detectors Apache-2.0 हैं। RF-DETR के detection models XL, 2XL, Atto, Femto और Pico Roboflow के
+  PML 1.0 के तहत हैं, और Objects365 पर train किए गए D-FINE models पर उस dataset की शर्तें लागू हो सकती हैं। व्यावसायिक
+  उपयोग से पहले model का पेज देखें।
+- **Grounding DINO (Text Prompt Object Detection)** node अब भी काम करता है, पर deprecated है और पहली बार उपयोग पर model की
+  अपनी अलग कॉपी डाउनलोड करता है। canvas का **Select object**, **Prompt** के साथ, अब भी इसी node का उपयोग करता है।
+
 ## Upscalers
 
 | Upscaler | Diffusers | Single file (bf16) | int8 | GGUF | TorchAO FP8 |

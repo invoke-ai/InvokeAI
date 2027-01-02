@@ -720,6 +720,7 @@ class BoundingBoxField(BoundingBox):
         description="The score associated with the bounding box. In the range [0, 1]. This value is typically set "
         "when the bounding box was produced by a detector and has an associated confidence score.",
     )
+    label: Optional[str] = Field(default=None, description="What the detector found in the box.")
 
 
 class MetadataField(RootModel[dict[str, Any]]):

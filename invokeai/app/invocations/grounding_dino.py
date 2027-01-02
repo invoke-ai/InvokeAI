@@ -1,17 +1,17 @@
-from pathlib import Path
 from typing import Literal
 
 import torch
 from PIL import Image
-from transformers import pipeline
-from transformers.pipelines import ZeroShotObjectDetectionPipeline
 
-from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
+from invokeai.app.invocations.baseinvocation import BaseInvocation, Classification, invocation
 from invokeai.app.invocations.fields import BoundingBoxField, ImageField, InputField
 from invokeai.app.invocations.primitives import BoundingBoxCollectionOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.image_util.grounding_dino.detection_result import DetectionResult
-from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import GroundingDinoPipeline
+from invokeai.backend.image_util.grounding_dino.grounding_dino_pipeline import (
+    GroundingDinoPipeline,
+    load_grounding_dino,
+)
 
 GroundingDinoModelKey = Literal["grounding-dino-tiny", "grounding-dino-base"]
 GROUNDING_DINO_MODEL_IDS: dict[GroundingDinoModelKey, str] = {
@@ -26,9 +26,12 @@ GROUNDING_DINO_MODEL_IDS: dict[GroundingDinoModelKey, str] = {
     tags=["prompt", "object detection"],
     category="segmentation",
     version="1.0.0",
+    classification=Classification.Deprecated,
 )
 class GroundingDinoInvocation(BaseInvocation):
-    """Runs a Grounding DINO model. Performs zero-shot bounding-box object detection from a text prompt."""
+    """Runs a Grounding DINO model. Performs zero-shot bounding-box object detection from a text prompt.
+
+    Deprecated: use Detect Objects, which runs an installed model and also returns a mask."""
 
     # Reference:
     # - https://arxiv.org/pdf/2303.05499
@@ -68,20 +71,6 @@ class GroundingDinoInvocation(BaseInvocation):
             )
         return BoundingBoxCollectionOutput(collection=bounding_boxes)
 
-    @staticmethod
-    def _load_grounding_dino(model_path: Path):
-        grounding_dino_pipeline = pipeline(
-            model=str(model_path),
-            task="zero-shot-object-detection",
-            device="cpu",
-            local_files_only=True,
-            # TODO(ryand): Setting the torch_dtype here doesn't work. Investigate whether fp16 is supported by the
-            # model, and figure out how to make it work in the pipeline.
-            # torch_dtype=TorchDevice.choose_torch_dtype(),
-        )
-        assert isinstance(grounding_dino_pipeline, ZeroShotObjectDetectionPipeline)
-        return GroundingDinoPipeline(grounding_dino_pipeline)
-
     def _detect(
         self,
         context: InvocationContext,
@@ -95,7 +84,7 @@ class GroundingDinoInvocation(BaseInvocation):
         labels = [label if label.endswith(".") else label + "." for label in labels]
 
         with context.models.load_remote_model(
-            source=GROUNDING_DINO_MODEL_IDS[self.model], loader=GroundingDinoInvocation._load_grounding_dino
+            source=GROUNDING_DINO_MODEL_IDS[self.model], loader=load_grounding_dino
         ) as detector:
             assert isinstance(detector, GroundingDinoPipeline)
             return detector.detect(image=image, candidate_labels=labels, threshold=threshold)

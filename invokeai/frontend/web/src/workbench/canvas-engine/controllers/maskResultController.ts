@@ -8,13 +8,14 @@ import {
   DEFAULT_INPAINT_MASK_FILL,
   nextInpaintMaskName,
   nextMaskFillColor,
+  nextNumberedName,
   nextRegionalGuidanceName,
 } from '@workbench/canvas-engine/document/layerFactories';
 import { collectHistoryMediaRefs, HISTORY_ENTRY_OVERHEAD_BYTES } from '@workbench/canvas-engine/history/history';
 
 import type { CanvasMutationContext } from './mutationContext';
 
-import { addLayerStep, guardedResultRefusal, layerEditRefusal, removeLayerStep } from './editSteps';
+import { addLayersStep, guardedResultRefusal, layerEditRefusal, removeLayersStep } from './editSteps';
 
 export type {
   CommitMaskImageResult,
@@ -39,7 +40,13 @@ export interface MaskResultControllerOptions {
   >;
 }
 
-/** Converts a guarded object-selection result into a structural mask layer. */
+/** "face" → "Face 1", numbered against the names already taken. */
+const maskNameFrom = (label: string | undefined, fallback: string, names: readonly string[]): string => {
+  const prefix = label?.trim();
+  return prefix ? nextNumberedName(`${prefix.charAt(0).toUpperCase()}${prefix.slice(1)}`, names) : fallback;
+};
+
+/** Converts a guarded object-selection result into structural mask layers. */
 export class MaskResultController {
   constructor(private readonly options: MaskResultControllerOptions) {}
 
@@ -76,47 +83,54 @@ export class MaskResultController {
     }
     const layers = getDocumentLeaves(document);
     const names = layers.map((layer) => layer.name);
-    const layerId = o.ctx.createLayerId();
-    const layer =
-      options.target === 'inpaint_mask'
-        ? createInpaintMaskFromImage({
-            fill: { ...DEFAULT_INPAINT_MASK_FILL, color: nextMaskFillColor('inpaint_mask', 0, layers) },
-            id: layerId,
-            image: options.image,
-            name: nextInpaintMaskName(names),
-            rect: options.rect,
-          })
-        : createRegionalGuidanceFromImage({
-            fill: {
-              color: nextMaskFillColor('regional_guidance', 0, layers),
-              style: 'solid',
-            },
-            id: layerId,
-            image: options.image,
-            name: nextRegionalGuidanceName(names),
-            rect: options.rect,
-          });
+    const added = options.images.map(({ image, name, rect }, index) => {
+      const id = o.ctx.createLayerId();
+      const layer =
+        options.target === 'inpaint_mask'
+          ? createInpaintMaskFromImage({
+              fill: { ...DEFAULT_INPAINT_MASK_FILL, color: nextMaskFillColor('inpaint_mask', index, layers) },
+              id,
+              image,
+              name: maskNameFrom(name, nextInpaintMaskName(names), names),
+              rect,
+            })
+          : createRegionalGuidanceFromImage({
+              fill: { color: nextMaskFillColor('regional_guidance', index, layers), style: 'solid' },
+              id,
+              image,
+              name: maskNameFrom(name, nextRegionalGuidanceName(names), names),
+              rect,
+            });
+      names.push(layer.name);
+      return layer;
+    });
+    const layerId = added[0]!.id;
     const selectedLayerId = document.selectedLayerId;
-    const anchor = o.ctx.captureInsertionAnchor(layer.type, liveLayer.id);
+    const anchor = o.ctx.captureInsertionAnchor(options.target, liveLayer.id);
     const txn = o.ctx.begin({ historyBytes: HISTORY_ENTRY_OVERHEAD_BYTES, owner });
     if (!('publish' in txn)) {
       return Promise.resolve({ status: layerEditRefusal(txn.status) });
     }
     try {
-      const added = () =>
-        addLayerStep(o.ctx, layer, anchor, null, { persist: false, previousSelectedLayerId: selectedLayerId });
-      const result = txn.publish(
-        options.target === 'inpaint_mask' ? 'Create inpaint mask from object' : 'Create region from object',
-        added(),
-        {
-          bytes: HISTORY_ENTRY_OVERHEAD_BYTES,
-          heldAssetRefs: collectHistoryMediaRefs(layer),
-          redo: () => o.ctx.applyStep(added()),
-          undo: () => o.ctx.applyStep(removeLayerStep(layerId, selectedLayerId)),
-        }
-      );
+      const add = () => addLayersStep(added, anchor, selectedLayerId);
+      const single =
+        options.target === 'inpaint_mask' ? 'Create inpaint mask from object' : 'Create region from object';
+      const several =
+        options.target === 'inpaint_mask' ? 'Create inpaint masks from objects' : 'Create regions from objects';
+      const result = txn.publish(added.length === 1 ? single : several, add(), {
+        bytes: HISTORY_ENTRY_OVERHEAD_BYTES,
+        heldAssetRefs: collectHistoryMediaRefs(...added),
+        redo: () => o.ctx.applyStep(add()),
+        undo: () =>
+          o.ctx.applyStep(
+            removeLayersStep(
+              added.map(({ id }) => id),
+              selectedLayerId
+            )
+          ),
+      });
       if (result.status === 'committed') {
-        advanceMaskFillColors(layer.type);
+        advanceMaskFillColors(options.target, added.length);
         return Promise.resolve({ layerId, status: 'committed' });
       }
       return Promise.resolve({ status: guardedResultRefusal(result) });

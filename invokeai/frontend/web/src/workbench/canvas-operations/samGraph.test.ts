@@ -2,7 +2,15 @@ import type { BackendGraphEdgeContract } from '@workbench/graphContracts';
 
 import { describe, expect, it } from 'vitest';
 
-import { buildSamGraph, documentToExportLocalSamInput, isSamDocumentInputValid, isSamInputValid } from './samGraph';
+import {
+  buildSamGraph,
+  carryDetectLabels,
+  documentToExportLocalSamInput,
+  isSamDocumentInputValid,
+  isSamInputValid,
+  pickDefaultObjectDetector,
+  resolveObjectDetector,
+} from './samGraph';
 
 const edge = (
   sourceNodeId: string,
@@ -355,5 +363,119 @@ describe('documentToExportLocalSamInput', () => {
 
     expect(converted).toEqual({ bbox: null, excludePoints: [], includePoints: [], type: 'visual' });
     expect(isSamInputValid(converted)).toBe(false);
+  });
+});
+
+const detector = {
+  base: 'any',
+  hash: 'h',
+  key: 'k',
+  labels: ['face', 'Hand'],
+  name: 'Faces',
+  type: 'object_detector',
+} as const;
+const detectInput = {
+  detector,
+  labels: ['face', 'Hand'],
+  outline: false,
+  scoreThreshold: 0.4,
+  text: '',
+  type: 'detect',
+} as const;
+const buildDetect = (input: Parameters<typeof buildSamGraph>[0]['input']) =>
+  buildSamGraph({
+    // Off, as the other modes leave it: detect refines its outlines anyway.
+    applyPolygonRefinement: false,
+    imageName: 'source.png',
+    input,
+    invert: true,
+    model: 'segment-anything-huge',
+  });
+
+describe('buildSamGraph in detect mode', () => {
+  const identifier = { base: 'any', hash: 'h', key: 'k', name: 'Faces', type: 'object_detector' };
+
+  it('takes the detector masks without outlines and never inverts', () => {
+    const { graph, outputNodeId, resultNodeIds } = buildDetect(detectInput);
+
+    expect(outputNodeId).toBe('sam-output');
+    expect(resultNodeIds).toEqual(['sam-objects']);
+    expect(graph.nodes['sam-segment']).toBeUndefined();
+    expect(graph.nodes['sam-detect']).toMatchObject({
+      labels: 'face, Hand',
+      max_objects: 32,
+      score_threshold: 0.4,
+      separate_masks: true,
+      type: 'detect_objects',
+    });
+    expect(graph.nodes['sam-detect']!.model).toEqual(identifier);
+    expect(graph.nodes['sam-output']!.invert).toBe(false);
+    expect(graph.edges).toEqual([
+      edge('sam-source', 'image', 'sam-detect', 'image'),
+      edge('sam-detect', 'mask', 'sam-output', 'mask'),
+      edge('sam-detect', 'masks', 'sam-objects', 'masks'),
+      edge('sam-detect', 'bounding_boxes', 'sam-objects', 'bounding_boxes'),
+      edge('sam-source', 'image', 'sam-objects', 'image'),
+    ]);
+  });
+
+  it('traces outlines with Segment Anything from the detected boxes', () => {
+    const { graph } = buildDetect({ ...detectInput, outline: true });
+
+    expect(graph.nodes['sam-detect']!.separate_masks).toBe(false);
+    expect(graph.nodes['sam-segment']).toMatchObject({
+      apply_polygon_refinement: true,
+      mask_filter: 'all',
+      model: 'segment-anything-huge',
+      separate_masks: true,
+    });
+    expect(graph.edges).toEqual([
+      edge('sam-source', 'image', 'sam-detect', 'image'),
+      edge('sam-source', 'image', 'sam-segment', 'image'),
+      edge('sam-detect', 'bounding_boxes', 'sam-segment', 'bounding_boxes'),
+      edge('sam-segment', 'mask', 'sam-output', 'mask'),
+      edge('sam-segment', 'masks', 'sam-objects', 'masks'),
+      edge('sam-detect', 'bounding_boxes', 'sam-objects', 'bounding_boxes'),
+      edge('sam-source', 'image', 'sam-objects', 'image'),
+    ]);
+  });
+
+  it('sends the typed text to a text detector', () => {
+    const input = { ...detectInput, detector: { ...detector, labels: null }, labels: [], text: ' face, hand ' };
+
+    expect(buildDetect(input).graph.nodes['sam-detect']!.labels).toBe('face, hand');
+  });
+
+  it.each([
+    ['no detector', { ...detectInput, detector: null }],
+    ['no picked class, which would mean every class', { ...detectInput, labels: [] }],
+    ['blank text', { ...detectInput, detector: { ...detector, labels: null }, text: ' , . ' }],
+  ])('is invalid with %s', (_name, input) => {
+    expect(isSamDocumentInputValid(input)).toBe(false);
+    expect(() => buildDetect(input)).toThrow();
+  });
+});
+
+describe('object detector choice', () => {
+  const model = (key: string, name: string, labels: string[] | null) =>
+    ({ base: 'any', hash: 'h', key, labels, name, type: 'object_detector' }) as never;
+
+  it('defaults to the first by name with a class list, else the first', () => {
+    const text = model('t', 'Alpha', null);
+    expect(pickDefaultObjectDetector([model('z', 'Zeta', ['a']), text, model('b', 'Beta', ['b'])])?.key).toBe('b');
+    expect(pickDefaultObjectDetector([model('z', 'Zeta', null), text])?.key).toBe('t');
+    expect(pickDefaultObjectDetector([])).toBeNull();
+  });
+
+  it('keeps the same detector object until its record changes, and drops an uninstalled one', () => {
+    const record = model('k', 'Faces', ['face', 'Hand']);
+    expect(resolveObjectDetector(detector, [record])).toBe(detector);
+    expect(resolveObjectDetector(detector, [model('k', 'Faces', ['face'])])?.labels).toEqual(['face']);
+    expect(resolveObjectDetector(detector, [])).toBeNull();
+  });
+
+  it('carries picked classes over by name, in the new spelling', () => {
+    expect(carryDetectLabels(['Face', 'dog'], detector)).toEqual(['face']);
+    expect(carryDetectLabels(['face'], { ...detector, labels: null })).toEqual([]);
   });
 });

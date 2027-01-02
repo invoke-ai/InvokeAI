@@ -17,6 +17,8 @@ export interface SegmentedControlOption {
 export interface SegmentedControlProps extends Omit<SegmentGroup.RootProps, 'onChange' | 'onValueChange' | 'value'> {
   ariaLabel?: string;
   disabled?: boolean;
+  /** Segments start from their text width, for labels too unequal to share a narrow pane equally. */
+  isContentSized?: boolean;
   /** Default true: the control fills its container, split into equal segments. */
   isFullWidth?: boolean;
   onChange: (value: string) => void;
@@ -28,6 +30,7 @@ export interface SegmentedControlProps extends Omit<SegmentGroup.RootProps, 'onC
 export const SegmentedControl = ({
   ariaLabel,
   disabled,
+  isContentSized = false,
   isFullWidth = true,
   onChange,
   options,
@@ -57,10 +60,10 @@ export const SegmentedControl = ({
         <SegmentGroup.Item
           key={option.value}
           disabled={option.disabled}
-          flex={isFullWidth ? '1' : undefined}
+          flex={isFullWidth ? (isContentSized ? '1 1 auto' : '1') : undefined}
           justifyContent={isFullWidth ? 'center' : undefined}
           minW={isFullWidth ? '0' : undefined}
-          px={option.icon ? '0' : undefined}
+          px={option.icon ? '0' : isContentSized ? '1.5' : undefined}
           value={option.value}
         >
           {option.icon ? (

@@ -151,6 +151,7 @@ export const PropertyGroup = ({
 export const PropertySegmentedRow = <Value extends string>({
   describedBy,
   disabled,
+  isContentSized,
   label,
   onValueChange,
   options,
@@ -158,6 +159,7 @@ export const PropertySegmentedRow = <Value extends string>({
 }: {
   describedBy?: string;
   disabled?: boolean;
+  isContentSized?: boolean;
   label: string;
   onValueChange: (value: Value) => void;
   options: readonly { value: Value; label: ReactNode; icon?: ElementType; disabled?: boolean }[];
@@ -178,6 +180,7 @@ export const PropertySegmentedRow = <Value extends string>({
         ariaLabel={label}
         disabled={disabled}
         gridColumn="2 / -1"
+        isContentSized={isContentSized}
         options={options}
         value={value}
         onChange={handleChange}

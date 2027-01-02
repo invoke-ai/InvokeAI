@@ -63,6 +63,7 @@ export type ModelTaxonomyType =
   | 'ltx2_duration_head'
   | 'tiny_autoencoder'
   | 'siglip'
+  | 'object_detector'
   | 'spandrel_image_to_image'
   | 'kandinsky_image_sr'
   | 'sam3'

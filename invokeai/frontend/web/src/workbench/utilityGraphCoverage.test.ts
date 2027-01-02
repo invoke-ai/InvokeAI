@@ -59,6 +59,40 @@ const samGraphs = (): Operations => {
   );
 };
 
+const detectGraphs = (): Operations => ({
+  'select-object:detect': [
+    { labels: ['face', 'hand'], text: '' },
+    { labels: null, text: 'face, hand' },
+  ].flatMap(({ labels, text }) =>
+    SAM_MODELS.flatMap((model) =>
+      [false, true].map(
+        (outline) =>
+          buildSamGraph({
+            applyPolygonRefinement: false,
+            imageName: 'source.png',
+            input: {
+              detector: {
+                base: 'any',
+                hash: 'detector-hash',
+                key: 'detector',
+                labels,
+                name: 'Detector',
+                type: 'object_detector',
+              },
+              labels: labels ?? [],
+              outline,
+              scoreThreshold: 0.4,
+              text,
+              type: 'detect',
+            },
+            invert: false,
+            model,
+          }).graph
+      )
+    )
+  ),
+});
+
 /**
  * Each filter at its defaults, then with every enum option, flipped boolean and number bound (min, max and the value a
  * param coerces below its min to), plain and over a transparent layer. Several frontend maxima sit exactly on a backend
@@ -131,6 +165,7 @@ describe('utility graph coverage', () => {
   it('emits the node types, fields and connections the backend has to provide', async () => {
     const operations: Operations = {
       ...samGraphs(),
+      ...detectGraphs(),
       ...filterGraphs(),
       pbr: [
         buildPbrMapsGraph({ boardId: null, imageName: 'source.png' }),

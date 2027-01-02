@@ -1,6 +1,6 @@
 from itertools import zip_longest
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 import numpy as np
 import torch
@@ -11,9 +11,10 @@ from transformers.models.sam.processing_sam import SamProcessor
 from transformers.models.sam2 import Sam2Model
 from transformers.models.sam2.processing_sam2 import Sam2Processor
 
-from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
-from invokeai.app.invocations.fields import BoundingBoxField, ImageField, InputField, TensorField
+from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation, invocation_output
+from invokeai.app.invocations.fields import BoundingBoxField, ImageField, InputField, OutputField, TensorField
 from invokeai.app.invocations.primitives import MaskOutput
+from invokeai.app.services.session_processor.session_processor_common import CanceledException
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.image_util.segment_anything.mask_refinement import mask_to_polygon, polygon_to_mask
 from invokeai.backend.image_util.segment_anything.segment_anything_2_pipeline import SegmentAnything2Pipeline
@@ -47,12 +48,22 @@ class SAMPointsField(BaseModel):
         return [[point.x, point.y, point.label.value] for point in self.points]
 
 
+@invocation_output("segment_anything_output")
+class SegmentAnythingOutput(MaskOutput):
+    """The merged mask of the segmented objects, and optionally one mask for each."""
+
+    masks: list[TensorField] = OutputField(
+        description="One mask per object kept by 'mask_filter', in input order, empty ones included. "
+        "Empty unless 'separate_masks' is on."
+    )
+
+
 @invocation(
     "segment_anything",
     title="Segment Anything",
     tags=["prompt", "segmentation", "sam", "sam2"],
     category="segmentation",
-    version="1.3.0",
+    version="1.4.0",
 )
 class SegmentAnythingInvocation(BaseInvocation):
     """Runs a Segment Anything Model (SAM or SAM2)."""
@@ -79,6 +90,7 @@ class SegmentAnythingInvocation(BaseInvocation):
         description="The filtering to apply to the detected masks before merging them into a final output.",
         default="all",
     )
+    separate_masks: bool = InputField(default=False, description="Also return one mask per object in 'masks'.")
 
     @model_validator(mode="after")
     def validate_points_and_boxes_len(self):
@@ -88,10 +100,11 @@ class SegmentAnythingInvocation(BaseInvocation):
         return self
 
     @torch.no_grad()
-    def invoke(self, context: InvocationContext) -> MaskOutput:
+    def invoke(self, context: InvocationContext) -> SegmentAnythingOutput:
         # The models expect a 3-channel RGB image.
         image_pil = context.images.get_pil(self.image.image_name, mode="RGB")
 
+        object_masks: list[TensorField] = []
         if (not self.bounding_boxes or len(self.bounding_boxes) == 0) and (
             not self.point_lists or len(self.point_lists) == 0
         ):
@@ -100,6 +113,14 @@ class SegmentAnythingInvocation(BaseInvocation):
             masks = self._segment(context=context, image=image_pil)
             masks = self._filter_masks(masks=masks, bounding_boxes=self.bounding_boxes)
 
+            if self.separate_masks:
+                for mask in masks:
+                    if context.util.is_canceled():
+                        raise CanceledException
+                    # Cloned: unrefined masks are views of one tensor, and saving a view writes all of it.
+                    name = context.tensors.save(mask.unsqueeze(0).clone())
+                    object_masks.append(TensorField(tensor_name=name))
+
             # masks contains bool values, so we merge them via max-reduce.
             combined_mask, _ = torch.stack(masks).max(dim=0)
 
@@ -107,7 +128,9 @@ class SegmentAnythingInvocation(BaseInvocation):
         combined_mask = combined_mask.unsqueeze(0)
         mask_tensor_name = context.tensors.save(combined_mask)
         _, height, width = combined_mask.shape
-        return MaskOutput(mask=TensorField(tensor_name=mask_tensor_name), width=width, height=height)
+        return SegmentAnythingOutput(
+            mask=TensorField(tensor_name=mask_tensor_name), width=width, height=height, masks=object_masks
+        )
 
     @staticmethod
     def _load_sam_model(model_path: Path):
@@ -153,7 +176,7 @@ class SegmentAnythingInvocation(BaseInvocation):
 
         masks = self._process_masks(masks)
         if self.apply_polygon_refinement:
-            masks = self._apply_polygon_refinement(masks)
+            masks = self._apply_polygon_refinement(masks, context.util.is_canceled)
 
         return masks
 
@@ -163,11 +186,14 @@ class SegmentAnythingInvocation(BaseInvocation):
         """
         assert masks.dtype == torch.bool
         # [num_masks, channels, height, width] -> [num_masks, height, width]
-        masks, _ = masks.max(dim=1)
+        # Not `max`, which also builds an int64 index per pixel of every object.
+        masks = masks.any(dim=1)
         # Split the first dimension into a list of masks.
         return list(masks.cpu().unbind(dim=0))
 
-    def _apply_polygon_refinement(self, masks: list[torch.Tensor]) -> list[torch.Tensor]:
+    def _apply_polygon_refinement(
+        self, masks: list[torch.Tensor], is_canceled: Callable[[], bool]
+    ) -> list[torch.Tensor]:
         """Apply polygon refinement to the masks.
 
         Convert each mask to a polygon, then back to a mask. This has the following effect:
@@ -181,6 +207,8 @@ class SegmentAnythingInvocation(BaseInvocation):
 
         # Apply polygon refinement.
         for idx, mask in enumerate(np_masks):
+            if is_canceled():
+                raise CanceledException
             shape = mask.shape
             assert len(shape) == 2  # Assert length to satisfy type checker.
             polygon = mask_to_polygon(mask)

@@ -262,7 +262,12 @@ describe('runUtilityGraph — await + settle', () => {
       origin: ORIGIN,
       width: 64,
     });
-    expect(reconcileCompletedOutput).toHaveBeenCalledExactlyOnceWith([1], 'control_filter', expect.any(AbortSignal));
+    expect(reconcileCompletedOutput).toHaveBeenCalledExactlyOnceWith(
+      [1],
+      'control_filter',
+      expect.any(AbortSignal),
+      undefined
+    );
     expect(fake.handlerCount('invocation_complete')).toBe(0);
     expect(fake.handlerCount('queue_item_status_changed')).toBe(0);
   });
@@ -1007,5 +1012,62 @@ describe('utility recovery lifetimes', () => {
     admission.resolve({ enqueued: 1, itemIds: [72] });
     await nextMacrotask();
     expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe('runUtilityGraph — requested node results', () => {
+  const objects = { bounding_boxes: [], collection: [], type: 'crop_masks_output' };
+  const imageEvent = completeEvent({ invocation_source_id: 'out' });
+  const objectsEvent = completeEvent({ invocation_source_id: 'objects', result: objects as never });
+  const run = (fake: ReturnType<typeof createFakeHub>, extra: Partial<Parameters<typeof runUtilityGraph>[0]> = {}) =>
+    runUtilityGraph({
+      createId: () => UTIL_ID,
+      enqueue: okEnqueue,
+      graph: { edges: [], id: 'g', nodes: {} },
+      hub: fake.hub,
+      outputNodeId: 'out',
+      resultNodeIds: ['objects'],
+      ...extra,
+    });
+  const queueItem = (results: Record<string, unknown>) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json({ item_id: 1, session: { results }, status: 'completed' })))
+    );
+
+  it('resolves with the image and each requested result captured from events', async () => {
+    const fake = createFakeHub();
+    const promise = run(fake);
+    fake.emit('invocation_complete', objectsEvent);
+    fake.emit('invocation_complete', imageEvent);
+    fake.emit('queue_item_status_changed', statusEvent('completed'));
+
+    await expect(promise).resolves.toEqual({
+      height: 48,
+      imageName: 'filtered.png',
+      origin: ORIGIN,
+      results: { objects },
+      width: 64,
+    });
+  });
+
+  it('reads a missed result from the finished queue item', async () => {
+    queueItem({ objects, out: imageEvent.result });
+    const fake = createFakeHub();
+    const promise = run(fake);
+    fake.emit('invocation_complete', imageEvent);
+    fake.emit('queue_item_status_changed', statusEvent('completed'));
+
+    await expect(promise).resolves.toMatchObject({ imageName: 'filtered.png', results: { objects } });
+  });
+
+  it('fails like a missing image when a requested result is nowhere to be found', async () => {
+    queueItem({ out: imageEvent.result });
+    const fake = createFakeHub();
+    const promise = run(fake, { reconcileRetryPolicy: { delayMs: 0, maxAttempts: 2 } });
+    fake.emit('invocation_complete', imageEvent);
+    fake.emit('queue_item_status_changed', statusEvent('completed'));
+
+    await expect(promise).rejects.toMatchObject({ reason: 'no-output' });
   });
 });

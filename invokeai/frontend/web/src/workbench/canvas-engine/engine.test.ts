@@ -6150,8 +6150,7 @@ describe('commitMaskImageResult', () => {
 
       const result = await engine.layers.commitMaskImageResult({
         guard: exported.guard,
-        image: resultImage,
-        rect: resultRect,
+        images: [{ image: resultImage, rect: resultRect }],
         target,
       });
 
@@ -6206,8 +6205,7 @@ describe('commitMaskImageResult', () => {
     }
     const result = await engine.layers.commitMaskImageResult({
       guard: exported.guard,
-      image: resultImage,
-      rect: resultRect,
+      images: [{ image: resultImage, rect: resultRect }],
       target: 'inpaint_mask',
     });
     if (result.status !== 'committed') {
@@ -6308,8 +6306,7 @@ describe('commitMaskImageResult', () => {
     await expect(
       harness.engine.layers.commitMaskImageResult({
         guard: harness.guard,
-        image: resultImage,
-        rect: resultRect,
+        images: [{ image: resultImage, rect: resultRect }],
         target: 'regional_guidance',
       })
     ).resolves.toEqual({ status: expected });

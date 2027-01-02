@@ -160,10 +160,16 @@ export interface CanvasControlDerivationCapability {
   }): Promise<ControlMapCommitResult>;
 }
 export type MaskImageResultTarget = 'inpaint_mask' | 'regional_guidance';
-export interface CommitMaskImageResultOptions {
-  guard: LayerExportGuard;
+export interface MaskImageResultItem {
   image: CanvasImageRef;
   rect: Rect;
+  /** What the mask holds; the layer is numbered after it. Absent masks take the kind's default name. */
+  name?: string;
+}
+export interface CommitMaskImageResultOptions {
+  guard: LayerExportGuard;
+  /** One layer each, all added in one history step. */
+  images: readonly [MaskImageResultItem, ...MaskImageResultItem[]];
   target: MaskImageResultTarget;
   signal?: AbortSignal;
 }
