@@ -154,8 +154,10 @@ class TestGuard:
         from invokeai.app.util.startup_utils import apply_monkeypatches
 
         original = F.scaled_dot_product_attention
-        # Pin both entry points apply_monkeypatches rebinds so monkeypatch restores them afterwards.
+        # Pin the entry points apply_monkeypatches rebinds so monkeypatch restores them afterwards.
         monkeypatch.setattr(F, "scaled_dot_product_attention", original)
+        monkeypatch.setattr(F, "batch_norm", F.batch_norm)
+        monkeypatch.setattr(F, "instance_norm", F.instance_norm)
         monkeypatch.setattr(torch.cuda, "empty_cache", torch.cuda.empty_cache)
         # And the stream-capture shim, which apply_monkeypatches installs on Windows without a GPU.
         monkeypatch.setattr(torch.cuda, "is_current_stream_capturing", torch.cuda.is_current_stream_capturing)

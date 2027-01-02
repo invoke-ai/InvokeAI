@@ -15,6 +15,7 @@ from invokeai.backend.image_util.infill_methods.mosaic import infill_mosaic
 from invokeai.backend.image_util.infill_methods.patchmatch import PatchMatch, infill_patchmatch
 from invokeai.backend.image_util.infill_methods.tile import infill_tile
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.rocm_batch_norm import miopen_batch_norm_is_broken
 
 logger = InvokeAILogger.get_logger()
 
@@ -141,10 +142,12 @@ class LaMaInfillInvocation(InfillImageProcessorInvocation):
     """Infills transparent areas of an image using the LaMa model"""
 
     def infill(self, image: Image.Image):
-        with self._context.models.load_remote_model(
+        loaded = self._context.models.load_remote_model(
             source=LAMA_MODEL_URL,
             loader=LaMA.load_jit_model,
-        ) as model:
+        )
+        # LaMa is TorchScript, which the BatchNorm workaround can't reach, so it runs on the CPU there.
+        with loaded.model_in_ram() if miopen_batch_norm_is_broken() else loaded as model:
             lama = LaMA(model)
             return lama(image)
 
