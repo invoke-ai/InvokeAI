@@ -176,6 +176,7 @@ class SetupStatusResponse(BaseModel):
 
     setup_required: bool = Field(description="Whether initial setup is required")
     multiuser_enabled: bool = Field(description="Whether multiuser mode is enabled")
+    remote_workers_enabled: bool = Field(description="Whether Remote Workers is enabled on this server")
     strict_password_checking: bool = Field(description="Whether strict password requirements are enforced")
     remember_me_days: int = Field(
         description="Lifetime in days of a 'Remember me' token; renewed by activity, so not a fixed session length"
@@ -201,6 +202,7 @@ def get_setup_status() -> SetupStatusResponse:
         return SetupStatusResponse(
             setup_required=False,
             multiuser_enabled=False,
+            remote_workers_enabled=config.remote_workers_enabled,
             strict_password_checking=config.strict_password_checking,
             remember_me_days=config.remember_me_token_days,
             admin_email=None,
@@ -219,6 +221,7 @@ def get_setup_status() -> SetupStatusResponse:
     return SetupStatusResponse(
         setup_required=setup_required,
         multiuser_enabled=True,
+        remote_workers_enabled=config.remote_workers_enabled,
         strict_password_checking=config.strict_password_checking,
         remember_me_days=config.remember_me_token_days,
         admin_email=admin_email,

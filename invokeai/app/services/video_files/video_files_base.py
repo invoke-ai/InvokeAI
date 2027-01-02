@@ -32,6 +32,7 @@ class VideoFileStorageBase(ABC):
         duration: Optional[float] = None,
         fps: Optional[float] = None,
         *,
+        strict_provenance: bool = False,
         upload_journal: object | None = None,
     ) -> None:
         """Saves a video by moving the file at `source_path` into storage, then writes a sibling
@@ -46,7 +47,11 @@ class VideoFileStorageBase(ABC):
         file the server still owns — copying an existing video — must pass ``move_source=False``,
         or the copy will take the original's bytes with it.
 
-        Direct uploads supply their guarded ``begin_delete`` token for temporary remux files.
+        `strict_provenance` requires replacing conflicting embedded tags before publishing
+        foreign media. Detected private dispatch provenance is protected regardless of
+        this flag. A source whose provenance cannot be inspected is not safe to publish.
+        Direct uploads supply their guarded ``begin_delete`` token for temporary staging
+        and remux files.
         """
         pass
 

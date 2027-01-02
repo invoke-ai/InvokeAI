@@ -1,0 +1,268 @@
+---
+title: Remote Workers
+description: Konfigurieren Sie weitere InvokeAI-Instanzen in Ihrem Netzwerk, die gemeinsam mit dem primären Server oder an seiner Stelle rendern.
+lastUpdated: 2026-12-25
+---
+
+Mit Remote Workers kann eine InvokeAI-Instanz (die **primäre Instanz**) Generierungsaufträge an andere InvokeAI-Instanzen (die **Worker**) in Ihrem Netzwerk verteilen. Sie können Remote-GPUs zusätzlich zu den GPUs der primären Instanz nutzen oder einen Warteschlangeneintrag ausschließlich für die Remote-Ausführung reservieren. Die Aufträge bleiben in der normalen Warteschlange der primären Instanz, und die fertigen Medien werden zurück in diese Instanz importiert.
+
+Remote Workers sind optional. Bei deaktivierter Funktion werden neue Invocations wie gewohnt lokal ausgeführt. Die Einstellungen für die Remote-Verteilung werden beim Einreichen einer Generierung erfasst; Änderungen an diesen Einstellungen ändern keine vorhandenen Warteschlangeneinträge.
+
+## Vorbereitungen
+
+- Verwenden Sie auf der primären Instanz und allen Workern kompatible InvokeAI-Versionen. Alle vom Workflow verwendeten Custom Nodes müssen auch auf den Workern installiert sein.
+- Stellen Sie sicher, dass die primäre Instanz jeden Worker über Ihr Netzwerk erreichen kann. Für automatische Modellübertragungen müssen auch die Worker die primäre Instanz erreichen können.
+- Konfigurieren Sie die Generierungsgeräte und den Modellspeicher jedes Workers nach Bedarf. Ein Worker kann eine oder mehrere GPUs verwenden.
+- Betreiben Sie die Worker-Dienste in einem vertrauenswürdigen LAN oder hinter geeigneten Netzwerkzugriffskontrollen. Stellen Sie einen InvokeAI-Worker ohne Authentifizierung nicht direkt ins öffentliche Internet.
+
+Ein Worker ist eine vollständige InvokeAI-Instanz, kein separates Node Pack.
+
+**Administratorkonfiguration**
+
+Remote Workers sind standardmäßig deaktiviert (`remote_workers_enabled: false`). Nur der Serveradministrator kann die Funktion in `invokeai.yaml` aktivieren. Aktivieren Sie sie auf der primären Instanz und den beteiligten Workern und starten Sie jede geänderte Instanz neu. Laden Sie danach den Browser der primären Instanz neu. Das Deaktivieren auf der primären Instanz blendet das Widget aus, sperrt die Remote-Verteilung und die zugehörigen APIs und erhält die gespeicherten Benutzereinstellungen. Normale authentifizierte InvokeAI-Aufträge über Queue und API bleiben unabhängig davon verfügbar; der Schalter ersetzt weder eine Firewall für eingehende Verbindungen noch die Authentifizierung.
+
+Bei deaktivierter Funktion aktivieren der normale Start und die lokale Generierung weder die Remote-Laufzeit noch Verfügbarkeitsabfragen an Worker. Die Richtlinie für Remote-Ziele wird beim Aktivieren der Funktion geprüft; Feldtypen und Grenzwerte der Konfiguration gelten auch bei deaktivierter Funktion.
+
+**Trusted LAN** — für ein vertrauenswürdiges privates Netzwerk kann dieses Beispiel auf der primären Instanz und den Workern verwendet werden. Automatische Modellübertragungen bleiben deaktiviert, bis der Administrator sie ausdrücklich aktiviert.
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: trusted_lan
+remote_worker_auto_transfer_enabled: false
+```
+
+Eine leere Liste `remote_worker_allowed_urls` erlaubt in diesem Modus geeignete private IPv4-Adressen (RFC 1918) und Unique-Local-IPv6-Adressen. Eine nicht leere Liste hat Vorrang. Verwenden Sie diesen Modus nur bei vertrauenswürdigen Benutzern und Netzwerkgeräten; lassen Sie die Mehrbenutzerauthentifizierung aktiviert.
+
+**Restricted mode** — die Standardrichtlinie. Die primäre Instanz muss jede Worker-Basis-URL ausdrücklich erlauben. Eine leere Liste sperrt alle ausgehenden Worker-Ziele. Beispiel für die primäre Instanz:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: false
+remote_worker_allowed_urls:
+  - "http://192.168.1.100:9090"
+  - "https://worker.example.lan"
+remote_worker_hostname_addresses:
+  worker.example.lan:
+    - "192.168.1.101"
+```
+
+Ersetzen Sie die Beispiel-URLs und IP-Adressen durch Ihre eigenen. Schema, Port und Basispfad müssen mit dem Widget übereinstimmen. Hostnamen benötigen explizite Adressbindungen unter `remote_worker_hostname_addresses`; verwenden Sie bei einem HTTPS-Reverse-Proxy dessen tatsächliche IP statt der Backend-Container-IP. Geben Sie alle genehmigten DNS-Adressen an. DNS-Antworten und verbundene Gegenstellen werden geprüft; HTTPS-Zertifikats- und Hostnamenprüfung bleiben aktiv. Unter Windows hilft `Resolve-DnsName worker.example.lan`, unter Linux `getent ahosts worker.example.lan`. Bei aktivierten Remote Workers verursachen fehlende Adressbindungen einen Konfigurationsfehler; geänderte DNS-Adressen müssen vor der Verbindung genehmigt werden.
+
+Die Worker-URL-Liste kontrolliert ausgehende Verbindungen, nicht die Authentifizierung eingehender Clients. Ein empfangender Worker ohne eigene Verteilung kann diese Liste leer lassen. Die Administratorrichtlinie wird unabhängig von erfassten Benutzereinstellungen geprüft. Die primäre Instanz begrenzt parallele Remote-Ausführungsspuren mit `remote_worker_max_concurrent_lanes` (Standard 16).
+
+**Headless-Worker und vorinstallierte Modelle**
+
+Ein empfangender Worker mit vorinstallierten Modellen muss nur Remote Workers aktivieren und auf einer erreichbaren Schnittstelle lauschen. Beispiel:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+```
+
+Die Liste ausgehender Worker-URLs kann leer bleiben, der Sicherheitsmodus auf dem Standardwert. Distributed Rendering muss im eigenen Workbench nicht aktiviert werden. Für automatische Modellübertragungen in einem vertrauenswürdigen privaten LAN setzen Sie auf beiden Instanzen `remote_worker_security_mode: trusted_lan` und `remote_worker_auto_transfer_enabled: true`; beide Allowlisten bleiben leer. Lassen Sie die Authentifizierung aktiviert und beschränken Sie den Netzwerkzugriff auf vertrauenswürdige Hosts. Ohne Remote-Worker-Einstellungen in `invokeai.yaml` bleibt die Funktion deaktiviert; die lokale Generierung bleibt unverändert.
+
+**VPN-Verbindungen**
+
+Für Worker an anderen Standorten ist ein geroutetes VPN vorzuziehen. WireGuard mit privaten RFC-1918-Adressen kann Trusted LAN verwenden; der Tailscale-IPv4-Bereich `100.64.0.0/10` ist dort nicht automatisch erlaubt. Genehmigen Sie stattdessen die genaue VPN-URL des Workers. Beispiel auf der primären Instanz:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "http://100.64.0.20:9090"
+```
+
+Fügen Sie dieselbe URL im Widget hinzu und speichern Sie Ihre Worker-Anmeldedaten. Für optionale automatische Modellübertragungen ergänzen Sie auf der primären Instanz:
+
+```yaml
+remote_worker_auto_transfer_enabled: true
+remote_worker_model_transfer_host: "100.64.0.10"
+```
+
+Konfigurieren Sie den empfangenden Worker wie folgt:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "100.64.0.10"
+```
+
+Ersetzen Sie beide Adressen durch Ihre tatsächlichen VPN-Adressen. Der Worker muss die temporären Übertragungsports der primären Instanz über das VPN erreichen können. VPN-Routing und Firewallregeln müssen die erforderlichen Verbindungen in beide Richtungen zulassen.
+
+**Öffentliche HTTPS-Domains und gehostete GPUs**
+
+Ein über einen abgesicherten HTTPS-Reverse-Proxy erreichbarer Worker kann ausdrücklich genehmigt werden. Beispiel auf der primären Instanz:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "https://worker.example.com"
+remote_worker_hostname_addresses:
+  worker.example.com:
+    - "203.0.113.20"
+```
+
+Ersetzen Sie die nur zur Dokumentation verwendete Domain und Adresse durch den tatsächlichen DNS-Namen und alle genehmigten IP-Adressen des öffentlichen Endpunkts. Bei Änderungen durch dynamisches DNS müssen die Adressbindungen vor der nächsten Verbindung aktualisiert werden. Lassen Sie Zertifikatsprüfung und InvokeAI-Authentifizierung aktiviert; stellen Sie keinen unauthentifizierten Worker ins Internet. Installieren Sie Modelle vorab, wenn ein gehosteter Worker die primäre Instanz nicht erreichen kann. Verwenden Sie für Modellübertragungen vorzugsweise ein VPN und geben Sie die temporären unverschlüsselten HTTP-Übertragungsports nicht direkt ins öffentliche Internet frei.
+
+**Kann ein Worker eigene Worker haben?** Ein Worker kann unabhängig eigene lokal eingereichte Generierungen verteilen. Aufträge der primären Instanz werden ohne Remote-Worker-Hilfsknoten eingereicht und auf dem empfangenden Worker ausgeführt, nicht an weitere Worker weitergeleitet. Fügen Sie jeden erreichbaren und genehmigten Worker direkt zur primären Instanz hinzu, um seine Kapazität zu nutzen.
+
+**Können normale Benutzer Remote Workers verwenden?** Ja. Nach der Freigabe durch den Administrator können authentifizierte Benutzer genehmigte Worker konfigurieren, ihre eigenen Anmeldedaten speichern und Distributed oder Remote Only wählen. Sie können Ziel- und Übertragungsrichtlinien nicht umgehen. Ein normales Konto auf dem Worker kann mit vorinstallierten Modellen generieren; automatische Installation erfordert Administratorrechte auf dem empfangenden Worker. VPN- und öffentliche HTTPS-Konfigurationen unterliegen denselben Richtlinien und benötigen funktionierende Netzwerkrouten; sie wurden bei den anfänglichen LAN-Tests nicht manuell geprüft.
+
+### Einen Worker vorbereiten
+
+Konfigurieren Sie in der Datei `invokeai.yaml` des Workers eine über das Netzwerk erreichbare Schnittstelle statt nur localhost:
+
+```yaml
+host: 0.0.0.0
+```
+
+Starten Sie InvokeAI nach der Konfigurationsänderung neu. Wenn der Worker in Docker läuft, stellen Sie sicher, dass der InvokeAI-Port des Containers auf dem Host veröffentlicht und in dessen Firewall freigegeben ist. Siehe [Docker-Konfiguration](/configuration/docker/) und [InvokeAI-Einstellungen](/configuration/invokeai-yaml/).
+
+Bei einem Worker mit zwei CUDA-GPUs kann die integrierte Multi-GPU-Konfiguration von InvokeAI auf jeder GPU eine Generierungssitzung aktivieren:
+
+```yaml
+generation_devices: [cuda:0, cuda:1]
+```
+
+Alternativ verwendet `generation_devices: auto` die verfügbaren CUDA-Generierungsgeräte, sofern keine ältere Geräteüberschreibung dies einschränkt. Siehe [Generierung mit mehreren GPUs](/configuration/invokeai-yaml/#multi-gpu-generation). Remote Workers ermitteln die konfigurierte Kapazität für Generierungssitzungen des Workers; ein Worker mit zwei GPUs kann zwei Warteschlangeneinträge gleichzeitig verarbeiten.
+
+## Worker auf der primären Instanz hinzufügen
+
+1. Öffnen Sie die Liste **Widgets** im Workbench und fügen Sie **Remote Workers** hinzu (das Panel mit dem Titel Distributed rendering).
+2. Aktivieren Sie **Enable distributed rendering**.
+3. Klicken Sie auf **Edit worker addresses** und geben Sie die vollständige URL jedes Workers ein, eine pro Zeile, zum Beispiel:
+
+   ```text
+   http://192.168.1.100:9090
+   http://192.168.1.101:9090
+   ```
+
+4. Klicken Sie auf **Done editing addresses**, um die Liste zu prüfen und zu speichern. Bis die primäre Instanz sie bestätigt, bleiben die bisherigen Adressen aktiv. Wird das Speichern abgelehnt, bleiben der Entwurf und eine Fehlermeldung im Editor sichtbar. Korrigieren Sie die Adressen oder klicken Sie auf **Cancel**. HTTP/HTTPS-Standardports werden normalisiert; bei Basispfaden bleibt die Groß- und Kleinschreibung relevant. Sind Modellübertragungen erlaubt, enthält derselbe Editor auch die optionale Transferadresse der primären Instanz. Ändern Sie beide Adressen vor **Done editing addresses**, um sie gemeinsam zu speichern. Zum Ausschalten des verteilten Renderings müssen zuvor genehmigte Adressen nicht korrigiert werden; sie bleiben inaktive Einstellungen und müssen vor der erneuten Aktivierung genehmigt sein.
+5. Klappen Sie die Einstellungen eines Workers auf, um ihm einen leicht erkennbaren Namen zu geben. Falls der Worker eine Mehrbenutzerauthentifizierung erfordert, geben Sie **den Benutzernamen oder die E-Mail-Adresse und das Passwort Ihres Kontos auf diesem Worker** ein und klicken Sie auf **Save login**.
+6. Wählen Sie einen **Dispatch**-Modus und reichen Sie Generierungen wie gewohnt ein.
+
+![Remote-Workers-Panel mit den Einstellungen konfigurierter Worker](https://github.com/user-attachments/assets/2cb29e51-fab4-43e5-8337-d5b4d2f499d0)
+
+:::caution
+Geben Sie keine Passwörter in Worker-URLs an. Das Panel speichert die Worker-Anmeldedaten jedes Benutzers verschlüsselt auf dem primären Server, statt sie in einen Workflow einzubetten. Schützen Sie das Datenverzeichnis der primären Instanz und verwenden Sie HTTPS, wenn Verbindungen über nicht vertrauenswürdige Netzwerke führen. Das Deaktivieren von Remote Workers löscht keine gespeicherten Anmeldedaten. Wird ein Konto auf der primären Instanz deaktiviert, wird eine weitere Remote-Authentifizierung für dieses Konto verhindert und der Abbruch seiner Remote-Aufträge ausgelöst. Beim Löschen des Kontos wird außerdem versucht, seine gespeicherten Worker-Anmeldedaten zu entfernen, auch wenn Remote Workers deaktiviert sind. Fehler bei der Bereinigung werden protokolliert; sie stellen den Zugriff des gelöschten Kontos nicht wieder her.
+:::
+
+### Verfügbarkeit und Pausensteuerung
+
+Jede Worker-Zeile zeigt einen der folgenden Zustände:
+
+| Zustand | Bedeutung |
+| --- | --- |
+| **Online** | Die primäre Instanz kann den Worker derzeit erreichen und sich bei ihm authentifizieren. |
+| **Offline** | Die primäre Instanz konnte die Verfügbarkeitsprüfung nicht erfolgreich abschließen. |
+| **Not authorized** | Der Administrator der primären Instanz hat dieses Worker-Ziel nicht genehmigt. |
+| **Login required** | Der Worker ist erreichbar, benötigt aber gültige Anmeldedaten. |
+| **Checking** | Die primäre Instanz prüft die Verfügbarkeit. |
+| **Paused** | Das verteilte Rendern ist deaktiviert, daher sind die Verfügbarkeitsprüfungen der Worker pausiert. |
+| **Disabled** | Dieser Worker ist von neuen Einreichungen ausgeschlossen. |
+
+Die Statusanzeigen dienen zur Information und werden aktualisiert, solange das Widget geöffnet ist. Das Backend prüft unabhängig davon die Eignung und Verfügbarkeit der Worker. Ein Offline-Worker bleibt konfiguriert und kann nach dem Wiederherstellen der Verbindung geeignete wartende Aufträge übernehmen, sofern er bei deren Einreichung berücksichtigt wurde.
+
+Verwenden Sie das **Ein/Aus-Symbol** neben einem Worker, um ihn von **künftigen Einreichungen** auszuschließen, ohne seine Konfiguration zu entfernen. Bereits eingereichte Aufträge behalten die erfasste Worker-Auswahl, auch wenn sie noch auf ihre Ausführung warten. Um die Verteilungseinstellungen dieser Aufträge zu ändern, brechen Sie sie ab und reichen Sie neue Generierungen ein.
+
+Wenn Sie die Generierungswarteschlange der primären Instanz pausieren, können weder lokale noch Remote-Worker neue Warteschlangeneinträge übernehmen. Bereits laufende Generierungen können abgeschlossen werden. Beim Fortsetzen der Warteschlange können geeignete wartende Aufträge weiterverarbeitet werden.
+
+## Verteilungsmodi
+
+| Modus | Verhalten |
+| --- | --- |
+| **Distributed** | Lokale GPUs und aktivierte Remote Workers teilen sich die Warteschlange der primären Instanz. Für geeignete Aufträge werden verfügbare lokale GPUs bevorzugt, während andere Aufträge gleichzeitig auf Remote-GPUs laufen können. |
+| **Remote Only** | Geeignete Aufträge sind für Remote Workers reserviert. Lokale GPUs führen diese Aufträge nicht aus und bleiben während des Wartens auf Remote-Kapazität nicht belegt. |
+
+Remote Only erfordert beim Einreichen eines Auftrags mindestens einen konfigurierten und aktivierten Worker. Sind diese Worker vorübergehend nicht erreichbar oder ausgelastet, wartet der Auftrag auf Remote-Kapazität, statt auf lokales Rendern auszuweichen. Die Queue kennzeichnet wartende Remote-Only-Aufträge mit **Waiting for worker**, im Unterschied zu einem Workflow, der auf einen aufgerufenen Workflow wartet. Wartende Remote-Only-Aufträge zählen weiterhin zur Kapazitätsgrenze der Warteschlange. Bei Distributed-Aufträgen kann das lokale Rendern auch dann fortgesetzt werden, wenn ein Worker offline ist oder die Kapazitätsabfrage lange dauert. Bereits auf der primären Instanz teilweise ausgeführte Workflows werden dort fortgesetzt.
+
+Workflows mit **Call Saved Workflow** werden im Modus Distributed ausschließlich auf der primären Instanz ausgeführt. Remote Only lehnt diese Workflows vor der Remote-Ausführung ab: Die ID eines gespeicherten Workflows stellt nicht sicher, dass der Worker dieselbe Definition wie die primäre Instanz besitzt. Verwenden Sie für diese Workflows den Modus Distributed oder deaktivieren Sie das Remote-Rendern.
+
+Worker mit mehreren konfigurierten Generierungssitzungen können mehr als einen Remote-Warteschlangeneintrag gleichzeitig ausführen. Beispielsweise kann die primäre Instanz lokal rendern, während ein einzelner Worker mit zwei GPUs zwei weitere Aufträge parallel verarbeitet.
+
+![Warteschlange mit Aufträgen zur lokalen und Remote-Ausführung](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
+
+## Modelle und automatische Übertragung
+
+Die benötigten Modelle können bereits auf den Workern installiert sein. Automatische Modellübertragung ist serverseitig standardmäßig deaktiviert. Für **Transfer missing models** muss der Administrator `remote_worker_auto_transfer_enabled: true` auf der sendenden primären Instanz und dem empfangenden Worker setzen; Remote Workers muss aktiviert sein. Die Benutzerpräferenz gilt nur bei erlaubter Übertragung und bleibt beim Deaktivieren gespeichert.
+
+- Die Übertragung erfolgt über das LAN über einen temporären, durch ein Token geschützten HTTP-Endpunkt der primären Instanz; die Modelldaten sind während der Übertragung nicht verschlüsselt. Der empfangende Worker installiert das Modell über seinen normalen Modellinstallationsdienst.
+- Übertragungsfortschritt und Abbruch werden über die normalen Auftragsbenachrichtigungen der primären Instanz angezeigt.
+- Gleichzeitige Aufträge, die dasselbe Modell auf demselben Worker benötigen, nutzen einen gemeinsamen Download, auch bei Anfragen von verschiedenen primären Instanzen. Der Abbruch einer Generierung bricht nicht die Anfrage einer anderen primären Instanz ab. Die ursprüngliche primäre Instanz kann das Modell weiter bereitstellen, bis die gemeinsame Übertragung abgeschlossen ist oder ihr konfiguriertes Zeitlimit erreicht. Fällt die ursprüngliche primäre Instanz aus oder läuft ihr Zeitlimit vor Abschluss des Downloads ab, können abhängige Anfragen fehlschlagen und müssen erneut versucht werden. Abgeschlossene Anfragen werden mindestens 120 Sekunden gespeichert; bei voller begrenzter Registrierung können neue Transferanfragen vorübergehend abgelehnt werden.
+- Andere geeignete Aufträge können während einer Modellübertragung auf verfügbaren Generierungsplätzen weiterlaufen.
+
+Bei kompatiblen aktualisierten Versionen versuchen Remote-Only-Aufträge nach einer kurzen Wartezeit automatisch erneut, eine vorübergehend abgelehnte Modellübertragung zu starten (etwa bei voller Anfrageregistrierung, ausgeschöpften Limits für gleichzeitige Übertragungen oder knappem Speicherplatz durch andere aktive Übertragungen). Eine neue Auftragseinreichung ist nicht erforderlich. Eine dauerhafte Ablehnung, etwa wegen unzureichenden Speicherplatzes ohne aktive Übertragungsreservierungen, schließt diesen Worker für den Auftrag aus. Sind keine geeigneten Worker mehr verfügbar, schlägt der Auftrag mit einer Erklärung fehl. Distributed-Aufträge können lokal ausgeführt werden. Ältere Empfänger unterscheiden nicht zwischen Speicherplatzmangel durch Reservierungen und allgemeinem Speicherplatzmangel. Eine aktualisierte primäre Instanz behandelt deren allgemeine Ablehnung wegen Speicherplatzmangels daher als dauerhaft.
+
+Das interne Übertragungsprotokoll verwendet opake ganzzahlige Anfragekennungen mit beliebiger Genauigkeit (128 Bit bei aktualisierten Empfängern). Die primäre Python-Instanz erhält sie exakt; gewöhnliche JavaScript-Zahlen und Ganzzahlen mit fester Breite von 64 Bit können sie nicht exakt darstellen. Wandeln Sie die Kennungen nicht in diese Typen um. Aktualisierte Empfänger verwenden beim Start einen neuen zufälligen Namensraum, damit veraltete Abfrage- und Abbruchkennungen nach einem Neustart keine fremden Übertragungen betreffen, abgesehen von der vernachlässigbaren Wahrscheinlichkeit einer Namensraumkollision. Eine Aktualisierung nur der primären Instanz schützt nicht vor der Wiederverwendung von Kennungen bei älteren Empfängern.
+
+Im Restricted mode muss **jeder empfangende Worker** den angekündigten Übertragungshost der primären Instanz erlauben. Die Liste der Übertragungsquellen ist von der Worker-URL-Liste getrennt. Beispiel:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "192.168.1.200"
+```
+
+Ersetzen Sie `192.168.1.200` durch die erreichbare angekündigte Übertragungs-IP der primären Instanz. Einträge sind reine IP-Adressen oder Hostnamen, keine URLs oder Ports; Hostnamen benötigen ebenfalls Adressbindungen. Im Trusted LAN erlaubt eine leere Quellenliste geeignete private Quellen; eine nicht leere Liste hat Vorrang. Das gesicherte Remote-Workers-Übertragungsprotokoll benötigt `allow_private_download_urls: true` nicht; lassen Sie diese separate allgemeine Download-Einstellung unverändert.
+
+Einzeldatei- und Verzeichnisübertragungen prüfen Größe und SHA-256 anhand des Manifests vor der normalen Installation und anschließend die Identität des installierten Modells. HTTP-Weiterleitungen werden nicht verfolgt. Der Worker muss den temporären HTTP-Port der primären Instanz (32768–65535) erreichen können; der HTTPS-Reverse-Proxy der API verschlüsselt diesen separaten Datenstrom nicht. Bei fehlerhafter automatischer IPv4-Auswahl (etwa Docker oder mehrere Adapter) kann der Administrator der primären Instanz `remote_worker_model_transfer_host` auf eine erreichbare IPv4-Adresse oder einen Hostnamen setzen. Eine Benutzerüberschreibung muss mit dem Administratorwert übereinstimmen.
+
+Automatische Übertragung installiert keine Custom Nodes und unterstützt nicht jedes Modellformat. Im Mehrbenutzermodus muss das gespeicherte Worker-Konto Administrator auf dem empfangenden Worker sein, um eine Modellinstallation zu starten; normale Generierung nutzt die vorhandenen Benutzerberechtigungen. Installieren Sie nicht unterstützte Modelle manuell und übertragen Sie nur Modelle, die Sie kopieren dürfen. Im Modus Remote Only mit einem ausgewählten Worker schlägt ein Auftrag mit fehlendem Modell fehl, wenn die Übertragung auf der primären Instanz (durch Benutzer oder Administrator) oder dem Empfänger deaktiviert ist oder dem empfangenden Konto Administratorrechte fehlen. Die Benachrichtigung erklärt die Einschränkung. Bitten Sie den Worker-Administrator, das Modell zu installieren oder die nötigen Berechtigungen zu erteilen; geben Sie keine Administrator-Anmeldedaten weiter.
+
+**Keep copies on remote workers** steuert das automatische Aufräumen übertragener Eingaben und zurückgegebener Medien auf den Workern. Die Option ist standardmäßig deaktiviert. Zurückgegebene Medien kommen erst dann für das Aufräumen infrage, wenn die primäre Instanz den erfolgreichen Abschluss verzeichnet hat und ihre Worker-Sitzungsidentität mit der abgeschlossenen Ausführung übereinstimmt. Bereits vorhandene Medien und Medien mit ungeklärter Eigentümerschaft bleiben beim Aufräumen der Ausgaben erhalten. Auch Medien, die von aufgerufenen Workflows erzeugt wurden, bleiben auf dem Worker erhalten. Das Aufräumen erfolgt nach Möglichkeit.
+
+## Ergebnisse, Vorschauen und Abbruch
+
+Remote-Aufträge behalten ihre Warteschlangeneinträge auf der primären Instanz, und die Queue kann den Namen des zugewiesenen Remote-Workers anzeigen. Fortschritt kann in den normalen Abläufen von Queue, Preview, Gallery und Canvas erscheinen. Nach Abschluss eines Auftrags werden unterstützte Bild- und Videoergebnisse in die primäre Instanz importiert, sodass Benutzer nicht die Gallery des Workers durchsuchen müssen.
+
+Die Ergebnisse folgen dem beim Einreichen des Auftrags ausgewählten Ziel:
+
+- **Gallery**-Ausgaben behalten jeweils das Board ihrer ursprünglichen Ausgabe bei, einschließlich Uncategorized. Beim Import wird jedes Ziel separat autorisiert. Existiert dieses Zielboard nicht mehr, können zurückgegebene Medien ohne Board gespeichert werden. Ein noch vorhandenes, aber nicht zugängliches Board ist kein autorisiertes Ziel. Verifizierte Gallery-Ausgaben aufgerufener Workflows werden ohne Board-Zuweisung auf der primären Instanz importiert (Uncategorized), statt das Ziel anhand der Node-IDs des untergeordneten Workflows zu erraten.
+- **Canvas**-Bildausgaben erscheinen als temporäre Staging-Kandidaten zur Prüfung und Übernahme. Der normale Schutz referenzierter Medien und die Bereinigung von Zwischenergebnissen gelten auch hier. Durch Speichern eines Kandidaten in der Gallery wird er dauerhaft.
+
+Automatische Verteilungseinstellungen (Worker-Adressen, Namen und Transfer-Host) werden aus den portablen Herkunftsdaten neu gespeicherter Medien entfernt. Andere Konten ohne Administratorrechte sehen in gemeinsam genutzten Warteschlangen eine allgemeine Remote-Gerätebezeichnung.
+
+Beim Speichern von Videos wird weiterhin die normale Metadaten-Sidecar-Datei als Ausweichlösung verwendet, wenn das Einbetten fehlschlägt und die ursprünglichen Tags gefahrlos erhalten bleiben können. Tritt bei der anfänglichen Prüfung der MP4-Metadaten ein `OSError` auf, wird die Prüfung einmal im strikten Modus wiederholt. Schlägt dieser Versuch fehl (oder tritt bei der Prüfung ein anderer Fehler auf), schlägt das Speichern fehl, statt ein Video zu veröffentlichen, das private Verteilungseinstellungen enthalten könnte. Dieser Schutz gilt auch bei deaktivierten Remote Workers und für lokal gespeicherte Videos; eine nicht lesbare Quelle gilt nicht als sicher.
+
+Der Remote-Abbruch wird über den ursprünglichen Warteschlangeneintrag der primären Instanz koordiniert. Brechen Sie die Generierung auf der primären Instanz ab; sie versucht, den zugehörigen Worker-Auftrag und jede damit verbundene laufende Modellübertragung abzubrechen.
+
+Beim ordnungsgemäßen Herunterfahren der primären Instanz übernimmt InvokeAI keine neuen Remote-Aufträge mehr und versucht, bereits gestartete Remote-Aufträge abzubrechen. Der Abbruch erfolgt nach Möglichkeit: Ist ein Worker nicht erreichbar oder wird die primäre Instanz unerwartet beendet, kann eine Remote-Generierung auf diesem Worker weiterlaufen.
+
+Nach einem Neustart mit aktivierten Remote Workers können ausstehende Aufträge und Remote-Only-Aufträge, die ohne gestartete Ausführung auf Kapazität gewartet haben, erneut verteilt werden, sofern die Warteschlange beim Start nicht automatisch geleert wird. Unterbrochene Aufträge werden als abgebrochen markiert und können aus der Warteschlange der primären Instanz erneut versucht werden. Bei deaktivierten Remote Workers werden zuvor geparkte Aufträge beim Start abgebrochen. Ein ausstehender Remote-Only-Auftrag wird vor der lokalen Ausführung abgewiesen (ein bereits gestarteter und erneut eingereihter Versuch wird abgebrochen). Distributed-Aufträge können lokal fortgesetzt werden. Remote Only weicht nie auf eine lokale GPU aus.
+
+## Fehlerbehebung
+
+### Ein Worker zeigt Offline an
+
+Prüfen Sie, ob InvokeAI auf dem Worker läuft, die konfigurierte URL und der Port stimmen, `host: 0.0.0.0` (oder eine andere erreichbare Bind-Adresse) konfiguriert ist und die Firewall oder Docker-Portzuordnung den Zugriff erlaubt. Die primäre Instanz muss den Worker direkt erreichen können.
+
+Zeigt der Worker **Not authorized**, bitten Sie den Administrator der primären Instanz, die genaue Worker-URL und bei Hostnamen deren Adressbindungen zu genehmigen. Dies bedeutet nicht, dass der Worker offline ist.
+
+### Ein Worker zeigt Login required an
+
+Klappen Sie seine Einstellungen auf und speichern Sie gültige Anmeldedaten für Ihr Konto auf diesem Worker. Die Anmeldedaten werden für jeden Benutzer der primären Instanz getrennt gespeichert; gespeicherte Anmeldedaten anderer Benutzer werden nicht wiederverwendet.
+
+### Ein Worker kann einen Workflow nicht ausführen
+
+Stellen Sie sicher, dass eine kompatible InvokeAI-Version, die erforderlichen Custom Nodes und ausreichend GPU-Speicher vorhanden sind. Fehlt ein Modell, prüfen Sie, ob es automatisch übertragen werden kann, oder installieren Sie es manuell. Ein Remote-Fehler aufgrund von Speichermangel wird auf der primären Instanz gemeldet, statt dieselbe nicht ausführbare Arbeitslast endlos erneut zu versuchen.
+
+Das Fehlschlagen eines einzelnen Remote-Auftrags hindert den Worker nicht daran, andere geeignete Warteschlangeneinträge zu verarbeiten. Hat der Worker den Auftrag noch nicht angenommen und ist die Ablehnung bestätigt, kann der Eintrag erneut geeigneten Ausführungsslots zugewiesen werden (im Modus Distributed auch lokal). Nach der Annahme durch den Worker führen Ausführungsfehler, ein Abbruch auf dem Worker oder ein unklarer Ausgang nicht zur automatischen Wiederholung des Graphen. Prüfen Sie den Worker und vorhandene Ergebnisse vor einem ausdrücklichen erneuten Versuch; die frühere Ausführung könnte bereits Medien gespeichert oder andere Nebenwirkungen verursacht haben.
+
+### Eine Modellübertragung startet nicht oder wird nicht abgeschlossen
+
+Prüfen Sie beide Administrator-Übertragungsschalter, die Benutzeroption **Transfer missing models**, Administrator-Anmeldedaten auf dem Empfänger, dessen Quellenrichtlinie und die Erreichbarkeit der angekündigten Übertragungsadresse und des temporären Ports. Prüfen Sie bei Docker oder mehreren Adaptern `remote_worker_model_transfer_host` des Administrators.
+
+### Ein Remote-Only-Auftrag bleibt wartend
+
+Prüfen Sie, ob ein beim Einreichen berücksichtigter Worker erreichbar ist, bei Bedarf gültige Anmeldedaten besitzt und freie Generierungskapazität hat. Remote Only rendert wartende Aufträge absichtlich nicht auf lokalen GPUs. Eine Änderung der aktuellen Worker-Liste ändert nicht die erfasste Worker-Liste eines eingereihten Auftrags.
+
+### Fehlende oder unerwartete Ergebnisse
+
+Prüfen Sie das beim Einreichen ausgewählte Gallery- oder Canvas-Ziel. Prüfen Sie den Warteschlangeneintrag und die Protokolle der primären Instanz auf Fehler bei der Worker-Ausführung oder beim Ergebnisimport. Wenn der Workflow auf Ausgaben von Custom Nodes angewiesen ist, stellen Sie sicher, dass auf dem Worker dieselben Nodes in kompatiblen Versionen installiert sind.

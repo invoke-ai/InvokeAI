@@ -3,6 +3,7 @@ import type { WidgetRegion } from '@workbench/layoutContracts';
 import type { RegisteredWidget } from '@workbench/widgetContracts';
 
 import { Box, Portal, Stack } from '@chakra-ui/react';
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { Button, CloseButton } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { ListItem } from '@platform/ui/list/ListItem';
@@ -64,19 +65,21 @@ export const WidgetsDialogBody = ({ isOpen, onExitComplete }: { isOpen: boolean;
   const project = useActiveProjectSelector(getWidgetPlacementProject, areWidgetPlacementProjectsEqual);
   // Show moves focus to the widget; closing then must not pull it back to whatever opened the list.
   const [returnsFocus, setReturnsFocus] = useState(true);
+  const remoteWorkersAvailable = remoteWorkersAvailabilityStore.useSelector((state) => state.status === 'enabled');
+  // Filter the display projection only, including entries for already placed widgets.
   const allWidgets = useMemo(() => {
     const byId = new Map<string, RegisteredWidget>();
 
     for (const region of REGIONS) {
       for (const widget of getWidgetsForRegion(region)) {
-        if (widget.status === 'enabled') {
+        if (widget.status === 'enabled' && (remoteWorkersAvailable || widget.manifest.id !== 'remote-workers')) {
           byId.set(widget.manifest.id, widget);
         }
       }
     }
 
     return [...byId.values()];
-  }, [getWidgetsForRegion]);
+  }, [getWidgetsForRegion, remoteWorkersAvailable]);
   const rows = useMemo(
     () =>
       getWidgetsListRows({

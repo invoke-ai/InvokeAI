@@ -3,6 +3,7 @@
 import functools
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 from invokeai.app.services.auth.password_utils import hash_password, validate_password_strength, verify_password
@@ -29,6 +30,7 @@ from invokeai.app.services.users.users_common import (
     normalize_username,
     validate_email_with_special_domains,
 )
+from invokeai.app.util.remote_worker_security import vault_path_for_root
 from invokeai.backend.util.logging import InvokeAILogger
 
 _logger = InvokeAILogger.get_logger()
@@ -37,8 +39,10 @@ _logger = InvokeAILogger.get_logger()
 class UserService(UserServiceBase):
     """User service on the application database."""
 
-    def __init__(self, database: Database):
+    def __init__(self, database: Database, *, remote_worker_root: Path | None = None):
         self._queries = database.queries
+        # Bind filesystem cleanup to this installation, not an ambient config.
+        self._remote_worker_root = remote_worker_root
 
     def create(self, user_data: UserCreateRequest, strict_password_checking: bool = True) -> UserDTO:
         """Create a new user."""
@@ -251,6 +255,20 @@ class UserService(UserServiceBase):
                 q.media_references.delete(owner_kind="project_workspace", user_id=member, owner_id=project_id)
 
         self._queries.run(delete_user)
+
+        if self._remote_worker_root is not None:
+            # The database commit has revoked access. Never roll back or suppress
+            # the access-change event because a separate filesystem cleanup failed.
+            try:
+                path = vault_path_for_root(self._remote_worker_root)
+                # No directory means no existing vault or in-flight authorized mutation.
+                # Check the directory, not the vault file: a writer may already hold its lock.
+                if path.parent.exists():
+                    from invokeai.app.invocations.remote_worker.credential_vault import delete_user_entries
+
+                    delete_user_entries(user_id, path=path)
+            except Exception:
+                _logger.warning("Unable to clean up Remote Worker vault for deleted user %s", user_id, exc_info=True)
 
     def verify_password(self, user_id: str, password: str) -> bool:
         """Whether this is the account's password. Looks the account up by id and records no login."""

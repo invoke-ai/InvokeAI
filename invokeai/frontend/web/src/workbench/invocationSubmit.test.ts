@@ -1,14 +1,28 @@
 import type { MainModelConfig } from '@features/generation/contracts';
+import type * as httpModule from '@platform/transport/http';
 import type { InvocationRoute } from '@workbench/invocationContracts';
 
 import { dynamicPromptsKeys } from '@features/generation/prompts';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { setServerRemoteWorkersEnabled } from '@features/identity/data/api';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { DEFAULT_REMOTE_WORKERS_SETTINGS, loadRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { queryClient } from '@platform/query/client';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
+import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const remoteSettingsRead = vi.hoisted(() => vi.fn().mockResolvedValue({ enabled: false }));
+
+vi.mock('@platform/transport/http', async (importOriginal) => {
+  const original = await importOriginal<typeof httpModule>();
+  return {
+    ...original,
+    apiFetchJson: (...args: Parameters<typeof original.apiFetchJson>) =>
+      args[0] === '/api/v1/remote_workers/settings' ? remoteSettingsRead(...args) : original.apiFetchJson(...args),
+  };
+});
 
 const templatesMock = vi.hoisted(() => ({
   snapshot: { error: null, status: 'idle', templates: {} } as {
@@ -71,6 +85,19 @@ const getActiveProject = (state: ReturnType<typeof createInitialWorkbenchState>)
   return project;
 };
 import { createWorkbenchStore } from './workbenchStore';
+
+beforeEach(async () => {
+  remoteSettingsRead.mockReset();
+  remoteSettingsRead.mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+  accountLifecycle.activate('single-user');
+  await loadRemoteWorkersSettings();
+  seedArchitectureCapabilities();
+});
+
+afterEach(() => {
+  accountLifecycle.invalidate();
+  setServerRemoteWorkersEnabled(undefined);
+});
 
 const formatCanvasInvocationFailure = () => ({ message: 'canvas failure', title: 'canvas failure' });
 const formatUpscaleMetadataFailure = (name: string) => `metadataFailed: ${name}`;
@@ -306,6 +333,28 @@ describe('submitResolvedInvocation with a workflow generator', () => {
     expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
       workflowGenerators: { gen: { items: ['a red cat', 'a green cat'] } },
     });
+  });
+
+  it('submits a native workflow without accessing disabled Remote Workers settings', async () => {
+    setServerRemoteWorkersEnabled(false);
+    remoteSettingsRead.mockClear();
+    remoteSettingsRead.mockRejectedValue(new Error('Remote Workers endpoint unavailable'));
+    accountLifecycle.activate('single-user');
+    seedArchitectureCapabilities();
+    generatorsMock.resolveWorkflowGenerators.mockImplementation(
+      (_client: unknown, pending: Array<{ key: string; nodeId: string }>) =>
+        Promise.resolve({
+          errors: [],
+          resolutions: Object.fromEntries(pending.map((item) => [item.nodeId, { items: ['a cat'], key: item.key }])),
+        })
+    );
+
+    const { notify, submitResolved } = await submit();
+
+    expect(remoteSettingsRead).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(submitResolved).toHaveBeenCalledTimes(1);
+    expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({ runtime: { remoteWorkers: { enabled: false } } });
   });
 
   it('carries the captured project and workflow through generator resolution to the dispatch', async () => {

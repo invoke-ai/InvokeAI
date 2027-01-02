@@ -17,7 +17,7 @@ const QUEUE_ID = 'default';
 const QUEUE_MUTATION_CONCURRENCY = 8;
 /** The backend's per-request cap on hydrating items by id (`MAX_QUEUE_ITEM_IDS_PER_REQUEST`). */
 const QUEUE_ITEM_IDS_PER_REQUEST = 1000;
-const buildQueueUrl = (path = ''): string => `/api/v1/queue/${QUEUE_ID}/${path}`;
+const buildQueueUrl = (path = '', queueId = QUEUE_ID): string => `/api/v1/queue/${encodeURIComponent(queueId)}/${path}`;
 
 const buildQueryString = (params: Record<string, string | undefined>): string => {
   const searchParams = new URLSearchParams();
@@ -78,8 +78,8 @@ export const getNextQueueItem = (
     { signal }
   );
 
-export const getQueueItem = (itemId: number, signal?: AbortSignal): Promise<QueueServerItemDTO> =>
-  apiFetchJson<QueueServerItemDTO>(buildQueueUrl(`i/${itemId}`), { signal });
+export const getQueueItem = (itemId: number, signal?: AbortSignal, queueId = QUEUE_ID): Promise<QueueServerItemDTO> =>
+  apiFetchJson<QueueServerItemDTO>(buildQueueUrl(`i/${itemId}`, queueId), { signal });
 
 export const listAllQueueItems = (signal?: AbortSignal): Promise<QueueServerItemDTO[]> =>
   apiFetchJson<QueueServerItemDTO[]>(buildQueueUrl('list_all'), { signal });

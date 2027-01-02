@@ -1570,6 +1570,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           admin_email: null,
           has_single_user_work: false,
           multiuser_enabled: isMultiuserCaller(faults),
+          remote_workers_enabled: true,
           setup_required: false,
           strict_password_checking: false,
           remember_me_days: 30,
@@ -1788,6 +1789,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           cache.enabled = false;
           return json(200, null);
         }
+      }
+      if (method === 'GET' && path === '/api/v1/remote_workers/settings') {
+        return json(200, {
+          enabled: false,
+          dispatchMode: 'distributed',
+          workerUrls: '',
+          workerNames: {},
+          disabledWorkerUrls: [],
+          autoTransferMissingModels: true,
+          keepRemoteCopies: false,
+          modelTransferHost: '',
+        });
       }
 
       if (method === 'GET' && path === '/api/v1/app/external_providers/config') {

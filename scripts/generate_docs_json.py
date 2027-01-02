@@ -198,7 +198,7 @@ def build_settings_export() -> dict[str, Any]:
                 "name": field_name,
                 "description": field_info.description or "",
                 "type": str(field_info.annotation),
-                "default": _normalize_value(field_info.default),
+                "default": _normalize_value(field_info.get_default(call_default_factory=True)),
                 "required": field_info.is_required(),
                 "literal_values": literal_values,
                 "env_var": f"INVOKEAI_{field_name.upper()}",

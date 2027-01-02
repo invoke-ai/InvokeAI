@@ -140,8 +140,13 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
+    def get_admission_backlog_count(self, queue_id: str) -> int:
+        """Count work occupying queue admission capacity, excluding active execution and history."""
+        pass
+
+    @abstractmethod
     def is_full(self, queue_id: str) -> IsFullResult:
-        """Checks if the queue is empty"""
+        """Check the native queue record limit, or admission capacity when remote execution is enabled."""
         pass
 
     @abstractmethod
@@ -325,6 +330,31 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
+    def get_root_queue_item_priorities(
+        self, queue_id: str, user_id: str, statuses: tuple[QUEUE_ITEM_STATUS, ...]
+    ) -> dict[int, int]:
+        """User-owned root IDs and priorities in deterministic discovery order."""
+        pass
+
+    @abstractmethod
+    def transition_queue_item_if_status(
+        self,
+        item_id: int,
+        status: QUEUE_ITEM_STATUS,
+        expected_statuses: tuple[QUEUE_ITEM_STATUS, ...],
+        device: Optional[str] = None,
+        queue_item: Optional[SessionQueueItem] = None,
+        *,
+        error_type: Optional[str] = None,
+        error_message: Optional[str] = None,
+        error_traceback: Optional[str] = None,
+        require_unstarted: bool = False,
+        expected_status_sequence: int | None = None,
+    ) -> Optional[SessionQueueItem]:
+        """Atomically transition from an allowed status and optional status sequence."""
+        pass
+
+    @abstractmethod
     def get_active_queue_item_ids(
         self,
         queue_id: str,
@@ -371,6 +401,16 @@ class SessionQueueBase(ABC):
     def get_queue_item_for_api(self, item_id: int) -> SessionQueueItem:
         """Gets a queue item in the response projection used by API reads."""
         return self.get_queue_item(item_id=item_id)
+
+    def matches_in_progress_claim(self, *, item_id: int, queue_id: str, user_id: str, status_sequence: int) -> bool:
+        """Verify the exact active claim; storage implementations may use a metadata-only read."""
+        item = self.get_queue_item(item_id)
+        return (item.queue_id, item.user_id, item.status, item.status_sequence) == (
+            queue_id,
+            user_id,
+            "in_progress",
+            status_sequence,
+        )
 
     @abstractmethod
     def get_queue_item_owner(self, item_id: int) -> QueueItemOwner:

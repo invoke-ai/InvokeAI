@@ -3951,6 +3951,7 @@ def test_invocation_event_service_uses_compact_control_node_representation():
         parent_item_id=None,
         root_item_id=None,
         session_id="session",
+        status_sequence=1,
         session=Mock(prepared_source_mapping={iterator.id: "source"}, workflow_call_stack=[]),
     )
     events = TestEventService()
@@ -3960,6 +3961,7 @@ def test_invocation_event_service_uses_compact_control_node_representation():
     assert len(events.events) == 1
     event = events.events[0]
     assert isinstance(event.invocation, IterateInvocation)
+    assert event.status_sequence == 1
     assert event.invocation.collection == []
     assert iterator.collection == [1, 2, 3]
 

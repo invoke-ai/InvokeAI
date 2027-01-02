@@ -88,7 +88,11 @@ export interface InvocationEventBase extends QueueItemEventBase {
   workflow_call_parent_source_id?: string | null;
 }
 
-export interface InvocationStartedEvent extends InvocationEventBase {}
+export interface InvocationStartedEvent extends InvocationEventBase {
+  /** The persisted claim version captured when this invocation began. */
+  status_sequence?: number | null;
+  invocation?: { type: string };
+}
 
 export interface InvocationProgressEvent extends InvocationEventBase {
   message: string;

@@ -1,11 +1,16 @@
 import type { FloatingWidgetState } from '@workbench/layoutContracts';
 
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const layerMocks = vi.hoisted(() => ({
-  project: { floatingWidgets: {} as Record<string, FloatingWidgetState>, id: 'project-1' },
+  project: {
+    floatingWidgets: {} as Record<string, FloatingWidgetState>,
+    widgetInstances: {} as Record<string, { typeId: string }>,
+    id: 'project-1',
+  },
 }));
 
 vi.mock('@workbench/WorkbenchContext', () => ({
@@ -59,6 +64,8 @@ const windows = () =>
   ]);
 
 beforeEach(() => {
+  remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false });
+  layerMocks.project.widgetInstances = {};
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -66,12 +73,36 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(() => root?.unmount());
+  remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false });
   host?.remove();
   host = null;
   root = null;
 });
 
 describe('FloatingWidgetLayer', () => {
+  it('hides an unauthorized floating Remote Workers window without deleting its placement', async () => {
+    layerMocks.project.widgetInstances = {
+      remote: { typeId: 'remote-workers' },
+      gallery: { typeId: 'gallery' },
+    };
+    const placements = { remote: windowState(2), gallery: windowState(1) };
+    await render(placements);
+    expect(windows()).toEqual([['gallery', '0']]);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'enabled', autoTransferEnabled: false }));
+    await expect.poll(windows).toEqual([
+      ['gallery', '0'],
+      ['remote', '1'],
+    ]);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'disabled', autoTransferEnabled: false }));
+    expect(windows()).toEqual([['gallery', '0']]);
+    expect(layerMocks.project.floatingWidgets).toBe(placements);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'enabled', autoTransferEnabled: false }));
+    await expect.poll(windows).toEqual([
+      ['gallery', '0'],
+      ['remote', '1'],
+    ]);
+  });
+
   it('restacks a raised window without moving it in the DOM, so it keeps keyboard focus', async () => {
     await render({ gallery: windowState(2), queue: windowState(1) });
 

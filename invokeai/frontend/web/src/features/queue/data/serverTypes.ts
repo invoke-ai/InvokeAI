@@ -24,6 +24,7 @@ export interface QueueServerItemDTO {
   parent_item_id?: number | null;
   priority?: number | null;
   retried_from_item_id?: number | null;
+  remote_model_transfer_attempt_id?: string | null;
   root_item_id?: number | null;
   session?: {
     graph?: Record<string, unknown>;

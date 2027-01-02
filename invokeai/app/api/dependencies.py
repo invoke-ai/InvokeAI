@@ -212,7 +212,7 @@ class ApiDependencies:
         workflow_thumbnails = WorkflowThumbnailFileStorageDisk(workflow_thumbnails_folder)
         client_state_persistence = ClientStatePersistence(database)
         project_records = ProjectRecordsStorage(database)
-        users = UserService(database)
+        users = UserService(database, remote_worker_root=configuration.root_path)
         image_index_records = ImageIndexRecords(database)
         image_index = ImageIndexService()
         intermediates = IntermediatesService(records=IntermediatesRecords(database), logger=logger)

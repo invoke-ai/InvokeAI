@@ -44,6 +44,7 @@ from invokeai.app.services.shared.media_batch import (
 )
 from invokeai.app.services.shared.media_uploads import save_media_files
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
+from invokeai.app.util.remote_worker_privacy import portable_media_provenance
 
 # A create holds the lock for milliseconds; a longer wait means maintenance or a move is running.
 MISS_LOCK_TIMEOUT_SECONDS = 2.0
@@ -103,12 +104,21 @@ class ImageService(ImageServiceABC):
         resolved_inputs: Optional[str] = None,
         created_at: Optional[datetime] = None,
         upload: UploadRequest | None = None,
+        *,
+        authorize_board: bool = False,
     ) -> ImageDTO:
+        if upload is not None and authorize_board:
+            raise ValueError("Direct upload and background board authorization are mutually exclusive")
         if image_origin not in ResourceOrigin:
             raise InvalidOriginException
 
         if image_category not in ImageCategory:
             raise InvalidImageCategoryException
+
+        # Runtime dispatch settings are private, not part of portable authoring provenance.
+        workflow = portable_media_provenance(workflow)
+        graph = portable_media_provenance(graph)
+        resolved_inputs = portable_media_provenance(resolved_inputs)
 
         image_name = self.__invoker.services.names.create_image_name()
 
@@ -165,8 +175,9 @@ class ImageService(ImageServiceABC):
                         project_id=project_id,
                         created_at=stated_created_at,
                         upload=upload,
+                        board_id_to_authorize=board_id if authorize_board else None,
                     )
-                    if board_id is not None and upload is None:
+                    if board_id is not None and upload is None and not authorize_board:
                         try:
                             self.__invoker.services.board_image_records.add_image_to_board(
                                 board_id=board_id, image_name=image_name

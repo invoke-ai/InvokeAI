@@ -23,6 +23,27 @@ if TYPE_CHECKING:
     from invokeai.app.services.invoker import Invoker
 
 
+def resolve_media_save_board(queries: Queries, board_id: str, user_id: Optional[str]) -> Optional[str]:
+    """Authorize a new media attachment inside its record-write transaction.
+
+    The caller must use the same transaction for the association insert. Only an absent board is a
+    benign fallback; a revoked account, insufficient access or a database error must abort the save.
+    """
+    if not user_id:
+        raise PermissionError("Media owner is not authorized to save to a board")
+    # Account changes and board changes serialize with the decision, including admin demotion.
+    queries.users.lock(user_id)
+    user = queries.users.get(user_id)
+    if user is None or not user.is_active:
+        raise PermissionError("Media owner is not authorized to save to a board")
+    if queries.boards.lock(board_id) is None:
+        return None
+    access = BoardAccessService.get_in(queries, board_id, user_id, user.is_admin)
+    if not access.allows(BoardAction.AddMedia):
+        raise PermissionError("Media owner is not authorized to save to this board")
+    return board_id
+
+
 class BoardAccessService:
     """Decides what a caller may do to a board and to the images and videos on it.
 

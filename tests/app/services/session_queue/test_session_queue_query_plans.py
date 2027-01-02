@@ -251,9 +251,15 @@ def test_limited_newest_first_listing_stops_after_the_window(session_queue: Sess
     assert unlimited >= 20 * large, (large, unlimited)
 
 
+@pytest.mark.parametrize("remote_workers_enabled", [False, True])
 def test_point_reads_do_not_scan_the_queue_through_the_listing_index(
-    session_queue: SessionQueue, database: Database
+    session_queue: SessionQueue,
+    database: Database,
+    mock_invoker: Invoker,
+    monkeypatch: pytest.MonkeyPatch,
+    remote_workers_enabled: bool,
 ) -> None:
+    monkeypatch.setattr(mock_invoker.services.configuration, "remote_workers_enabled", remote_workers_enabled)
     # A handful of ids already tips an unguarded plan onto the listing index; a page of them is typical.
     summaries = _statements(
         database, lambda: session_queue.get_queue_item_summaries_by_ids("default", list(range(1, 51)))
@@ -262,13 +268,13 @@ def test_point_reads_do_not_scan_the_queue_through_the_listing_index(
         assert "PRIMARY KEY" in plan
         assert LISTING_INDEX not in plan
 
-    # The admission of every enqueue counts the pending backlog.
+    # Admission counts pending and parked rows through a status-leading index, not queue history.
     enqueue = _statements(database, lambda: _enqueue(session_queue))
-    pending_counts = [statement for statement in enqueue if "count(" in statement.sql]
-    assert pending_counts, enqueue
-    for statement in pending_counts:
+    backlog_counts = [statement for statement in enqueue if "count(" in statement.sql]
+    assert backlog_counts, enqueue
+    for statement in backlog_counts:
         assert LISTING_INDEX not in statement.plan
-        assert STATUS_SEEK in statement.plan
+        assert ANY_STATUS_SEEK.search(statement.plan), statement
 
 
 def test_batch_lookups_stay_on_the_batch_index(session_queue: SessionQueue, database: Database) -> None:

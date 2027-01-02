@@ -1,6 +1,7 @@
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
 import { getWidgetById, getWidgetsForRegion } from '@workbench/widgetRegistry';
@@ -81,6 +82,38 @@ afterEach(async () => {
 });
 
 describe('WidgetsDialog', () => {
+  it('hides Remote Workers from both widget lists without removing its saved placement', async () => {
+    const remoteRows = () =>
+      page.getByRole('dialog').element().querySelectorAll('[data-widgets-type="remote-workers"]');
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'disabled', autoTransferEnabled: false }));
+    expect(remoteRows()).toHaveLength(0);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'unknown', autoTransferEnabled: false }));
+    expect(remoteRows()).toHaveLength(0);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'enabled', autoTransferEnabled: false }));
+    expect(remoteRows()).toHaveLength(1);
+
+    // Compose may already contain a placement. If not, use the real dialog action to add one.
+    const availableRow = row('type:remote-workers');
+    if (availableRow) {
+      const add = availableRow.querySelector<HTMLButtonElement>('button');
+      expect(add).not.toBeNull();
+      await act(() => add!.click());
+    }
+    expect(row('type:remote-workers')).toBeNull();
+    const placement = Object.values(activeProject().widgetInstances).find(
+      (instance) => instance.typeId === 'remote-workers'
+    );
+    expect(placement).toBeDefined();
+    const saved = JSON.stringify(activeProject());
+
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'disabled', autoTransferEnabled: false }));
+    expect(remoteRows()).toHaveLength(0);
+    expect(JSON.stringify(activeProject())).toBe(saved);
+    await act(() => remoteWorkersAvailabilityStore.setSnapshot({ status: 'enabled', autoTransferEnabled: false }));
+    expect(row(placement!.id)).not.toBeNull();
+    expect(JSON.stringify(activeProject())).toBe(saved);
+  });
+
   it('lists placed widgets with where they are, and brings a removed one back', async () => {
     expect(sectionItems('In this layout')).toContain(row('queue'));
     expect(row('queue')?.textContent).toContain('Right panel');

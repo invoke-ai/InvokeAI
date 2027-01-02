@@ -3,14 +3,22 @@ import type { QueueItemStatus } from '@features/queue/core/types';
 import { Box } from '@chakra-ui/react';
 import { useTranslation } from 'react-i18next';
 
-import { getStatusMeta } from './statusMeta';
+import { getStatusMeta, type QueueStatusMeta } from './statusMeta';
 
 const ACTIVE_HALO = { boxShadow: '0 0 0 3px {colors.accent.subtle}' } as const;
 
 /** Small status indicator dot; the running state gets a soft accent halo. */
-export const QueueStatusDot = ({ status, boxSize = '2' }: { status: QueueItemStatus; boxSize?: string }) => {
+export const QueueStatusDot = ({
+  status,
+  boxSize = '2',
+  meta = getStatusMeta(status),
+}: {
+  status: QueueItemStatus;
+  boxSize?: string;
+  meta?: QueueStatusMeta;
+}) => {
   const { t } = useTranslation();
-  const { dotColor, labelKey } = getStatusMeta(status);
+  const { dotColor, labelKey } = meta;
 
   return (
     <Box

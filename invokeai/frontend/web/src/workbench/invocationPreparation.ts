@@ -1,13 +1,19 @@
 import { getGalleryAutoAddBoardId } from '@features/gallery/contracts';
 import { getGalleryBoardDestinationIds, mayAddToCachedGalleryBoard } from '@features/gallery/queries';
+import { captureRemoteWorkersSettings, ensureRemoteWorkersSettings } from '@features/queue';
 import { getGenerationDevicesSnapshot, resolveRandDeviceMetadata } from '@features/queue/devices';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
-import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
+import {
+  isAccountScopeCurrent,
+  registerAccountOwnedResource,
+  type AccountScope,
+} from '@platform/state/accountLifecycle';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import { useExternalStoreSelector } from '@platform/state/selectors';
+import i18next from 'i18next';
 
 import type { InvocationRuntimeInputs, InvocationSourceId } from './invocationContracts';
-import type { WorkbenchSnapshot } from './workbenchStore';
+import type { WorkbenchCommands, WorkbenchSnapshot } from './workbenchStore';
 
 import { getResolvedProjectWidgetValues } from './widgetState';
 
@@ -65,6 +71,30 @@ registerAccountOwnedResource({
   name: 'invocation-preparation',
 });
 
+/** A new generation must not capture the temporary disabled settings from an unfinished initial read. */
+export const ensureInvocationRemoteWorkersSettings = (
+  owner: AccountScope,
+  commands: Pick<WorkbenchCommands, 'notifications'>
+): true | Promise<boolean> => {
+  const readiness = ensureRemoteWorkersSettings(owner);
+  if (readiness === true) {
+    return true;
+  }
+  return readiness.then((ready) => {
+    if (!isAccountScopeCurrent(owner) || !owner.accountId) {
+      return false;
+    }
+    if (!ready) {
+      commands.notifications.add({
+        kind: 'error',
+        title: i18next.t('widgets.remoteWorkers.errors.settingsLoadTitle'),
+        message: i18next.t('widgets.remoteWorkers.errors.settingsLoadMessage'),
+      });
+    }
+    return ready;
+  });
+};
+
 /**
  * The board Auto board fields would take now, for readiness and labels outside the reducer; it can change with any
  * board listing (`subscribeGalleryBoardListings`). The reducer decides again from the listing a submission ensured.
@@ -84,4 +114,5 @@ export const captureInvocationRuntimeInputs = (sourceId: InvocationSourceId): In
   templates:
     sourceId === 'workflow' ? getInvocationTemplatesSnapshot() : { error: null, status: 'idle', templates: {} },
   boardDestinationIds: getGalleryBoardDestinationIds(),
+  remoteWorkers: captureRemoteWorkersSettings(),
 });

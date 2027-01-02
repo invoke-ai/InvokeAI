@@ -16,6 +16,7 @@ import {
   login,
   logout,
   refreshMediaCookie,
+  setServerRemoteWorkersEnabled,
   setupAdmin,
   updateCurrentUser,
   updateUser,
@@ -615,6 +616,7 @@ const signOut = (sessionExpired: boolean, forget: (token: string | null) => void
 };
 
 const publishUnavailableSession = (): AuthSession => {
+  setServerRemoteWorkersEnabled(undefined);
   cancelTransition();
   setActiveUserScope(null);
   const accountEpoch = endLifetime();
@@ -725,6 +727,8 @@ const resolveSession = async (): Promise<AuthSession> => {
     ({ expiredUserId, sessionExpired } = store.getSnapshot());
   }
 
+  // Account-owned resources read the capability synchronously when their lifetime starts.
+  setServerRemoteWorkersEnabled(status.remote_workers_enabled);
   let accountEpoch: number;
 
   if (!status.multiuser_enabled) {

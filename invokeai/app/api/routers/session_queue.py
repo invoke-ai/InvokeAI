@@ -182,13 +182,13 @@ def _get_queue_item_for_retry(item_id: int) -> SessionQueueItem:
 #
 # Replacements are built per call so that no two sanitized items share one mutable object.
 #
-# `device` is deliberately not redacted: it names the GPU the instance ran the job on, which is a
-# property of the hardware rather than of the other user's work, and the queue list has always
-# shown it.
+# Local GPU device names are a property of the hardware, but remote labels are private account
+# preferences. The shared sanitizer below replaces those labels for unrelated viewers.
 _REDACTIONS: dict[str, Callable[[], Any]] = {
     "user_id": lambda: "redacted",
     "user_username": lambda: None,
     "user_email": lambda: None,
+    "remote_model_transfer_attempt_id": lambda: None,
     "project_id": lambda: None,
     "batch_id": lambda: "redacted",
     "session_id": lambda: "redacted",
@@ -246,6 +246,8 @@ def sanitize_queue_item_for_user(queue_item: AnyQueueItem, current_user_id: str,
         for field, build_replacement in _REDACTIONS.items()
         if field in type(queue_item).model_fields
     }
+    if queue_item.device is not None and queue_item.device.startswith("remote:"):
+        updates["device"] = "remote:Remote"
     return queue_item.model_copy(update=updates)
 
 
@@ -289,10 +291,14 @@ async def enqueue_batch(
         )
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
 
+    from invokeai.app.invocations.remote_worker.errors import RemoteWorkerConfigurationError
+
     try:
         return await ApiDependencies.invoker.services.session_queue.enqueue_batch(
             queue_id=queue_id, batch=batch, prepend=prepend, user_id=current_user.user_id
         )
+    except RemoteWorkerConfigurationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except EnqueueIdempotencyConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except EnqueueProjectNotFoundError as e:
@@ -934,11 +940,37 @@ def get_queue_item(
 ) -> SessionQueueItem:
     """Gets a queue item"""
     try:
-        queue_item = ApiDependencies.invoker.services.session_queue.get_queue_item_for_api(item_id=item_id)
+        services = ApiDependencies.invoker.services
+        queue_item = services.session_queue.get_queue_item_for_api(item_id=item_id)
         if queue_item.queue_id != queue_id:
             raise HTTPException(status_code=404, detail=f"Queue item with id {item_id} not found in queue {queue_id}")
-        # Sanitize item for non-admin users
-        return sanitize_queue_item_for_user(queue_item, current_user.user_id, current_user.is_admin)
+        queue_item = sanitize_queue_item_for_user(queue_item, current_user.user_id, current_user.is_admin)
+        if (
+            queue_item.user_id == current_user.user_id
+            and queue_item.status == "in_progress"
+            and services.configuration.remote_workers_enabled
+        ):
+            from invokeai.app.invocations.remote_worker.model_transfer_state import get_active_model_transfer_attempt
+
+            attempt = get_active_model_transfer_attempt(
+                queue_id, queue_item.user_id, item_id, queue_item.status_sequence or 0
+            )
+            if attempt is not None:
+                # The queue snapshot and registry observation are separate. Recheck the claim
+                # after finding evidence so a late publication cannot certify a canceled claim.
+                try:
+                    verified = services.session_queue.matches_in_progress_claim(
+                        item_id=item_id,
+                        queue_id=queue_id,
+                        user_id=queue_item.user_id,
+                        status_sequence=queue_item.status_sequence or 0,
+                    )
+                except Exception:
+                    # This optional notification evidence must fail closed without failing the queue read.
+                    verified = False
+                if verified:
+                    queue_item = queue_item.model_copy(update={"remote_model_transfer_attempt_id": attempt})
+        return queue_item
     except SessionQueueItemNotFoundError:
         raise HTTPException(status_code=404, detail=f"Queue item with id {item_id} not found in queue {queue_id}")
     except Exception as e:

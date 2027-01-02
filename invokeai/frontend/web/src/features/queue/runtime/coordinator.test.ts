@@ -532,6 +532,36 @@ describe('queueCoordinator', () => {
     expect(images.map((image) => image.imageName)).toEqual(['image-1.png']);
   });
 
+  it.each([false, true])(
+    'keeps model-transfer progress out of generation progress (malformed: %s)',
+    async (malformed) => {
+      harness.coordinator.connect();
+      await harness.coordinator.submitGenerate('local-1', generateRequest);
+      const before = harness.progressEntries.get('local-1');
+      harness.activeProgressTarget.set.mockClear();
+
+      const message = `[[IRW_MODEL_TRANSFER]]${JSON.stringify({
+        backend_item_id: 1,
+        transfer_attempt_id: 'a'.repeat(32),
+        remote_index: 2,
+        model_hash: 'hash',
+        name: 'Example',
+        directory: true,
+        phase: 'downloading',
+        bytes: 40,
+        total_bytes: 100,
+      })}`;
+      harness.socket.fire('invocation_progress', {
+        ...createStatusEvent({ item_id: 1 }),
+        message: malformed ? '[[IRW_MODEL_TRANSFER]]{' : message,
+        percentage: 0.4,
+      });
+
+      expect(harness.activeProgressTarget.set).not.toHaveBeenCalled();
+      expect(harness.progressEntries.get('local-1')).toEqual(before);
+    }
+  );
+
   it('routes progress events to the tracked item and clears them on completion', async () => {
     harness.coordinator.connect();
 

@@ -13,10 +13,23 @@ import {
   clearFailedQueueItems,
   clearFinishedQueueItems,
   clearScopedQueue,
+  getQueueItem,
   getQueueItemsByIds,
 } from './serverApi';
 
 const requestedUrls = (): string[] => transport.apiFetchJson.mock.calls.map((call) => String(call[0]));
+
+describe('getQueueItem', () => {
+  it('uses the requested queue scope and preserves the default route and abort signal', async () => {
+    transport.apiFetchJson.mockReset();
+    transport.apiFetchJson.mockResolvedValue({ item_id: 10 });
+    const signal = new AbortController().signal;
+    await getQueueItem(10, signal);
+    await getQueueItem(10, signal, 'worker queue');
+    expect(transport.apiFetchJson).toHaveBeenNthCalledWith(1, '/api/v1/queue/default/i/10', { signal });
+    expect(transport.apiFetchJson).toHaveBeenNthCalledWith(2, '/api/v1/queue/worker%20queue/i/10', { signal });
+  });
+});
 
 describe('queue command account ownership', () => {
   beforeEach(() => {

@@ -277,6 +277,182 @@ def test_queue_detail_and_list_routes_drop_deleted_image_results(
     assert set(sample_session_queue_item.session.results) == {"deleted_node", "kept_node"}
 
 
+@pytest.mark.parametrize("user_id", ["system", "user_123"])
+@pytest.mark.parametrize("status", ["pending", "in_progress", "completed"])
+def test_disabled_remote_workers_queue_detail_preserves_native_response(
+    monkeypatch: pytest.MonkeyPatch, sample_session_queue_item: SessionQueueItem, user_id: str, status: str
+) -> None:
+    from invokeai.app.invocations.remote_worker import model_transfer_state
+
+    item = sample_session_queue_item.model_copy(
+        update={"user_id": user_id, "status": status, "status_sequence": 3, "device": "cuda:0"}
+    )
+    owner = SimpleNamespace(user_id=user_id, is_admin=False)
+    read = Mock(return_value=item)
+    registry_lookup = Mock(return_value="a" * 32)
+    verify_claim = Mock(return_value=True)
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(remote_workers_enabled=False),
+        session_queue=SimpleNamespace(get_queue_item_for_api=read, matches_in_progress_claim=verify_claim),
+    )
+    monkeypatch.setattr(
+        session_queue_router.ApiDependencies, "invoker", SimpleNamespace(services=services), raising=False
+    )
+    monkeypatch.setattr(model_transfer_state, "get_active_model_transfer_attempt", registry_lookup)
+    result = session_queue_router.get_queue_item(current_user=owner, queue_id=item.queue_id, item_id=item.item_id)
+    read.assert_called_once_with(item_id=item.item_id)
+    registry_lookup.assert_not_called()
+    verify_claim.assert_not_called()
+    assert result.model_dump() == item.model_dump()
+    assert "remote_model_transfer_attempt_id" not in result.model_dump()
+
+
+@pytest.mark.parametrize("settlement", ["completed", "failed", "cancelled", "retrying", "unregistered"])
+def test_queue_detail_exposes_only_the_owners_live_transfer_attempt(
+    monkeypatch: pytest.MonkeyPatch, sample_session_queue_item: SessionQueueItem, settlement: str
+) -> None:
+    from invokeai.app.invocations.remote_worker import model_transfer_state, remote_nodes
+
+    item = sample_session_queue_item
+    item.status = "in_progress"
+    item.status_sequence = 3
+    invocation = item.session.graph.nodes["test_node"]
+    configuration = SimpleNamespace(remote_workers_enabled=True)
+    events = SimpleNamespace(dispatch=Mock())
+    services = SimpleNamespace(
+        configuration=configuration,
+        session_queue=SimpleNamespace(
+            get_queue_item_for_api=lambda **_: item,
+            matches_in_progress_claim=lambda **claim: (
+                claim["item_id"],
+                claim["queue_id"],
+                claim["user_id"],
+                claim["status_sequence"],
+                "in_progress",
+            )
+            == (item.item_id, item.queue_id, item.user_id, item.status_sequence, item.status),
+        ),
+        events=events,
+    )
+    monkeypatch.setattr(
+        session_queue_router.ApiDependencies, "invoker", SimpleNamespace(services=services), raising=False
+    )
+    context = SimpleNamespace(_data=SimpleNamespace(queue_item=item), _services=services, logger=Mock())
+    owner = SimpleNamespace(user_id=item.user_id, is_admin=False)
+    attempt = "a" * 32
+    transfer_id, task = model_transfer_state.register_model_transfer("http://worker", "hash")
+
+    def emit(phase: str) -> None:
+        remote_nodes._emit_model_transfer_progress(
+            transfer_id=transfer_id,
+            transfer_attempt_id=attempt,
+            claim_sequence=3,
+            attempt_sequence=1,
+            context=context,
+            invocation=invocation,
+            remote_index=1,
+            model=SimpleNamespace(hash="hash", name="model"),
+            directory=False,
+            phase=phase,
+        )
+
+    def read(user=owner):
+        return session_queue_router.get_queue_item(current_user=user, queue_id=item.queue_id, item_id=item.item_id)
+
+    try:
+        emit("preparing")
+        events.dispatch.assert_called_once()
+        assert read().remote_model_transfer_attempt_id == attempt
+        assert item.remote_model_transfer_attempt_id is None
+        for is_admin in (False, True):
+            assert read(SimpleNamespace(user_id="other", is_admin=is_admin)).remote_model_transfer_attempt_id is None
+        item.status_sequence = 4
+        assert read().remote_model_transfer_attempt_id is None
+        item.status_sequence = 3
+        item.status = "waiting"
+        assert read().remote_model_transfer_attempt_id is None
+        item.status = "in_progress"
+        configuration.remote_workers_enabled = False
+        assert "remote_model_transfer_attempt_id" not in read().model_dump()
+        configuration.remote_workers_enabled = True
+        task.cancel_requested.set()
+        assert read().remote_model_transfer_attempt_id is None
+        task.cancel_requested.clear()
+        if settlement == "unregistered":
+            model_transfer_state.unregister_model_transfer(transfer_id)
+        else:
+            emit(settlement)
+        assert read().remote_model_transfer_attempt_id is None
+    finally:
+        model_transfer_state.unregister_model_transfer(transfer_id)
+
+
+@pytest.mark.parametrize("change", ["canceled", "deleted", "reclaimed", "unavailable", "unchanged"])
+def test_queue_detail_rejects_inconsistent_live_transfer_evidence(
+    monkeypatch: pytest.MonkeyPatch, sample_session_queue_item: SessionQueueItem, change: str
+) -> None:
+    from invokeai.app.invocations.remote_worker import model_transfer_state
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
+    snapshot = sample_session_queue_item.model_copy(update={"status": "in_progress", "status_sequence": 3})
+    owner = SimpleNamespace(user_id=snapshot.user_id, is_admin=False)
+    changed = False
+    lookup = model_transfer_state.get_active_model_transfer_attempt
+    transfer_id, _ = model_transfer_state.register_model_transfer("http://worker", "hash")
+
+    def read_queue_item(*, item_id):
+        assert item_id == snapshot.item_id
+        if not changed or change == "unchanged":
+            return snapshot
+        if change == "deleted":
+            raise SessionQueueItemNotFoundError("Item deleted")
+        if change == "unavailable":
+            raise RuntimeError("Claim verification unavailable")
+        return snapshot.model_copy(
+            update={
+                "status": "canceled" if change == "canceled" else "in_progress",
+                "status_sequence": 4 if change == "canceled" else 5,
+            }
+        )
+
+    def matches_in_progress_claim(*, item_id, queue_id, user_id, status_sequence):
+        current = read_queue_item(item_id=item_id)
+        return (current.queue_id, current.user_id, current.status, current.status_sequence) == (
+            queue_id,
+            user_id,
+            "in_progress",
+            status_sequence,
+        )
+
+    def publish_after_snapshot(queue_id, user_id, item_id, claim_sequence):
+        nonlocal changed
+        changed = True
+        model_transfer_state.set_model_transfer_notification(
+            transfer_id,
+            model_transfer_state.ModelTransferNotification(queue_id, user_id, item_id, claim_sequence, "a" * 32),
+        )
+        return lookup(queue_id, user_id, item_id, claim_sequence)
+
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(remote_workers_enabled=True),
+        session_queue=SimpleNamespace(
+            get_queue_item_for_api=read_queue_item, matches_in_progress_claim=matches_in_progress_claim
+        ),
+    )
+    monkeypatch.setattr(
+        session_queue_router.ApiDependencies, "invoker", SimpleNamespace(services=services), raising=False
+    )
+    monkeypatch.setattr(model_transfer_state, "get_active_model_transfer_attempt", publish_after_snapshot)
+    try:
+        result = session_queue_router.get_queue_item(
+            current_user=owner, queue_id=snapshot.queue_id, item_id=snapshot.item_id
+        )
+        assert changed
+        assert result.remote_model_transfer_attempt_id == ("a" * 32 if change == "unchanged" else None)
+    finally:
+        model_transfer_state.unregister_model_transfer(transfer_id)
+
+
 def test_strip_missing_image_results_deep_copies_rehydrated_iterate_runtime(sample_session_queue_item):
     graph = Graph()
     graph.add_node(RangeInvocation(id="range", start=0, stop=2, step=1))
@@ -420,6 +596,18 @@ def test_sanitize_queue_item_summary_for_different_user(sample_session_queue_ite
     assert result.user_email is None
     assert result.field_values is None
     assert result.parent_item_id is None
+
+
+@pytest.mark.parametrize("summary", [False, True])
+@pytest.mark.parametrize("viewer,is_admin", [("different_user", False), ("user_123", False), ("admin", True)])
+def test_remote_device_label_is_private(sample_session_queue_item, summary, viewer, is_admin):
+    item = sample_session_queue_item.model_copy(update={"device": "remote:Alice private LAN"})
+    if summary:
+        item = SessionQueueItemSummary(**item.model_dump())
+    visible = sanitize_queue_item_for_user(item, current_user_id=viewer, is_admin=is_admin)
+    expected = "remote:Remote" if viewer == "different_user" else "remote:Alice private LAN"
+    assert visible.device == expected
+    assert item.device == "remote:Alice private LAN"
 
 
 def test_summary_and_full_item_redact_shared_fields_identically(sample_session_queue_item: SessionQueueItem) -> None:

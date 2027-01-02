@@ -45,6 +45,7 @@ from invokeai.app.services.video_records.video_records_common import (
 )
 from invokeai.app.services.videos.videos_base import VideoServiceABC
 from invokeai.app.services.videos.videos_common import VideoDTO, video_record_to_dto
+from invokeai.app.util.remote_worker_privacy import portable_media_provenance
 
 
 class VideoService(VideoServiceABC):
@@ -87,11 +88,22 @@ class VideoService(VideoServiceABC):
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
         upload: UploadRequest | None = None,
+        *,
+        authorize_board: bool = False,
+        strict_provenance: bool = False,
     ) -> VideoDTO:
+        if upload is not None and authorize_board:
+            raise ValueError("Direct upload and background board authorization are mutually exclusive")
         if video_origin not in ResourceOrigin:
             raise InvalidOriginException
         if video_category not in ImageCategory:
             raise InvalidImageCategoryException
+
+        # Runtime dispatch settings are private, not part of portable authoring provenance.
+        portable_workflow = portable_media_provenance(workflow)
+        portable_graph = portable_media_provenance(graph)
+        strict_provenance = strict_provenance or portable_workflow != workflow or portable_graph != graph
+        workflow, graph = portable_workflow, portable_graph
 
         video_name = self.__invoker.services.names.create_video_name()
 
@@ -122,6 +134,7 @@ class VideoService(VideoServiceABC):
                     move_source=move_source and not repairing,
                     duration=duration,
                     fps=fps,
+                    strict_provenance=strict_provenance,
                     **({"upload_journal": journal} if journal is not None else {}),
                 )
 
@@ -154,9 +167,10 @@ class VideoService(VideoServiceABC):
                     project_id=project_id,
                     created_at=stated_created_at,
                     upload=upload,
+                    board_id_to_authorize=board_id if authorize_board else None,
                 )
                 record_saved = True
-                if board_id is not None and upload is None:
+                if board_id is not None and upload is None and not authorize_board:
                     # Board attachment is deliberately best-effort, mirroring ImageService.create:
                     # this is reachable when the board is deleted between the caller's access
                     # check and this insert, and failing the whole create here would destroy a

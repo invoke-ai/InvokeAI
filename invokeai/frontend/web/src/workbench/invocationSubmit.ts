@@ -27,7 +27,7 @@ import type { PrepareCanvasInvocationArgs } from './widgets/canvas/invoke/prepar
 import type { WorkbenchCommands } from './workbenchStore';
 
 import { getDynamicPromptsExpansionSource } from './invocation';
-import { captureInvocationRuntimeInputs } from './invocationPreparation';
+import { captureInvocationRuntimeInputs, ensureInvocationRemoteWorkersSettings } from './invocationPreparation';
 import { getActiveProjectWorkflow } from './projectWorkflows';
 import { getEffectiveProjectSettings, PROJECT_SETTINGS_OWNER } from './settings/projectSettings';
 import { readCanvasCompositingSettings } from './widgets/canvas/invoke/canvasCompositing';
@@ -192,6 +192,13 @@ export const submitResolvedInvocation = async ({
 }: SubmitResolvedInvocationDeps): Promise<void> => {
   if (!isAccountScopeCurrent(owner)) {
     return;
+  }
+
+  if (route.destination === 'gallery' || route.destination === 'canvas') {
+    const readiness = ensureInvocationRemoteWorkersSettings(owner, commands);
+    if ((readiness !== true && !(await readiness)) || !isAccountScopeCurrent(owner)) {
+      return;
+    }
   }
 
   const workflowDocument = route.sourceId === 'workflow' ? getSubmittedWorkflowDocument(project, workflowId) : null;

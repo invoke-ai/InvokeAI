@@ -138,6 +138,10 @@ class InvocationStartedEvent(InvocationEventBase):
 
     __event_name__ = "invocation_started"
 
+    status_sequence: int | None = Field(
+        default=None, description="The queue claim version at the start of this invocation"
+    )
+
     @classmethod
     def build(cls, queue_item: SessionQueueItem, invocation: AnyInvocation) -> "InvocationStartedEvent":
         return cls(
@@ -153,6 +157,7 @@ class InvocationStartedEvent(InvocationEventBase):
             invocation=invocation,
             invocation_source_id=queue_item.session.prepared_source_mapping[invocation.id],
             workflow_call_parent_source_id=_get_workflow_call_parent_source_id(queue_item),
+            status_sequence=queue_item.status_sequence,
         )
 
 

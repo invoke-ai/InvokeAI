@@ -1,6 +1,7 @@
 import type { WidgetRegion } from '@workbench/layoutContracts';
 import type { WidgetInstanceId } from '@workbench/widgetContracts';
 
+import { remoteWorkersAvailabilityStore } from '@features/queue';
 import { MissingWidgetFrame, WidgetRendererById } from '@workbench/widget-frame';
 import { areWidgetRenderInstancesEqual } from '@workbench/widget-frame/widgetRenderInstance';
 import { resolveWidgetLabel } from '@workbench/widgetLabels';
@@ -70,6 +71,11 @@ const WidgetPanelInstance = ({ instanceId, region }: { instanceId: WidgetInstanc
     (project) => project.widgetInstances[instanceId],
     areWidgetRenderInstancesEqual
   );
+  const remoteWorkersAvailable = remoteWorkersAvailabilityStore.useSelector((state) => state.status === 'enabled');
+  // Activity can retain a previously shown panel. Unmount its body when the administrator disallows it.
+  if (instance?.typeId === 'remote-workers' && !remoteWorkersAvailable) {
+    return null;
+  }
   const widget = instance ? getWidgetById(instance.typeId) : undefined;
 
   if (!instance || !widget || widget.status !== 'enabled') {

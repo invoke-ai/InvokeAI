@@ -26,6 +26,7 @@ export {
   createUser,
   deleteUser,
   generatePassword,
+  getServerRemoteWorkersEnabled,
   listUsers,
   type ProfileUpdateRequest,
   type UserCreateRequest,

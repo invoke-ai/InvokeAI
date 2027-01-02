@@ -310,7 +310,9 @@ def update_runtime_config(
         config.update_config(update_dict)
 
         if config.config_file_path.exists():
-            persisted_config = load_and_migrate_config(config.config_file_path)
+            persisted_config = load_and_migrate_config(
+                config.config_file_path, defer_remote_policy=not config.remote_workers_enabled
+            )
         else:
             persisted_config = DefaultInvokeAIAppConfig()
 
@@ -424,7 +426,9 @@ def _apply_external_provider_update(updates: dict[str, str | None]) -> None:
         config_path = runtime_config.config_file_path
         api_keys_file_path = runtime_config.api_keys_file_path
         if config_path.exists():
-            file_config = load_and_migrate_config(config_path)
+            file_config = load_and_migrate_config(
+                config_path, defer_remote_policy=not runtime_config.remote_workers_enabled
+            )
         else:
             file_config = DefaultInvokeAIAppConfig()
 

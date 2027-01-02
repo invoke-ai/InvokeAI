@@ -1,4 +1,5 @@
 import type { GenerationIssue } from '@features/generation/contracts';
+import type { RemoteWorkersSettings } from '@features/queue';
 import type { InvocationTemplatesSnapshot, WorkflowReadinessReason } from '@features/workflow/contracts';
 import type { CanvasInputIssue } from '@workbench/canvasGenerationInputs';
 
@@ -92,4 +93,6 @@ export interface InvocationRuntimeInputs {
   readonly noiseDevice: string;
   readonly templates: Readonly<InvocationTemplatesSnapshot>;
   readonly boardDestinationIds: readonly string[];
+  /** Absent inputs do not add automatic remote dispatch. */
+  readonly remoteWorkers?: Readonly<RemoteWorkersSettings>;
 }

@@ -314,6 +314,74 @@ def test_image_save_graph_only_restores_source_and_persists_separate_resolved_in
             assert resolved.nodes[node_id].value == value
 
 
+@pytest.mark.parametrize("remote", [False, True])
+def test_remote_worker_settings_are_not_saved_in_png_provenance(real_image_service, remote):
+    from invokeai.app.invocations.remote_worker.remote_media import save_local_image
+    from invokeai.app.invocations.remote_worker.remote_nodes import (
+        AAARemoteWorkerDispatchInvocation,
+        RemoteWorkerDispatchOutput,
+    )
+
+    graph = Graph()
+    graph.add_node(
+        AAARemoteWorkerDispatchInvocation(
+            id="dispatch",
+            remote_url="http://private-worker.test:9090",
+            additional_remote_urls="http://another-private-worker.test:9090",
+            remote_worker_names='["Private Worker"]',
+            model_transfer_host="private-primary.test",
+        )
+    )
+    graph.add_node(AnyTypeTestInvocation(id="output", value=42))
+    source_json = graph.model_dump_json()
+    session = GraphExecutionState(graph=graph)
+    node = session.next()
+    if isinstance(node, AAARemoteWorkerDispatchInvocation):
+        session.complete(node.id, RemoteWorkerDispatchOutput(started=False))
+        node = session.next()
+    assert isinstance(node, AnyTypeTestInvocation)
+
+    service, _records, storage = real_image_service
+    services = service._ImageService__invoker.services
+    services.configuration.multiuser = False
+    services.images = service
+    item = SimpleNamespace(
+        user_id=None,
+        project_id=None,
+        session_id=None,
+        session=session,
+        workflow=None,
+        root_item_id=None,
+        _workflow_json_loaded=False,
+        _workflow_json_snapshot=None,
+    )
+    with Image.new("RGB", (2, 2)) as image:
+        if remote:
+            dto = save_local_image(
+                services=services,
+                queue_item=item,
+                invocation=node,
+                image=image,
+                metadata=None,
+                board_id="",
+                result_destination="gallery",
+                source_node_id="output",
+            )
+        else:
+            dto = ImagesInterface(services, SimpleNamespace(queue_item=item, invocation=node), MagicMock()).save(image)
+
+    reader = DiskImageFileStorage(storage.image_root)
+    with reader.get(dto.image_name) as reopened:
+        raw = reopened.info["invokeai_graph"]
+        for private in ("private-worker.test", "Private Worker", "private-primary.test"):
+            assert private not in raw
+        restored = Graph.model_validate_json(raw)
+        assert set(restored.nodes) == {"output"}
+        assert restored.nodes["output"].value == 42
+        assert service.get_graph(dto.image_name) == raw
+    assert session.graph.model_dump_json() == source_json
+
+
 def test_create_without_resolved_inputs_preserves_legacy_png_channels(
     real_image_service: tuple[ImageService, ImageRecordStorage, DiskImageFileStorage],
 ) -> None:

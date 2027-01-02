@@ -1,0 +1,268 @@
+---
+title: Remote Workers
+description: Configura otras instancias de InvokeAI en tu red para renderizar junto al servidor principal o en su lugar.
+lastUpdated: 2026-12-25
+---
+
+Remote Workers permite que una instancia de InvokeAI (la **principal**) distribuya trabajos de generación a otras instancias de InvokeAI (los **workers**) de tu red. Puedes usar GPU remotas junto con las GPU de la instancia principal o reservar un elemento de la cola exclusivamente para su ejecución remota. Los trabajos permanecen en la cola habitual de la instancia principal y los archivos multimedia generados se importan de vuelta a ella.
+
+Remote Workers es opcional. Cuando está desactivado, las nuevas invocaciones se ejecutan localmente de la forma habitual. Los ajustes de distribución remota se registran al enviar una generación; cambiar esos ajustes no modifica los elementos de la cola existentes.
+
+## Antes de empezar
+
+- Usa versiones compatibles de InvokeAI en la instancia principal y en todos los workers. Los nodos personalizados que utilice el workflow también deben estar instalados en los workers.
+- Asegúrate de que la instancia principal pueda acceder a cada worker a través de tu red. Para las transferencias automáticas de modelos, los workers también deben poder acceder a la instancia principal.
+- Configura los dispositivos de generación y el almacenamiento de modelos de cada worker según sea necesario. Un worker puede usar una o varias GPU.
+- Mantén los servicios de los workers en una LAN de confianza o detrás de controles de acceso a la red adecuados. No expongas directamente a Internet un worker de InvokeAI sin autenticación.
+
+Un worker es una instancia completa de InvokeAI, no un paquete de nodos independiente.
+
+**Configuración del administrador**
+
+Remote Workers está desactivado de forma predeterminada (`remote_workers_enabled: false`). Solo el administrador del servidor puede activarlo en `invokeai.yaml`. Actívalo en la instancia principal y los workers participantes y reinicia cada instancia modificada. Actualiza el navegador de la instancia principal tras reiniciar. Desactivarlo en la principal oculta el widget, bloquea la distribución remota y sus API específicas, y conserva las preferencias guardadas. Los envíos normales autenticados a la cola y API de InvokeAI siguen disponibles independientemente del interruptor; no sustituye a un cortafuegos de entrada ni a la autenticación.
+
+Mientras la función está desactivada, el arranque normal y la generación local no activan el entorno de ejecución remoto ni realizan consultas de disponibilidad a los workers. La política de destinos remotos se valida al activar la función; los tipos y límites de los campos de configuración siguen aplicándose mientras está desactivada.
+
+**Trusted LAN** — para una red privada de confianza, este ejemplo sirve para la instancia principal y los workers. Las transferencias automáticas de modelos permanecen desactivadas hasta que el administrador las habilite expresamente.
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: trusted_lan
+remote_worker_auto_transfer_enabled: false
+```
+
+Una lista `remote_worker_allowed_urls` vacía permite en este modo destinos IPv4 privados aptos (RFC 1918) e IPv6 locales únicos. Una lista no vacía tiene prioridad. Usa este modo solo cuando los usuarios y equipos de la red sean de confianza; conserva la autenticación multiusuario.
+
+**Restricted mode** — la política predeterminada. La instancia principal debe aprobar expresamente cada URL base de worker. Una lista vacía deniega todos los destinos de workers salientes. Ejemplo en la principal:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: false
+remote_worker_allowed_urls:
+  - "http://192.168.1.100:9090"
+  - "https://worker.example.lan"
+remote_worker_hostname_addresses:
+  worker.example.lan:
+    - "192.168.1.101"
+```
+
+Sustituye las URL e IP de ejemplo por las tuyas. El esquema, puerto y ruta base deben coincidir con los del widget. Los nombres de host requieren direcciones fijadas explícitamente en `remote_worker_hostname_addresses`; si usas un proxy inverso HTTPS, indica su IP real, no la del contenedor backend. Incluye todas las direcciones DNS aprobadas. Se comprueban las respuestas DNS y los pares conectados; se conserva la validación de certificado y nombre de host HTTPS. En Windows, `Resolve-DnsName worker.example.lan` ayuda a identificar las direcciones; en Linux, `getent ahosts worker.example.lan`. Con Remote Workers activado, la falta de direcciones fijadas provoca un error de configuración; los cambios de DNS requieren aprobación antes de conectar.
+
+La lista de URL controla conexiones salientes a workers, no qué clientes pueden autenticarse en un worker. Un worker receptor que no distribuye trabajos puede dejarla vacía. La política del administrador se comprueba independientemente de los ajustes capturados al enviar trabajos. La instancia principal limita las vías de ejecución remota simultáneas mediante `remote_worker_max_concurrent_lanes` (16 por defecto).
+
+**Workers sin interfaz y modelos preinstalados**
+
+Un worker receptor con modelos preinstalados solo necesita activar Remote Workers y escuchar en una interfaz accesible. Por ejemplo:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+```
+
+Puede dejar vacía la lista de URLs de workers salientes y mantener el modo de seguridad predeterminado. No necesita activar el renderizado distribuido en su propio workbench. Para transferencias automáticas en una LAN privada de confianza, establece `remote_worker_security_mode: trusted_lan` y `remote_worker_auto_transfer_enabled: true` en ambas instancias y deja vacías las dos listas de permitidos. Mantén la autenticación activada y limita el acceso a hosts de confianza. Si no hay ajustes de Remote Workers en `invokeai.yaml`, la función permanece desactivada y la generación local no cambia.
+
+**Conexiones VPN**
+
+Es preferible utilizar una VPN con enrutamiento para workers en otras ubicaciones. WireGuard con direcciones privadas RFC 1918 puede usar Trusted LAN; el rango IPv4 de Tailscale `100.64.0.0/10` no está permitido automáticamente en ese modo. Aprueba la URL VPN exacta del worker. Por ejemplo, en la instancia principal:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "http://100.64.0.20:9090"
+```
+
+Añade la misma URL en el widget y guarda tus credenciales del worker. Para las transferencias automáticas opcionales, añade estos ajustes en la instancia principal:
+
+```yaml
+remote_worker_auto_transfer_enabled: true
+remote_worker_model_transfer_host: "100.64.0.10"
+```
+
+Y configura el worker receptor de esta forma:
+
+```yaml
+host: 0.0.0.0
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "100.64.0.10"
+```
+
+Sustituye ambas direcciones por las direcciones VPN reales. Permite que el worker acceda a los puertos temporales de transferencia de la instancia principal mediante la VPN. El enrutamiento y el cortafuegos deben permitir las conexiones necesarias en ambos sentidos.
+
+**Dominios HTTPS públicos y GPU alojadas**
+
+Un worker accesible mediante un proxy inverso HTTPS protegido puede aprobarse explícitamente. Por ejemplo, en la instancia principal:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_allowed_urls:
+  - "https://worker.example.com"
+remote_worker_hostname_addresses:
+  worker.example.com:
+    - "203.0.113.20"
+```
+
+Sustituye el dominio y la dirección reservados para documentación por el nombre DNS real y todas las IP aprobadas del punto de acceso público. Si cambia el DNS dinámico, actualiza las direcciones fijadas antes de volver a conectar. Mantén la validación de certificados y la autenticación de InvokeAI activadas; no expongas un worker sin autenticación. Preinstala los modelos cuando un worker alojado no pueda conectarse a la instancia principal. Utiliza preferentemente una VPN para transferir modelos y no expongas directamente a Internet los puertos temporales HTTP sin cifrar.
+
+**¿Puede un worker tener sus propios workers?** Puede distribuir de forma independiente las generaciones que se envían localmente. Los trabajos recibidos de la instancia principal se envían sin nodos auxiliares de Remote Workers, por lo que se ejecutan en el receptor y no se reenvían a workers secundarios. Añade cada worker accesible y aprobado directamente a la instancia principal para utilizar su capacidad.
+
+**¿Pueden los usuarios normales utilizar Remote Workers?** Sí. Una vez habilitado por el administrador, los usuarios autenticados pueden configurar workers aprobados, guardar sus propias credenciales y elegir Distributed o Remote Only. No pueden eludir las políticas de destino ni de transferencia. Una cuenta normal del worker puede generar con modelos preinstalados; la instalación automática exige privilegios de administrador en el receptor. Las configuraciones VPN y HTTPS públicas siguen las mismas políticas y requieren rutas de red funcionales; no se han validado manualmente en las pruebas iniciales de LAN.
+
+### Preparar un worker
+
+En el archivo de configuración `invokeai.yaml` del worker, configura la escucha en una interfaz accesible desde la red, en lugar de solo localhost:
+
+```yaml
+host: 0.0.0.0
+```
+
+Reinicia InvokeAI después de cambiar su configuración. Si el worker se ejecuta en Docker, asegúrate de que el puerto de InvokeAI del contenedor esté publicado en el host y de que el cortafuegos del host permita el acceso. Consulta [Configuración de Docker](/configuration/docker/) y [Ajustes de InvokeAI](/configuration/invokeai-yaml/).
+
+En un worker con dos GPU CUDA, la configuración multi-GPU integrada de InvokeAI puede habilitar una sesión de generación en cada GPU:
+
+```yaml
+generation_devices: [cuda:0, cuda:1]
+```
+
+Como alternativa, `generation_devices: auto` utiliza los dispositivos de generación CUDA disponibles, salvo que una configuración de dispositivo heredada los restrinja. Consulta [Generación con varias GPU](/configuration/invokeai-yaml/#multi-gpu-generation). Remote Workers detecta la capacidad de sesiones de generación configurada en el worker; un worker con dos GPU puede procesar dos elementos de la cola al mismo tiempo.
+
+## Añadir workers a la instancia principal
+
+1. Abre la lista **Widgets** del Workbench y añade **Remote Workers** (el panel titulado Distributed rendering).
+2. Activa **Enable distributed rendering**.
+3. Haz clic en **Edit worker addresses** e introduce la URL completa de cada worker, una por línea, por ejemplo:
+
+   ```text
+   http://192.168.1.100:9090
+   http://192.168.1.101:9090
+   ```
+
+4. Haz clic en **Done editing addresses** para validar y guardar la lista. Hasta que la instancia principal la acepte, las direcciones anteriores siguen activas. Si se rechaza el guardado, el borrador y el error permanecen en el editor; corrige las direcciones o haz clic en **Cancel**. Se normalizan los puertos HTTP/HTTPS predeterminados, pero las rutas base distinguen mayúsculas y minúsculas. Si se permiten las transferencias de modelos, el mismo editor incluye la dirección opcional de transferencia de la instancia principal. Edita ambas direcciones antes de pulsar **Done editing addresses** para guardarlas juntas. Para desactivar el renderizado distribuido no es necesario corregir las direcciones previamente aprobadas; quedan como preferencias inactivas y deben volver a estar autorizadas antes de habilitarlo.
+5. Despliega los ajustes de un worker para asignarle un nombre reconocible. Si requiere autenticación multiusuario, introduce **el nombre de usuario o correo electrónico y la contraseña de tu cuenta en ese worker** y haz clic en **Save login**.
+6. Elige un modo de **Dispatch** y envía generaciones normalmente.
+
+![Panel Remote Workers con los ajustes de los workers configurados](https://github.com/user-attachments/assets/2cb29e51-fab4-43e5-8337-d5b4d2f499d0)
+
+:::caution
+No incluyas contraseñas en las URL de los workers. El panel guarda las credenciales de acceso al worker de cada usuario en almacenamiento cifrado del servidor principal, en lugar de incorporarlas a un workflow. Protege el directorio de datos de la instancia principal y usa HTTPS cuando las conexiones atraviesen redes que no sean de confianza. Desactivar Remote Workers no borra las credenciales guardadas. Desactivar una cuenta en la instancia principal impide nuevas autenticaciones remotas de esa cuenta e inicia la cancelación de sus trabajos remotos. Al eliminar la cuenta también se intenta borrar sus credenciales guardadas de los workers, incluso si Remote Workers está desactivado. Los fallos de limpieza se registran; no restablecen el acceso de la cuenta eliminada.
+:::
+
+### Disponibilidad de los workers y controles de pausa
+
+Cada fila de un worker muestra uno de estos estados:
+
+| Estado | Significado |
+| --- | --- |
+| **Online** | La instancia principal puede acceder al worker y autenticarse en él en este momento. |
+| **Offline** | La instancia principal no pudo completar correctamente la comprobación de disponibilidad. |
+| **Not authorized** | El administrador de la instancia principal no ha autorizado este destino. |
+| **Login required** | El worker es accesible, pero necesita credenciales de acceso válidas. |
+| **Checking** | La instancia principal está comprobando la disponibilidad. |
+| **Paused** | El renderizado distribuido está desactivado, por lo que las comprobaciones de disponibilidad de los workers están en pausa. |
+| **Disabled** | Este worker está excluido de los nuevos envíos. |
+
+Los indicadores son informativos y se actualizan mientras el widget está abierto. El backend comprueba de forma independiente la idoneidad y disponibilidad de los workers. Un worker desconectado sigue configurado y puede aceptar trabajos pendientes aptos cuando se vuelva a conectar, si estaba incluido al enviarlos.
+
+Usa el **icono de encendido** situado junto a un worker para excluirlo de los **envíos futuros** sin eliminar su configuración. Los trabajos que ya están en la cola conservan la selección de workers registrada, incluso los que aún esperan ejecutarse. Para cambiar los ajustes de distribución de esos trabajos, cancélalos y envía nuevas generaciones.
+
+Poner en pausa la cola de generación de la instancia principal impide que los workers locales y remotos tomen nuevos elementos de la cola. Las generaciones que ya están en curso pueden finalizar. Reanudar la cola permite continuar con los trabajos pendientes aptos.
+
+## Modos de distribución
+
+| Modo | Comportamiento |
+| --- | --- |
+| **Distributed** | Las GPU locales y los Remote Workers habilitados comparten la cola de la instancia principal. Se da prioridad a las GPU locales disponibles para los trabajos aptos, mientras otros trabajos pueden ejecutarse en GPU remotas simultáneamente. |
+| **Remote Only** | Los trabajos aptos se reservan para Remote Workers. Las GPU locales no ejecutan esos trabajos ni permanecen ocupadas mientras esperan capacidad remota. |
+
+Remote Only requiere al menos un worker configurado y habilitado al enviar un trabajo. Si esos workers están temporalmente inaccesibles u ocupados, el trabajo espera capacidad remota en lugar de recurrir al renderizado local. La cola identifica los trabajos Remote Only en espera como **Waiting for worker**, a diferencia de los workflows que esperan un workflow invocado. Los trabajos Remote Only en espera siguen ocupando capacidad de admisión de la cola. En los trabajos Distributed, el renderizado local puede continuar aunque un worker esté desconectado o la comprobación de capacidad sea lenta. Los workflows ejecutados parcialmente en la instancia principal se reanudan allí.
+
+Los workflows que contienen **Call Saved Workflow** se ejecutan únicamente en la instancia principal en modo Distributed. Remote Only rechaza estos workflows antes de la ejecución remota: el ID de un workflow guardado no garantiza que el worker tenga la misma definición que la instancia principal. Usa el modo Distributed o desactiva el renderizado remoto para estos workflows.
+
+Los workers con varias sesiones de generación configuradas pueden ejecutar más de un elemento remoto de la cola a la vez. Por ejemplo, la instancia principal puede renderizar localmente mientras un solo worker con dos GPU ejecuta otros dos trabajos en paralelo.
+
+![Cola con trabajos asignados a ejecución local y remota](https://github.com/user-attachments/assets/ae782491-a20d-42f9-bb36-c0b4ce555deb)
+
+## Modelos y transferencia automática
+
+Es posible que los workers ya tengan los modelos necesarios. La transferencia automática está desactivada de forma predeterminada en el servidor. Para usar **Transfer missing models**, el administrador debe establecer `remote_worker_auto_transfer_enabled: true` tanto en la instancia principal emisora como en el worker receptor, con Remote Workers activado. La preferencia del usuario solo se aplica si el administrador permite las transferencias y se conserva cuando las desactiva.
+
+- Las transferencias utilizan un endpoint HTTP temporal protegido por un token en la instancia principal a través de la LAN; los datos del modelo no están cifrados durante la transferencia. El worker receptor instala el modelo mediante su servicio habitual de instalación de modelos.
+- El progreso y la cancelación de la transferencia se muestran mediante las notificaciones habituales de trabajos de la instancia principal.
+- Los trabajos simultáneos que necesitan el mismo modelo en el mismo worker comparten una descarga, incluso si provienen de instancias principales distintas. Cancelar una generación no cancela la solicitud de otra instancia principal. La instancia principal de origen puede seguir sirviendo el modelo hasta que termine la transferencia compartida o alcance el tiempo límite configurado. Si la instancia principal de origen deja de estar disponible o vence su plazo antes de terminar la descarga, las solicitudes dependientes pueden fallar y deben reintentarse. Los registros de solicitudes finalizadas se conservan al menos 120 segundos; si el registro limitado está lleno, las nuevas solicitudes de transferencia pueden rechazarse temporalmente.
+- Otros trabajos aptos pueden continuar en los slots de generación disponibles mientras se transfiere un modelo.
+
+Con versiones actualizadas compatibles, los trabajos Remote Only reintentan automáticamente, tras una breve espera, las solicitudes de transferencia de modelos rechazadas temporalmente (por ejemplo, por un registro de solicitudes lleno, límites de transferencias simultáneas o falta de espacio debida a otras transferencias activas). No es necesario enviar un trabajo nuevo. Un rechazo permanente, como la falta de espacio en disco sin reservas de transferencias activas, descarta ese worker para el trabajo; si no quedan workers aptos, el trabajo falla con una explicación. Los trabajos Distributed pueden recurrir a la ejecución local. Los receptores antiguos no distinguen la falta de espacio debida a reservas de una falta de espacio independiente de ellas, por lo que una instancia principal actualizada trata su rechazo genérico por falta de espacio como permanente.
+
+El protocolo interno de transferencia utiliza identificadores opacos de solicitud que son enteros de precisión arbitraria (128 bits en receptores actualizados). La instancia principal en Python los conserva exactamente; los números habituales de JavaScript y los enteros de ancho fijo de 64 bits no pueden representarlos con exactitud. No los conviertas a esos tipos. Los receptores actualizados utilizan un espacio de nombres aleatorio nuevo al arrancar para impedir que identificadores antiguos de consulta o cancelación afecten a transferencias ajenas tras un reinicio, salvo una colisión de probabilidad insignificante. Actualizar solo la instancia principal no protege contra la reutilización de identificadores en un receptor antiguo.
+
+En Restricted mode, aprueba el host de transferencia anunciado por la principal en **cada worker receptor**. La lista de orígenes de transferencia es independiente de la lista de URL de workers. Por ejemplo:
+
+```yaml
+remote_workers_enabled: true
+remote_worker_security_mode: restricted
+remote_worker_auto_transfer_enabled: true
+remote_worker_allowed_transfer_hosts:
+  - "192.168.1.200"
+```
+
+Sustituye `192.168.1.200` por la IP de transferencia anunciada y accesible de la principal. Las entradas son direcciones IP o nombres de host sin URL ni puerto; los nombres también requieren direcciones fijadas. En Trusted LAN, una lista de orígenes vacía permite orígenes privados aptos; una lista no vacía tiene prioridad. El protocolo seguro de transferencia de Remote Workers no requiere `allow_private_download_urls: true`; deja sin cambios ese ajuste independiente de descargas generales.
+
+Las transferencias de archivos únicos y directorios verifican el tamaño y SHA-256 del manifiesto antes de la instalación normal y después la identidad del modelo instalado. No siguen redirecciones HTTP. Permite al worker acceder al puerto HTTP temporal de la principal (32768–65535); el proxy inverso HTTPS de la API no cifra ese flujo separado. Si la selección automática de IPv4 es incorrecta (por ejemplo, Docker o varios adaptadores), el administrador de la principal puede establecer `remote_worker_model_transfer_host` con una IPv4 o nombre de host accesible. Cualquier valor indicado por el usuario debe coincidir con el del administrador.
+
+La transferencia automática no instala nodos personalizados ni admite todos los formatos. En modo multiusuario, la cuenta guardada del worker debe ser administradora en el receptor para iniciar la instalación; la generación normal usa los permisos existentes del usuario. Instala manualmente los modelos no compatibles y transfiere solo modelos que estés autorizado a copiar. En Remote Only con un único worker seleccionado, el trabajo falla si falta un modelo necesario y las transferencias están desactivadas en la instancia principal (por el usuario o administrador), desactivadas en el receptor o rechazadas por falta de privilegios de administrador en la cuenta receptora. La notificación explica la restricción. Pide al administrador del worker que instale el modelo o conceda los permisos apropiados; no compartas credenciales de administrador.
+
+**Keep copies on remote workers** controla la limpieza automática de las entradas transferidas y los archivos multimedia devueltos en los workers. Está desactivado de forma predeterminada. Los archivos multimedia devueltos solo pueden limpiarse después de que la instancia principal registre la finalización correcta y cuando su identidad de sesión en el worker coincida con la ejecución finalizada. La limpieza de resultados conserva los archivos multimedia preexistentes y aquellos cuya propiedad no se haya verificado. Los archivos multimedia generados por workflows llamados también se conservan en el worker. La limpieza se realiza en la medida de lo posible.
+
+## Resultados, vistas previas y cancelación
+
+Los trabajos remotos conservan sus elementos de la cola de la instancia principal, y Queue puede mostrar el nombre del worker remoto asignado. El progreso puede aparecer en los flujos habituales de Queue, Preview, Gallery y Canvas. Cuando termina un trabajo, los resultados de imagen y vídeo compatibles se importan a la instancia principal, sin que los usuarios tengan que explorar la Gallery del worker.
+
+Los resultados siguen el destino seleccionado al enviar el trabajo:
+
+- Las salidas de **Gallery** conservan el board de cada salida original, incluido Uncategorized. Se autoriza cada destino por separado al importar sus archivos multimedia. Si ese board de destino ya no existe, los archivos multimedia devueltos pueden guardarse sin board. Un board que aún existe pero al que no se tiene acceso no es un destino autorizado. Las salidas de Gallery verificadas de workflows llamados se importan sin asignarles un board en la instancia principal (Uncategorized), en lugar de adivinar el destino a partir de los identificadores de los nodos del workflow hijo.
+- Las salidas de imagen de **Canvas** aparecen como candidatos temporales de staging para revisarlos y aceptarlos. Se aplican la protección normal de las referencias y la limpieza de elementos intermedios; al guardar un candidato en Gallery, pasa a ser permanente.
+
+Los ajustes de distribución automática (direcciones y nombres de los workers y host de transferencia) se omiten de la procedencia portable de los nuevos archivos multimedia guardados. Otras cuentas sin permisos de administrador ven una etiqueta genérica de dispositivo remoto en las vistas compartidas de la cola.
+
+Al guardar vídeos se sigue usando el archivo auxiliar de metadatos habitual cuando falla la incrustación y es seguro conservar las etiquetas originales. Si la inspección inicial de los metadatos MP4 produce un `OSError`, se repite una vez en modo estricto. Si ese intento falla (o la inspección produce otro error), no se guarda el vídeo en lugar de publicar un archivo que pueda contener ajustes privados de distribución. Esta protección también se aplica con Remote Workers desactivado, incluso al guardar vídeos locales; no se presupone que una fuente ilegible sea segura.
+
+La cancelación remota se coordina a través del elemento original de la cola de la instancia principal. Cancela la generación desde la instancia principal; esta intentará cancelar el trabajo correspondiente del worker y cualquier transferencia de modelo asociada que esté en curso.
+
+Durante un apagado ordenado de la instancia principal, InvokeAI deja de tomar nuevos trabajos remotos e intenta cancelar los trabajos remotos que ya ha iniciado. La cancelación se realiza en la medida de lo posible: si un worker no es accesible o la instancia principal se detiene inesperadamente, una generación remota puede continuar en ese worker.
+
+Al reiniciar con Remote Workers activado, los trabajos pendientes y los trabajos Remote Only que esperaban capacidad sin haber comenzado pueden volver a distribuirse, salvo que esté habilitada la limpieza de la cola al arrancar. Los trabajos interrumpidos se marcan como cancelados y pueden reintentarse desde la cola de la instancia principal. Con Remote Workers desactivado, los trabajos que estaban aparcados se cancelan al arrancar; un trabajo Remote Only pendiente se rechaza antes de la ejecución local (si ya había comenzado y se había vuelto a poner en cola, se cancela). Los trabajos Distributed pueden continuar localmente. Remote Only nunca recurre a una GPU local.
+
+## Solución de problemas
+
+### Un worker muestra Offline
+
+Comprueba que InvokeAI esté ejecutándose en el worker, que la URL y el puerto configurados sean correctos, que `host: 0.0.0.0` (u otra dirección de escucha accesible) esté configurado y que el cortafuegos o la asignación de puertos de Docker permita el acceso. La instancia principal debe poder acceder directamente al worker.
+
+Si el worker muestra **Not authorized**, pide al administrador de la principal que apruebe la URL exacta y, si usa un nombre de host, sus direcciones fijadas. No significa que el worker esté desconectado.
+
+### Un worker muestra Login required
+
+Despliega sus ajustes y guarda credenciales válidas de tu cuenta en ese worker. Las credenciales se guardan por separado para cada usuario de la instancia principal; no se reutilizan las credenciales guardadas de otro usuario.
+
+### Un worker no puede ejecutar un workflow
+
+Asegúrate de que tenga una versión compatible de InvokeAI, los nodos personalizados necesarios y suficiente memoria de GPU. Si falta un modelo, comprueba si puede transferirse automáticamente o instálalo manualmente. Un fallo por falta de memoria en el worker remoto se notifica en la instancia principal, en lugar de reintentar indefinidamente la misma carga de trabajo imposible de ejecutar.
+
+El fallo de un trabajo remoto individual no impide que el worker procese otros elementos aptos de la cola. Si el worker aún no ha aceptado el trabajo y el fallo de admisión está confirmado, el elemento puede volver a los slots aptos (incluida la ejecución local en modo Distributed). Tras la aceptación por el worker, los fallos de ejecución, las cancelaciones en el worker y los resultados inciertos no vuelven a ejecutar automáticamente el grafo. Comprueba el worker y los resultados existentes antes de reintentar explícitamente el trabajo; la ejecución anterior podría haber guardado archivos multimedia o producido otros efectos.
+
+### Una transferencia de modelo no comienza o no termina
+
+Comprueba los dos interruptores de transferencia del administrador, la preferencia **Transfer missing models**, las credenciales de administrador del receptor, su política de orígenes y el acceso a la dirección y puerto temporal anunciados por la principal. Con Docker o varios adaptadores, comprueba `remote_worker_model_transfer_host` del administrador.
+
+### Un trabajo Remote Only sigue esperando
+
+Comprueba que un worker incluido al enviar el elemento sea accesible, tenga credenciales válidas si son necesarias y disponga de capacidad de generación. Remote Only no renderiza intencionadamente los trabajos en espera en las GPU locales. Editar la lista actual de workers no cambia la lista de workers registrada en un elemento de la cola.
+
+### Resultados ausentes o inesperados
+
+Confirma el destino de Gallery o Canvas elegido al enviar el trabajo. Consulta el elemento de la cola y los registros de la instancia principal para detectar fallos de ejecución en el worker o de importación de resultados. Si el workflow depende de salidas de nodos personalizados, asegúrate de que estén instalados los mismos nodos y versiones compatibles en el worker.

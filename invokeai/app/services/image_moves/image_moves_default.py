@@ -239,7 +239,11 @@ class ImageMoveService:
 
         try:
             if require_idle_queue:
-                self._assert_no_active_queue_work()
+                # A parked remote root is not active work until claimed. Wait
+                # for any claim already holding the mutation lock to commit
+                # before inspecting queue activity, just as Gallery reservations do.
+                with self.image_mutation_lock():
+                    self._assert_no_active_queue_work()
             future = self._executor.submit(self._run_background_operation, operation, target)
         except Exception:
             with self._future_lock:

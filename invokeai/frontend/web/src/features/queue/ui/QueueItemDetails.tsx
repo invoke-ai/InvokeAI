@@ -40,7 +40,8 @@ export const QueueItemDetails = ({ item }: { item: QueueItemReadModel }) => {
   const meta = extractGenerationMeta(item);
   const itemUser = getUserLabel({ email: item.userEmail ?? null, username: item.userUsername ?? null });
   const duration = formatDuration(item.startedAt, item.completedAt);
-  const deviceLabel = useDeviceLabel(item.device);
+  const remoteWorkerName = item.device?.startsWith('remote:') ? item.device.slice('remote:'.length) : null;
+  const deviceLabel = useDeviceLabel(remoteWorkerName ? null : item.device);
 
   return (
     <DataList.Root gap="1.5" orientation="horizontal">
@@ -62,7 +63,9 @@ export const QueueItemDetails = ({ item }: { item: QueueItemReadModel }) => {
         </Text>
       </DetailRow>
       {itemUser ? <DetailRow label={t('users.user')}>{itemUser}</DetailRow> : null}
-      {deviceLabel ? <DetailRow label={t('widgets.queue.device.label')}>{deviceLabel.name}</DetailRow> : null}
+      {remoteWorkerName || deviceLabel ? (
+        <DetailRow label={t('widgets.queue.device.label')}>{remoteWorkerName ?? deviceLabel?.name}</DetailRow>
+      ) : null}
       {item.errorMessage ? (
         <DetailRow label={t('common.error')}>
           <Text as="span" color="fg.error">

@@ -92,11 +92,12 @@ export const QueueItemRow = memo(
     const progress = useItemProgress(item.id);
     const liveImage = progress?.image ?? null;
     const resultImageName = getResultImageName(item);
-    const statusMeta = getStatusMeta(item.status);
+    const statusMeta = getStatusMeta(item.status, item);
     const statusLabel = t(statusMeta.shortLabelKey ?? statusMeta.labelKey);
-    // A running item's device arrives on the progress event before the row's DTO is refetched, so prefer the live value
-    // and fall back to the persisted one.
-    const deviceLabel = useDeviceLabel(progress?.device ?? item.device);
+    // Prefer the live device before the queue item's DTO is refreshed.
+    const rawDevice = progress?.device ?? item.device;
+    const remoteWorkerName = rawDevice?.startsWith('remote:') ? rawDevice.slice('remote:'.length) : null;
+    const deviceLabel = useDeviceLabel(remoteWorkerName ? null : rawDevice);
 
     // Rows read by what they made; the id stays alongside for matching against logs and other tabs.
     const itemLabel = useMemo(() => getQueueItemReadModelLabel(item), [item]);
@@ -128,13 +129,14 @@ export const QueueItemRow = memo(
           }
           description={
             <HStack gap="1.5" minW="0">
-              <QueueStatusDot status={item.status} />
+              <QueueStatusDot meta={statusMeta} status={item.status} />
               <Text
                 fontVariantNumeric="tabular-nums"
                 title={
                   [
                     statusMeta.shortLabelKey ? t(statusMeta.labelKey) : null,
-                    deviceLabel ? t('widgets.queue.device.tooltip', { name: deviceLabel.name }) : null,
+                    remoteWorkerName ??
+                      (deviceLabel ? t('widgets.queue.device.tooltip', { name: deviceLabel.name }) : null),
                   ]
                     .filter(Boolean)
                     .join('\n') || undefined
@@ -145,7 +147,8 @@ export const QueueItemRow = memo(
                   itemLabel ? itemNumber : null,
                   statusLabel,
                   ageLabel,
-                  deviceLabel ? t('widgets.queue.device.shortLabel', { index: deviceLabel.index }) : null,
+                  remoteWorkerName ??
+                    (deviceLabel ? t('widgets.queue.device.shortLabel', { index: deviceLabel.index }) : null),
                 ]
                   .filter(Boolean)
                   .join(' · ')}

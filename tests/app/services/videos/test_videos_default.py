@@ -85,6 +85,35 @@ class TestCreate:
     def test_no_creation_time_is_passed_on_when_none_is_stated(self, video_service: VideoService):
         assert self._create(video_service, "flat")["created_at"] is None
 
+    def test_create_sanitizes_remote_worker_graph_before_video_storage(self, video_service):
+        import json
+
+        from invokeai.app.invocations.remote_worker.early_dispatch import AUTOMATIC_REMOTE_WORKER_NODE_TYPE
+
+        graph = {
+            "nodes": {
+                "dispatch": {"type": AUTOMATIC_REMOTE_WORKER_NODE_TYPE, "remote_url": "http://private.test"},
+                "output": {"type": "test_node", "id": "output"},
+            },
+            "edges": [],
+        }
+        self._create(video_service, "flat", graph=json.dumps(graph))
+        invoker = video_service._VideoService__invoker
+        saved = invoker.services.video_files.save.call_args.kwargs
+        assert json.loads(saved["graph"]) == {"nodes": {"output": graph["nodes"]["output"]}, "edges": []}
+        assert saved["strict_provenance"] is True
+
+    @pytest.mark.parametrize("strict_provenance", [False, True])
+    def test_video_storage_policy_follows_caller_without_changing_native_provenance(
+        self, video_service, strict_provenance
+    ):
+        graph = r'{ "nodes": {}, "edges": [], "notes": "\u2603" }'
+        self._create(video_service, "flat", graph=graph, strict_provenance=strict_provenance)
+        invoker = video_service._VideoService__invoker
+        saved = invoker.services.video_files.save.call_args.kwargs
+        assert saved["strict_provenance"] is strict_provenance
+        assert saved["graph"] == graph
+
     def test_a_copy_keeps_the_creation_time_of_its_source(self, video_service: VideoService):
         invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
         invoker.services.configuration.image_subfolder_strategy = "date"
