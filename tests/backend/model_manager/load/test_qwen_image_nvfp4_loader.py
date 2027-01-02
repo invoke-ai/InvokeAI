@@ -28,7 +28,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
     QwenImageCheckpointModel,
     QwenVLEncoderCheckpointLoader,
 )
-from invokeai.backend.quantization import single_file_checkpoint
+from invokeai.backend.quantization import nvfp4_matmul, nvfp4_tuning, single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.qwen2_5_vl.headless import OmittedLMHead
@@ -40,8 +40,7 @@ COMPUTE_DTYPE = torch.bfloat16
 
 
 def _nvfp4_tensors(path: str, shape: tuple[int, int]) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
-    """Comfy ships an activation scale beside each layer, which the loader has no use for -- so it has
-    to be dropped rather than reach `load_state_dict`, and it is here for that reason alone."""
+    """Include Comfy's uncalibrated scale placeholder alongside the packed weights."""
     tensors, expected = nvfp4_signed_tensors(path, torch.randint(0, 2, shape, dtype=torch.bool))
     tensors[f"{path}.input_scale"] = torch.tensor(1.0)
     return tensors, expected
@@ -461,3 +460,74 @@ def test_an_encoder_file_mixing_int8_and_nvfp4_layers_loads_both_under_one_reser
     # bf16: one call that covers both schemes.
     dense = 128 + (4 * 8 + 4)
     assert run.reserved == [128 * 64 + 128 * 4 + _packed_bytes(128, 64) + dense * COMPUTE_DTYPE.itemsize]
+
+
+@pytest.mark.parametrize(
+    "profile,packed", [(True, True), (False, True), (True, False)], ids=["group", "unprofiled", "dense"]
+)
+@torch.no_grad()
+def test_checkpoint_loader_installs_grouping_only_for_profiled_packed_qwen_image(
+    monkeypatch, tmp_path, profile, packed
+):
+    from diffusers.models.transformers.transformer_qwenimage import QwenImageTransformer2DModel
+
+    model = QwenImageTransformer2DModel(
+        in_channels=64,
+        out_channels=16,
+        num_layers=1,
+        num_attention_heads=1,
+        attention_head_dim=128,
+        joint_attention_dim=32,
+        axes_dims_rope=(16, 56, 56),
+    )
+    state_dict = dict(model.state_dict())
+    layer_names = ("to_q", "to_k", "to_v")
+    header = {}
+    if packed:
+        for name in layer_names:
+            path = f"transformer_blocks.0.attn.{name}"
+            tensors, _ = _nvfp4_tensors(path, (128, 128))
+            state_dict.update(tensors)
+            state_dict[f"{path}.input_scale"] = torch.tensor(0.5)
+            header[path] = {"format": "nvfp4"}
+    _patch_common(monkeypatch, state_dict, {"_quantization_metadata": json.dumps({"layers": header})})
+    checkpoint = tmp_path / "qwen_image.safetensors"
+    _write_mmap_probe(checkpoint)
+    loader = object.__new__(QwenImageCheckpointModel)
+    loader._ram_cache = admission_cache()
+    loader._torch_device = torch.device("cpu")
+    loader._logger = MagicMock()
+    config = Main_Checkpoint_QwenImage_Config.model_construct(
+        path=str(checkpoint), name="qwen_image", default_settings=SimpleNamespace(fp8_storage=False)
+    )
+
+    monkeypatch.setattr(nvfp4_tuning, "has_calibrated_qwen_group", lambda: profile)
+    monkeypatch.setattr(nvfp4_matmul, "is_nvfp4_compute_enabled", lambda: True)
+    monkeypatch.setattr(
+        nvfp4_matmul,
+        "has_nvfp4_image_group_profile",
+        lambda _x, n, count, *, bias, calibrated: (
+            n == 128 and count == 3 and bias and calibrated and not nvfp4_matmul._force_reference.get()
+        ),
+    )
+    calls = []
+
+    def group(x, modules, *, report_replay):
+        assert report_replay
+        calls.append(modules)
+        return tuple(
+            torch.nn.functional.linear(x, module._dequantized_weight(x.device, x.dtype), module.bias)
+            for module in modules
+        )
+
+    monkeypatch.setattr(nvfp4_matmul, "try_nvfp4_projections", group)
+    loaded = loader._load_model(config, qwen_image.SubModelType.Transformer).eval()
+    apply_custom_layers_to_model(loaded)
+    attn = loaded.transformer_blocks[0].attn.float()
+    x, text = torch.randn(1, 5, 128), torch.randn(1, 3, 128)
+    with nvfp4_matmul.use_nvfp4_reference_strategy():
+        expected = attn(x, encoder_hidden_states=text)
+    actual = attn(x, encoder_hidden_states=text)
+    assert all(torch.equal(a, b) for a, b in zip(actual, expected, strict=True))
+    expected_calls = [tuple(getattr(attn, name) for name in layer_names)] if profile and packed else []
+    assert calls == expected_calls

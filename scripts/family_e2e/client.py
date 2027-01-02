@@ -51,6 +51,13 @@ class ApiError(RuntimeError):
         """The HTTP status of an error response; None for an accepted response the client cannot use."""
 
 
+@dataclass(frozen=True)
+class UploadedImage:
+    name: str
+    width: int
+    height: int
+
+
 class InvokeClient:
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url.rstrip("/")
@@ -74,7 +81,7 @@ class InvokeClient:
     def image_bytes(self, image_name: str) -> bytes:
         return self._request("GET", f"/api/v1/images/i/{image_name}/full").content
 
-    def upload_image(self, path: Path) -> str:
+    def upload_image(self, path: Path) -> UploadedImage:
         content_type = mimetypes.guess_type(path.name)[0] or "image/png"
         with path.open("rb") as f:
             dto = self._request(
@@ -83,7 +90,7 @@ class InvokeClient:
                 params={"image_category": "user", "is_intermediate": "true"},
                 files={"file": (path.name, f, content_type)},
             ).json()
-        return dto["image_name"]
+        return UploadedImage(name=dto["image_name"], width=dto["width"], height=dto["height"])
 
     def enqueue(self, batch: dict[str, Any]) -> int:
         result = self.post(f"/api/v1/queue/{QUEUE_ID}/enqueue_batch", {"batch": batch, "prepend": False})
