@@ -9,6 +9,7 @@
     "GENERATION": "Generierung",
     "NODES": "Knoten",
     "MODEL INSTALL": "Modellinstallation",
+    "REMOTE WORKERS": "Remote-Worker",
     "MULTIUSER": "Mehrbenutzerbetrieb",
     "IMAGE INDEX": "Bildindex",
     "EXTERNAL PROVIDERS": "Externe Anbieter"
@@ -104,6 +105,7 @@
     "download_proxy": "Optionaler HTTP-Proxy für Modelldownloads. Der Proxy muss die Beschränkung auf öffentliche IP-Adressen durchsetzen, da InvokeAI die DNS-Auflösung auf dem Proxy nicht prüfen kann.",
     "unsafe_disable_picklescan": "Unsicher. Deaktiviert die picklescan-Sicherheitsprüfung bei der Modellinstallation. Nur für Entwicklung und Tests empfohlen. Dadurch kann beliebiger Code bei der Modellinstallation ausgeführt werden. Verwenden Sie die Einstellung niemals im Produktivbetrieb.",
     "allow_unknown_models": "Die Installation von Modellen erlauben, die InvokeAI nicht identifizieren kann. Bei aktivierter Einstellung werden diese Modelle in der Datenbank als `unknown` markiert und erhalten keine Metadaten. Bei deaktivierter Einstellung werden unbekannte Modelle bei der Installation abgelehnt. Ein Ordner mit losen Modelldateien wird auch bei aktivierter Einstellung abgelehnt; installiere seine Dateien einzeln.",
+    "remote_workers_enabled": "Erlaubt anderen Rechnern, sich mit Worker-Tokens, die Administratoren erstellen, mit diesem Server zu verbinden.",
     "multiuser": "Mehrbenutzerbetrieb aktivieren (Standard). Benutzer müssen authentifiziert und autorisiert sein. Der erste Besucher legt das Administratorkonto an. Mit false läuft InvokeAI im Einzelbenutzermodus mit einem Standard-Systemkonto mit Administratorrechten und ohne Anmeldung. Jeder, der den Server erreichen kann, hat dann volle Kontrolle. Der Einzelbenutzermodus ist veraltet.",
     "strict_password_checking": "Strenge Kennwortanforderungen durchsetzen. Bei True müssen Kennwörter Groß- und Kleinbuchstaben sowie Ziffern enthalten. Bei False (Standardwert) wird jedes Kennwort akzeptiert und seine Stärke angezeigt (schwach, mittel oder stark).",
     "image_index_enabled": "Einen semantischen Index mit Embeddings der Bilder und Videos in der Galerie pflegen. Die Bildkarte und die semantische Suche verwenden diesen Index.",

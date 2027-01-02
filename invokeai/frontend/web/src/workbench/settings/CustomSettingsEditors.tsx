@@ -2,12 +2,25 @@ import type { LogNamespace } from '@platform/logging/contracts';
 import type { SettingFieldProps, SettingLayer } from '@platform/ui/settings/contracts';
 import type { WorkbenchThemeId } from '@theme/themes';
 
-import { Box, chakra, Checkbox, Flex, HStack, Icon, SimpleGrid, Stack, Text, useSlotRecipe } from '@chakra-ui/react';
+import {
+  Box,
+  chakra,
+  Checkbox,
+  Flex,
+  HStack,
+  Icon,
+  SimpleGrid,
+  Spinner,
+  Stack,
+  Text,
+  useSlotRecipe,
+} from '@chakra-ui/react';
 import { useCapabilities } from '@features/identity';
 import { INTERMEDIATES_SETTING_ID } from '@features/intermediates';
 import { Button } from '@platform/ui/Button';
 import { resolveSettingsText } from '@platform/ui/settings/contracts';
 import { SettingLayerIndicator } from '@platform/ui/settings/SettingLayerIndicator';
+import { useNavigate } from '@tanstack/react-router';
 import { themeCardRecipe } from '@theme/recipes';
 import { previewSwatches, THEMES, type ThemeDefinition } from '@theme/system';
 import { areLoggingPreferencesDefault, resetLoggingPreferences } from '@workbench/diagnostics/loggingPreferences';
@@ -23,6 +36,7 @@ import { HotkeysSettingsSection } from './HotkeysSettingsSection';
 import { ImageMapVocabularySettings } from './ImageMapVocabularySettings';
 import { ImageStorageSettings } from './ImageStorageSettings';
 import { MaxQueueHistorySettings } from './MaxQueueHistorySettings';
+import { closeWorkbenchSettings } from './settingsDialogStore';
 import {
   DEFAULT_PREFERENCES,
   DEVELOPER_LOG_NAMESPACES,
@@ -37,6 +51,10 @@ const LazyDatabaseMaintenanceDialog = lazy(() =>
 );
 const LazyGalleryMaintenance = lazy(() =>
   import('./GalleryMaintenance').then((module) => ({ default: module.GalleryMaintenance }))
+);
+
+const LazyWorkerTokensSettings = lazy(() =>
+  import('@features/identity/workerTokens').then((module) => ({ default: module.WorkerTokensSettings }))
 );
 
 export const ThemeSettings = () => {
@@ -215,6 +233,22 @@ export const WorkspaceSettings = ({ onReveal }: Pick<SettingFieldProps, 'onRevea
   );
 };
 
+const WorkerTokensField = () => {
+  const { t } = useTranslation();
+  const fallback = useMemo(() => <Spinner aria-label={t('common.loading')} size="lg" />, [t]);
+  const navigate = useNavigate();
+  const openUsers = useCallback(() => {
+    closeWorkbenchSettings();
+    void navigate({ to: '/users' });
+  }, [navigate]);
+
+  return (
+    <Suspense fallback={fallback}>
+      <LazyWorkerTokensSettings onOpenUsers={openUsers} />
+    </Suspense>
+  );
+};
+
 const formatSettingLabel = (value: string): string =>
   value
     .split('-')
@@ -279,6 +313,9 @@ const CustomSettingField = ({ field, onReveal }: SettingFieldProps) => {
       break;
     case 'generationDevices':
       editor = <GenerationDevicesSettings />;
+      break;
+    case 'workerTokens':
+      editor = <WorkerTokensField />;
       break;
     case 'maxQueueHistory':
       editor = <MaxQueueHistorySettings />;

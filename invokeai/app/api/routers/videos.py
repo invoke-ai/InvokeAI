@@ -19,7 +19,12 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from invokeai.app.api.auth_dependencies import CurrentMediaUserOrDefault, CurrentUserOrDefault
+from invokeai.app.api.auth_dependencies import (
+    CurrentMediaUserOrDefault,
+    CurrentMediaUserOrRemoteInvoke,
+    CurrentUserOrDefault,
+    CurrentUserOrRemoteInvoke,
+)
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.extract_metadata import extract_metadata_from_video
 from invokeai.app.api.request_capacity import RequestCapacity
@@ -649,7 +654,7 @@ def ingest_video_file(
     openapi_extra=VIDEO_UPLOAD_OPENAPI_EXTRA,
 )
 async def upload_video(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     request: Request,
     response: Response,
     video_category: ImageCategory = Query(description="The category of the video"),
@@ -693,7 +698,7 @@ async def upload_video(
 # siblings below are sync for the same reason.
 @videos_router.delete("/i/{video_name}", operation_id="delete_video", response_model=DeleteVideosResult)
 def delete_video(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     video_name: str = PathParam(description="The name of the video to delete"),
 ) -> DeleteVideosResult:
     _assert_video_action(video_name, current_user, ItemAction.Delete)
@@ -776,7 +781,7 @@ def update_video(
 
 @videos_router.get("/i/{video_name}", operation_id="get_video_dto", response_model=VideoDTO)
 def get_video_dto(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     video_name: str = PathParam(description="The name of video to get"),
 ) -> VideoDTO:
     _assert_video_read_access(video_name, current_user)
@@ -794,7 +799,7 @@ def get_video_dto(
     "/i/{video_name}/metadata", operation_id="get_video_metadata", response_model=Optional[MetadataField]
 )
 def get_video_metadata(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     video_name: str = PathParam(description="The name of video to get"),
 ) -> Optional[MetadataField]:
     _assert_video_read_access(video_name, current_user)
@@ -884,7 +889,7 @@ def _parse_range_header(range_header: str, file_size: int) -> Optional[tuple[int
 )
 def get_video_full(
     request: Request,
-    current_user: CurrentMediaUserOrDefault,
+    current_user: CurrentMediaUserOrRemoteInvoke,
     video_name: str = PathParam(description="The name of video file to get"),
 ) -> Response:
     """Serves the video file with HTTP Range support so HTML5 <video> seek/scrub works.

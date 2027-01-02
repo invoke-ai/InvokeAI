@@ -1138,6 +1138,17 @@
       "validation": {}
     },
     {
+      "category": "REMOTE WORKERS",
+      "default": false,
+      "description": "Let other machines connect to this server with worker tokens, which administrators create.",
+      "env_var": "INVOKEAI_REMOTE_WORKERS_ENABLED",
+      "literal_values": [],
+      "name": "remote_workers_enabled",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
       "category": "MULTIUSER",
       "default": true,
       "description": "Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.",

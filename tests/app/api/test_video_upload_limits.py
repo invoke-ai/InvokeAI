@@ -909,7 +909,7 @@ def _drive_upload(
 
 def _real_upload_app() -> FastAPI:
     """A FastAPI app carrying the real videos router, with only authentication stubbed."""
-    from invokeai.app.api.auth_dependencies import get_current_user_or_default
+    from invokeai.app.api.auth_dependencies import get_current_user_or_default, get_current_user_or_remote_invoke
 
     app = FastAPI()
     app.include_router(videos.videos_router, prefix="/api")
@@ -918,6 +918,7 @@ def _real_upload_app() -> FastAPI:
         return TokenData(user_id="user", email="user@example.com", is_admin=False)
 
     app.dependency_overrides[get_current_user_or_default] = fake_current_user
+    app.dependency_overrides[get_current_user_or_remote_invoke] = fake_current_user
     return app
 
 

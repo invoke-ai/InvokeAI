@@ -165,6 +165,10 @@ export const developerSettings = section('developer', 'Developer', [
 ]);
 export const serverSettings = section('server', 'Server', [
   custom('generationDevices', 'Generation devices', 'server'),
+  {
+    ...custom('workerTokens', 'Worker tokens', 'server'),
+    keywords: 'remote invoke second pc machine connect access',
+  },
   { ...custom('imageStorage', 'Image storage', 'server'), keywords: 'images folder subfolder layout move recover' },
   custom('maxQueueHistory', 'Queue history', 'server'),
 ]);

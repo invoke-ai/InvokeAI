@@ -11,7 +11,12 @@ from fastapi.routing import APIRouter
 from PIL import Image
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from invokeai.app.api.auth_dependencies import CurrentMediaUserOrDefault, CurrentUserOrDefault
+from invokeai.app.api.auth_dependencies import (
+    CurrentMediaUserOrDefault,
+    CurrentMediaUserOrRemoteInvoke,
+    CurrentUserOrDefault,
+    CurrentUserOrRemoteInvoke,
+)
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.extract_metadata import extract_metadata_from_image
 from invokeai.app.api.routers._access import (
@@ -110,7 +115,7 @@ class ResizeToDimensions(BaseModel):
     response_model=ImageDTO,
 )
 async def upload_image(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     file: UploadFile,
     request: Request,
     response: Response,
@@ -311,7 +316,7 @@ def create_image_upload_entry(
 
 @images_router.delete("/i/{image_name}", operation_id="delete_image", response_model=DeleteImagesResult)
 def delete_image(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     image_name: str = Path(description="The name of the image to delete"),
 ) -> DeleteImagesResult:
     """Deletes an image"""
@@ -417,7 +422,7 @@ def update_image(
     response_model=ImageDTO,
 )
 def get_image_dto(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     image_name: str = Path(description="The name of image to get"),
 ) -> ImageDTO:
     """Gets an image's DTO"""
@@ -443,7 +448,7 @@ def get_image_dto(
     response_model=Optional[MetadataField],
 )
 def get_image_metadata(
-    current_user: CurrentUserOrDefault,
+    current_user: CurrentUserOrRemoteInvoke,
     image_name: str = Path(description="The name of image to get"),
 ) -> Optional[MetadataField]:
     """Gets an image's metadata"""
@@ -520,7 +525,7 @@ def get_image_workflow(
     },
 )
 def get_image_full(
-    current_user: CurrentMediaUserOrDefault,
+    current_user: CurrentMediaUserOrRemoteInvoke,
     image_name: str = Path(description="The name of full-resolution image file to get"),
 ) -> Response:
     """Gets a full-resolution image file.

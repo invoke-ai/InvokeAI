@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator गाइड
 description: पहला administrator सेट करें, accounts manage करें, और साझा InvokeAI server को सुरक्षित रखें।
-lastUpdated: 2026-12-14
+lastUpdated: 2027-01-01
 sidebar:
   order: 4
 ---
@@ -335,7 +335,7 @@ Username "System", किसी भी capitalization में, Invoke के �
 ### User को डिलीट करना
 
 :::danger[User को डिलीट करना स्थायी है]
-**हटाया जाता है:** account, उसके projects, उसके board shares, wildcards, private fonts और सहेजी गई interface सेटिंग्स।
+**हटाया जाता है:** account, उसके projects, उसके board shares, wildcards, private fonts, सहेजी गई interface सेटिंग्स और [worker tokens](#worker-tokens)।
 
 **रखा जाता है, बिना owner के:** user के boards (उनके projects से बाहर किए गए), इमेज, वीडियो, Library workflows, queue items और style presets। Boards अपनी general access बनाए रखते हैं, इसलिए सबके लिए खुला board खुला ही रहता है; बाकी media सिर्फ़ administrators को दिखता है। फ़ाइलें `outputs/` में रहती हैं।
 
@@ -345,6 +345,58 @@ Username "System", किसी भी capitalization में, Invoke के �
 जब कोई छोड़कर जाता है, तो पहले उसका account deactivate करें, दूसरों को जिस चीज़ की ज़रूरत है वह सौंप दें, और उसे बाद में डिलीट करें, या कभी नहीं: deactivate किया गया account सब कुछ रखता है और sign in नहीं कर सकता।
 
 पीछे छूटी इमेज की समीक्षा Gallery से की जा सकती है और उन्हें वहीं से डिलीट किया जा सकता है। जो इमेज फ़ाइलें और records अब मेल नहीं खाते, उन्हें साफ़ करने के लिए [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance) देखें।
+
+## Worker tokens
+
+Worker token से कोई दूसरी मशीन किसी account के password के बिना इस Invoke से connect कर सकती है। यह दूसरी मशीन वाले setup के लिए है। यह release worker tokens जारी और स्वीकार कर सकती है, लेकिन इसमें अभी ऐसा कोई built-in feature नहीं है जो इनसे connect करे।
+
+Worker tokens multi-user mode के लिए हैं। [Single-user mode](#single-user-mode) में कोई account नहीं होता और किसी token की ज़रूरत नहीं होती।
+
+### Worker token बनाना
+
+<Steps>
+
+1. इस Invoke पर `invokeai.yaml` में `remote_workers_enabled: true` जोड़ें और इसे restart करें। यह switch default रूप से बंद है।
+
+2. इस Invoke को दूसरी मशीन की पहुँच में लाएँ। Default रूप से यह सिर्फ़ `127.0.0.1` पर सुनता है: [Multi-user mode सेट करना](#set-up-multi-user-mode) में **ज़रूरत हो तो network access सक्षम करें** देखें।
+
+3. दूसरी मशीन के लिए [एक account जोड़ें](#manage-users)। उसमें **Administrator** भूमिका नहीं होनी चाहिए: worker token कभी किसी administrator account के लिए नहीं होता।
+
+4. Launchpad का **Preferences** पेज खोलें, या किसी project के अंदर **Settings** खोलें, और **Server → Worker tokens** चुनें। **Create token** चुनें।
+
+5. **Name** दर्ज करें, उदाहरण के लिए उस मशीन का नाम जो token इस्तेमाल करेगी, और **Account** चुनें।
+
+6. Token copy करें और उसे दूसरी मशीन पर दर्ज करें। यह सिर्फ़ एक बार दिखाया जाता है। Invoke इसका सिर्फ़ hash रखता है, इसलिए खोया हुआ token दोबारा नहीं दिखाया जा सकता: उसे revoke करें और नया बनाएँ।
+
+</Steps>
+
+### Token रखने वाला क्या कर सकता है
+
+Token रखने वाला token के account के रूप में काम करता है। वह:
+
+- jobs queue कर सकता है, और उन्हें देख, cancel और डिलीट कर सकता है;
+- इमेज और वीडियो upload कर सकता है, और वे पढ़ और डिलीट कर सकता है जिनकी account को अनुमति है;
+- install किए गए models की list देख सकता है।
+
+Token API का कोई और ऐसा हिस्सा नहीं खोलता जिसमें sign-in चाहिए।
+
+Token से queue किए गए jobs उसके account के रूप में चलते हैं, इसलिए administrator accounts स्वीकार नहीं किए जाते। कोई उपयुक्त account पहले से हो, तब भी दूसरी मशीन को उसका अपना account दें: उसकी इमेज और queue items दूसरों से अलग रहते हैं।
+
+Worker token को password की तरह संभालें। जब connection आपके भरोसेमंद network से बाहर जाए, तो [HTTPS](#https-and-internet-access) इस्तेमाल करें।
+
+### Worker token ख़त्म करना
+
+| घटना | Token पर असर |
+| --- | --- |
+| **Worker tokens** में उसे **Revoke** करना | हमेशा के लिए ख़त्म। पहले से queue किए गए jobs queue में रहते हैं |
+| उसका account deactivate करना | Account deactivated रहने तक अस्वीकार |
+| उसका account डिलीट करना | हमेशा के लिए ख़त्म |
+| उसके account को administrator बनाना | भूमिका हटाए जाने तक अस्वीकार। पहले से queue किए गए jobs नई भूमिका के साथ चलते हैं: अगर इससे फ़र्क पड़ता है, तो उन्हें पहले cancel करें |
+| उसके account का password बदलना | कोई नहीं: token काम करता रहता है |
+| [हस्ताक्षर की key rotate करना](#signing-key) | कोई नहीं: token काम करता रहता है |
+| `remote_workers_enabled: true` हटाकर restart करना | Switch दोबारा चालू होने तक हर worker token अस्वीकार |
+
+अगर किसी administrator account से समझौता हुआ था, तो **Worker tokens** भी जाँचें और जिन्हें आप नहीं पहचानते उन्हें revoke करें: ऐसे tokens password reset और key rotation के बाद भी काम करते रहते हैं।
 
 ## साझा queue
 
