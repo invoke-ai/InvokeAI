@@ -284,6 +284,14 @@ def test_batch_lookups_stay_on_the_batch_index(session_queue: SessionQueue, data
         assert BATCH_SEEK in plan
 
 
+def test_batch_status_counts_read_only_the_batch_index(session_queue: SessionQueue, database: Database) -> None:
+    """Every status change counts its batch's items. Read from the rows, each count would walk the overflow pages of
+    every session in the batch, which SQLite's virtual machine steps do not show."""
+    _enqueue(session_queue)
+    [counts] = _statements(database, lambda: session_queue.get_batch_status("default", "batch"))
+    assert f"COVERING INDEX {BATCH_SEEK}" in counts.plan
+
+
 def _assert_writes_go_by_id(statements: list[Statement]) -> None:
     writes = [statement for statement in statements if statement.is_write]
     assert writes, statements

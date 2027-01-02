@@ -236,6 +236,7 @@ def _current(by_owner: bool, origin: Optional[int]) -> Select[Any]:
 @functools.cache
 def _batch_counts(by_user: bool) -> Select[Any]:
     # The batch index finds a batch's few rows; an index on the queue or the account would read their whole history.
+    # On SQLite it holds every column the whole batch's counts read, so they read no row, nor the session stored in it.
     conditions = [_IN_QUEUE_UNINDEXED, _Q.batch_id == bindparam("batch_id")]
     if by_user:
         conditions.append(Unindexed(_Q.user_id) == bindparam("user_id"))

@@ -4,6 +4,7 @@ from sqlalchemy import Column, ForeignKey, Index
 
 from invokeai.app.services.shared.database.schema.metadata import (
     ENUM_LENGTH,
+    ON_SERVERS,
     USER_ID_LENGTH,
     default,
     inserted_at,
@@ -53,7 +54,17 @@ session_queue = table(
     sqlite_autoincrement=True,
 )
 
-Index("idx_session_queue_batch_id", session_queue.c.batch_id)
+# Every lookup by batch. On SQLite it also answers a batch's status counts alone
+# (2027_01_02_cover_session_queue_batch_counts); a server holds no long text whole in an index.
+Index(
+    "idx_session_queue_batch_id",
+    session_queue.c.batch_id,
+    session_queue.c.queue_id,
+    session_queue.c.origin,
+    session_queue.c.destination,
+    session_queue.c.status,
+).ddl_if(dialect="sqlite")
+Index("idx_session_queue_batch_id", session_queue.c.batch_id).ddl_if(dialect=ON_SERVERS)
 Index("idx_session_queue_created_priority", session_queue.c.priority)
 # Covered by the longer indexes starting with the same column, as is `idx_session_queue_user_id`. Only SQLite
 # has these, where migrations created them.
