@@ -57,7 +57,7 @@ _OTHER_SDXL_ENCODER_WIDTH = {768: 1280, 1280: 768}
 
 
 # What compel lets follow a word or a group to weight it. Only ".attend(...)" may have space before it and its bracket.
-_WEIGHT_OPERATOR = re.compile(r"\++|-+|[ \n\t\r]*\.attend[ \n\t\r]*\([^()]*\)|-?\d*\.?\d+")
+_WEIGHT_OPERATOR = re.compile(r"\++|-+|[ \n\t\r]*\.attend[ \n\t\r]*\([^()]*\)|-?(?:\d+\.?\d*|\.\d+)")
 
 
 def _without_mark_in_fragments(fragments: list[BaseFragment], mark: str) -> list[BaseFragment]:
@@ -138,8 +138,8 @@ def _layout(conjunction: Conjunction) -> str:
     Removing a fragment joins its neighbors with a space, also where they touch in the text, as the commas in
     "a,()0.5,b" or the "!"s in "(a!()!b)1.2" do once the brackets and their weight are gone. Ignoring the space next to
     punctuation also ignores it between two punctuation marks, where CLIP does tell ", ," from ",,". That is safe: this
-    only decides whether a deletion from the text is accepted. The text keeps the space it was typed with, and the
-    encoded conditioning comes from the parsed prompt.
+    only decides whether a deletion from the text is accepted, and what is then encoded is the text, with the space it
+    was typed with.
     """
     text = re.sub(r"\s+", " ", repr(conjunction))
     return "".join(
@@ -157,15 +157,16 @@ def _parses_as(text: str, conjunction: Conjunction, mark: str) -> bool:
         return False
 
 
-def _remove_triggers(prompt: str, names: Iterable[str], with_text: bool) -> tuple[Conjunction, Optional[str]]:
+def _remove_triggers(prompt: str, names: Iterable[str]) -> tuple[Conjunction, str]:
     """Return `prompt` as if it had been written without the triggers of `names`, parsed and as text.
 
-    The parsed form is what to encode: weights and clauses of everything else are those of the original prompt. A prompt
-    of which nothing is left to encode in any clause counts as empty, and its text is "". That includes space and empties
-    typed next to a trigger, as in `<x> ""`, `("" <x>)1.5`, `<x> " "` or `("<x>", "").and()`.
+    The parsed form is what to encode, the text what compel reads as text, for the pooled output. A prompt of which
+    nothing is left to encode in any clause counts as empty, and its text is "". That includes space and empties typed
+    next to a trigger, as in `<x> ""`, `("" <x>)1.5`, `<x> " "` or `("<x>", "").and()`.
 
-    Otherwise the text is what compel reads from text, the pooled output. Finding it takes a parse per candidate, so it
-    is None unless `with_text`. It is a best effort, which the parsed form does not depend on.
+    Weights and clauses of everything else are those of the original prompt. Finding the text is a best effort. Where it
+    succeeds, the parsed form is the text's own; otherwise it is the original's without the triggers, which joins what
+    stood around one with a space.
     """
     # Stands in for the triggers while the prompt is parsed. To compel it is an ordinary word, like "<name>", but a
     # name may also hold characters that compel reads as syntax, such as "." or ",". The prompt must not contain it.
@@ -176,8 +177,6 @@ def _remove_triggers(prompt: str, names: Iterable[str], with_text: bool) -> tupl
     clauses = [c for p in conjunction.prompts for c in (p.prompts if isinstance(p, Blend) else [p])]
     if all(clause == FlattenedPrompt([Fragment("")]) for clause in clauses):
         return conjunction, ""
-    if not with_text:
-        return conjunction, None
 
     while (at := prompt.find(mark)) >= 0:
         prompt = next(
@@ -185,6 +184,9 @@ def _remove_triggers(prompt: str, names: Iterable[str], with_text: bool) -> tupl
             # No candidate parses as intended: delete the trigger alone.
             prompt[:at] + prompt[at + 1 :],
         )
+    # Only the text tells whether the neighbors of a removed trigger touch, and "!!" and "! !" are different tokens.
+    if _parses_as(prompt, conjunction, mark):
+        conjunction = Compel.parse_prompt_string(prompt)
     return conjunction, prompt
 
 
@@ -218,20 +220,19 @@ def _patched_clip(
     text_encoder_info: LoadedModel,
     prompt: str,
     lora_prefix: str,
-    with_text: bool,
 ) -> Iterator[
     tuple[
         CLIPTextModel | CLIPTextModelWithProjection,
         CLIPTokenizer,
         TextualInversionManager,
         Conjunction,
-        Optional[str],
+        str,
     ]
 ]:
     """Patch the encoder for `prompt`.
 
     The yielded conjunction and text are the prompt to encode with this encoder, parsed and as text. The text is "" if
-    nothing of the prompt is left for this encoder, and may be None if `with_text` is False.
+    nothing of the prompt is left for this encoder.
     """
 
     def _lora_loader() -> Iterator[PatchSpec]:
@@ -267,7 +268,7 @@ def _patched_clip(
             context.util.signal_progress("Building conditioning")
             assert isinstance(tokenizer, CLIPTokenizer)
             if skipped:
-                conjunction, text = _remove_triggers(prompt, skipped, with_text)
+                conjunction, text = _remove_triggers(prompt, skipped)
             else:
                 conjunction, text = Compel.parse_prompt_string(prompt), prompt
             yield text_encoder, patched_tokenizer, ti_manager, conjunction, text
@@ -300,7 +301,7 @@ class CompelInvocation(BaseInvocation):
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> ConditioningOutput:
         text_encoder_info = context.models.load(self.clip.text_encoder)
-        with _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_", with_text=False) as (
+        with _patched_clip(context, self.clip, text_encoder_info, self.prompt, "lora_te_") as (
             text_encoder,
             patched_tokenizer,
             ti_manager,
@@ -398,7 +399,7 @@ class SDXLPromptInvocationBase:
             c, c_pooled = self._zero_conditioning(text_encoder_info, get_pooled)
             return [c], c_pooled
 
-        with _patched_clip(context, clip_field, text_encoder_info, prompt, lora_prefix, with_text=get_pooled) as (
+        with _patched_clip(context, clip_field, text_encoder_info, prompt, lora_prefix) as (
             text_encoder,
             patched_tokenizer,
             ti_manager,
@@ -435,7 +436,6 @@ class SDXLPromptInvocationBase:
                 for clause, weight in zip(conjunction.prompts, conjunction.weights, strict=True)
             ]
             if get_pooled:
-                assert encoder_prompt is not None
                 c_pooled = compel.conditioning_provider.get_pooled_embeddings([encoder_prompt])
             else:
                 c_pooled = None

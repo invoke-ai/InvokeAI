@@ -97,6 +97,9 @@ class TextualInversionManager(BaseTextualInversionManager):
         ```
         `self.pad_tokens` would be set to `{49408: [49408, 49409, 49410, 49411]}`.
         This function is responsible for expanding `49408` in the token_ids list to `[49408, 49409, 49410, 49411]`.
+
+        The result may be longer than the encoder's input: compel splits a long prompt into chunks, and truncates where it
+        wants only one, as for the pooled output.
         """
         # Nothing to expand: no pad tokens, or an empty part of a prompt, e.g. `("a <ti_dog>", "").and()`.
         if len(self.pad_tokens) == 0 or len(token_ids) == 0:
@@ -115,14 +118,5 @@ class TextualInversionManager(BaseTextualInversionManager):
             new_token_ids.append(token_id)
             if token_id in self.pad_tokens:
                 new_token_ids.extend(self.pad_tokens[token_id])
-
-        # Do not exceed the max model input size. The -2 here is compensating for
-        # compel.embeddings_provider.get_token_ids(), which first removes and then adds back the start and end tokens.
-        max_length = self.tokenizer.model_max_length - 2
-        if len(new_token_ids) > max_length:
-            # HACK: If TI token expansion causes us to exceed the max text encoder input length, we silently discard
-            # tokens. Token expansion should happen in a way that is compatible with compel's default handling of long
-            # prompts.
-            new_token_ids = new_token_ids[0:max_length]
 
         return new_token_ids

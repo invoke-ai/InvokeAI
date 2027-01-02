@@ -331,7 +331,7 @@ def test_sdxl_run_clip_compel_uses_cpu_for_cpu_only_model(monkeypatch):
 # "a" and "b" are words. The other characters are compel syntax or part of a trigger: any of them left in a prompt
 # after a trigger is removed changes the result.
 _TI_TOKENS = ["<|startoftext|>", "<|endoftext|>"] + [
-    c + end for c in 'abxy<>()",.+-015\\\ue000' for end in ("", "</w>")
+    c + end for c in 'abxy<>()",.!+-0125\\\ue000' for end in ("", "</w>")
 ]
 _TI_VOCAB = {token: i for i, token in enumerate(_TI_TOKENS)}
 
@@ -400,9 +400,9 @@ def _encode_with_embeddings(
     return result, context
 
 
-def _saved_embeds(invocation_type, embeddings, max_length=16, **fields):
+def _saved_embeds(invocation_type, embeddings, max_length=16, base=BaseModelType.StableDiffusionXL, **fields):
     """Run a prompt node with CLIP-L as its first encoder and return the conditioning it saves."""
-    context, clips = _sdxl_context(embeddings, max_length=max_length)
+    context, clips = _sdxl_context(embeddings, base, max_length)
     context.conditioning.save.return_value = "conditioning"
     if "clip2" in invocation_type.model_fields:
         fields["clip2"] = clips[1280]
@@ -437,6 +437,14 @@ def _vectors(width, seed=1):
         # Where the neighbors touch, compel puts no space between the commas, but does between the parsed fragments.
         ("a,(<x>)0.5,b", "a,,b"),
         ("a,<x>++,b", "a,,b"),
+        # "!!" and "! !" are different tokens too.
+        ("(a!(<x>)!b)1.2", "(a!!b)1.2"),
+        ("(a! (<x>)!b)1.2", "(a! !b)1.2"),
+        # compel reads "2." as a weight, as it does "2.0" and "2".
+        ("a (<x>)2. b", "a  b"),
+        ("a (<x>)2.0 b", "a  b"),
+        ("a (<x>)2 b", "a  b"),
+        ('("a (<x>)2. b", "b").and()', '("a  b", "b").and()'),
         ("a <x>, b", "a , b"),
         ("a. <x> b", "a.  b"),
         ("(a, <x>, b)1.5", "(a, , b)1.5"),
@@ -504,7 +512,7 @@ def test_sdxl_conditioning_does_not_depend_on_finding_the_text(monkeypatch, widt
 )
 def test_removing_a_trigger_keeps_the_parsed_prompt(prompt, without_trigger):
     # Structure only: compel 2.4.0 cannot encode .swap().
-    conjunction, _ = compel_module._remove_triggers(prompt, ["x"], with_text=False)
+    conjunction, _ = compel_module._remove_triggers(prompt, ["x"])
 
     assert conjunction == Compel.parse_prompt_string(without_trigger)
 
@@ -520,14 +528,14 @@ def test_removing_a_trigger_keeps_the_parsed_prompt(prompt, without_trigger):
     ],
 )
 def test_removing_a_trigger_does_not_join_the_words_around_it(prompt, words):
-    _, text = compel_module._remove_triggers(prompt, ["x"], with_text=True)
+    _, text = compel_module._remove_triggers(prompt, ["x"])
 
     assert Compel.parse_prompt_string(text) == Compel.parse_prompt_string(words)
 
 
 def test_removing_a_trigger_takes_its_brackets_from_between_punctuation():
     # compel reads "a!" and "!b" apart, and joins them with a space that the text does not have.
-    _, text = compel_module._remove_triggers("(a!(<x>)!b)1.2", ["x"], with_text=True)
+    _, text = compel_module._remove_triggers("(a!(<x>)!b)1.2", ["x"])
 
     assert text == "(a!!b)1.2"
 
@@ -596,9 +604,8 @@ def test_sdxl_prompt_node_aligns_each_clause_of_both_encoders(width, first_claus
 @torch.no_grad()
 def test_sdxl_prompt_node_aligns_the_clauses_of_an_embedding_with_more_vectors_for_one_encoder(longer_width):
     # A dual embedding, the CLIP-G set first. Its two vectors need a second 77-token block where its one vector does not.
-    # The weight makes the trigger its own fragment: the vectors of one fragment are cut off at 75 tokens.
     clip_g, clip_l = (_vectors(width)[: 2 if width == longer_width else 1] for width in (1280, 768))
-    prompt = f'("{"a " * 74}<x>++", "b").and()'
+    prompt = f'("{"a " * 74}<x>", "b").and()'
     embeddings = {"x": (clip_g, clip_l)}
     embeds = _saved_embeds(SDXLCompelPromptInvocation, embeddings, max_length=77, prompt=prompt, style="").embeds
     (b_l, _), _ = _encode_with_embeddings(768, "b", {}, max_length=77)
@@ -607,6 +614,51 @@ def test_sdxl_prompt_node_aligns_the_clauses_of_an_embedding_with_more_vectors_f
     assert embeds.shape[1] == 154 + 77
     torch.testing.assert_close(embeds[:, 154:, :768], b_l)
     torch.testing.assert_close(embeds[:, 154:, 768:], b_g)
+
+
+@pytest.mark.parametrize(
+    # Of the 75 tokens CLIP-G reads for the pooled output, 74 words leave one for the first vector, 75 none.
+    ("words", "pooled_vectors"),
+    [(73, (True, True)), (74, (True, False)), (75, (False, False))],
+)
+@torch.no_grad()
+def test_sdxl_prompt_node_keeps_every_vector_of_a_trigger_behind_many_words(words, pooled_vectors):
+    prompt = "a " * words + "<x>"
+
+    def encode(vectors):
+        # As the UI does, the prompt is also the style.
+        return _saved_embeds(SDXLCompelPromptInvocation, {"x": vectors}, max_length=77, prompt=prompt, style=prompt)
+
+    original = encode(_vectors(1280))
+    for index, in_pooled in enumerate(pooled_vectors):
+        vectors = _vectors(1280)
+        vectors[index] = _vectors(1280, seed=2)[index]
+        changed = encode(vectors)
+
+        assert not torch.allclose(changed.embeds[..., 768:], original.embeds[..., 768:])
+        assert torch.allclose(changed.pooled_embeds, original.pooled_embeds) != in_pooled
+
+
+@pytest.mark.parametrize("width", [768, 1280])
+@torch.no_grad()
+def test_compel_keeps_the_words_after_a_multi_vector_embedding_of_a_long_prompt(width):
+    embeddings = {"x": _vectors(width)}
+    (cond, _), _ = _encode_with_embeddings(width, "<x> " + "a " * 20 + "b", embeddings)
+    (without_b, _), _ = _encode_with_embeddings(width, "<x> " + "a " * 20, embeddings)
+
+    assert cond.shape != without_b.shape or not torch.allclose(cond, without_b)
+
+
+@torch.no_grad()
+def test_sd1_prompt_node_keeps_the_words_after_a_multi_vector_embedding_of_a_long_prompt():
+    def encode(prompt):
+        embeddings = {"x": _vectors(768)}
+        base = BaseModelType.StableDiffusion1
+        return _saved_embeds(CompelInvocation, embeddings, base=base, prompt=prompt).embeds
+
+    cond, without_b = encode("<x> " + "a " * 20 + "b"), encode("<x> " + "a " * 20)
+
+    assert cond.shape != without_b.shape or not torch.allclose(cond, without_b)
 
 
 @torch.no_grad()
