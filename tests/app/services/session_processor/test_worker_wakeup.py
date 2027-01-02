@@ -21,7 +21,9 @@ def processor_setup(monkeypatch):
         GENERATION_DEVICE_POOL.reset()
         invoker = SimpleNamespace(
             services=SimpleNamespace(
-                session_queue=queue if queue is not None else SimpleNamespace(dequeue=lambda **_kwargs: None),
+                session_queue=queue
+                if queue is not None
+                else SimpleNamespace(dequeue=lambda **_kwargs: None, has_pending_queue_items=lambda: False),
                 logger=MagicMock(),
                 image_moves=None,
                 configuration=SimpleNamespace(
@@ -122,6 +124,10 @@ def test_started_worker_keeps_notification_when_sibling_clears(monkeypatch, proc
 
         def get_queue_item(self, item_id):
             return SimpleNamespace(item_id=item_id, status="in_progress")
+
+        def has_pending_queue_items(self):
+            # Room ranking stays off: these workers have no GPUs to measure, and the notifications are under test.
+            return False
 
     processor, invoker = processor_setup(devices, ObservedEvent, Queue())
 

@@ -175,6 +175,15 @@ def test_fifo_returns_none_when_empty(session_queue_fifo: SessionQueue) -> None:
     assert session_queue_fifo.dequeue() is None
 
 
+def test_pending_check_sees_items_in_any_queue_and_ignores_claimed_ones(session_queue_fifo: SessionQueue) -> None:
+    assert not session_queue_fifo.has_pending_queue_items()
+    _insert_queue_item(session_queue_fifo, "another_queue", "user_a")
+    assert session_queue_fifo.has_pending_queue_items()
+    assert session_queue_fifo.dequeue() is not None
+    # The claimed item is in progress; only pending work is waiting for a worker.
+    assert not session_queue_fifo.has_pending_queue_items()
+
+
 def test_fifo_quarantines_future_snapshot_and_dequeues_later_work(
     session_queue_fifo: SessionQueue,
 ) -> None:
