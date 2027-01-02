@@ -16,6 +16,7 @@ from transformers import BatchFeature
 import invokeai.backend.image_util.safety_checker as safety
 from invokeai.app.invocations.image import (
     ApplyMaskToImageInvocation,
+    ColorCorrectInvocation,
     ImageChannelMultiplyInvocation,
     ImageChannelOffsetInvocation,
     ImageField,
@@ -355,6 +356,46 @@ def test_image_paste_rejects_a_mask_that_does_not_match_the_image_size(mask_size
             Image.new("RGBA", (2, 2), (255, 0, 0, 255)),
             Image.new("L", mask_size, 0),
         )
+
+
+def _invoke_color_correct(base: Image.Image, reference: Image.Image, colorspace: str = "RGB") -> numpy.ndarray:
+    images = {"base": base, "reference": reference}
+    context = MagicMock()
+    context.images.get_pil.side_effect = lambda image_name, mode=None: images[image_name].convert(mode)
+    context.images.save.side_effect = lambda image: SimpleNamespace(
+        image_name="out", width=image.width, height=image.height
+    )
+
+    ColorCorrectInvocation(
+        base_image=ImageField(image_name="base"),
+        color_reference=ImageField(image_name="reference"),
+        colorspace=colorspace,
+    ).invoke(context)
+    return numpy.asarray(context.images.save.call_args.kwargs["image"].convert("RGB"))
+
+
+@pytest.mark.parametrize("colorspace", ["RGB", "YCbCr", "YCbCr-Chroma", "YCbCr-Luma"])
+def test_color_correct_keeps_an_image_matched_to_itself(colorspace: str) -> None:
+    image = Image.new("RGB", (8, 8), (70, 110, 160))
+    image.paste((220, 180, 60), (0, 0, 4, 4))
+    image.paste((30, 60, 40), (4, 4, 8, 6))
+    # Converting to YCbCr and back can move a color by a level or two, with or without the matching.
+    expected = image if colorspace == "RGB" else image.convert("YCbCr").convert("RGB")
+
+    numpy.testing.assert_array_equal(_invoke_color_correct(image, image, colorspace), numpy.asarray(expected))
+
+
+def test_color_correct_maps_onto_the_levels_of_a_reference_of_another_size() -> None:
+    base = Image.new("RGB", (4, 4), (10, 10, 10))
+    base.paste((200, 200, 200), (0, 0, 4, 1))
+    # Three quarters dark and one quarter bright, as in the base image.
+    reference = Image.new("RGB", (8, 4), (50, 50, 50))
+    reference.paste((90, 90, 90), (0, 0, 8, 1))
+
+    result = _invoke_color_correct(base, reference)
+
+    assert (result[0] == 90).all()
+    assert (result[1:] == 50).all()
 
 
 def _apply_mask_context(image: Image.Image, mask: Image.Image) -> MagicMock:
