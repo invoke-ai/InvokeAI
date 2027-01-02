@@ -727,3 +727,41 @@ def test_build_root_graph_resolves_long_connector_chains_without_recursion() -> 
     assert len(graph.edges) == 1
     assert graph.edges[0].source.node_id == "source"
     assert graph.edges[0].destination.node_id == "noise"
+
+
+@pytest.mark.parametrize(
+    "stray_input",
+    [
+        {"use_cache": False},
+        {"is_intermediate": True},
+        {"type": "sub"},
+        {"id": "other"},
+    ],
+    ids=["use_cache", "is_intermediate", "type", "id"],
+)
+def test_build_graph_from_workflow_ignores_inputs_named_like_node_attributes(stray_input: dict[str, object]) -> None:
+    workflow = _build_workflow(
+        nodes=[_build_workflow_node("add-1", "add", {"a": 1, "b": 2, **stray_input})],
+        edges=[],
+    )
+
+    node = build_graph_from_workflow(workflow, workflow_mode="root").nodes["add-1"]
+
+    assert node.get_type() == "add"
+    assert node.id == "add-1"
+    assert node.use_cache is True
+    assert node.is_intermediate is False
+
+
+def test_build_graph_from_workflow_builds_the_declared_type_not_a_type_input() -> None:
+    workflow = _build_workflow(
+        nodes=[
+            _build_workflow_node("add-1", "add", {"a": 1, "b": 2, "type": "float_batch"}),
+            _build_workflow_node("return-1", "workflow_return", {"values": []}),
+        ],
+        edges=[],
+    )
+
+    graph = build_graph_from_workflow(workflow)
+
+    assert graph.nodes["add-1"].get_type() == "add"

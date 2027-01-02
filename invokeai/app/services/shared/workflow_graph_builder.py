@@ -12,6 +12,7 @@ from invokeai.app.services.shared.graph import Edge, EdgeConnection, Graph
 
 CONNECTOR_INPUT_HANDLE = "in"
 CONNECTOR_OUTPUT_HANDLE = "out"
+NODE_ATTRIBUTE_FIELDS = frozenset({"id", "type", "use_cache", "is_intermediate"})
 
 
 class UnsupportedWorkflowNodeError(ValueError):
@@ -558,6 +559,8 @@ def build_graph_from_workflow(
             dynamic_workflow_inputs: dict[str, Any] = {}
             for field_name, field_value in inputs.items():
                 if not isinstance(field_name, str) or not _is_mapping(field_value):
+                    continue
+                if field_name in NODE_ATTRIBUTE_FIELDS:
                     continue
                 # Saved workflows may include input metadata for unfilled optional fields without a "value".
                 # Omit those fields so invocation defaults are applied instead of forcing None.
