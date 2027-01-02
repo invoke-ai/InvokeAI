@@ -1,9 +1,8 @@
 """Identifying the FLUX.3 prompt upsampler -- a Qwen3.5-9B vision-language model -- as a Text LLM.
 
-Two containers: the release folder (`black-forest-labs/flux-3-image-klein-pup`) and ComfyUI's single files. Compact
-single-file headers keep key names, dtypes and embedding width; identification never reads the weights. The int8
-build's `.comfy_quant` markers are written as the only payload bytes. What separates the upsampler from a Qwen3.5
-text-encoder export is its LM head alone, so both sides of that line are pinned through the whole config factory.
+The release folder and ComfyUI's single files go through the whole config factory. The captured single-file
+fixtures preserve key names, dtypes, embedding width and INT8 marker bytes. Small complete files check how a
+scaled final norm affects identification as a Qwen3.5 encoder or a Text LLM.
 """
 
 import shutil
@@ -11,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
+from safetensors.torch import save_file
 
 import invokeai.backend.qwen3_5 as qwen3_5_package
 from invokeai.backend.model_manager.configs.base import ModelRole
@@ -18,6 +19,7 @@ from invokeai.backend.model_manager.configs.factory import ModelClassificationRe
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_Config
+from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.starter_models import STARTER_MODELS
@@ -29,6 +31,7 @@ from tests.backend.model_manager.load.state_dicts import (
     qwen3_vl_4b_comfy_keys,
 )
 from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
+from tests.fixtures.quantized_payloads import comfy_quant_marker
 
 Keys = dict[str, tuple[list[int], str]]
 
@@ -293,6 +296,65 @@ class TestQuantizedQwen3_5Encoders:
 
         assert _matches(result) == [Qwen35Encoder_Checkpoint_Config.__name__]
         assert result.config is not None and result.config.roles == []
+
+    @pytest.mark.parametrize(
+        "entry",
+        ["standalone", "explicit_encoder", "text_llm", "override_4b"],
+    )
+    def test_a_scaled_int8_final_norm_disqualifies_only_the_encoder_that_uses_it(
+        self, tmp_path: Path, entry: str
+    ) -> None:
+        whole = entry in {"explicit_encoder", "text_llm"}
+        prefix = "model.language_model." if whole else "language_model."
+        norm = f"{prefix}norm"
+        weights = {
+            f"{prefix}embed_tokens.weight": torch.zeros(1, 4096),
+            f"{prefix}layers.0.linear_attn.in_proj_qkv.weight": torch.zeros(1, 1),
+            **{f"{prefix}layers.{index}.input_layernorm.weight": torch.zeros(1) for index in range(32)},
+            f"{norm}.weight": torch.full((4096,), 2, dtype=torch.int8),
+            f"{norm}.weight_scale": torch.tensor(0.125),
+            f"{norm}.comfy_quant": comfy_quant_marker({"format": "int8_tensorwise"}),
+            f"{norm}.0.weight_scales": torch.tensor(0.125),
+        }
+        if whole:
+            weights |= {"model.visual.blocks.0.attn.qkv.weight": torch.zeros(1, 1), "lm_head.weight": torch.zeros(1, 1)}
+        checkpoint = tmp_path / "qwen3.5.safetensors"
+        save_file(weights, checkpoint)
+
+        overrides = None
+        if entry == "explicit_encoder":
+            overrides = {"type": ModelType.Qwen35Encoder, "variant": Qwen35VariantType.Qwen35_9B}
+        elif entry == "override_4b":
+            # The chosen encoder variant decides whether to read the norm.
+            overrides = {"variant": Qwen35VariantType.Qwen35_4B}
+        result = _identify(checkpoint, overrides, allow_unknown=True)
+
+        if entry == "text_llm":
+            assert isinstance(result.config, TextLLM_Checkpoint_Config) and result.config.supports_images
+            with pytest.raises(ModelRoleError, match="does not serve as"):
+                view_as(result.config, ModelType.Qwen35Encoder)
+        elif entry == "override_4b":
+            assert isinstance(result.config, Qwen35Encoder_Checkpoint_Config)
+            assert result.config.variant is Qwen35VariantType.Qwen35_4B
+        else:
+            assert result.config is None
+            refusal = result.details[Qwen35Encoder_Checkpoint_Config.__name__]
+            assert isinstance(refusal, InvalidMatchError)
+            assert f"unsupported final normalization scale '{norm}.weight_scale'" in str(refusal)
+            assert "with an unscaled final norm" in str(refusal)
+
+        # A build with an unscaled final norm passes even with the unrelated nested key.
+        weights[f"{norm}.weight"] = torch.full((4096,), 0.25)
+        del weights[f"{norm}.weight_scale"], weights[f"{norm}.comfy_quant"]
+        save_file(weights, checkpoint)
+        repaired = _identify(checkpoint, overrides)
+        if entry == "text_llm":
+            assert isinstance(repaired.config, TextLLM_Checkpoint_Config)
+            assert repaired.config.roles == [
+                ModelRole(type=ModelType.Qwen35Encoder, variant=Qwen35VariantType.Qwen35_9B)
+            ]
+        else:
+            assert isinstance(repaired.config, Qwen35Encoder_Checkpoint_Config)
 
     @pytest.mark.parametrize(
         ("keys", "scheme"),
