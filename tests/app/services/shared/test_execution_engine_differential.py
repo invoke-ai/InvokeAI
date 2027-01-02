@@ -8318,6 +8318,29 @@ def test_direct_iterate_four_fan_in_stays_on_compatibility_fallback() -> None:
     assert compatibility_state.is_complete()
 
 
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_direct_iterate_fan_in_orders_by_iterate_id_not_source_id(force_compatibility_scheduler: bool) -> None:
+    graph = _direct_iterate_fan_in_graph_with_branches(
+        branches=(
+            ("a_source", "z_iterate", ["a-0", "a-1"]),
+            ("z_source", "a_iterate", ["z-0", "z-1"]),
+        )
+    )
+    expected = ["z-0", "z-1", "a-0", "a-1"]
+
+    _, state = _run_graph(GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler)
+    assert _source_output(state, "collect").collection == expected
+
+    _, partial_state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler, stop_after=3
+    )
+    _, resumed_state = _run_graph(
+        load_execution_state(dump_execution_state(partial_state)),
+        force_compatibility_scheduler=force_compatibility_scheduler,
+    )
+    assert _source_output(resumed_state, "collect").collection == expected
+
+
 def test_body_iterate_fan_in_fresh_execution_owns_exact_two_branch_shape() -> None:
     graph = _body_iterate_fan_in_graph(
         branches=(

@@ -369,85 +369,8 @@ def test_empty_nested_if_frames_retire_branch_descendants(seed: int) -> None:
     assert all(result == results[(False, None)] for result in results.values()), f"seed={seed} graph={desc}"
 
 
-def _canonical_result(graph: Graph, node_id: str, value: Any) -> Any:
-    if not isinstance(value, list):
-        return value
-    node = graph.get_node(node_id)
-    if isinstance(node, CollectInvocation):
-        edges = graph._get_input_edges(node_id, "item")
-        if len(edges) == 1 and isinstance(graph.get_node(edges[0].source.node_id), CollectInvocation):
-            value = [_canonical_result(graph, edges[0].source.node_id, item) for item in value]
-        # Collect aggregates independent sources, so only its outer item order is unspecified.
-        return tuple(sorted(value, key=repr))
-    if isinstance(node, IfInvocation):
-        branch_edges = graph._get_input_edges(node_id, "true_input") + graph._get_input_edges(node_id, "false_input")
-        if any(isinstance(graph.get_node(edge.source.node_id), CollectInvocation) for edge in branch_edges):
-            return tuple(sorted(value, key=repr))
-    return value
-
-
-def _normalize_collect_fed_iterate_permutations(
-    graph: Graph,
-    state: GraphExecutionState,
-    outputs: dict[str, list[tuple[tuple[int, ...], Any]]],
-    execution_ids: dict[str, list[str]],
-) -> dict[str, list[tuple[tuple[int, ...], Any]]]:
-    """Normalize only frame-to-value assignments on axes fed by Collect item order."""
-    collect_fed_iterators = {
-        edge.destination.node_id
-        for edge in graph.edges
-        if edge.destination.field == "collection"
-        and isinstance(graph.get_node(edge.source.node_id), CollectInvocation)
-        and isinstance(graph.get_node(edge.destination.node_id), IterateInvocation)
-    }
-    if not collect_fed_iterators:
-        return outputs
-
-    execution_graph = state._get_execution_graph_flat()
-    for node_id, executions in outputs.items():
-        grouped_positions: dict[tuple[int, tuple[int, ...], tuple[int, ...]], list[int]] = {}
-        for position, (path, _) in enumerate(executions):
-            execution_id = execution_ids[node_id][position]
-            matching_axis_indices: set[int] = set()
-            for iterator_id in sorted(collect_fed_iterators):
-                pending = list(execution_graph.predecessors(execution_id))
-                visited: set[str] = set()
-                while pending:
-                    candidate_id = pending.pop()
-                    if candidate_id in visited:
-                        continue
-                    visited.add(candidate_id)
-                    candidate_node = state.execution_graph.get_node(candidate_id)
-                    if (
-                        state.prepared_source_mapping.get(candidate_id) == iterator_id
-                        and isinstance(candidate_node, IterateInvocation)
-                        and candidate_node.index >= 0
-                    ):
-                        iteration_path = state._get_iteration_path(candidate_id)
-                        if len(iteration_path) <= len(path) and path[: len(iteration_path)] == iteration_path:
-                            matching_axis_indices.add(len(iteration_path) - 1)
-                    pending.extend(execution_graph.predecessors(candidate_id))
-
-            for axis_index in matching_axis_indices:
-                frame_without_axis = path[:axis_index], path[axis_index + 1 :]
-                grouped_positions.setdefault((axis_index, *frame_without_axis), []).append(position)
-
-        if grouped_positions:
-            normalized_executions = list(executions)
-            for (axis_index, _, _), positions in grouped_positions.items():
-                ordered_positions = sorted(
-                    positions, key=lambda position: (executions[position][0][axis_index], position)
-                )
-                ordered_values = sorted((executions[position][1] for position in positions), key=repr)
-                for position, value in zip(ordered_positions, ordered_values, strict=True):
-                    normalized_executions[position] = (executions[position][0], value)
-            executions[:] = normalized_executions
-
-    return outputs
-
-
 _ReloadObservation = tuple[str, tuple[int, ...], tuple[str, ...] | None, Any]
-_RawOutputObservation = tuple[str, tuple[int, ...], Any]
+_Outputs = dict[str, list[tuple[tuple[int, ...], Any]]]
 
 
 def _get_reload_observations(state: GraphExecutionState, graph: Graph) -> tuple[_ReloadObservation, ...]:
@@ -458,7 +381,6 @@ def _get_reload_observations(state: GraphExecutionState, graph: Graph) -> tuple[
         value = None
         if result is not None and isinstance(graph.get_node(source_id), (CollectInvocation, IfInvocation)):
             value = getattr(result, "collection", getattr(result, "value", getattr(result, "item", None)))
-            value = _canonical_result(graph, source_id, value)
         observations.append(
             (source_id, state._get_iteration_path(exec_id), registry.get_iteration_axes(exec_id), value)
         )
@@ -492,14 +414,7 @@ def _run(
     roundtrip_at: int | None,
     omit_prepared_iteration_axes: bool = False,
     capture_reload_observations: bool = False,
-) -> (
-    dict[str, list[tuple[tuple[int, ...], Any]]]
-    | tuple[
-        tuple[_ReloadObservation, ...],
-        tuple[_RawOutputObservation, ...],
-        dict[str, list[tuple[tuple[int, ...], Any]]],
-    ]
-):
+) -> _Outputs | tuple[tuple[_ReloadObservation, ...], _Outputs]:
     desc, graph_factory = build(seed)
     graph = graph_factory()
     state = GraphExecutionState(graph=graph)
@@ -564,8 +479,7 @@ def _run(
     assert not state.has_error(), (
         f"seed={seed} graph={desc} route={route_type.__name__} checkpoint={roundtrip_at} ended with execution errors"
     )
-    outputs: dict[str, list[tuple[tuple[int, ...], Any]]] = {}
-    output_execution_ids: dict[str, list[str]] = {}
+    outputs: _Outputs = {}
     for node_id, node in graph.nodes.items():
         if not isinstance(node, (CollectInvocation, IfInvocation)):
             continue
@@ -574,23 +488,13 @@ def _run(
             if exec_id in state.results:
                 result = state.results[exec_id]
                 value = getattr(result, "collection", getattr(result, "value", None))
-                executions.append(
-                    (tuple(state._get_iteration_path(exec_id)), _canonical_result(graph, node_id, value), exec_id)
-                )
+                executions.append((tuple(state._get_iteration_path(exec_id)), value))
         # Prepared IDs come from a set, so same-path tie order is unspecified.
         executions.sort(key=lambda item: (item[0], repr(item[1])))
-        outputs[node_id] = [(path, value) for path, value, _ in executions]
-        output_execution_ids[node_id] = [exec_id for _, _, exec_id in executions]
+        outputs[node_id] = executions
     if capture_reload_observations:
-        raw_observations = tuple(
-            sorted(
-                [(node_id, path, value) for node_id, executions in outputs.items() for path, value in executions],
-                key=repr,
-            )
-        )
-        normalized_outputs = _normalize_collect_fed_iterate_permutations(graph, state, outputs, output_execution_ids)
-        return reload_observations, raw_observations, normalized_outputs
-    return _normalize_collect_fed_iterate_permutations(graph, state, outputs, output_execution_ids)
+        return reload_observations, outputs
+    return outputs
 
 
 @pytest.mark.parametrize(
@@ -618,8 +522,8 @@ def test_v2_snapshot_without_prepared_iteration_axes_matches_uninterrupted(
 
     assert isinstance(intact_snapshot_observations, tuple)
     assert isinstance(missing_axes_snapshot_observations, tuple)
-    intact_reload, _, intact_snapshot = intact_snapshot_observations
-    missing_axes_reload, _, missing_axes_snapshot = missing_axes_snapshot_observations
+    intact_reload, intact_snapshot = intact_snapshot_observations
+    missing_axes_reload, missing_axes_snapshot = missing_axes_snapshot_observations
 
     assert intact_snapshot == uninterrupted
     assert missing_axes_snapshot == uninterrupted
@@ -645,7 +549,7 @@ def test_v2_sibling_reiterate_snapshot_preserves_raw_frames_and_axis_metadata(
         capture_reload_observations=True,
     )
     assert isinstance(observations, tuple)
-    reload_observations, raw_outputs, _ = observations
+    reload_observations, outputs = observations
 
     assert reload_observations == (
         ("if", (0,), ("it0",), "F:['c', 'a']"),
@@ -653,20 +557,19 @@ def test_v2_sibling_reiterate_snapshot_preserves_raw_frames_and_axis_metadata(
         ("itb", (0,), ("itb",), None),
         ("m1", (0,), ("it0",), None),
         ("m2", (0,), ("it0",), None),
-        ("out", (), (), ("F:['c', 'a']", "np")),
+        ("out", (), (), ["F:['c', 'a']", "np"]),
         ("rit", (0,), ("rit",), None),
         ("rit", (1,), ("rit",), None),
         ("sbs", (), (), None),
         ("src", (), (), None),
         ("sx", (0,), ("itb",), None),
     )
-    assert raw_outputs == (
-        ("if", (0,), "F:['c', 'a']"),
-        ("out", (), ("F:['c', 'a']", "np")),
-        ("out2", (), ("RR", "RR")),
-        ("rif", (0,), "RR"),
-        ("rif", (1,), "RR"),
-    )
+    assert outputs == {
+        "if": [((0,), "F:['c', 'a']")],
+        "out": [((), ["F:['c', 'a']", "np"])],
+        "out2": [((), ["RR", "RR"])],
+        "rif": [((0,), "RR"), ((1,), "RR")],
+    }
 
 
 @pytest.mark.slow
@@ -700,8 +603,8 @@ def test_execution_engine_fuzz_routes_and_snapshots(seed: int) -> None:
     reference = results[("auto", None)]
     if seed == 1681:
         expected = {
-            "out": [((0,), ()), ((1,), ("S:['Fa', 'Fb']", "T:['a', 'b']"))],
-            "out2": [((0,), ()), ((1,), ("rS:['Fa', 'Fb']", "rT:['a', 'b']"))],
+            "out": [((0,), []), ((1,), ["T:['a', 'b']", "S:['Fa', 'Fb']"])],
+            "out2": [((0,), []), ((1,), ["rT:['a', 'b']", "rS:['Fa', 'Fb']"])],
             "if": [((1, 0), "T:['a', 'b']")],
         }
         canary = {node_id: reference[node_id] for node_id in expected}
