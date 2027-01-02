@@ -173,6 +173,9 @@ Diffusers/PEFT layout के जो FLUX.1 LoRAs सिर्फ़ attention tr
 (`to_q` या `add_q_proj`) और पहले single block (`to_q`) में query projection train करनी होगी: जो LoRA सिर्फ़ `to_k` और
 `to_v` train करता है, वह पहचाना नहीं जाता।
 
+Workflow editor में **Apply Regional LoRA - FLUX** किसी LoRA को केवल mask के भीतर लागू करता है। Region को उसी mask वाला
+prompt दें, नहीं तो LoRA का असर लगभग नहीं होता। Regional LoRAs को Kontext reference images के साथ नहीं जोड़ा जा सकता।
+
 ## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
 
 FLUX.1 latents को PiD decoder से decode किया जा सकता है, जो 4× super-resolved इमेज बनाता है। *PiD

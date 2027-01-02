@@ -9,7 +9,14 @@ from invokeai.app.invocations.baseinvocation import (
     invocation,
     invocation_output,
 )
-from invokeai.app.invocations.fields import FieldDescriptions, ImageField, Input, InputField, OutputField
+from invokeai.app.invocations.fields import (
+    FieldDescriptions,
+    ImageField,
+    Input,
+    InputField,
+    OutputField,
+    TensorField,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.shared.models import FreeUConfig
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -88,6 +95,27 @@ class ModelIdentifierField(BaseModel):
 class LoRAField(BaseModel):
     lora: ModelIdentifierField = Field(description="Info to load lora model")
     weight: float = Field(description="Weight to apply to lora model")
+
+
+class RegionalLoRAField(LoRAField):
+    mask: TensorField = Field(description="The region of the image the LoRA applies to")
+
+
+def active_regional_loras(regional_loras: List[RegionalLoRAField]) -> List[RegionalLoRAField]:
+    """The region LoRAs that change anything: one of weight 0 is neither loaded nor restricts what it runs with."""
+    return [lora for lora in regional_loras if lora.weight != 0]
+
+
+def check_regional_lora_family(
+    family: BaseModelType, *, lora: ModelIdentifierField, model: Optional[ModelIdentifierField]
+) -> None:
+    """Refuse a LoRA or model of another family in a regional loader: its denoise node would ignore the LoRA."""
+    for what, identifier in (("LoRA", lora), ("model", model)):
+        if identifier is not None and identifier.base is not family:
+            raise ValueError(
+                f"This regional LoRA node is for {family.value} models, but the {what} '{identifier.name}' is for "
+                f"{identifier.base.value} models."
+            )
 
 
 class UNetField(BaseModel):
@@ -286,6 +314,10 @@ class ControlLoRAField(LoRAField):
 class TransformerField(BaseModel):
     transformer: ModelIdentifierField = Field(description="Info to load Transformer submodel")
     loras: List[LoRAField] = Field(description="LoRAs to apply on model loading")
+    # Image metadata records `loras` only: a recall applies each of those to the whole image, without its mask.
+    regional_loras: List[RegionalLoRAField] = Field(
+        default_factory=list, description="LoRAs to apply to a region of the image only"
+    )
 
 
 class WanTransformerField(BaseModel):

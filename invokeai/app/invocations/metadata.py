@@ -128,7 +128,13 @@ _WAN_TRANSFORMER_DICT_KEYS: frozenset[str] = frozenset(
     {"transformer", "transformer_low_noise", "loras", "loras_low_noise", "boundary_ratio"}
 )
 
-_PRESERVE_TRUTHY_FIELDS: tuple[str, ...] = ("loras", "loras_low_noise", "seamless_axes", "skipped_layers")
+_PRESERVE_TRUTHY_FIELDS: tuple[str, ...] = (
+    "loras",
+    "regional_loras",
+    "loras_low_noise",
+    "seamless_axes",
+    "skipped_layers",
+)
 _PRESERVE_NOT_NONE_FIELDS: tuple[str, ...] = (
     "transformer_low_noise",
     "boundary_ratio",
@@ -151,8 +157,8 @@ _WRAPPER_DICT_SPECS: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
     ("vae", frozenset({"vae", "seamless_axes"}), ("seamless_axes",)),
     (
         "transformer",
-        frozenset({"transformer", "loras", "variant", "adaln_overlay"}),
-        ("loras", "variant", "adaln_overlay"),
+        frozenset({"transformer", "loras", "regional_loras", "variant", "adaln_overlay"}),
+        ("loras", "regional_loras", "variant", "adaln_overlay"),
     ),
     (
         "unet",

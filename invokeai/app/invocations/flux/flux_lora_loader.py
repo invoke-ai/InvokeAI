@@ -3,11 +3,20 @@ from typing import Optional
 from invokeai.app.invocations.baseinvocation import (
     BaseInvocation,
     BaseInvocationOutput,
+    Classification,
     invocation,
     invocation_output,
 )
-from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField
-from invokeai.app.invocations.model import CLIPField, LoRAField, ModelIdentifierField, T5EncoderField, TransformerField
+from invokeai.app.invocations.fields import FieldDescriptions, Input, InputField, OutputField, TensorField
+from invokeai.app.invocations.model import (
+    CLIPField,
+    LoRAField,
+    ModelIdentifierField,
+    RegionalLoRAField,
+    T5EncoderField,
+    TransformerField,
+    check_regional_lora_family,
+)
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
@@ -103,6 +112,81 @@ class FluxLoRALoaderInvocation(BaseInvocation):
                 )
             )
 
+        return output
+
+
+@invocation(
+    "flux_regional_lora_loader",
+    title="Apply Regional LoRA - FLUX",
+    tags=["lora", "model", "regional", "flux"],
+    category="model",
+    version="1.0.0",
+    classification=Classification.Prototype,
+)
+class FluxRegionalLoRALoaderInvocation(BaseInvocation):
+    """Applies a LoRA to the region of the image that the mask selects.
+
+    The transformer applies the LoRA inside the mask and to the text of prompts that lie in it. The text encoders have no
+    image position, so the LoRA applies to all of what they encode: wire the encoder outputs into the prompt node of this
+    region, not into other prompts. Give the region a prompt with the same mask: without one the LoRA hardly acts. FLUX
+    takes one pooled CLIP vector for the whole image, from the first prompt without a mask, else the first prompt.
+    Kontext reference images cannot be used together with regional LoRAs.
+    """
+
+    lora: ModelIdentifierField = InputField(
+        description=FieldDescriptions.lora_model,
+        title="LoRA",
+        ui_model_base=BaseModelType.Flux,
+        ui_model_type=ModelType.LoRA,
+    )
+    weight: float = InputField(default=0.75, description=FieldDescriptions.lora_weight)
+    mask: TensorField = InputField(description="The region the LoRA applies to.", input=Input.Connection)
+    transformer: TransformerField | None = InputField(
+        default=None,
+        description=FieldDescriptions.transformer,
+        input=Input.Connection,
+        title="FLUX Transformer",
+    )
+    clip: CLIPField | None = InputField(
+        default=None,
+        title="CLIP",
+        description=FieldDescriptions.clip,
+        input=Input.Connection,
+    )
+    t5_encoder: T5EncoderField | None = InputField(
+        default=None,
+        title="T5 Encoder",
+        description=FieldDescriptions.t5_encoder,
+        input=Input.Connection,
+    )
+
+    def invoke(self, context: InvocationContext) -> FluxLoRALoaderOutput:
+        lora_key = self.lora.key
+
+        if not context.models.exists(lora_key):
+            raise ValueError(f"Unknown lora: {lora_key}!")
+        check_regional_lora_family(
+            BaseModelType.Flux,
+            lora=self.lora,
+            model=None if self.transformer is None else self.transformer.transformer,
+        )
+        if self.clip and any(lora.lora.key == lora_key for lora in self.clip.loras):
+            raise ValueError(f'LoRA "{lora_key}" already applied to CLIP encoder.')
+        if self.t5_encoder and any(lora.lora.key == lora_key for lora in self.t5_encoder.loras):
+            raise ValueError(f'LoRA "{lora_key}" already applied to T5 encoder.')
+
+        output = FluxLoRALoaderOutput()
+        if self.transformer is not None:
+            output.transformer = self.transformer.model_copy(deep=True)
+            output.transformer.regional_loras.append(
+                RegionalLoRAField(lora=self.lora, weight=self.weight, mask=self.mask)
+            )
+        if self.clip is not None:
+            output.clip = self.clip.model_copy(deep=True)
+            output.clip.loras.append(LoRAField(lora=self.lora, weight=self.weight))
+        if self.t5_encoder is not None:
+            output.t5_encoder = self.t5_encoder.model_copy(deep=True)
+            output.t5_encoder.loras.append(LoRAField(lora=self.lora, weight=self.weight))
         return output
 
 

@@ -50,6 +50,8 @@ def denoise(
     scheduler: SchedulerMixin | None = None,
     # RNG for stochastic schedulers. FlowMatchLCMScheduler.step re-noises the sample every step.
     generator: torch.Generator | None = None,
+    # Called before every forward of `model` with whether it is the negative CFG pass, for per-pass state.
+    before_forward: Callable[[bool], None] | None = None,
 ):
     if len(timesteps) <= 1:
         return img
@@ -146,6 +148,8 @@ def denoise(
                 img_input = torch.cat((img_input, img_cond_seq), dim=1)
                 img_input_ids = torch.cat((img_input_ids, img_cond_seq_ids), dim=1)
 
+            if before_forward is not None:
+                before_forward(False)
             pred = model(
                 img=img_input,
                 img_ids=img_input_ids,
@@ -184,6 +188,8 @@ def denoise(
                     neg_img_input = torch.cat((neg_img_input, img_cond_seq), dim=1)
                     neg_img_input_ids = torch.cat((neg_img_input_ids, img_cond_seq_ids), dim=1)
 
+                if before_forward is not None:
+                    before_forward(True)
                 neg_pred = model(
                     img=neg_img_input,
                     img_ids=neg_img_input_ids,
