@@ -1,7 +1,6 @@
 from abc import abstractmethod
 from typing import Literal, get_args
 
-import torch
 from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
@@ -143,12 +142,12 @@ class LaMaInfillInvocation(InfillImageProcessorInvocation):
     """Infills transparent areas of an image using the LaMa model"""
 
     def infill(self, image: Image.Image):
-        with self._context.models.load_remote_model(
+        loaded = self._context.models.load_remote_model(
             source=LAMA_MODEL_URL,
             loader=LaMA.load_jit_model,
-            # LaMa is TorchScript, so the BatchNorm workaround can't reach it.
-            execution_device=torch.device("cpu") if miopen_batch_norm_is_broken() else None,
-        ) as model:
+        )
+        # LaMa is TorchScript, which the BatchNorm workaround can't reach, so it runs on the CPU there.
+        with loaded.model_in_ram() if miopen_batch_norm_is_broken() else loaded as model:
             lama = LaMA(model)
             return lama(image)
 

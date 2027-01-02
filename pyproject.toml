@@ -203,6 +203,8 @@ dependencies = [
 # The extra installs the kernels of every target AMD builds; the launcher leaves out the targets the machine
 # does not have (`uv sync --no-install-package`). ROCm 10 dropped gfx900/gfx906 (Vega 10/20, MI25/MI50), which
 # the previous 2.13.0+rocm7.2 pin from PyTorch's index still covered.
+# Once this pin contains ROCm/rocm-libraries#13437, remove invokeai/backend/util/rocm_batch_norm.py and LaMa's
+# CPU placement (invokeai/app/invocations/infill.py).
 "rocm" = [
   "torch==2.13.0+rocm10.1.0; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",
   "torchvision==0.28.0+rocm10.1.0; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'linux' and platform_machine == 'x86_64')",

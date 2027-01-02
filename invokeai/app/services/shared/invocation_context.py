@@ -926,7 +926,6 @@ class ModelsInterface(InvocationContextInterface):
         self,
         source: str | AnyHttpUrl,
         loader: Optional[Callable[[Path], AnyModel]] = None,
-        execution_device: Optional[torch.device] = None,
     ) -> LoadedModelWithoutConfig:
         """
         Download and cache a model if needed, then load it as in `load_local_model()`.
@@ -936,7 +935,6 @@ class ModelsInterface(InvocationContextInterface):
             loader: Callable that takes the downloaded `Path`. For managed device placement, return a CPU
                 `torch.nn.Module`. A plain checkpoint dictionary stays in RAM and its handle reports CPU as
                 `compute_device`.
-            execution_device: Device to run the model on instead of the session's, such as the CPU.
 
         Returns:
             A `LoadedModelWithoutConfig` handle without a `config` attribute.
@@ -944,9 +942,7 @@ class ModelsInterface(InvocationContextInterface):
         model_path = self._services.model_manager.install.download_and_cache_model(source=str(source))
 
         self._util.signal_progress(f"Loading model {source}")
-        return self._services.model_manager.load.load_model_from_path(
-            model_path=model_path, loader=loader, execution_device=execution_device
-        )
+        return self._services.model_manager.load.load_model_from_path(model_path=model_path, loader=loader)
 
     def get_absolute_path(self, config_or_path: AnyModelConfig | Path | str) -> Path:
         """Gets the absolute path for a given model config or path.
