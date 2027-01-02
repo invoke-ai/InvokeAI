@@ -7,6 +7,7 @@ from invokeai.backend.ip_adapter.ip_adapter import IPAdapter
 from invokeai.backend.stable_diffusion.diffusion.custom_atttention import (
     CustomAttnProcessor2_0,
 )
+from invokeai.backend.stable_diffusion.diffusion.regional_lora_data import RegionalLoRAData
 from invokeai.backend.stable_diffusion.extensions.ip_adapter import IPAdapterAttentionWeights
 
 
@@ -19,8 +20,13 @@ class UNetIPAdapterData(TypedDict):
 class UNetAttentionPatcher:
     """A class for patching a UNet with CustomAttnProcessor2_0 attention layers."""
 
-    def __init__(self, ip_adapter_data: Optional[List[UNetIPAdapterData]]):
+    def __init__(
+        self,
+        ip_adapter_data: Optional[List[UNetIPAdapterData]],
+        regional_lora_data: Optional[RegionalLoRAData] = None,
+    ):
         self._ip_adapters = ip_adapter_data
+        self._regional_lora_data = regional_lora_data
 
     def _prepare_attention_processors(self, unet: UNet2DConditionModel):
         """Prepare a dict of attention processors that can be injected into a unet, and load the IP-Adapter attention
@@ -32,7 +38,7 @@ class UNetAttentionPatcher:
         for idx, name in enumerate(unet.attn_processors.keys()):
             if name.endswith("attn1.processor") or self._ip_adapters is None:
                 # "attn1" processors do not use IP-Adapters.
-                attn_procs[name] = CustomAttnProcessor2_0()
+                attn_procs[name] = CustomAttnProcessor2_0(regional_lora_data=self._regional_lora_data)
             else:
                 # Collect the weights from each IP Adapter for the idx'th attention processor.
                 ip_adapter_attention_weights_collection: list[IPAdapterAttentionWeights] = []
@@ -55,7 +61,9 @@ class UNetAttentionPatcher:
                     )
                     ip_adapter_attention_weights_collection.append(ip_adapter_attention_weights)
 
-                attn_procs[name] = CustomAttnProcessor2_0(ip_adapter_attention_weights_collection)
+                attn_procs[name] = CustomAttnProcessor2_0(
+                    ip_adapter_attention_weights_collection, regional_lora_data=self._regional_lora_data
+                )
 
         return attn_procs
 

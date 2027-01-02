@@ -130,6 +130,21 @@ To guide a region with an image instead of, or as well as, words, choose **Add r
 
 Regional guidance works with SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image and Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image and Ideogram 4 place each region as a box in a JSON prompt instead of masking its prompt. MOSS-Image offers a **Region type** (Object by default, Character or Text); see [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) and [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Regional negative prompts and auto-negative are available for SD 1.5, SDXL, Krea-2, Z-Image and Anima. For Krea-2, Z-Image and Anima, they take effect only at CFG Scale above 1. Regional reference images are available for SD 1.5, SDXL (IP-Adapter) and FLUX.1 (FLUX Redux). With other models, regional layers are skipped, and the layer's settings say so. For a reference image that applies to the whole picture, use **Add reference image** in the Generate panel instead.
 
+### Concepts in a region
+
+A Regional guidance layer can carry its own concepts (LoRAs). Each one acts only inside that layer's mask, so two characters or two styles can share one image. Choose them under **Concepts** in the Layer pane, below the prompts, and set each weight there. This works with SDXL, FLUX.1, FLUX.2 Klein, Krea-2, Z-Image and Anima. With other models the layer's concepts are kept but ignored.
+
+Without a prompt most models hardly apply a concept, so a region that has concepts and no positive prompt uses the main prompt. A prompt of its own that describes what belongs in the region usually works better.
+
+With Z-Image, a region with concepts has two more settings:
+
+- **Transition** is how far the soft border reaches to each side, as a share of the region's depth; 0% is a hard edge.
+- **Separation** is the share of the steps in which the region is kept apart from the rest of the image. Lower values let them share more light and background, but weaken the concept.
+
+A concept can act weaker in a region than on the whole image, because some of its layers cannot be limited to a region and are left out there. Raise its weight, or name the style in the region's prompt.
+
+Some features cannot be combined with concepts in a region, and Invoke is refused with a message saying so: HiDiffusion (SDXL), Kontext reference images (FLUX.1), reference images (FLUX.2), and a style reference or a Control LoRA layer (Krea-2).
+
 ## Control layers
 
 A control layer shapes the composition with a guide image: the edges of a sketch, the depth of a scene, or a person's pose. A control model makes the generated image follow it. You choose what the layer controls, and InvokeAI detects the matching map from your image and picks the model.

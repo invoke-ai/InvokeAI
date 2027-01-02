@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Optional
 
 import torch
@@ -5,6 +6,7 @@ import torchvision
 
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.mask import to_standard_float_mask
+from invokeai.backend.z_image.region_attention import RegionSplit, write_image_attention
 from invokeai.backend.z_image.text_conditioning import ZImageRegionalTextConditioning, ZImageTextConditioning
 
 
@@ -23,7 +25,9 @@ class ZImageRegionalPromptingExtension:
         self,
         regional_text_conditioning: ZImageRegionalTextConditioning,
         regional_attn_mask: torch.Tensor | None = None,
+        img_seq_len: int = 0,
     ):
+        self._img_seq_len = img_seq_len
         self.regional_text_conditioning = regional_text_conditioning
         self.regional_attn_mask = regional_attn_mask
 
@@ -43,6 +47,7 @@ class ZImageRegionalPromptingExtension:
         img_seq_len: int,
         *,
         unmasked_covers_whole_image: bool = False,
+        region_splits: Sequence[RegionSplit] = (),
     ) -> "ZImageRegionalPromptingExtension":
         """Create a ZImageRegionalPromptingExtension from a list of text conditionings.
 
@@ -51,18 +56,37 @@ class ZImageRegionalPromptingExtension:
             img_seq_len: The image sequence length (i.e. (H // patch_size) * (W // patch_size)).
             unmasked_covers_whole_image: Let unmasked conditionings reach every image token instead of only the
                 background. Set for the negative pass, whose global negative must stay image-wide.
+            region_splits: The regions of the region LoRAs that split the image self-attention at the first step.
 
         Returns:
             A configured ZImageRegionalPromptingExtension.
         """
         regional_text_conditioning = ZImageRegionalTextConditioning.from_text_conditionings(text_conditionings)
         attn_mask = cls._prepare_regional_attn_mask(
-            regional_text_conditioning, img_seq_len, unmasked_covers_whole_image=unmasked_covers_whole_image
+            regional_text_conditioning,
+            img_seq_len,
+            unmasked_covers_whole_image=unmasked_covers_whole_image,
+            region_splits=region_splits,
         )
         return cls(
             regional_text_conditioning=regional_text_conditioning,
             regional_attn_mask=attn_mask,
+            img_seq_len=img_seq_len,
         )
+
+    def split_image(self, region_splits: Sequence[RegionSplit]) -> None:
+        """Change the regions' borders, of which the mask was built with more: pass all regions, as they are now.
+
+        The image block of the mask is rewritten in place. Without a masked prompt and a border, there is no mask.
+        """
+        if self.regional_attn_mask is None:
+            return
+        if not any(split.has_border for split in region_splits) and all(
+            mask is None for mask in self.regional_text_conditioning.image_masks
+        ):
+            self.regional_attn_mask = None
+            return
+        write_image_attention(self.regional_attn_mask[: self._img_seq_len, : self._img_seq_len], region_splits)
 
     @classmethod
     def _prepare_regional_attn_mask(
@@ -71,20 +95,21 @@ class ZImageRegionalPromptingExtension:
         img_seq_len: int,
         *,
         unmasked_covers_whole_image: bool = False,
+        region_splits: Sequence[RegionSplit] = (),
     ) -> torch.Tensor | None:
         """Prepare a regional attention mask for Z-Image.
 
-        This uses an 'unrestricted' image self-attention approach (similar to FLUX):
-        - Image tokens can attend to ALL other image tokens (unrestricted self-attention)
+        This leaves image self-attention open, except at the border of a region LoRA's region:
+        - Image tokens can attend to all other image tokens (see below for region LoRAs)
         - Image tokens attend only to their corresponding regional text
         - Text tokens attend only to their corresponding regional image
         - Text tokens attend to themselves
         - Unmasked text attends to and from the background image tokens, or every image token when
           `unmasked_covers_whole_image` is set
 
-        The unrestricted image self-attention allows the model to maintain global
-        coherence across regions, preventing the generation of separate/disconnected
-        images for each region.
+        The open image self-attention allows the model to maintain global coherence across regions, preventing the
+        generation of separate/disconnected images for each region. A region LoRA gives that up at the border of its
+        region, see `write_image_attention`.
 
         Z-Image sequence order: [img_tokens, txt_tokens]
 
@@ -92,16 +117,27 @@ class ZImageRegionalPromptingExtension:
             regional_text_conditioning: The regional text conditioning data.
             img_seq_len: Number of image tokens.
             unmasked_covers_whole_image: Let unmasked conditionings reach every image token.
+            region_splits: The regions that split the image self-attention.
 
         Returns:
             Attention mask of shape (img_seq_len + txt_seq_len, img_seq_len + txt_seq_len).
-            Returns None if no regional masks are present.
+            Returns None if no prompt is masked and no region splits the image.
         """
         # Check if any regional masks exist
         has_regional_masks = any(mask is not None for mask in regional_text_conditioning.image_masks)
+        device = TorchDevice.choose_torch_device()
+        txt_seq_len = regional_text_conditioning.prompt_embeds.shape[0]
+        total_seq_len = img_seq_len + txt_seq_len
+
         if not has_regional_masks:
-            # No regional masks, return None to use default attention
-            return None
+            if not any(split.has_border for split in region_splits):
+                # Nothing to restrict, return None to use default attention
+                return None
+            # Text attends to every image and text token and is attended to by all of them. As in every regional mask,
+            # these tokens do not attend to the padding tokens.
+            regional_attention_mask = torch.ones((total_seq_len, total_seq_len), device=device, dtype=torch.bool)
+            write_image_attention(regional_attention_mask[:img_seq_len, :img_seq_len], region_splits)
+            return regional_attention_mask
 
         # Identify background region (area not covered by any mask)
         background_region_mask: torch.Tensor | None = None
@@ -112,10 +148,6 @@ class ZImageRegionalPromptingExtension:
                 if background_region_mask is None:
                     background_region_mask = torch.ones_like(mask_flat)
                 background_region_mask = background_region_mask * (1 - mask_flat)
-
-        device = TorchDevice.choose_torch_device()
-        txt_seq_len = regional_text_conditioning.prompt_embeds.shape[0]
-        total_seq_len = img_seq_len + txt_seq_len
 
         # Initialize empty attention mask
         # Z-Image sequence: [img_tokens (0:img_seq_len), txt_tokens (img_seq_len:total_seq_len)]
@@ -155,10 +187,10 @@ class ZImageRegionalPromptingExtension:
                 # 3. global txt attends to background img
                 regional_attention_mask[txt_start:txt_end, :img_seq_len] = background_region_mask.view(1, img_seq_len)
 
-        # 4. Allow unrestricted image self-attention
-        # This is the key difference from the restricted approach - all image tokens
-        # can attend to each other, which helps maintain global coherence across regions
-        regional_attention_mask[:img_seq_len, :img_seq_len] = 1.0
+        # 4. Image self-attention
+        # This is the key difference from the restricted approach - image tokens can attend to each other across the
+        # prompt regions, which helps maintain global coherence. Only region LoRAs split it.
+        write_image_attention(regional_attention_mask[:img_seq_len, :img_seq_len], region_splits)
 
         # Convert to boolean mask
         regional_attention_mask = regional_attention_mask > 0.5

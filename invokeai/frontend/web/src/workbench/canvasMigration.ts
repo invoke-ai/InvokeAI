@@ -190,6 +190,15 @@ const zGeneratedImage = z.object({
 const zModelIdentifier = z
   .object({ base: z.string(), key: z.string(), name: z.string(), type: z.string() })
   .passthrough();
+const zShare = zFiniteNumber.min(0).max(1);
+const zRegionalLora = z.object({ isEnabled: z.boolean(), model: zModelIdentifier, weight: zFiniteNumber });
+// A broken entry drops alone; the region and its other LoRAs stay.
+const zRegionalLoras = z.array(z.unknown()).transform((entries) =>
+  entries.flatMap((entry) => {
+    const parsed = zRegionalLora.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  })
+);
 const zReferenceImage = z.object({
   config: z.discriminatedUnion('type', [
     z.object({
@@ -319,6 +328,8 @@ const zCanvasLayer = z.discriminatedUnion('type', [
       .optional()
       .catch(undefined)
       .pipe(z.object({ kind: z.enum(CANVAS_REGIONAL_LAYOUT_KINDS), text: z.string().optional() }).optional()),
+    loraBorder: z.object({ separation: zShare, transition: zShare }).optional().catch(undefined),
+    loras: zRegionalLoras.optional().catch(undefined),
     mask: zMask,
     negativePrompt: z.string().nullable(),
     positivePrompt: z.string().nullable(),
@@ -469,7 +480,14 @@ const rasterRegionRequiresV8 = (node: Record<string, unknown>): boolean =>
   isRecord(node.inpaint.fill) &&
   node.inpaint.fill.style === 'diagonal_left';
 
+/** A v8 reader strips a region's LoRA fields on load and loses them on its next save. */
+const regionalLorasRequireV9 = (node: Record<string, unknown>): boolean =>
+  node.type === 'regional_guidance' && (node.loras !== undefined || node.loraBorder !== undefined);
+
 const ownSchemaRequirement = (node: Record<string, unknown>): CanvasSchemaVersion => {
+  if (regionalLorasRequireV9(node)) {
+    return 9;
+  }
   if (rasterRegionRequiresV8(node)) {
     return 8;
   }
@@ -485,7 +503,7 @@ const ownSchemaRequirement = (node: Record<string, unknown>): CanvasSchemaVersio
 /**
  * The newest schema a node or any descendant needs. v4: custom-font typography. v5: a noise or spatial adjustment,
  * enabled or not, which a v4 reader would drop. v6: control derivation fields. v8: a Diagonal Left raster regenerate
- * region.
+ * region. v9: regional LoRAs.
  */
 const nodeSchemaRequirement = (node: unknown): CanvasSchemaVersion => {
   if (!isRecord(node)) {
@@ -670,6 +688,14 @@ const parseLeaf = (value: Record<string, unknown>, path: string, context: ParseC
     return null;
   }
   const layer = parsed.data as CanvasLayerContract;
+  if (layer.type === 'regional_guidance') {
+    if (!layer.loras?.length) {
+      delete layer.loras;
+    }
+    if (!layer.loraBorder) {
+      delete layer.loraBorder;
+    }
+  }
   if (layer.type !== context.stack) {
     context.diagnostics.push({ message: `${layer.type} layer does not belong to the ${context.stack} stack`, path });
     return null;

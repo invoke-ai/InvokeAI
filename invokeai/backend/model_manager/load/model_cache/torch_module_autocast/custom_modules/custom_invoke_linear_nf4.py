@@ -17,6 +17,9 @@ from invokeai.backend.util.cast_to_device import cast_to_device
 
 
 class CustomInvokeLinearNF4(InvokeLinearNF4, CustomModuleMixin):
+    supports_region_masked_patches = True
+    supports_lora_stack = True
+
     def _cast_tensor_for_input(self, tensor: torch.Tensor | None, input: torch.Tensor) -> torch.Tensor | None:
         tensor = cast_to_device(tensor, input.device)
         if (

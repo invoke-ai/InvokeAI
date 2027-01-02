@@ -233,6 +233,11 @@ FP8 storage सहित) माँगता है। Packed modules और GGU
 warning के साथ छोड़ दिया जाता है और adapter की बाकी सपोर्टेड layers फिर भी लागू होती हैं। Fused input-axis group लागू करने के लिए
 सामान्य floating-point Q/K/V weights इस्तेमाल करें।
 
+Workflow editor में **Apply Regional LoRA - Flux2 Klein** किसी LoRA को केवल mask के भीतर लागू करता है। Region को उसी
+mask वाला prompt दें, नहीं तो LoRA का असर लगभग नहीं होता। Regional LoRAs को reference images के साथ नहीं जोड़ा जा सकता,
+और FLUX.2 [dev] के लिए कोई regional node नहीं है।
+Canvas पर [Regional guidance layers भी इन्हें लेती हैं](/users-guide/canvas/introduction/#concepts-in-a-region)।
+
 ## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
 
 FLUX.2 Klein latents को 4× super-resolved इमेज के लिए PiD decoder से decode किया जा सकता है। *PiD Decoder

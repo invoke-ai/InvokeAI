@@ -28,6 +28,9 @@ class CustomDequantizingLinear(DequantizingLinear, CustomModuleMixin):
     per call, so a partially loaded module left on the CPU streams its quantized payload on demand.
     """
 
+    supports_region_masked_patches = True
+    supports_lora_stack = True
+
     def _cast_tensor_for_input(self, tensor: torch.Tensor | None, input: torch.Tensor) -> torch.Tensor | None:
         tensor = cast_to_device(tensor, input.device)
         if (

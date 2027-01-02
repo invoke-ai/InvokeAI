@@ -3066,6 +3066,7 @@
       "source:src/workbench/widgets/layers/OptionNameSeparator.tsx",
       "source:src/workbench/widgets/layers/RasterLayerFilterSection.tsx",
       "source:src/workbench/widgets/layers/ReferenceImageSettings.tsx",
+      "source:src/workbench/widgets/layers/RegionalGuidanceConceptsSection.tsx",
       "source:src/workbench/widgets/layers/RegionalGuidanceSettings.tsx",
       "source:src/workbench/widgets/layers/RunLayerWorkflowDialog.tsx",
       "source:src/workbench/widgets/layers/VectorLayerSettings.tsx",

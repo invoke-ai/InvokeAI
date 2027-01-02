@@ -103,7 +103,7 @@ en precisión completa. El lector de SDNQ de InvokeAI también gestiona los tipo
 
 ## LoRA
 
-Los LoRA se ejecutan junto a los pesos cuantizados: InvokeAI mantiene cada LoRA como un residuo aparte que se calcula junto a la capa,
+Los LoRA se ejecutan junto a los pesos cuantizados: InvokeAI calcula el residuo de los LoRA junto a la capa,
 en lugar de fusionarlo con el peso.
 
 - Funcionan los LoRA estándar, LoKr, DoRA, los LoRA de FluxControl y los parches de capa completa.

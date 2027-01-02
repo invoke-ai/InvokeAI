@@ -36,7 +36,18 @@ export interface RegionalGuidanceSupport {
   layoutKinds: readonly RegionalLayoutKind[];
 }
 
-type MaskSupportRow = Pick<RegionalGuidanceSupport, 'label' | 'referenceImages'> & { mode: 'masks' };
+/** The node that applies one LoRA inside a region's mask, and the fields it passes through. */
+export interface RegionalLoraLoader {
+  nodeType: string;
+  /** Named the same on the loader's input, its output and the denoise. */
+  modelField: 'unet' | 'transformer';
+  encoderFields: readonly string[];
+}
+
+type MaskSupportRow = Pick<RegionalGuidanceSupport, 'label' | 'referenceImages'> & {
+  mode: 'masks';
+  loraLoader: RegionalLoraLoader | null;
+};
 type LayoutSupportRow = Pick<RegionalGuidanceSupport, 'label' | 'layoutKinds'> & {
   mode: 'layout';
   referenceImages: null;
@@ -45,14 +56,65 @@ type LayoutSupportRow = Pick<RegionalGuidanceSupport, 'label' | 'layoutKinds'> &
 /** Graph code owns node mapping and modes; the backend owns negative support and CFG gating. */
 const REGIONAL_GUIDANCE_SUPPORT: Record<MaskRegionalGuidanceBase, MaskSupportRow> &
   Record<LayoutRegionalGuidanceBase, LayoutSupportRow> = {
-  'sd-1': { label: 'SD 1.x', mode: 'masks', referenceImages: 'ip_adapter' },
-  'sd-2': { label: 'SD 2.x', mode: 'masks', referenceImages: 'ip_adapter' },
-  sdxl: { label: 'SDXL', mode: 'masks', referenceImages: 'ip_adapter' },
-  flux: { label: 'FLUX', mode: 'masks', referenceImages: 'flux_redux' },
-  flux2: { label: 'FLUX.2', mode: 'masks', referenceImages: null },
-  'krea-2': { label: 'Krea-2', mode: 'masks', referenceImages: null },
-  'z-image': { label: 'Z-Image', mode: 'masks', referenceImages: null },
-  anima: { label: 'Anima', mode: 'masks', referenceImages: null },
+  'sd-1': { label: 'SD 1.x', loraLoader: null, mode: 'masks', referenceImages: 'ip_adapter' },
+  'sd-2': { label: 'SD 2.x', loraLoader: null, mode: 'masks', referenceImages: 'ip_adapter' },
+  sdxl: {
+    label: 'SDXL',
+    loraLoader: { encoderFields: ['clip', 'clip2'], modelField: 'unet', nodeType: 'sdxl_regional_lora_loader' },
+    mode: 'masks',
+    referenceImages: 'ip_adapter',
+  },
+  flux: {
+    label: 'FLUX',
+    loraLoader: {
+      encoderFields: ['clip', 't5_encoder'],
+      modelField: 'transformer',
+      nodeType: 'flux_regional_lora_loader',
+    },
+    mode: 'masks',
+    referenceImages: 'flux_redux',
+  },
+  // Klein only; `getRegionalLoraLoader` refuses [dev].
+  flux2: {
+    label: 'FLUX.2',
+    loraLoader: {
+      encoderFields: ['qwen3_encoder'],
+      modelField: 'transformer',
+      nodeType: 'flux2_klein_regional_lora_loader',
+    },
+    mode: 'masks',
+    referenceImages: null,
+  },
+  'krea-2': {
+    label: 'Krea-2',
+    loraLoader: {
+      encoderFields: ['qwen3_vl_encoder'],
+      modelField: 'transformer',
+      nodeType: 'krea2_regional_lora_loader',
+    },
+    mode: 'masks',
+    referenceImages: null,
+  },
+  'z-image': {
+    label: 'Z-Image',
+    loraLoader: {
+      encoderFields: ['qwen3_encoder'],
+      modelField: 'transformer',
+      nodeType: 'z_image_regional_lora_loader',
+    },
+    mode: 'masks',
+    referenceImages: null,
+  },
+  anima: {
+    label: 'Anima',
+    loraLoader: {
+      encoderFields: ['qwen3_encoder'],
+      modelField: 'transformer',
+      nodeType: 'anima_regional_lora_loader',
+    },
+    mode: 'masks',
+    referenceImages: null,
+  },
   'moss-image': {
     label: 'MOSS-Image',
     layoutKinds: ['object', 'character', 'text'],
@@ -72,6 +134,14 @@ export const isRegionalGuidanceSupportedForBase = (base: string): base is Region
 export const isLayoutRegionalGuidanceBase = (base: RegionalGuidanceBase): base is LayoutRegionalGuidanceBase =>
   REGIONAL_GUIDANCE_SUPPORT[base].mode === 'layout';
 
+/** Null where a region's LoRAs cannot be applied; they stay on the layer and are ignored. */
+export const getRegionalLoraLoader = (base: string, variant: string | null | undefined): RegionalLoraLoader | null => {
+  const row = (REGIONAL_GUIDANCE_SUPPORT as Partial<Record<string, MaskSupportRow | LayoutSupportRow>>)[base];
+  return row?.mode === 'masks' && !(base === 'flux2' && variant === 'dev') ? row.loraLoader : null;
+};
+
+export const DEFAULT_REGIONAL_LORA_BORDER = { separation: 1, transition: 0.1 } as const;
+
 /** Auto-negative requires negative-mask support; a layout prompt has no negative side. */
 export const getRegionalGuidanceSupport = (base: string | null): RegionalGuidanceSupport | null => {
   if (base === null || !isRegionalGuidanceSupportedForBase(base)) {
@@ -82,11 +152,12 @@ export const getRegionalGuidanceSupport = (base: string | null): RegionalGuidanc
   if (row.mode === 'layout') {
     return { ...row, autoNegative: false, negativePrompt: false, negativesNeedCfg: false };
   }
+  const { loraLoader: _loraLoader, ...maskRow } = row;
   const negative = getArchitectureFeatures(base)?.regional_negative ?? false;
 
   const negativesNeedCfg = getArchitectureGenerationConfig(base)?.negativePrompt.usage === 'cfg-gated';
 
-  return { ...row, autoNegative: negative, layoutKinds: [], negativePrompt: negative, negativesNeedCfg };
+  return { ...maskRow, autoNegative: negative, layoutKinds: [], negativePrompt: negative, negativesNeedCfg };
 };
 
 export const areRegionalNegativesActive = (
@@ -230,6 +301,12 @@ export interface RegionalFluxReduxInput {
 
 export type RegionalReferenceImageInput = RegionalIPAdapterInput | RegionalFluxReduxInput;
 
+/** An enabled LoRA the main model can load. */
+export interface RegionalLoraInput {
+  model: RegionalReferenceModel;
+  weight: number;
+}
+
 /** One fully-resolved region's graph contribution (invalid regions filtered out first). */
 export interface RegionalGuidanceInput {
   id: string;
@@ -239,6 +316,10 @@ export interface RegionalGuidanceInput {
   negativePrompt: string | null;
   autoNegative: boolean;
   referenceImages: readonly RegionalReferenceImageInput[];
+  /** Absent means none. */
+  loras?: readonly RegionalLoraInput[];
+  /** Absent means the defaults; only Z-Image reads it. */
+  loraBorder?: { transition: number; separation: number };
   /** The mask's alpha bounds in bbox pixels, origin at the bbox corner; layout bases place the region by them. */
   maskBounds: Rect;
   /** Absent means an object region; only layout bases read it. */
@@ -333,20 +414,94 @@ const addDenoiseCollector = (
   return collector;
 };
 
+/** Encoder inputs a region's LoRA loaders replace, by field. */
+type EncoderSources = ReadonlyMap<string, BackendGraphContract['edges'][number]['source']>;
+
+/** A null prompt borrows the prompt inputs of `copyFrom`, edges included, so batches still reach it. */
 const addRegionalConditioning = (
   graph: BackendGraphContract,
   base: MaskRegionalGuidanceBase,
   modelVariant: string | null | undefined,
   nodeId: string,
-  prompt: string,
-  copyFrom: string
+  prompt: string | null,
+  copyFrom: string,
+  loraEncoders: EncoderSources
 ): BackendInvocationContract => {
   const node = addNode(graph, { id: nodeId, type: conditioningNodeType(base, modelVariant) });
+  const source = graph.nodes[copyFrom] as Record<string, unknown>;
   for (const field of promptFields(base)) {
-    (node as Record<string, unknown>)[field] = prompt;
+    const value = prompt ?? source[field];
+    if (value !== undefined) {
+      (node as Record<string, unknown>)[field] = value;
+    }
   }
-  copyEncoderEdges(graph, copyFrom, node, copyEncoderFields(base, modelVariant));
+  copyEncoderEdges(graph, copyFrom, node, [
+    ...copyEncoderFields(base, modelVariant).filter((field) => !loraEncoders.has(field)),
+    ...(prompt === null ? promptFields(base) : []),
+  ]);
+  for (const [field, edgeSource] of loraEncoders) {
+    graph.edges.push({ destination: { field, node_id: node.id }, source: { ...edgeSource } });
+  }
   return node;
+};
+
+const findInputEdge = (graph: BackendGraphContract, nodeId: string, field: string) =>
+  graph.edges.find((edge) => edge.destination.node_id === nodeId && edge.destination.field === field);
+
+/**
+ * One loader per LoRA. The model side joins the single chain in front of the denoise; the encoder side starts at the
+ * global prompt's encoders and stays within this region. Returns what the region's prompt nodes read instead of them.
+ */
+const addRegionalLoras = (
+  graph: BackendGraphContract,
+  args: {
+    base: MaskRegionalGuidanceBase;
+    denoise: BackendInvocationContract;
+    loader: RegionalLoraLoader;
+    maskToTensor: BackendInvocationContract;
+    positive: BackendInvocationContract;
+    region: RegionalGuidanceInput;
+  }
+): EncoderSources => {
+  const { base, denoise, loader, maskToTensor, positive, region } = args;
+  const { encoderFields, modelField, nodeType } = loader;
+  const encoders = new Map<string, BackendGraphContract['edges'][number]['source']>();
+  // The backend refuses a LoRA twice on an encoder, so a globally applied one only joins the model chain.
+  const globalLoraKeys = new Set(
+    Object.values(graph.nodes)
+      .filter((node) => node.type === 'lora_selector')
+      .map((node) => (node.lora as RegionalReferenceModel).key)
+  );
+
+  for (const [index, lora] of (region.loras ?? []).entries()) {
+    const denoiseEdge = findInputEdge(graph, denoise.id, modelField);
+    if (!denoiseEdge) {
+      throw new Error(`Regional LoRAs need a ${modelField} feeding the denoise.`);
+    }
+    const node = addNode(graph, {
+      id: `rg_lora_${region.id}_${index}`,
+      lora: lora.model,
+      type: nodeType,
+      weight: lora.weight,
+      ...(base === 'z-image' ? (region.loraBorder ?? DEFAULT_REGIONAL_LORA_BORDER) : {}),
+    });
+    addEdge(graph, maskToTensor, 'mask', node, 'mask');
+    graph.edges.push({ destination: { field: modelField, node_id: node.id }, source: denoiseEdge.source });
+    denoiseEdge.source = { field: modelField, node_id: node.id };
+
+    if (globalLoraKeys.has(lora.model.key)) {
+      continue;
+    }
+    for (const field of encoderFields) {
+      const source = encoders.get(field) ?? findInputEdge(graph, positive.id, field)?.source;
+      if (source) {
+        graph.edges.push({ destination: { field, node_id: node.id }, source: { ...source } });
+        encoders.set(field, { field, node_id: node.id });
+      }
+    }
+  }
+
+  return encoders;
 };
 
 /** Masked conditioning for mask bases. Inputs must be prevalidated and gated by regional support. */
@@ -359,6 +514,7 @@ export const addRegionalGuidance = (graph: BackendGraphContract, options: AddReg
   }
 
   let { fluxReduxCollector, ipAdapterCollector } = conditioning;
+  const loraLoader = getRegionalLoraLoader(base, modelVariant);
 
   for (const region of regions) {
     const maskToTensor = addNode(graph, {
@@ -367,14 +523,21 @@ export const addRegionalGuidance = (graph: BackendGraphContract, options: AddReg
       type: 'alpha_mask_to_tensor',
     });
 
-    if (region.positivePrompt) {
+    const hasLoras = loraLoader !== null && Boolean(region.loras?.length);
+    const loraEncoders: EncoderSources = hasLoras
+      ? addRegionalLoras(graph, { base, denoise, loader: loraLoader, maskToTensor, positive, region })
+      : new Map();
+
+    // Most families hardly apply a LoRA without a prompt in its region, so such a region borrows the main one.
+    if (region.positivePrompt || hasLoras) {
       const posCond = addRegionalConditioning(
         graph,
         base,
         modelVariant,
         `rg_pos_cond_${region.id}`,
-        region.positivePrompt,
-        positive.id
+        region.positivePrompt || null,
+        positive.id,
+        loraEncoders
       );
       addEdge(graph, maskToTensor, 'mask', posCond, 'mask');
       const conditioningSource = transformRegionalPositiveConditioning?.(posCond, region.id) ?? posCond;
@@ -388,7 +551,8 @@ export const addRegionalGuidance = (graph: BackendGraphContract, options: AddReg
         modelVariant,
         `rg_neg_cond_${region.id}`,
         region.negativePrompt,
-        negative.node.id
+        negative.node.id,
+        loraEncoders
       );
       addEdge(graph, maskToTensor, 'mask', negCond, 'mask');
       addEdge(graph, negCond, 'conditioning', negative.collector, 'item');
@@ -403,7 +567,8 @@ export const addRegionalGuidance = (graph: BackendGraphContract, options: AddReg
         modelVariant,
         `rg_pos_cond_inverted_${region.id}`,
         region.positivePrompt,
-        positive.id
+        positive.id,
+        new Map()
       );
       addEdge(graph, invert, 'mask', inverted, 'mask');
       addEdge(graph, inverted, 'conditioning', negative.collector, 'item');
@@ -456,6 +621,8 @@ export const getRegionalGuidanceRejectionReason = (params: {
   positivePrompt: string | null;
   negativePrompt: string | null;
   referenceImageCount: number;
+  loraCount?: number;
+  modelVariant?: string | null;
   layout?: RegionalLayout;
 }): string | null => {
   const { cfgScale, hasContent, layerName, mainBase, negativePrompt, positivePrompt, referenceImageCount } = params;
@@ -480,9 +647,10 @@ export const getRegionalGuidanceRejectionReason = (params: {
   const contributes =
     Boolean(positivePrompt) ||
     (Boolean(negativePrompt) && areRegionalNegativesActive(support, cfgScale)) ||
-    (referenceImageCount > 0 && support.referenceImages !== null);
+    (referenceImageCount > 0 && support.referenceImages !== null) ||
+    ((params.loraCount ?? 0) > 0 && getRegionalLoraLoader(mainBase, params.modelVariant) !== null);
   if (!contributes) {
-    return `Regional guidance "${layerName}" has no prompt or reference image ${support.label} can use.`;
+    return `Regional guidance "${layerName}" has no prompt, concept or reference image ${support.label} can use.`;
   }
   return null;
 };

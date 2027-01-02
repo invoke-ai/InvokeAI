@@ -1,9 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+/**
+ * What a refused commit asks for: `retry` keeps the draft pending for the next flush, `revert` shows the source value
+ * again. Nothing means the value was taken.
+ */
+export type DraftCommitResult = 'retry' | 'revert' | void;
+
 interface UseDebouncedDraftValueOptions<Value> {
   value: Value;
   delayMs: number;
-  onCommit: (value: Value) => void;
+  onCommit: (value: Value) => DraftCommitResult;
   isEqual?: (left: Value, right: Value) => boolean;
   flushOnUnmount?: boolean;
   resetKey?: string;
@@ -71,7 +77,13 @@ export const useDebouncedDraftValue = <Value>({
       const valueToCommit = pendingDraftRef.current as Value;
 
       clearPendingDraft();
-      onCommitRef.current(valueToCommit);
+      const result = onCommitRef.current(valueToCommit);
+      if (result === 'retry') {
+        hasPendingDraftRef.current = true;
+        pendingDraftRef.current = valueToCommit;
+      } else if (result === 'revert') {
+        setDraft(sourceValueRef.current);
+      }
     };
 
     const setDraftValue = (nextValue: Value) => {

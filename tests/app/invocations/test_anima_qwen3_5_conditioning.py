@@ -135,7 +135,7 @@ def _denoise(monkeypatch, *, connector: bool, with_qwen3_5: bool, steps: int = 4
 
     invocation = AnimaDenoiseInvocation.model_construct(
         latents=None, noise=None, denoise_mask=None, denoising_start=0.0, denoising_end=1.0, add_noise=True,
-        transformer=SimpleNamespace(transformer=object(), loras=[]),
+        transformer=SimpleNamespace(transformer=object(), loras=[], regional_loras=[]),
         positive_conditioning=AnimaConditioningField(conditioning_name="pos"),
         negative_conditioning=AnimaConditioningField(conditioning_name="neg"),
         guidance_scale=6.0, width=64, height=64, steps=steps, seed=0, control_lllite=None, scheduler="euler",

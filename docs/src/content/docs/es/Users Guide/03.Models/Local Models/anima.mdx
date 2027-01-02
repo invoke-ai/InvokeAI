@@ -166,6 +166,11 @@ Se admiten los LoRAs de Anima en formatos Kohya / LyCORIS y Diffusers PEFT. Se a
 incluye capas del codificador de texto, al codificador Qwen3. En el editor de workflows usa **Apply LoRA - Anima** o
 **Apply LoRA Collection - Anima**.
 
+En el editor de workflows, **Apply Regional LoRA - Anima** aplica un LoRA solo dentro de una máscara. Da a la región un
+prompt con la misma máscara para indicar al modelo qué va ahí; el LoRA también actúa sin él, pero llega más al resto de
+la imagen. Un LoRA regional no aplica las capas del adaptador LLM (ni las del conector semántico de Anima-3.8B).
+En el lienzo, [las capas de guía regional también los admiten](/users-guide/canvas/introduction/#concepts-in-a-region).
+
 Los LoRAs DoRA se aplican con sus magnitudes en la estructura `lora_A`/`lora_B` (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) así como en la estructura de kohya. DoRA funciona con las versiones GGUF, int8 y fp8, pero no con pesos NF4 de bitsandbytes ni LLM.int8.
 

@@ -101,10 +101,11 @@ _ROWS = 64 * 64 + _TEXT_TOKENS
 
 def _lora_room(layers: list[tuple[int, int]], itemsize: int) -> int:
     """The room low-rank layers `(elements, rank)` on a Linear(64 -> 128) need, worked out by hand: each forward adds
-    an update of `_ROWS x (128 + rank)`. Sidecar builds keep every layer's tensors on the device, other builds one
-    module's worth (the layers on that module, here the only one)."""
+    an update of `_ROWS x (128 + ranks)`, a column for every rank of every layer, since the LoRAs of a module run as one
+    stack. Sidecar builds keep every layer's tensors on the device, other builds one module's worth (the layers on that
+    module, here the only one)."""
     elements = sum(e for e, _ in layers)
-    update = _ROWS * (128 + max(r for _, r in layers))
+    update = _ROWS * (128 + sum(r for _, r in layers))
     return (elements + update) * itemsize
 
 
@@ -222,7 +223,7 @@ def test_sidecar_loras_are_reserved_on_top_of_the_floor(monkeypatch, floor_gb: f
 
     requested = _requested_working_memory(monkeypatch, model, ModelFormat.GGUFQuantized, loras, floor_gb=floor_gb)
 
-    # Both layers sit on the one Linear: their tensors, and one update beside the larger rank.
+    # Both layers sit on the one Linear: their tensors, and one update beside both their ranks.
     expected_room = _lora_room([(128 * 16 + 16 * 64, 16), (128 * 32 + 32 * 64, 32)], _compute_itemsize())
     assert requested == max(_dequant_transient(model), int(floor_gb * _GIB)) + expected_room
 

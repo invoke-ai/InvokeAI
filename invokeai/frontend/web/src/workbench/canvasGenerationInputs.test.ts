@@ -112,7 +112,7 @@ const readinessIssues = (
 const invocationVerdicts = (layers: CanvasLayerContract[], params: CanvasInputJudgeParams) => {
   const judge = createCanvasInputJudge(params);
   return layers.map((layer) =>
-    layer.type === 'control' ? judge.control(layer) : judge.regional(layer as CanvasRegionalGuidanceLayerContract)
+    layer.type === 'control' ? judge.control(layer) : judge.regional(layer as CanvasRegionalGuidanceLayerContract, true)
   );
 };
 
@@ -413,11 +413,81 @@ describe('createCanvasInputJudge', () => {
       ['drops a disabled ref even when an image is assigned', { ...ipAdapterRef(asset), isEnabled: false }, 'sd-1', []],
     ])('%s', (_, ref, base, expected) => {
       const verdict = createCanvasInputJudge(judgeParams(main(base), [])).regional(
-        region('r', { referenceImages: [ref] })
+        region('r', { referenceImages: [ref] }),
+        true
       );
       expect(verdict.status === 'contributes' ? verdict.input.referenceImages : []).toEqual(
         expected.map((input) => expect.objectContaining(input))
       );
     });
+  });
+});
+
+describe('regional guidance concepts', () => {
+  const lora = (key: string, base: string, isEnabled = true) => ({
+    isEnabled,
+    model: { base, key, name: key, type: 'lora' },
+    weight: 0.5,
+  });
+  const judge = (
+    loras: ReturnType<typeof lora>[],
+    models: ModelConfig[] | undefined,
+    base = 'sdxl',
+    { isInFrame = true, ...fields }: Partial<CanvasRegionalGuidanceLayerContract> & { isInFrame?: boolean } = {}
+  ) =>
+    createCanvasInputJudge({
+      cfgScale: 7,
+      controlModelMemory: {},
+      model: main(base),
+      models,
+    }).regional(region('hat', { ...fields, loras }), isInFrame);
+  const installed = [model('fit', 'sdxl', 'lora'), model('other', 'flux', 'lora')];
+
+  it('sends the enabled concepts the model can load and skips the rest', () => {
+    expect(judge([lora('fit', 'sdxl'), lora('other', 'flux'), lora('off', 'sdxl', false)], installed)).toMatchObject({
+      input: { loras: [{ model: { key: 'fit' }, weight: 0.5 }] },
+      status: 'contributes',
+    });
+    // A model without a regional loader ignores them, so a missing one cannot block it.
+    expect(judge([lora('gone', 'sd-1')], [], 'sd-1')).toMatchObject({ status: 'contributes' });
+  });
+
+  it('blocks on a missing concept and waits for the model list', () => {
+    expect(judge([lora('gone', 'sdxl')], installed)).toMatchObject({
+      issue: { conceptName: 'gone', kind: 'region_concept_missing', layerName: 'hat' },
+      status: 'blocked',
+    });
+    expect(judge([lora('fit', 'sdxl')], undefined)).toMatchObject({ status: 'awaiting_models' });
+  });
+
+  it('sends each concept once and none of weight 0', () => {
+    const verdict = judge([lora('fit', 'sdxl'), { ...lora('fit', 'sdxl'), weight: 0.9 }], installed);
+    expect(verdict).toHaveProperty('input.loras.length', 1);
+    expect(verdict).toMatchObject({ input: { loras: [{ weight: 0.5 }] } });
+
+    const muted = judge([{ ...lora('gone', 'sdxl'), weight: 0 }], installed, 'sdxl', { positivePrompt: null });
+    expect(muted).toEqual({ status: 'skipped' });
+  });
+
+  it('counts a region that has nothing but a concept, with its border', () => {
+    const loraBorder = { separation: 0.4, transition: 0.2 };
+    expect(
+      judge([lora('z', 'z-image')], [model('z', 'z-image', 'lora')], 'z-image', {
+        loraBorder,
+        negativePrompt: null,
+        positivePrompt: null,
+      })
+    ).toMatchObject({ input: { loraBorder, loras: [{ model: { key: 'z' } }] }, status: 'contributes' });
+  });
+
+  it('judges no concept of a region off the frame', () => {
+    expect(judge([lora('gone', 'sdxl')], installed, 'sdxl', { isInFrame: false })).not.toHaveProperty('input.loras');
+    const params = judgeParams(main('sdxl'), installed);
+    const layers = [region('hat', { loras: [lora('gone', 'sdxl')] })];
+    const readiness = (regionalLayersInFrame: CanvasRegionalGuidanceLayerContract[]) =>
+      getCanvasInputIssues({ ...params, layers, prompt: 'a prompt', rasterInFrame: false, regionalLayersInFrame });
+
+    expect(readiness([])).toEqual([]);
+    expect(readiness(layers)).toMatchObject([{ kind: 'region_concept_missing' }]);
   });
 });

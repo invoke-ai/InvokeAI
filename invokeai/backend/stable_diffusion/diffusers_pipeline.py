@@ -20,6 +20,7 @@ from transformers import CLIPImageProcessor, CLIPTextModel, CLIPTokenizer
 
 from invokeai.app.services.config.config_default import get_config
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import IPAdapterData, TextConditioningData
+from invokeai.backend.stable_diffusion.diffusion.regional_lora_data import RegionalLoRAData
 from invokeai.backend.stable_diffusion.diffusion.shared_invokeai_diffusion import InvokeAIDiffuserComponent
 from invokeai.backend.stable_diffusion.diffusion.unet_attention_patcher import UNetAttentionPatcher, UNetIPAdapterData
 from invokeai.backend.stable_diffusion.extensions.preview import PipelineIntermediateState
@@ -269,6 +270,7 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
         mask: Optional[torch.Tensor] = None,
         masked_latents: Optional[torch.Tensor] = None,
         is_gradient_mask: bool = False,
+        regional_lora_data: Optional[RegionalLoRAData] = None,
     ) -> torch.Tensor:
         """Denoise the latents.
 
@@ -302,6 +304,7 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
                 used if an *inpainting* model is being used i.e. this tensor is not used when inpainting with a standard
                 SD UNet model.
             is_gradient_mask: A flag indicating whether `mask` is a gradient mask or not.
+            regional_lora_data: The regions of the region LoRAs patched onto the UNet, if any.
         """
         if init_timestep.shape[0] == 0:
             return latents
@@ -351,7 +354,7 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
         unet_attention_patcher = None
         attn_ctx = nullcontext()
 
-        if use_ip_adapter or use_regional_prompting:
+        if use_ip_adapter or use_regional_prompting or regional_lora_data is not None:
             ip_adapters: Optional[List[UNetIPAdapterData]] = (
                 [
                     {"ip_adapter": ipa.ip_adapter_model, "target_blocks": ipa.target_blocks, "method": ipa.method}
@@ -360,7 +363,7 @@ class StableDiffusionGeneratorPipeline(StableDiffusionPipeline):
                 if use_ip_adapter
                 else None
             )
-            unet_attention_patcher = UNetAttentionPatcher(ip_adapters)
+            unet_attention_patcher = UNetAttentionPatcher(ip_adapters, regional_lora_data=regional_lora_data)
             attn_ctx = unet_attention_patcher.apply_ip_adapter_attention(self.invokeai_diffuser.model)
 
         with attn_ctx:

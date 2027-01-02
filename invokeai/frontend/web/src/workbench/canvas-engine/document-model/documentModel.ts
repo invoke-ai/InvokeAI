@@ -1259,7 +1259,12 @@ export const createDocumentModel = (
     return { entry, node: entry.node };
   };
 
-  const preparePatchConfig = (command: Extract<DocumentCommand, { type: 'patch-config' }>): PrepareEditResult => {
+  /** A region holds no empty LoRA list: one is stored as absent, so the edit must ask for that. */
+  const normalizeConfig = (config: CanvasLayerConfigPatch): CanvasLayerConfigPatch =>
+    config.layerType === 'regional_guidance' && config.loras?.length === 0 ? { ...config, loras: null } : config;
+
+  const preparePatchConfig = (request: Extract<DocumentCommand, { type: 'patch-config' }>): PrepareEditResult => {
+    const command = { ...request, config: normalizeConfig(request.config) };
     const found = editableConfigNode(command.id, command.config.layerType);
     if ('status' in found) {
       return found;
@@ -1310,7 +1315,8 @@ export const createDocumentModel = (
     const postconditions: EditPostcondition[] = [];
     const touchedStacks = new Set<LayerStackKind>();
     let changed = false;
-    for (const patch of command.patches) {
+    for (const request of command.patches) {
+      const patch = { ...request, config: normalizeConfig(request.config) };
       const found = editableConfigNode(patch.id, patch.config.layerType);
       if ('status' in found) {
         return found;

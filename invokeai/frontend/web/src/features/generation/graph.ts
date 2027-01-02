@@ -48,9 +48,12 @@ export {
   getLayoutRegionIssue,
   getRegionalGuidanceRejectionReason,
   getRegionalGuidanceSupport,
+  getRegionalLoraLoader,
+  DEFAULT_REGIONAL_LORA_BORDER,
   isRegionalGuidanceSupportedForBase,
   type RegionalGuidanceInput,
   type RegionalLayoutKind,
+  type RegionalLoraInput,
   type RegionalReferenceImageInput,
 } from './core/canvas/addRegionalGuidance';
 export type { ControlLayerGraphInput } from './core/canvas/addControlLayers';

@@ -40,6 +40,9 @@ export const layerRowSummary = (layer: CanvasLayerContract, t: TFunction): strin
       if (prompt) {
         return prompt;
       }
+      if (layer.loras?.length) {
+        return t('widgets.layers.summary.concepts', { count: layer.loras.length });
+      }
       const references = layer.referenceImages.length;
       return references > 0
         ? t('widgets.layers.summary.referenceImages', { count: references })

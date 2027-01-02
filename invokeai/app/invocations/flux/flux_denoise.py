@@ -1,5 +1,5 @@
 from contextlib import ExitStack
-from typing import Any, Callable, Iterator, Optional, Union
+from typing import Any, Callable, Iterable, Iterator, Optional, Union
 
 import einops
 import numpy as np
@@ -34,7 +34,13 @@ from invokeai.app.invocations.metadata import (
     serialize_ip_adapter_ref_images,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import ControlLoRAField, LoRAField, TransformerField, VAEField
+from invokeai.app.invocations.model import (
+    ControlLoRAField,
+    LoRAField,
+    TransformerField,
+    VAEField,
+    active_regional_loras,
+)
 from invokeai.app.invocations.sd.ip_adapter import IPAdapterField
 from invokeai.app.invocations.vae.flux_vae_encode import FluxVaeEncodeInvocation
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -55,6 +61,7 @@ from invokeai.backend.flux.extensions.xlabs_controlnet_extension import XLabsCon
 from invokeai.backend.flux.extensions.xlabs_ip_adapter_extension import XLabsIPAdapterExtension
 from invokeai.backend.flux.ip_adapter.xlabs_ip_adapter_flux import XlabsIpAdapterFlux
 from invokeai.backend.flux.model import Flux
+from invokeai.backend.flux.regional_lora import flux_token_kind
 from invokeai.backend.flux.sampling_utils import (
     clip_timestep_schedule_fractional,
     generate_img_ids,
@@ -67,8 +74,10 @@ from invokeai.backend.flux.schedulers import FLUX_SCHEDULER_LABELS, FLUX_SCHEDUL
 from invokeai.backend.flux.text_conditioning import FluxReduxConditioning, FluxTextConditioning
 from invokeai.backend.model_manager.taxonomy import BaseModelType, FluxVariantType, ModelFormat, ModelType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
+from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.flux_lora_constants import FLUX_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import SequenceRegionalLoRAs
 from invokeai.backend.quantization.dequantizing_linear import (
     peak_dequant_transient_bytes,
     requires_sidecar_patching,
@@ -85,7 +94,7 @@ from invokeai.backend.util.sage_attention import sage_attention_scope
     title="FLUX Denoise",
     tags=["image", "flux"],
     category="latents",
-    version="4.7.0",
+    version="4.7.1",
 )
 class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
     """Run denoising process with a FLUX transformer model."""
@@ -281,6 +290,8 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
         self,
         context: InvocationContext,
     ):
+        self._validate_regional_lora_combination()
+
         inference_dtype = torch.bfloat16
         device = TorchDevice.choose_torch_device()
 
@@ -473,6 +484,33 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
                 dtype=inference_dtype,
             )
 
+        regional_lora_fields = active_regional_loras(self.transformer.regional_loras)
+        regional_loras: SequenceRegionalLoRAs | None = None
+        before_forward: Callable[[bool], None] | None = None
+        if regional_lora_fields:
+            regional_loras = SequenceRegionalLoRAs(
+                [lora.mask.tensor_name for lora in regional_lora_fields],
+                context.tensors.load,
+                grid_size=(packed_h, packed_w),
+                token_kind=flux_token_kind,
+            )
+            pos_text_weights = regional_loras.text_weights(
+                [
+                    *self._prompt_mask_names(self.positive_text_conditioning),
+                    *self._prompt_mask_names(self.redux_conditioning),
+                ],
+                pos_regional_prompting_extension.regional_text_conditioning.t5_embedding_ranges,
+            )
+            neg_text_weights: list[torch.Tensor] = []
+            if neg_regional_prompting_extension is not None:
+                neg_text_weights = regional_loras.text_weights(
+                    self._prompt_mask_names(self.negative_text_conditioning),
+                    neg_regional_prompting_extension.regional_text_conditioning.t5_embedding_ranges,
+                )
+
+            def before_forward(is_negative: bool) -> None:
+                regional_loras.set_pass(neg_text_weights if is_negative else pos_text_weights)
+
         with ExitStack() as exit_stack:
             # Prepare ControlNet extensions.
             # Note: We do this before loading the transformer model to minimize peak memory (see implementation).
@@ -530,10 +568,15 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
 
             # Apply LoRA models to the transformer.
             # Note: We apply the LoRA after the transformer has been moved to its target device for faster patching.
+            regional_patches: Iterable[PatchSpec] = ()
+            if regional_loras is not None:
+                regional_patches = self._regional_lora_iterator(
+                    context, regional_loras, in_channels=transformer.params.in_channels, is_flux_fill=is_flux_fill
+                )
             exit_stack.enter_context(
                 LayerPatcher.apply_smart_model_patches(
                     model=transformer,
-                    patches=self._lora_iterator(context),
+                    patches=self._lora_iterator(context, regional_patches),
                     prefix=FLUX_LORA_TRANSFORMER_PREFIX,
                     dtype=inference_dtype,
                     cached_weights=cached_weights,
@@ -603,6 +646,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
                     img_cond_seq_ids=img_cond_seq_ids,
                     dype_extension=dype_extension,
                     scheduler=scheduler,
+                    before_forward=before_forward,
                     # LCM re-noises the sample on every step. Without an explicit generator that noise
                     # comes from the global RNG and the same seed gives a different image each run.
                     # XOR keeps the step noise decorrelated from the initial noise (as in ERNIE-Image).
@@ -1087,16 +1131,84 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
 
         return pos_ip_adapter_extensions, neg_ip_adapter_extensions
 
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        loras: list[Union[LoRAField, ControlLoRAField]] = [*self.transformer.loras]
-        if self.control_lora:
-            # Note: Since FLUX structural control LoRAs modify the shape of some weights, it is important that they are
-            # applied last.
-            loras.append(self.control_lora)
-        for lora in loras:
+    def _lora_iterator(
+        self, context: InvocationContext, regional_patches: Iterable[PatchSpec] = ()
+    ) -> Iterator[PatchSpec]:
+        def load(lora: Union[LoRAField, ControlLoRAField]) -> PatchSpec:
             lora_info = context.models.load(lora.lora)
             assert isinstance(lora_info.model, ModelPatchRaw)
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())
+            return (lora_info.model, lora.weight, lora_info.model_in_ram())
+
+        for lora in self.transformer.loras:
+            yield load(lora)
+        # After the other LoRAs: a module that already has a sidecar would not merge them into its weights.
+        yield from regional_patches
+        if self.control_lora:
+            # Note: Since FLUX structural control LoRAs modify the shape of some weights, it is important that they are
+            # applied last. On a module with a region LoRA they become a sidecar, which leaves the shape alone.
+            yield load(self.control_lora)
+
+    @staticmethod
+    def _prompt_mask_names(
+        fields: FluxConditioningField
+        | FluxReduxConditioningField
+        | list[FluxConditioningField]
+        | list[FluxReduxConditioningField]
+        | None,
+    ) -> list[str | None]:
+        if fields is None:
+            return []
+        return [
+            None if field.mask is None else field.mask.tensor_name
+            for field in (fields if isinstance(fields, list) else [fields])
+        ]
+
+    def _validate_regional_lora_combination(self) -> None:
+        # With global prompts a region LoRA hardly acts, and masked prompts have no room for the reference tokens in
+        # their attention mask.
+        if active_regional_loras(self.transformer.regional_loras) and self.kontext_conditioning:
+            raise ValueError(
+                "FLUX regional LoRAs cannot be combined with Kontext reference images. Disconnect the reference images."
+            )
+
+    def _regional_lora_iterator(
+        self,
+        context: InvocationContext,
+        regional_loras: SequenceRegionalLoRAs,
+        *,
+        in_channels: int,
+        is_flux_fill: bool,
+    ) -> Iterator[PatchSpec]:
+        for index, lora in enumerate(active_regional_loras(self.transformer.regional_loras)):
+            lora_info = context.models.load(lora.lora)
+            assert isinstance(lora_info.model, ModelPatchRaw)
+            patch = regional_loras.mask_patch(
+                index,
+                self._drop_misfit_img_in(context, lora_info.model, lora.lora.name, in_channels, is_flux_fill),
+                prefix=FLUX_LORA_TRANSFORMER_PREFIX,
+                name=lora.lora.name,
+            )
+            yield (patch, lora.weight, lora_info.model_in_ram())
+
+    @staticmethod
+    def _drop_misfit_img_in(
+        context: InvocationContext, patch: ModelPatchRaw, name: str, in_channels: int, is_flux_fill: bool
+    ) -> ModelPatchRaw:
+        """`patch` without an `img_in` layer of another input width, e.g. a FLUX dev LoRA's on FLUX Fill.
+
+        No way of applying it would skip it: merging raises when it shapes the update like the weight, and as a sidecar
+        a plain LoRA is refused while patching, and any other layer fails in the forward.
+        """
+        key = f"{FLUX_LORA_TRANSFORMER_PREFIX}img_in"
+        layer = patch.layers.get(key)
+        if layer is None:
+            return patch
+        # Only plain LoRA layers say their input width; on FLUX Fill, the odd one out, others are left out.
+        fits = layer.down.shape[1] == in_channels if isinstance(layer, LoRALayer) else not is_flux_fill
+        if fits:
+            return patch
+        context.logger.warning(f"Region LoRA '{name}': its img_in layer does not fit this model and is not applied.")
+        return ModelPatchRaw({k: v for k, v in patch.layers.items() if k != key})
 
     def _build_step_callback(self, context: InvocationContext) -> Callable[[PipelineIntermediateState], None]:
         def step_callback(state: PipelineIntermediateState) -> None:

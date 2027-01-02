@@ -389,6 +389,61 @@ describe('canvas record to recall', () => {
     expect(JSON.stringify(plan.document)).not.toContain(files.path);
   });
 
+  it('recalls region concepts as installed, and reports only a missing one that took part', async () => {
+    const lora = (key: string, loraBase: string, hash?: string, isEnabled = true, weight = 0.4) => ({
+      isEnabled,
+      model: { base: loraBase, ...(hash ? { hash } : {}), key, name: key, type: 'lora' },
+      weight,
+    });
+    const authored = createEmptyCanvasDocument();
+    authored.version = 9;
+    authored.stacks.regional_guidance = [
+      {
+        ...base,
+        autoNegative: false,
+        id: 'region',
+        loraBorder: { separation: 0.5, transition: 0.2 },
+        loras: [
+          lora('saved', 'sdxl', 'lora-hash'),
+          lora('twice-off', 'sdxl', 'twice-hash', false),
+          lora('saved-again', 'sdxl', 'lora-hash', true, 0.9),
+          lora('gone', 'sdxl'),
+          lora('gone-off', 'sdxl', undefined, false),
+          lora('gone-muted', 'sdxl', undefined, true, 0),
+          lora('gone-other-base', 'flux'),
+          lora('flux', 'flux', undefined, false),
+          lora('twice-on', 'sdxl', 'twice-hash', true, 0.9),
+        ],
+        mask: { bitmap: null, fill: { color: 'red', style: 'solid' } },
+        negativePrompt: null,
+        positivePrompt: null,
+        referenceImages: [],
+        type: 'regional_guidance',
+      },
+    ];
+    const installed = { ...lora('reinstalled', 'sdxl', 'lora-hash').model, path: '/models/lora' };
+    const twice = { ...lora('twice', 'sdxl', 'twice-hash').model, path: '/models/twice' };
+
+    const plan = await prepareCanvasRecall({
+      metadata: { canvas_v3_metadata: recordCanvasMetadata(authored) },
+      model: main,
+      models: [installed, twice, lora('flux', 'flux').model] as ModelConfig[],
+      owner: captureAccountScope(),
+    });
+
+    expect(plan.problems).toEqual([base.name]);
+    expect(plan.document?.stacks.regional_guidance[0]).toMatchObject({
+      loraBorder: { separation: 0.5, transition: 0.2 },
+      loras: [
+        { model: { key: 'reinstalled' }, weight: 0.4 },
+        // The switched-on copy takes the place of the first.
+        { isEnabled: true, model: { key: 'twice' }, weight: 0.9 },
+        { isEnabled: false, model: { key: 'flux' } },
+      ],
+    });
+    expect(plan.document?.stacks.regional_guidance[0]).toHaveProperty('loras.length', 3);
+  });
+
   it('recalls a schema 8 raster regenerate region with a Diagonal Left fill', async () => {
     const inpaint = { fill: { color: '#e07575', style: 'diagonal_left' as const }, isEnabled: true };
     const canvas = {

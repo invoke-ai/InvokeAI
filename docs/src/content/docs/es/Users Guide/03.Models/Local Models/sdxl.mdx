@@ -131,6 +131,10 @@ y ampliar imágenes en el Canvas. No hay ningún modelo de inpainting de SDXL en
 
 - Se admiten **LoRA** para SDXL, incluidas las variantes LyCORIS. Añádelos en la sección LoRA del
   panel Generate. Los LoRA creados para otra familia de modelos no se aplican.
+- **LoRA regionales** (editor de workflows): el nodo **Apply Regional LoRA - SDXL** aplica un LoRA solo dentro de
+  una máscara. Sus salidas CLIP aplican el LoRA a todo lo que codifican, así que conéctalas al nodo de prompt de esa
+  región. HiDiffusion y **Tiled Multi-Diffusion Denoise** rechazan los LoRA regionales.
+  En el lienzo, [las capas de guía regional también los admiten](/users-guide/canvas/introduction/#concepts-in-a-region).
 - Se admiten **embeddings de textual inversion** para SDXL en los prompts positivo y negativo. Escribe `<`
   en un cuadro de prompt para elegir entre los embeddings compatibles que tengas instalados.
 

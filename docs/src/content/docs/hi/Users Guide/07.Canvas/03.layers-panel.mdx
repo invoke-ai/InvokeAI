@@ -206,6 +206,7 @@ Invoke के पुराने वर्ज़न में बनाई ग�
 
 * **Positive prompt** और **Negative prompt** — इस region के prompts। फ़ील्ड से हटकर क्लिक करने पर हर एक सहेजा जाता है। Region बिना negative prompt के शुरू होता है: एक जोड़ने के लिए **+ Negative prompt…** पर क्लिक करें, और उसे region से, टेक्स्ट सहित, हटाने के लिए **Remove negative prompt** (उसके label के बगल का **X**)। जब चुना गया model regional negatives का उपयोग नहीं करता, तो negative prompt और उसका बटन छिपे रहते हैं, और उसमें मौजूद कोई भी टेक्स्ट दूसरे models के लिए रखा जाता है।
 * **Auto-Negative** — region के positive prompt को region के बाहर negative prompt के रूप में भी उपयोग करता है।
+* **Concepts** — ऐसे LoRAs जो सिर्फ़ इस region के mask के अंदर काम करते हैं; [Region में Concepts](/users-guide/canvas/introduction/#concepts-in-a-region) देखें।
 * **Fill color**, **Fill style** और **Invert mask**, inpaint masks की तरह।
 
 अगर चुना गया model regional guidance को सपोर्ट नहीं करता, तो एक संदेश बताता है कि जनरेशन के दौरान layer छोड़ दी जाती है।

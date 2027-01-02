@@ -130,6 +130,21 @@ Para guiar una región con una imagen en lugar de palabras, o además de ellas, 
 
 La guía regional funciona con SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image e Ideogram 4. [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image e Ideogram 4 colocan cada región como un cuadro en un prompt JSON en lugar de enmascarar su prompt. MOSS-Image ofrece un **Region type** (Object de forma predeterminada, Character o Text); consulta [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) e [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4). Los prompts negativos regionales y el autonegativo están disponibles para SD 1.5, SDXL, Krea-2, Z-Image y Anima. En Krea-2, Z-Image y Anima, solo tienen efecto con un CFG Scale superior a 1. Las imágenes de referencia regionales están disponibles para SD 1.5, SDXL (IP-Adapter) y FLUX.1 (FLUX Redux). Con otros modelos, las capas regionales se omiten, y los ajustes de la capa lo indican. Para una imagen de referencia que se aplique a toda la imagen, usa en su lugar **Add reference image** en el panel Generate.
 
+### Conceptos en una región
+
+Una capa de guía regional puede llevar sus propios conceptos (LoRAs). Cada uno actúa solo dentro de la máscara de esa capa, de modo que dos personajes o dos estilos pueden compartir una imagen. Elígelos en **Concepts**, en el panel Layer, debajo de los prompts, y ajusta allí cada peso. Funciona con SDXL, FLUX.1, FLUX.2 Klein, Krea-2, Z-Image y Anima. Con otros modelos, los conceptos de la capa se conservan pero se ignoran.
+
+Sin un prompt, la mayoría de los modelos apenas aplican un concepto, así que una región con conceptos y sin prompt positivo usa el prompt principal. Un prompt propio que describa lo que corresponde a la región suele funcionar mejor.
+
+Con Z-Image, una región con conceptos tiene dos ajustes más:
+
+- **Transition** es la distancia que alcanza el borde suave hacia cada lado, como proporción de la profundidad de la región; 0 % es un borde duro.
+- **Separation** es la proporción de los pasos en la que la región se mantiene separada del resto de la imagen. Con valores más bajos comparten más luz y fondo, pero el concepto se debilita.
+
+Un concepto puede actuar con menos fuerza en una región que sobre toda la imagen, porque algunas de sus capas no se pueden limitar a una región y allí se omiten. Sube su peso o nombra el estilo en el prompt de la región.
+
+Algunas funciones no se pueden combinar con conceptos en una región, e Invoke se rechaza con un mensaje que lo indica: HiDiffusion (SDXL), imágenes de referencia de Kontext (FLUX.1), imágenes de referencia (FLUX.2), y una referencia de estilo o una capa Control LoRA (Krea-2).
+
 ## Capas de control
 
 Una capa de control da forma a la composición con una imagen guía: los bordes de un boceto, la profundidad de una escena o la pose de una persona. Un modelo de control hace que la imagen generada la siga. Tú eliges qué controla la capa, e InvokeAI detecta el mapa correspondiente a partir de tu imagen y elige el modelo.

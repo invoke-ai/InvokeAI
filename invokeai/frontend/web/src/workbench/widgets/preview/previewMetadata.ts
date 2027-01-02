@@ -105,6 +105,14 @@ export const parsePreviewMetadata = (
     const ref = readRecordedModelRef(value);
     return ref?.name || ref?.key || null;
   };
+  /** The concepts a regional guidance layer applies inside its mask. */
+  const conceptNames = (loras: unknown): string | null =>
+    Array.isArray(loras)
+      ? loras
+          .slice(0, 100)
+          .flatMap((lora) => (isRecord(lora) && lora.isEnabled !== false ? (modelName(lora.model) ?? []) : []))
+          .join(', ')
+      : null;
   const primitiveFields = [
     'metadata_source',
     'app_version',
@@ -347,6 +355,7 @@ export const parsePreviewMetadata = (
                 .join(', ')
             : null),
         getString(config, 'positivePrompt'),
+        key === 'regions' ? conceptNames(config.loras) : null,
         // A layout family's region, which holds its box and a description instead of a mask and prompts.
         getString(config, 'desc'),
         getString(config, 'clip_vision_model') ?? getString(config, 'clipVisionModel'),
@@ -407,6 +416,7 @@ export const parsePreviewMetadata = (
             adapter ? (modelName(controlModels[String(raw.id)] ?? adapter.model) ?? getString(adapter, 'model')) : null,
             getString(raw, 'positivePrompt'),
             getString(raw, 'negativePrompt'),
+            conceptNames(raw.loras),
           ];
           if (adapter && typeof adapter.weight === 'number') {
             parts.push(t('widgets.preview.metadataWeight', { weight: adapter.weight }));

@@ -936,6 +936,41 @@ describe('runCanvasInvocation — regional guidance on a Qwen3 base', () => {
   });
 });
 
+describe('runCanvasInvocation — concepts in a region', () => {
+  const concept = { base: 'anima', key: 'ink', name: 'Ink', type: 'lora' };
+  const { qwen3EncoderModel, vae } = animaGenerateValues();
+  const run = async (installed: unknown[], offsetX: number) => {
+    const layer = {
+      ...regionalLayer('rg'),
+      loras: [{ isEnabled: true, model: concept, weight: 0.5 }],
+      transform: { rotation: 0, scaleX: 1, scaleY: 1, x: offsetX, y: 0 },
+    } as CanvasLayerContract;
+    const harness = makeHarness({
+      document: docWithLayers([layer]),
+      model: animaModel,
+      models: [animaModel, qwen3EncoderModel, vae, ...installed] as RunCanvasInvocationDeps['models'],
+    });
+    harness.deps.generateValues = animaGenerateValues();
+    await runCanvasInvocation(harness.deps);
+    return harness;
+  };
+
+  it('loads the concept of a region in the frame', async () => {
+    const harness = await run([concept], 0);
+
+    expect(harness.notices()).toHaveLength(0);
+    expect(harness.submittedGraphs()[0]?.graph.backendGraph?.nodes.rg_lora_rg_0).toMatchObject({ lora: concept });
+  });
+
+  it('does not ask for the concept of a region off the frame', async () => {
+    const harness = await run([], 1000);
+
+    expect(harness.notices()).toHaveLength(0);
+    expect(harness.submittedGraphs()).toHaveLength(1);
+    expect(harness.submittedGraphs()[0]?.graph.backendGraph?.nodes.rg_lora_rg_0).toBeUndefined();
+  });
+});
+
 describe('runCanvasInvocation — layout regions on MOSS-Image', () => {
   const mossModel: MainModelConfig = {
     base: 'moss-image',

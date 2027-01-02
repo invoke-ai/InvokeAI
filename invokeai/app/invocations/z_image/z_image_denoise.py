@@ -1,6 +1,7 @@
+import itertools
 import math
 from contextlib import ExitStack
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -28,7 +29,13 @@ from invokeai.app.invocations.metadata import (
     serialize_adapter_metadata,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import TransformerField, VAEField
+from invokeai.app.invocations.model import (
+    LoRAField,
+    RegionalLoRAField,
+    TransformerField,
+    VAEField,
+    active_regional_loras,
+)
 from invokeai.app.invocations.vae.z_image_image_to_latents import ZImageImageToLatentsInvocation
 from invokeai.app.invocations.z_image.z_image_control import ZImageControlField
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -47,6 +54,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.z_image_lora_constants import Z_IMAGE_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import SequenceRegionalLoRAs
 from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.rectified_flow.schedule_shift import ShiftFit, time_shift
@@ -61,6 +69,8 @@ from invokeai.backend.util.sage_attention import sage_attention_scope
 from invokeai.backend.working_memory import probe
 from invokeai.backend.z_image.denoise_working_memory import estimate_z_image_denoise_working_memory
 from invokeai.backend.z_image.extensions.regional_prompting_extension import ZImageRegionalPromptingExtension
+from invokeai.backend.z_image.region_attention import region_split
+from invokeai.backend.z_image.regional_lora import z_image_token_kind
 from invokeai.backend.z_image.text_conditioning import ZImageTextConditioning
 from invokeai.backend.z_image.z_image_transformer_patch import patch_transformer_for_regional_prompting
 
@@ -87,7 +97,7 @@ def _explicit_shift(shift: float | None) -> float | None:
     title="Denoise - Z-Image",
     tags=["image", "z-image"],
     category="latents",
-    version="1.7.1",
+    version="1.7.2",
     classification=Classification.Prototype,
 )
 class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
@@ -232,6 +242,13 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
         mask = mask.to(device=latents.device, dtype=latents.dtype)
         return mask
 
+    @staticmethod
+    def _prompt_mask_names(
+        cond_field: ZImageConditioningField | list[ZImageConditioningField],
+    ) -> list[str | None]:
+        fields = [cond_field] if isinstance(cond_field, ZImageConditioningField) else cond_field
+        return [None if field.mask is None else field.mask.tensor_name for field in fields]
+
     def _load_text_conditioning(
         self,
         context: InvocationContext,
@@ -330,6 +347,24 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
         img_token_width = latent_width // patch_size
         img_seq_len = img_token_height * img_token_width
 
+        regional_lora_fields = active_regional_loras(self.transformer.regional_loras)
+        regional_loras: SequenceRegionalLoRAs | None = None
+        if regional_lora_fields:
+            regional_loras = SequenceRegionalLoRAs(
+                [lora.mask.tensor_name for lora in regional_lora_fields],
+                context.tensors.load,
+                grid_size=(img_token_height, img_token_width),
+                token_kind=z_image_token_kind,
+            )
+        # They also split the image self-attention of both passes, each for its first `separation` share of the steps.
+        region_splits = []
+        if regional_loras is not None:
+            for lora, weights in zip(regional_lora_fields, regional_loras.lora_image_weights, strict=True):
+                if (split := region_split(weights, lora.transition)) is not None:
+                    region_splits.append((split, lora.separation))
+        # A region keeps its place in the list once its share is over: it stays a partner of the others.
+        first_splits = [split if separation > 0 else split.without_border() for split, separation in region_splits]
+
         # Load positive conditioning with regional masks
         pos_text_conditionings = self._load_text_conditioning(
             context=context,
@@ -344,6 +379,7 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
         regional_extension = ZImageRegionalPromptingExtension.from_text_conditionings(
             text_conditionings=pos_text_conditionings,
             img_seq_len=img_seq_len,
+            region_splits=first_splits,
         )
 
         # Get the concatenated prompt embeddings for the transformer
@@ -373,8 +409,27 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 text_conditionings=neg_text_conditionings,
                 img_seq_len=img_seq_len,
                 unmasked_covers_whole_image=True,
+                region_splits=first_splits,
             )
             neg_prompt_embeds = negative_regional_extension.regional_text_conditioning.prompt_embeds
+
+        pos_text_weights: list[torch.Tensor] = []
+        neg_text_weights: list[torch.Tensor] = []
+        if regional_loras is not None:
+            pos_text_weights = regional_loras.text_weights(
+                self._prompt_mask_names(self.positive_conditioning),
+                regional_extension.regional_text_conditioning.embedding_ranges,
+            )
+            if negative_regional_extension is not None:
+                assert self.negative_conditioning is not None
+                neg_text_weights = regional_loras.text_weights(
+                    self._prompt_mask_names(self.negative_conditioning),
+                    negative_regional_extension.regional_text_conditioning.embedding_ranges,
+                )
+
+        def set_regional_pass(text_weights: list[torch.Tensor]) -> None:
+            if regional_loras is not None:
+                regional_loras.set_pass(text_weights)
 
         # Calculate shift based on image sequence length, or use override
         shift = _explicit_shift(self.shift) or Z_IMAGE_SHIFT_FIT.shift(img_seq_len)
@@ -402,6 +457,10 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
                     "the Heun scheduler cannot step through. Use a larger shift, leave it empty, or use Euler."
                 )
         total_steps = len(sigmas) - 1
+        split_steps = [
+            (split, max(1, round(separation * total_steps)) if separation > 0 else 0)
+            for split, separation in region_splits
+        ]
 
         # Load input latents if provided (image-to-image)
         init_latents = context.tensors.load(self.latents.latents_name) if self.latents else None
@@ -499,24 +558,22 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
             # Ask the model cache to keep the forward's working memory free; it offloads as much of the
             # transformer as that takes. Without it the cache reserves only `device_working_mem_gb`, which a
             # build that materializes the score matrices (ROCm on Windows, MPS) overruns several times at 1024px.
-            negative_regional_attn_mask = (
-                negative_regional_extension.regional_attn_mask if negative_regional_extension is not None else None
-            )
-            # Both boolean masks are already resident; only the larger additive bias is live per forward.
-            regional_attn_mask = max(
-                (regional_extension.regional_attn_mask, negative_regional_attn_mask),
-                key=lambda mask: mask.numel() if mask is not None else 0,
-            )
+            extensions = [ext for ext in (regional_extension, negative_regional_extension) if ext is not None]
             working_memory = estimate_z_image_denoise_working_memory(
                 transformer_info.model,
                 image_seq_len=img_seq_len,
                 text_seq_len=max(
                     pos_prompt_embeds.shape[0], neg_prompt_embeds.shape[0] if neg_prompt_embeds is not None else 0
                 ),
-                lora_count=len(self.transformer.loras),
+                lora_count=len(self.transformer.loras) + len(regional_lora_fields),
                 control_blocks=num_control_blocks,
-                regional_attn_mask=regional_attn_mask,
-                has_attention_mask=regional_attn_mask is not None,
+                # The first step's masks, the largest of the run. Both boolean masks are already resident; only the
+                # larger additive bias is live per forward.
+                regional_attn_mask=max(
+                    (ext.regional_attn_mask for ext in extensions),
+                    key=lambda mask: mask.numel() if mask is not None else 0,
+                ),
+                has_attention_mask=any(ext.regional_attn_mask is not None for ext in extensions),
                 device=device,
                 dtype=inference_dtype,
             )
@@ -554,10 +611,16 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
             # Apply LoRA models to the transformer.
             # Note: We apply the LoRA after the transformer has been moved to its target device for faster patching.
+            patches: Iterable[PatchSpec] = self._lora_iterator(context)
+            if regional_loras is not None:
+                # After the other LoRAs: a module that already has a sidecar would not merge them into its weights.
+                patches = itertools.chain(
+                    patches, self._regional_lora_iterator(context, regional_loras, regional_lora_fields)
+                )
             exit_stack.enter_context(
                 LayerPatcher.apply_smart_model_patches(
                     model=transformer,
-                    patches=self._lora_iterator(context),
+                    patches=patches,
                     prefix=Z_IMAGE_LORA_TRANSFORMER_PREFIX,
                     dtype=inference_dtype,
                     cached_weights=cached_weights,
@@ -565,17 +628,42 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 )
             )
 
-            # Apply regional prompting patch if we have regional masks
-            exit_stack.enter_context(
-                patch_transformer_for_regional_prompting(
-                    transformer=transformer,
-                    regional_attn_mask=regional_extension.regional_attn_mask,
-                    img_seq_len=img_seq_len,
-                    positive_cap_feats=pos_prompt_embeds,
-                    negative_regional_attn_mask=negative_regional_attn_mask,
-                    negative_cap_feats=neg_prompt_embeds,
+            # The attention mask of regional prompting and of the region LoRAs. It is patched again whenever the set
+            # of split regions changes, and left out when there is nothing to mask.
+            attention_patch = exit_stack.enter_context(ExitStack())
+
+            def patch_attention() -> None:
+                attention_patch.enter_context(
+                    patch_transformer_for_regional_prompting(
+                        transformer=transformer,
+                        regional_attn_mask=regional_extension.regional_attn_mask,
+                        img_seq_len=img_seq_len,
+                        positive_cap_feats=pos_prompt_embeds,
+                        negative_regional_attn_mask=(
+                            None
+                            if negative_regional_extension is None
+                            else negative_regional_extension.regional_attn_mask
+                        ),
+                        negative_cap_feats=neg_prompt_embeds,
+                    )
                 )
-            )
+
+            patch_attention()
+            split_count = sum(steps > 0 for _, steps in split_steps)
+
+            def set_region_splits(step_index: int) -> None:
+                """Take away the borders of the regions whose share of the steps is over."""
+                nonlocal split_count
+                count = sum(step_index < steps for _, steps in split_steps)
+                # Borders only ever go, so their count tells whether they changed.
+                if count == split_count:
+                    return
+                split_count = count
+                splits = [split if step_index < steps else split.without_border() for split, steps in split_steps]
+                attention_patch.close()
+                for extension in extensions:
+                    extension.split_image(splits)
+                patch_attention()
 
             exit_stack.enter_context(sage_attention_scope())
 
@@ -614,7 +702,9 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
                     # Heun's two forwards of a step share its user step, and so its control gate.
                     self._gate_control(control_hooks, total_steps, user_step)
+                    set_region_splits(user_step)
 
+                    set_regional_pass(pos_text_weights)
                     model_out_list = transformer(
                         x=latent_model_input_list,
                         t=timestep,
@@ -627,6 +717,7 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
                     # Apply CFG if enabled
                     if do_classifier_free_guidance and neg_prompt_embeds is not None:
+                        set_regional_pass(neg_text_weights)
                         model_out_list_uncond = transformer(
                             x=latent_model_input_list,
                             t=timestep,
@@ -709,7 +800,9 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
                     latent_model_input_list = list(latent_model_input.unbind(dim=0))
 
                     self._gate_control(control_hooks, total_steps, step_idx)
+                    set_region_splits(step_idx)
 
+                    set_regional_pass(pos_text_weights)
                     model_out_list = transformer(
                         x=latent_model_input_list,
                         t=timestep,
@@ -722,6 +815,7 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
                     # Apply CFG if enabled
                     if do_classifier_free_guidance and neg_prompt_embeds is not None:
+                        set_regional_pass(neg_text_weights)
                         model_out_list_uncond = transformer(
                             x=latent_model_input_list,
                             t=timestep,
@@ -830,10 +924,28 @@ class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
     def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
         """Iterate over LoRA models to apply to the transformer."""
         for lora in self.transformer.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
-                    "The LoRA model may be corrupted or incompatible."
-                )
+            lora_info = self._load_lora(context, lora)
             yield (lora_info.model, lora.weight, lora_info.model_in_ram())
+
+    def _regional_lora_iterator(
+        self,
+        context: InvocationContext,
+        regional_loras: SequenceRegionalLoRAs,
+        fields: list[RegionalLoRAField],
+    ) -> Iterator[PatchSpec]:
+        """Iterate over the region LoRAs, each limited to its region. `fields` are those the regions were built of."""
+        for index, lora in enumerate(fields):
+            lora_info = self._load_lora(context, lora)
+            patch = regional_loras.mask_patch(
+                index, lora_info.model, prefix=Z_IMAGE_LORA_TRANSFORMER_PREFIX, name=lora.lora.name
+            )
+            yield (patch, lora.weight, lora_info.model_in_ram())
+
+    def _load_lora(self, context: InvocationContext, lora: LoRAField) -> LoadedModel:
+        lora_info = context.models.load(lora.lora)
+        if not isinstance(lora_info.model, ModelPatchRaw):
+            raise TypeError(
+                f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}. "
+                "The LoRA model may be corrupted or incompatible."
+            )
+        return lora_info

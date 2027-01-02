@@ -57,8 +57,8 @@ _SD3_SIZES = {SD3VariantType.Medium: "SD 3 / 3.5 Medium", SD3VariantType.Large: 
 # The scheduler config of every SD3 / SD3.5 Diffusers release (Medium, Large, Large Turbo).
 SD3_SCHEDULER_CONFIG = {"num_train_timesteps": 1000, "shift": 3.0}
 
-# What one sidecar-patched layer holds while it computes its residual -- a second copy of the layer's output, or for a
-# LoKR/LoHA layer its full weight delta. Same margin as LTX-2 and ERNIE-Image.
+# What one sidecar-patched layer holds while it computes its residual -- at most a second copy of the layer's output, or
+# for a LoKR/LoHA layer its full weight delta. Same margin as LTX-2 and ERNIE-Image.
 _SIDECAR_TRANSIENT_BYTES = 1024**3
 
 
@@ -449,7 +449,7 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
         # stands in for the activations; without sidecar patches the dequantization copy is the whole request. Sidecar
         # patches stay on the device for the whole run, so they come on top of that floor rather than out of it,
         # with one layer's transients. For plain LoRA layers those follow each other: the base forward frees its
-        # dequantized weight before `linear_lora_forward` runs, so the larger one is reserved. Any other patch (LoKR,
+        # dequantized weight before the LoRAs' own matmuls run, so the larger one is reserved. Any other patch (LoKR,
         # LoHA, a full layer) goes through `_aggregate_patch_parameters`, which dequantizes the weight again and holds
         # it beside the full delta it builds, so both are reserved. Patches merged into the weights leave nothing
         # resident.

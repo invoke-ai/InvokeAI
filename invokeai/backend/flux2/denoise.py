@@ -51,6 +51,8 @@ def denoise(
     generator: torch.Generator | None = None,
     # Per-step hook, called with the user step's index before its forward passes; see Args.
     before_step: Callable[[int], None] | None = None,
+    # Called before every forward with whether it is the negative CFG pass, for per-pass state.
+    before_forward: Callable[[bool], None] | None = None,
 ) -> torch.Tensor:
     """Denoise latents using a FLUX.2 Klein transformer model.
 
@@ -144,6 +146,8 @@ def denoise(
             img_input = torch.cat([img, img_cond_seq], dim=1) if img_cond_seq is not None else img
 
             # Run the transformer model (matching diffusers: guidance=guidance, return_dict=False)
+            if before_forward is not None:
+                before_forward(False)
             output = model(
                 hidden_states=img_input,
                 encoder_hidden_states=txt,
@@ -169,6 +173,8 @@ def denoise(
                 if neg_txt is None:
                     raise ValueError("Negative text conditioning is required when cfg_scale is not 1.0.")
 
+                if before_forward is not None:
+                    before_forward(True)
                 neg_output = model(
                     hidden_states=img_input,
                     encoder_hidden_states=neg_txt,
@@ -262,6 +268,8 @@ def denoise(
             img_input = torch.cat([img, img_cond_seq], dim=1) if img_cond_seq is not None else img
 
             # Run the transformer model (matching diffusers: guidance=guidance, return_dict=False)
+            if before_forward is not None:
+                before_forward(False)
             output = model(
                 hidden_states=img_input,
                 encoder_hidden_states=txt,
@@ -287,6 +295,8 @@ def denoise(
                 if neg_txt is None:
                     raise ValueError("Negative text conditioning is required when cfg_scale is not 1.0.")
 
+                if before_forward is not None:
+                    before_forward(True)
                 neg_output = model(
                     hidden_states=img_input,
                     encoder_hidden_states=neg_txt,

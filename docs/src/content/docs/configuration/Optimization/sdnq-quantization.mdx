@@ -103,8 +103,8 @@ full precision. InvokeAI's SDNQ reader also handles SDNQ's int8, uint8 and fp8 t
 
 ## LoRAs
 
-LoRAs run beside the quantized weights: InvokeAI keeps each LoRA as a separate residual computed alongside the layer,
-instead of merging it into the weight.
+LoRAs run beside the quantized weights: InvokeAI computes the LoRAs' residual alongside the layer, instead of merging it
+into the weight.
 
 - Standard LoRA, LoKr, DoRA, FluxControl LoRA and full-layer patches all work.
 - Each step is slightly slower than with an unquantized model, because every patched layer adds a matmul.

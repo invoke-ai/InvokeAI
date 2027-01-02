@@ -153,6 +153,16 @@ Z-Image LoRAs are supported in Kohya, PEFT/Diffusers and LyCORIS formats. They a
 transformer and the Qwen3 encoder. In the workflow editor, use **Apply LoRA - Z-Image** or **Apply LoRA
 Collection - Z-Image**.
 
+In the workflow editor, **Apply Regional LoRA - Z-Image** applies a LoRA inside a mask only. Give the region a prompt
+with the same mask: without one, the LoRA is weaker in the region and its style spreads to the rest of the image. The
+region is kept apart from the rest of the image, because the LoRA would hardly act otherwise. Two settings control this.
+**Transition** is how far the soft border reaches to each side, as a share of the region's depth: the distance from its
+border to its farthest point. 0 is a hard edge. **Separation** is the share of the steps, counted from the first, in
+which the region is kept apart; 1 is all of them, 0 is none. Where two regions overlap, the picture flows from one into
+the other; a region lying mostly inside a larger one stays apart. In a small region the LoRA may not take on with every
+seed; a higher weight helps.
+On the canvas, [regional guidance layers take them too](/users-guide/canvas/introduction/#concepts-in-a-region).
+
 DoRA LoRAs apply with their magnitudes in the `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) as well as in the kohya layout. DoRA runs on the GGUF, SDNQ, NVFP4, fp8 and int8 builds, but not on bitsandbytes NF4 or LLM.int8 weights.
 

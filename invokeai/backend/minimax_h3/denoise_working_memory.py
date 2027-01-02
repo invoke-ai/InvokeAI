@@ -30,8 +30,9 @@ def estimate_dit_working_memory(sequence_length: int, num_loras: int = 0) -> int
     estimated = sequence_length * int(0.25 * MB)
     estimated += 2 * GB
     if num_loras > 0:
-        # Sidecar-patched layers (quantized bases) transiently hold a second copy of their
-        # output for the low-rank residual — up to ~2.1 GiB bf16 for the fused-SwiGLU
-        # ff.net.0.proj over a ~38k-row sequence — plus the on-device patch tensors.
+        # Room for the on-device patch tensors of sidecar-patched layers (quantized bases) and for a
+        # second copy of a layer's output — up to ~2.1 GiB bf16 for the fused-SwiGLU ff.net.0.proj
+        # over a ~38k-row sequence. That copy is an upper bound: plain LoRAs add their residual
+        # straight onto the output.
         estimated += int(2.5 * GB)
     return estimated
