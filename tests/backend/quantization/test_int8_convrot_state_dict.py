@@ -489,6 +489,10 @@ class TestInt8ScaleValuesOnLoad:
             reserve=reserve if reserve is not None else lambda _bytes, **_kwargs: None,
             dense=dense,
         )
+        if isinstance(model.layer, Int8ConvrotLinear):
+            assert model.layer.weight is sd["layer.weight"] is codes
+            if scale.dtype is torch.float32:
+                assert model.layer.weight_scale is sd["layer.weight_scale"] is scale
         model.load_state_dict(sd, assign=True)
         return model.layer
 
@@ -787,6 +791,129 @@ class TestInt8ScaleValuesOnLoad:
         # the original fp32 coefficients, their promoted fp64 copy, and the fp64 product.
         assert admitted >= 257 * 1536 * 2 + 64 * 64 * 4 + 32 * 1536 * (4 + 8 + 8)
 
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
+    def test_rotation_preflight_admits_both_live_rotation_buffers(self, dtype: torch.dtype) -> None:
+        rows, columns, group = 257, 512, 64
+        codes = torch.zeros(rows, columns, dtype=torch.int8)
+        codes[:, 0] = 2
+        requests = []
+
+        def reserve(cache_bytes: int, *, host_bytes_needed: int) -> None:
+            if cache_bytes == 0:
+                requests.append(host_bytes_needed)
+
+        self._load(
+            torch.nn.Linear(columns, rows, bias=False),
+            codes,
+            torch.tensor(4e37),
+            dtype=dtype,
+            group_size=group,
+            reserve=reserve,
+        )
+
+        # The scaled weight, GEMM output and Hadamard are simultaneously live.
+        [admitted] = requests
+        if dtype is torch.bfloat16 and int8_convrot.sys.platform == "win32":
+            # Windows keeps the BF16 scaled weight beside the two FP32 buffers.
+            live_bytes = rows * columns * (2 + 4 + 4) + group * group * 4
+        else:
+            live_bytes = (2 * rows * columns + group * group) * dtype.itemsize
+        # The estimate can keep one scalar scale alongside the larger rotation allocation.
+        assert live_bytes <= admitted <= live_bytes + dtype.itemsize
+
+    @pytest.mark.parametrize("rotated", [False, True], ids=["linear", "rotation"])
+    def test_autocast_narrows_fp32_coefficients_after_scaling(self, rotated: bool) -> None:
+        codes = torch.zeros(1, 16, dtype=torch.int8)
+        scale = torch.tensor(3.4e38)
+        marker = {"format": "int8_tensorwise", "convrot": rotated, "convrot_groupsize": 16}
+
+        def load(autocast_dtype: torch.dtype | None) -> torch.nn.Module:
+            model = torch.nn.Module()
+            model.proj = torch.nn.Linear(16, 1, bias=False)
+            swap_in_int8_linears(
+                model,
+                {"proj.weight": codes, "proj.weight_scale": scale},
+                {"proj": marker},
+                dtype=torch.float32,
+                autocast_dtype=autocast_dtype,
+            )
+            return model.proj
+
+        # The raw scale does not fit in BF16, but zero codes yield zero FP32 coefficients.
+        assert load(torch.bfloat16).weight is codes
+        codes[0, 0] = 1
+        assert torch.isfinite(load(None)._dequantized_weight(torch.device("cpu"), torch.float32)).all()
+        with pytest.raises(ValueError, match=r"'proj'.*non-finite scaled weights in torch.bfloat16"):
+            load(torch.bfloat16)
+
+    def test_autocast_rotation_checks_the_narrowed_coefficients_and_reserves_the_cast(self) -> None:
+        codes = torch.tensor([[0, 1, 3, -3]], dtype=torch.int8).repeat(257, 32)
+        marker = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 4}
+        requests: list[int] = []
+
+        def reserve(cache_bytes: int, *, host_bytes_needed: int) -> None:
+            assert cache_bytes == 0
+            requests.append(host_bytes_needed)
+
+        def load(scale: float) -> None:
+            model = torch.nn.Module()
+            model.proj = torch.nn.Linear(128, 257, bias=False)
+            swap_in_int8_linears(
+                model,
+                {"proj.weight": codes, "proj.weight_scale": torch.tensor(scale)},
+                {"proj": marker},
+                dtype=torch.float32,
+                autocast_dtype=torch.bfloat16,
+                reserve=reserve,
+            )
+
+        # Each coefficient fits in BF16. Their aligned first-column sum rounds to infinity
+        # only when the scaled coefficients are narrowed before the Hadamard.
+        with pytest.raises(ValueError, match=r"'proj'.*finite torch.bfloat16.*after rotation"):
+            load(9.70239487e37)
+        requests.clear()
+        load(9.65e37)
+        [admitted] = requests
+        # During the narrowing, the FP32 and BF16 coefficients coexist. Windows' promoted GEMM
+        # additionally retains the BF16 coefficients beside its two FP32 operands.
+        if int8_convrot.sys.platform == "win32":
+            live_bytes = codes.numel() * (2 + 4 + 4) + 4 * 4 * 4
+        else:
+            live_bytes = codes.numel() * (4 + 2) + 4 * 4 * 2
+        assert live_bytes <= admitted <= live_bytes + 4
+
+    def test_windows_bf16_rotation_uses_the_arithmetic_validated_at_load(self, monkeypatch) -> None:
+        monkeypatch.setattr(int8_convrot, "sys", SimpleNamespace(platform="win32"))
+        rotate = int8_convrot._derotate_weight
+
+        def require_fp32(weight: torch.Tensor, hadamard: torch.Tensor) -> torch.Tensor:
+            assert weight.dtype is hadamard.dtype is torch.float32
+            assert not torch.is_autocast_enabled("cpu")
+            return rotate(weight, hadamard)
+
+        monkeypatch.setattr(int8_convrot, "_derotate_weight", require_fp32)
+        # A BF16 value exactly at half max doubles through the first Hadamard column.
+        # Its next BF16 neighbor doubles beyond even the FP32 limit.
+        limit = torch.tensor(torch.finfo(torch.bfloat16).max / 2, dtype=torch.bfloat16)
+        overflow = torch.nextafter(limit, torch.tensor(float("inf"), dtype=torch.bfloat16))
+        codes = torch.tensor([[1, 1, 1, -1]], dtype=torch.int8).repeat(257, 32)
+        layer = self._load(
+            torch.nn.Linear(128, 257, bias=False), codes, limit.float(), dtype=torch.bfloat16, group_size=4
+        )
+        with PeakDeviceBytes(torch.device("cpu")) as scratch, torch.autocast("cpu", dtype=torch.bfloat16):
+            decoded = layer._dequantized_weight(torch.device("cpu"), torch.bfloat16)
+        torch.testing.assert_close(
+            decoded,
+            torch.tensor([[torch.finfo(torch.bfloat16).max, 0, 0, 0]], dtype=torch.bfloat16).repeat(257, 32),
+            rtol=0,
+            atol=0,
+        )
+        assert scratch.peak <= layer.dequant_transient_bytes(torch.bfloat16)
+        with pytest.raises(ValueError, match="finite.*after rotation"):
+            self._load(
+                torch.nn.Linear(128, 257, bias=False), codes, overflow.float(), dtype=torch.bfloat16, group_size=4
+            )
+
 
 class TestShapeOnlyInt8Loading:
     @staticmethod
@@ -817,7 +944,8 @@ class TestShapeOnlyInt8Loading:
                 split_int8_convrot_layers(sd, marker, torch.float32, model=model)
         assert model.layer is layer
 
-    def test_a_stripped_mixed_format_model_stays_on_meta_through_install(self, monkeypatch) -> None:
+    @pytest.mark.parametrize("int4_embedding", [False, True], ids=["int8-embedding", "int4-embedding"])
+    def test_a_stripped_model_stays_on_meta_through_install(self, int4_embedding: bool, monkeypatch) -> None:
         def fail_if_building_matrix(*_args, **_kwargs):
             pytest.fail("Shape-only install built a Hadamard matrix")
 
@@ -828,12 +956,16 @@ class TestShapeOnlyInt8Loading:
         sd = {
             "proj.weight": torch.empty(1, 2, dtype=torch.int8, device="meta"),
             "proj.weight_scale": torch.empty(1, device="meta"),
-            "embed.weight": torch.empty(1, 4, dtype=torch.int8, device="meta"),
+            "embed.weight": torch.empty(1, 2 if int4_embedding else 4, dtype=torch.int8, device="meta"),
             "embed.weight_scale": torch.empty((), device="meta"),
         }
         markers = {
             "proj": {"format": "convrot_w4a4", "convrot_groupsize": 4},
-            "embed": {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": 4},
+            "embed": {
+                "format": "int4_tensorwise" if int4_embedding else "int8_tensorwise",
+                "convrot": True,
+                "convrot_groupsize": 4,
+            },
         }
 
         install_int8_convrot_layers(

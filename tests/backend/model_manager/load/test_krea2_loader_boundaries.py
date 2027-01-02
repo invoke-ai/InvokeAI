@@ -530,8 +530,37 @@ def test_gguf_loader_validates_q8_cr_scale_in_the_configured_dtype(monkeypatch, 
     write_gguf(path, tensors, quant={"blocks.0.attn.wq.weight": q8_cr_marker(group_size=4)})
     loader, config = _gguf_driver(monkeypatch, path, _TinyNativeKrea2, compute_dtype=torch.bfloat16)
 
-    with pytest.raises(ValueError, match=r"transformer_blocks\.0\.attn\.to_q.*non-finite weight_scale.*bfloat16"):
+    with pytest.raises(
+        ValueError,
+        match=r"Krea-2 GGUF INT8 layer 'transformer_blocks\.0\.attn\.to_q'.*non-finite weight_scale.*bfloat16",
+    ):
         loader._load_from_gguf(config)
+
+
+def test_gguf_loader_reserves_before_decoding_a_suspect_rotation(monkeypatch, tmp_path) -> None:
+    from invokeai.backend.quantization import int8_convrot
+    from tests.fixtures.quantized_payloads import q8_cr_marker, write_gguf
+
+    width = _TinyNativeKrea2.WIDTH
+    tensors = {
+        **_native_block(width),
+        "blocks.0.attn.wq.weight": torch.ones(width, width, dtype=torch.int8),
+        "blocks.0.attn.wq.weight_scale": torch.tensor(1.5e38),
+    }
+    path = tmp_path / "krea2_q8_cr_suspect.gguf"
+    write_gguf(path, tensors, quant={"blocks.0.attn.wq.weight": q8_cr_marker(group_size=4)})
+    loader, config = _gguf_driver(monkeypatch, path, _TinyNativeKrea2)
+    reserve = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
+    loader._ram_cache = admission_cache(reserve)
+    decode = MagicMock(side_effect=AssertionError("rotation started before host admission"))
+    monkeypatch.setattr(int8_convrot, "build_regular_hadamard", decode)
+
+    with pytest.raises(MemoryError, match="Insufficient host memory"):
+        loader._load_from_gguf(config)
+
+    reserve.assert_called_once()
+    assert reserve.call_args.kwargs["host_bytes_needed"] > 0
+    decode.assert_not_called()
 
 
 def test_gguf_loader_keeps_a_q4_cr_layer_packed_through_the_native_rename(monkeypatch, tmp_path) -> None:

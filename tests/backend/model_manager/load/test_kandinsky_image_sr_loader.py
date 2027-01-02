@@ -106,6 +106,22 @@ def test_int8_convrot_installs_int8_linears_and_keeps_the_float32_tables(tmp_pat
     assert not any(buffer.is_meta for buffer in model.buffers())
 
 
+@pytest.mark.parametrize("device", ["cpu", "meta"], ids=["materialized", "header"])
+def test_a_complex_scale_names_the_kandinsky_transformer(device: str) -> None:
+    from invokeai.backend.kandinsky_image_sr.checkpoint import check_marked_layer
+
+    with pytest.raises(
+        ValueError,
+        match=rf"Kandinsky ImageSR INT8 layer '{QUERY}'.*requires a real weight_scale.*complex64",
+    ):
+        check_marked_layer(
+            QUERY,
+            UNROTATED,
+            torch.ones(4, 4, dtype=torch.int8, device=device),
+            torch.ones(4, dtype=torch.complex64, device=device),
+        )
+
+
 def test_int8_weight_without_a_marker_is_refused(tmp_path: Path) -> None:
     tensors = int8_state_dict()
     unmarked = sorted(quantizable_weights())[0].removesuffix(".weight")

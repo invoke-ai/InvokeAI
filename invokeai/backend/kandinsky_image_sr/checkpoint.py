@@ -143,7 +143,7 @@ def check_marked_layer(
         # A repack that stored the weight dense but left its marker would be multiplied by a scale it no longer needs.
         raise ValueError(f"'{path}' is marked {marker.get('format')} but its weight is {weight.dtype}, not int8.")
     if weight.dim() == 2:
-        layout = check_int8_layer_layout(path, marker, weight, scale)
+        layout = check_int8_layer_layout(path, marker, weight, scale, architecture="Kandinsky ImageSR")
         check_int8_rotation_width(path, layout, weight)
         return layout
     check_int8_scale_layout(path, weight, scale)

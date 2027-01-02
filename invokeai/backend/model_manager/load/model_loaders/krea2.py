@@ -979,7 +979,8 @@ class Krea2GGUFCheckpointModel(ModelLoader):
         # An `I8` tensor the metadata does not claim is still a GGMLTensor of dtype int8, and `gguf` has
         # no dequantizer for it: without this it fails on the first denoise step instead of here.
         # GGUF has no safetensors header: its quantization metadata already arrived as per-tensor markers.
-        reject_unmarked_int8_weights(sd, int8_markers, "Krea-2 GGUF", header_layers={})
+        architecture = "Krea-2 GGUF"
+        reject_unmarked_int8_weights(sd, int8_markers, architecture, header_layers={})
         # GGUF conversions use the native/ComfyUI compact key naming; remap to diffusers keys.
         key_map: dict[str, str] = {}
         if _is_native_krea2_format(sd):
@@ -998,9 +999,15 @@ class Krea2GGUFCheckpointModel(ModelLoader):
                 compute_dtype,
                 model=model,
                 skip_patterns=_model_declared_skip_patterns(model),
+                architecture=architecture,
             )
             swap_in_int8_linears(
-                model, sd, quantized, dtype=compute_dtype, reserve=self._ram_cache.memory_manager.admit_construction
+                model,
+                sd,
+                quantized,
+                dtype=compute_dtype,
+                reserve=self._ram_cache.memory_manager.admit_construction,
+                architecture=architecture,
             )
             self._logger.info(
                 packed_storage_line(

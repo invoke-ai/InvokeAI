@@ -680,6 +680,7 @@ class Int8ConvrotLinear(DequantizingLinear):
         self.convrot = convrot
         self.group_size = group_size
         self.full_precision_matmul = full_precision_matmul
+        self._portable_bf16_rotation = False
         self.register_buffer("weight", weight)
         self.register_buffer("weight_scale", weight_scale.to(torch.float32))
         if convrot:
@@ -710,6 +711,10 @@ class Int8ConvrotLinear(DequantizingLinear):
         # `_dequantize_fp16_rows`), so the fp16 decode runs in fp32 row chunks and casts once per chunk.
         if dtype is torch.float16:
             return _dequantize_fp16_rows(self.weight, self.weight_scale, self.convrot, self.group_size, device)
+        if self._portable_bf16_rotation and device.type == "cpu" and dtype is torch.bfloat16:
+            hadamard = shared_regular_hadamard(self.group_size, device, torch.float32)
+            scaled = _scale_weight_in_place(copy_weight_to_device(self.weight, device).to(dtype), self.weight_scale)
+            return _derotate_bf16_in_float32(scaled, hadamard)
         return _scale_and_derotate(
             copy_weight_to_device(self.weight, device).to(dtype=dtype), self.weight_scale, self.convrot, self.group_size
         )
@@ -759,7 +764,15 @@ class Int8ConvrotLinear(DequantizingLinear):
         ``2 * out_features`` rows at a time, so its int8 activation copy plus a streamed int8 weight stay below
         these two weights (see ``int8_matmul``).
         """
-        return 2 * self.out_features * self.in_features * compute_dtype.itemsize
+        elements = self.out_features * self.in_features
+        if self._portable_bf16_rotation and compute_dtype is torch.bfloat16:
+            # This estimate has no device argument, so include the portable CPU path's buffers and cold matrix.
+            itemsize = compute_dtype.itemsize + (2 + int(not self.weight.is_contiguous())) * torch.float32.itemsize
+            return max(
+                elements * itemsize + self.group_size**2 * torch.float32.itemsize,
+                _hadamard_build_peak_bytes(self.group_size),
+            )
+        return 2 * elements * compute_dtype.itemsize
 
     def extra_repr(self) -> str:
         return f"in_features={self.in_features}, out_features={self.out_features}, convrot={self.convrot}"
@@ -788,6 +801,11 @@ def _derotate_weight(weight: torch.Tensor, hadamard: torch.Tensor) -> torch.Tens
     out_features, in_features = weight.shape
     group_size = hadamard.shape[0]
     return (weight.view(out_features, in_features // group_size, group_size) @ hadamard).view(out_features, in_features)
+
+
+def _derotate_bf16_in_float32(weight: torch.Tensor, hadamard: torch.Tensor) -> torch.Tensor:
+    with torch.autocast(device_type="cpu", enabled=False):
+        return _derotate_weight(weight.float(), hadamard).to(torch.bfloat16)
 
 
 def _scale_weight_in_place(weight: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -1674,6 +1692,7 @@ def _check_packed_int8_values(
     dtype: torch.dtype,
     *,
     architecture: str,
+    autocast_dtype: torch.dtype | None = None,
 ) -> bool:
     """Check scaling and report whether a retained rotation needs an actual decode."""
     if not weight.numel():
@@ -1687,11 +1706,14 @@ def _check_packed_int8_values(
         torch.float64 if dtype is torch.float16 and scale.dim() and scale.dtype is torch.float64 else compute_dtype
     )
     # FP16 derotation operates on FP32 coefficients and can bring them into range before narrowing.
-    scaled_dtype = compute_dtype if layout.convrot else dtype
+    # Autocast narrows the already-scaled FP32 coefficients at the matmul.
+    scaled_dtype = autocast_dtype or (compute_dtype if layout.convrot else dtype)
     safe_scale = torch.finfo(scaled_dtype).max / 128
     # Each contribution has a Hadamard coefficient of magnitude 1/sqrt(group_size).
     # Bound all partial sums with headroom for rounding, including the final FP16 cast.
-    rotation_limit = torch.finfo(dtype).max / (2 * math.sqrt(layout.group_size)) if layout.convrot else math.inf
+    rotation_limit = (
+        torch.finfo(autocast_dtype or dtype).max / (2 * math.sqrt(layout.group_size)) if layout.convrot else math.inf
+    )
     needs_rotation = False
     per_row = scale.numel() != 1
     rows = weight.shape[0]
@@ -1737,16 +1759,19 @@ def _check_rotated_int8_values(
     reserve: HostMemoryReserver | None,
     *,
     architecture: str,
-) -> None:
+    autocast_dtype: torch.dtype | None = None,
+) -> bool:
     """Use the CPU runtime's operand shape for a suspect rotation without caching its matrix.
 
-    Accelerator GEMMs can accumulate in a different order. Use FP32 accumulation on Windows when a native
-    CPU BF16 GEMM may be unavailable, after scaling the codes in BF16 as the runtime does.
+    Report whether CPU runtime must share the portable Windows BF16 rotation used here. Native CPU BF16
+    GEMM can fault on Windows, and its summation order can differ near overflow even where it is available.
+    Accelerator GEMMs still follow their own summation order.
     """
     device = torch.device("cpu")
     float16_rows = dtype is torch.float16
-    windows_bf16 = dtype is torch.bfloat16 and sys.platform == "win32"
-    rotation_dtype = torch.float32 if float16_rows or windows_bf16 else dtype
+    output_dtype = autocast_dtype or dtype
+    windows_bf16 = output_dtype is torch.bfloat16 and sys.platform == "win32"
+    rotation_dtype = torch.float32 if float16_rows or windows_bf16 else output_dtype
     elements = weight.numel()
     if float16_rows:
         chunk_rows = max(1, min(weight.shape[0] // 8, DEQUANTIZE_ROWS_PER_PASS))
@@ -1756,16 +1781,22 @@ def _check_rotated_int8_values(
             chunk_itemsize = rotation_dtype.itemsize + 2 * torch.float64.itemsize
         decode_bytes = elements * dtype.itemsize + chunk_rows * weight.shape[1] * chunk_itemsize
     else:
-        decode_bytes = 2 * elements * rotation_dtype.itemsize + scale.numel() * dtype.itemsize
+        decode_bytes = 2 * elements * rotation_dtype.itemsize
         if windows_bf16:
-            decode_bytes += elements * dtype.itemsize
+            decode_bytes += elements * output_dtype.itemsize
+        if autocast_dtype is not None:
+            # Scaling is still FP32. Its result is released after the cast, before the GEMM.
+            decode_bytes = max(decode_bytes, elements * (dtype.itemsize + output_dtype.itemsize))
+        decode_bytes += scale.numel() * dtype.itemsize
     if not weight.is_contiguous():
         decode_bytes += elements * rotation_dtype.itemsize
     transfer_bytes = (weight.nbytes if weight.device != device else 0) + (scale.nbytes if scale.device != device else 0)
     peak = max(
         _hadamard_build_peak_bytes(group_size, rotation_dtype),
         group_size**2 * rotation_dtype.itemsize
-        + max(decode_bytes + transfer_bytes, elements * dtype.itemsize + finite_check_scratch_bytes(weight.shape)),
+        + max(
+            decode_bytes + transfer_bytes, elements * output_dtype.itemsize + finite_check_scratch_bytes(weight.shape)
+        ),
     )
     if reserve is not None:
         reserve_host_room(reserve, 0, peak)
@@ -1777,19 +1808,22 @@ def _check_rotated_int8_values(
         if float16_rows:
             decoded = _dequantize_fp16_rows(weight, scale, True, group_size, device, hadamard=hadamard)
         else:
-            scaled = _scale_weight_in_place(copy_weight_to_device(weight, device).to(dtype), scale)
-            decoded = _derotate_weight(scaled.to(rotation_dtype), hadamard).to(dtype)
+            scaled = _scale_weight_in_place(copy_weight_to_device(weight, device).to(dtype), scale).to(output_dtype)
+            decoded = (
+                _derotate_bf16_in_float32(scaled, hadamard) if windows_bf16 else _derotate_weight(scaled, hadamard)
+            )
             del scaled
         require_finite_dense_weight(
             decoded,
             architecture=architecture,
             path=path,
             source="int8 rotated",
-            dtype=dtype,
+            dtype=output_dtype,
             error_message=_invalid_int8_payload_message(
-                architecture, path, f"does not decode to finite {dtype} weights after rotation"
+                architecture, path, f"does not decode to finite {output_dtype} weights after rotation"
             ),
         )
+    return windows_bf16 and dtype is torch.bfloat16
 
 
 def swap_in_int8_linears(
@@ -1800,6 +1834,7 @@ def swap_in_int8_linears(
     dtype: torch.dtype | None = None,
     reserve: HostMemoryReserver | None = None,
     architecture: str = "checkpoint",
+    autocast_dtype: torch.dtype | None = None,
 ) -> None:
     """Replace each quantized ``nn.Linear`` with an ``Int8ConvrotLinear`` or, for a packed int4 marker, an
     ``Int4ConvrotLinear``, sized from the state dict.
@@ -1820,6 +1855,9 @@ def swap_in_int8_linears(
     split would have dequantized instead. Validate retained INT8 values in the requested compute dtype
     or, for callers building directly in that dtype, the replaced Linear's dtype. A wholly meta
     state dict for an empty model is checked for layout alone.
+
+    Supply ``autocast_dtype`` when autocast narrows FP32 matmul operands. The coefficients still
+    multiply in FP32 before that cast.
     """
     shape_only = _is_shape_only_state_dict(sd, model)
     for path, marker in quantized.items():
@@ -1865,11 +1903,19 @@ def swap_in_int8_linears(
                 full_precision_matmul=full_precision_matmul_hint(path, marker),
             )
             compute_dtype = dtype if dtype is not None else target.weight.dtype
+            matmul_cast = autocast_dtype if compute_dtype is torch.float32 else None
             if not shape_only and _check_packed_int8_values(
-                path, weight, scale, layout, compute_dtype, architecture=architecture
+                path, weight, scale, layout, compute_dtype, architecture=architecture, autocast_dtype=matmul_cast
             ):
-                _check_rotated_int8_values(
-                    path, weight, scale, layout.group_size, compute_dtype, reserve, architecture=architecture
+                layer._portable_bf16_rotation = _check_rotated_int8_values(
+                    path,
+                    weight,
+                    scale,
+                    layout.group_size,
+                    compute_dtype,
+                    reserve,
+                    architecture=architecture,
+                    autocast_dtype=matmul_cast,
                 )
         setattr(parent, attribute, layer)
 
