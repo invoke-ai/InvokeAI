@@ -135,6 +135,7 @@ describe('getLayerContextMenuLayout', () => {
         'rename',
         'fit-to-bbox',
         'flip(flip-horizontal,flip-vertical)',
+        'fit-frame-to-mask',
         'select-pixels',
         'add-noise',
         'add-denoise-limit',

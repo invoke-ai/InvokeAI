@@ -227,7 +227,7 @@ describe('buildWorkflowPreviewModel', () => {
     // The decoder feeds nothing; metadata and the primitives are helpers, never results.
     expect(marked('isResult')).toEqual(['decode']);
     expect(model.nodes.get('model')!.modelRequirements).toEqual([
-      { base: 'sdxl', kind: 'slot', label: 'SDXL checkpoint', modelType: 'main' },
+      { base: 'sdxl', kind: 'slot', label: 'SDXL checkpoint', modelTypes: ['main'] },
     ]);
     expect(model.nodes.get('denoise')!.modelRequirements).toEqual([]);
   });
@@ -360,7 +360,7 @@ describe('buildWorkflowPreviewModel', () => {
         id: 'field-model',
         isModelField: true,
         label: 'Model',
-        modelRequirements: [{ base: 'sdxl', kind: 'slot', label: 'SDXL checkpoint', modelType: 'main' }],
+        modelRequirements: [{ base: 'sdxl', kind: 'slot', label: 'SDXL checkpoint', modelTypes: ['main'] }],
         nodeId: 'model',
         nodeTitle: 'Main Model',
         value: null,

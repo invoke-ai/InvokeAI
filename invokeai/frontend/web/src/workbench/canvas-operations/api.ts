@@ -50,7 +50,9 @@ export type {
   ControlLayerIntentResult,
   FilterOperationSessionState,
   FilterSessionErrorCode,
+  ObjectDetectorRef,
   RetryControlDetectionResult,
+  SamDetectInput,
   SamInput,
   SamModel,
   SamSessionError,
@@ -96,5 +98,14 @@ export {
   type FilterParamSpec,
 } from './filterGraphs';
 export { readLastUsedFilterType, recordLastUsedFilterType } from './filterPreferences';
-export { buildSamGraph, documentToExportLocalSamInput, isSamDocumentInputValid, isSamInputValid } from './samGraph';
+export {
+  buildSamGraph,
+  DETECT_MAX_OBJECTS,
+  documentToExportLocalSamInput,
+  isSam3Detector,
+  isSamDocumentInputValid,
+  isSamInputValid,
+  toObjectDetectorRef,
+  usesExactOutline,
+} from './samGraph';
 export { isSamRunError } from './selectObjectSession';

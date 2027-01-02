@@ -1,8 +1,9 @@
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop */
+import type { ResolvedValues } from '@platform/core/resolvedValues';
 import type { CanvasNodeContract } from '@workbench/canvas-engine/contracts';
 import type { CanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import type { Project } from '@workbench/projectContracts';
-import type { WidgetViewProps } from '@workbench/widgetContracts';
+import type { WidgetTypeId, WidgetViewProps } from '@workbench/widgetContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
@@ -13,7 +14,7 @@ import { system } from '@theme/system';
 import { layerContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
-import { resolveWidgetValues } from '@workbench/widgetState';
+import { getResolvedProjectWidgetValues, resolveWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { createInstance } from 'i18next';
@@ -52,6 +53,15 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
     useSnapshot(
       (snapshot) =>
         select(resolveWidgetValues(snapshot.activeProject.widgetInstances[instanceId], snapshot.scopedDefaults)),
+      isEqual
+    ),
+  useWidgetValuesSelector: <T,>(
+    widgetId: WidgetTypeId,
+    select: (values: ResolvedValues) => T,
+    isEqual?: (a: T, b: T) => boolean
+  ) =>
+    useSnapshot(
+      (snapshot) => select(getResolvedProjectWidgetValues(snapshot.activeProject, widgetId, snapshot.scopedDefaults)),
       isEqual
     ),
   useWorkbenchCommands: () => store().commands,

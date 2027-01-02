@@ -282,6 +282,42 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 - A Diffusers `AutoencoderTiny` folder (for example the `madebyollin/taesdxl` repository as a whole) installs as a
   VAE and is not used for previews. Install the single file instead.
 
+## Object detection
+
+The **Detect Objects** workflow node finds objects in an image and returns their boxes and a mask. Install a detector as
+a Hugging Face folder.
+
+| Detector | Finds | Output | Folder | Single file, GGUF, quantized |
+|---|---|---|---|---|
+| D-FINE | the classes it was trained on | boxes | ✓ | ✗ |
+| RF-DETR | the classes it was trained on | boxes | ✓ | ✗ |
+| RF-DETR Seg | the classes it was trained on | boxes and outlines | ✓ | ✗ |
+| Grounding DINO | what the text in `labels` describes | boxes | ✓ | ✗ |
+| SAM 3 | what the text in `labels` names | boxes and outlines | ✓ | ✗ |
+
+The canvas uses the same detectors in **Select object** with **Detect**; see the [Canvas guide](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+
+- D-FINE and RF-DETR have fixed classes. `labels` takes their exact names, separated by commas, in any case; empty
+  means all classes. An unknown name is refused with the list of known ones. A name that itself contains a comma cannot
+  be picked on its own.
+- `tinylens/face-hand-person-detector-base`, a D-FINE model, finds faces, hands and people. With the prompt `face`,
+  Grounding DINO also reports animals; this model does so far less often. Its model card has no measurements for
+  drawings and anime. Models trained on COCO know `person`, but neither faces nor hands.
+- Grounding DINO runs one pass per term in `labels`, so more terms take longer. SAM 3 reads the image once, so each
+  further term adds much less time.
+- SAM 3 needs text in `labels`. It also finds small things, such as buttons and jewelry. An object that it finds under
+  two terms with the same outline is returned once, with the better score. For installing it, see [Segmentation](#segmentation).
+- Only RF-DETR Seg and SAM 3 give the outline of an object. With every other detector the mask is a filled rectangle. For an
+  exact mask, connect `bounding_boxes` to the **Segment Anything** node.
+- **Max Objects** keeps only that many objects, best score first (0 keeps all). With **Separate Masks** on, the node also returns one mask per object in `masks`, and the **Crop Masks** node cuts each of them to its painted area and saves it as an image.
+- A folder with quantized weights, without its processor files or without safetensors weights is refused with a message.
+  The `.pth` files of the `rfdetr` package are not supported.
+- The detectors among the starter models are Apache-2.0, apart from SAM 3 (see [Segmentation](#segmentation)). The RF-DETR detection models XL, 2XL, Atto, Femto and Pico are
+  under Roboflow's PML 1.0, and D-FINE models trained on Objects365 may carry that dataset's terms. Check the model page
+  before commercial use.
+- The **Grounding DINO (Text Prompt Object Detection)** node still works, but is deprecated and downloads its own copy of
+  the model on first use. The canvas' **Select object** with a **Prompt** still uses this node.
+
 ## Upscalers
 
 | Upscaler | Diffusers | Single file (bf16) | int8 | GGUF | TorchAO FP8 |
@@ -316,7 +352,7 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
 
 SAM 3 is the one segmentation model installed through the Model Manager; the Segment Anything 1 and 2 and Grounding
-DINO tools download their models on first use. The **Segment Anything 3** node in the workflow editor uses SAM 3. A
+DINO tools download their models on first use. The **Segment Anything 3** node in the workflow editor and [object detection](#object-detection) use SAM 3. A
 SAM 3 folder is recognized by its `config.json` (a `Sam3VideoModel` or `Sam3Model`) and is installed only when it also
 holds its processor and tokenizer files and every detector tensor, unquantized, in `model.safetensors` or in shards listed
 by `model.safetensors.index.json`. The video tracker's tensors in the same files are ignored. A folder without weights, such as the `facebook/sam3.1` repository, which ships only a

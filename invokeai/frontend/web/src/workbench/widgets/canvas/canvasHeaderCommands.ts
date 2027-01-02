@@ -56,10 +56,17 @@ const stepZoom = (engine: CanvasHeaderCommandEngine, direction: 1 | -1): void =>
   }
 };
 
-/** Commit one undoable bbox change; optionally refit afterward. Null bounds are a no-op. */
-export const applyFitBbox = (ctx: CanvasHeaderCommandContext, rect: Rect | null, refit: boolean): void => {
+export interface FitBboxCommitContext extends Pick<
+  CanvasHeaderCommandContext,
+  'document' | 'editingLocked' | 'reportStructuralCommit' | 't'
+> {
+  readonly engine: Pick<CanvasHeaderCommandEngine, 'layers'>;
+}
+
+/** Commit one undoable bbox change, reporting a refusal. Null bounds are a no-op. */
+export const commitFitBbox = (ctx: FitBboxCommitContext, rect: Rect | null): StructuralCommitResult | null => {
   if (ctx.editingLocked || !rect) {
-    return;
+    return null;
   }
   const result = ctx.engine.layers.commitStructural(
     ctx.t('widgets.canvas.commands.fitBbox'),
@@ -67,7 +74,12 @@ export const applyFitBbox = (ctx: CanvasHeaderCommandContext, rect: Rect | null,
     { bbox: ctx.document.bbox, type: 'setCanvasBbox' }
   );
   ctx.reportStructuralCommit(result);
-  if (refit && result.status === 'committed') {
+  return result;
+};
+
+/** The header's fit: the commit, then optionally refit the view. */
+export const applyFitBbox = (ctx: CanvasHeaderCommandContext, rect: Rect | null, refit: boolean): void => {
+  if (commitFitBbox(ctx, rect)?.status === 'committed' && refit) {
     ctx.engine.viewport.fitToView();
   }
 };

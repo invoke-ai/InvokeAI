@@ -45,6 +45,7 @@ import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { useLayerPanelState } from '@workbench/layerPanelState';
 import { useNotify } from '@workbench/useNotify';
+import { commitFitBbox } from '@workbench/widgets/canvas/canvasHeaderCommands';
 import {
   reportSelectLayerPixels,
   reportTransformRefusal,
@@ -55,10 +56,13 @@ import {
   useCanvasEngineRead,
   useLayerQuickSwitch,
 } from '@workbench/widgets/canvas/engineStoreHooks';
+import { computeFitBboxToMasks } from '@workbench/widgets/canvas/fitBbox';
+import { useFitFrameSettings } from '@workbench/widgets/canvas/useFitFrameSettings';
 import {
   describeNamedRefusal,
   reportLayerOperation,
   reportFlipLayer,
+  reportStructuralCommit,
   usePreparedCommit,
 } from '@workbench/widgets/canvas/useStructuralCommit';
 import { useActiveProjectId, useActiveProjectSelector } from '@workbench/WorkbenchContext';
@@ -100,6 +104,7 @@ import {
 } from './layerCommands';
 import {
   actionTargets,
+  fitFrameTargets,
   enabledToggleLabel,
   getLayerContextActions,
   type LayerConfigPatchKind,
@@ -620,6 +625,24 @@ const LayerMenu = ({
     }
   }, [engine, layer.id, layer.name, makeStatusError, notify, t]);
 
+  const { gridSize, maskBlur } = useFitFrameSettings();
+  const handleFitFrameToMask = useCallback(() => {
+    if (!engine) {
+      throw makeStatusError('not-ready');
+    }
+    const ids = fitFrameTargets({ document, layer, selectedIds });
+    commitFitBbox(
+      {
+        document,
+        editingLocked: documentEditingLocked,
+        engine,
+        reportStructuralCommit: (result) => reportStructuralCommit(result, notify.error, t),
+        t,
+      },
+      computeFitBboxToMasks(document, gridSize, maskBlur, ids)
+    );
+  }, [document, documentEditingLocked, engine, gridSize, layer, makeStatusError, maskBlur, notify, selectedIds, t]);
+
   const handleFitToBbox = useCallback(() => {
     const transform = fitLayerTransformToBbox(layer, bbox, documentRect);
     if (!transform) {
@@ -964,6 +987,7 @@ const LayerMenu = ({
       duplicate: handleDuplicate,
       extractMaskedArea: handleExtractMaskedArea,
       group: handleGroup,
+      fitFrameToMask: handleFitFrameToMask,
       fitToBbox: handleFitToBbox,
       flip: handleFlip,
       mergeDown: handleMerge,
@@ -1001,6 +1025,7 @@ const LayerMenu = ({
       handleDelete,
       handleDuplicate,
       handleExtractMaskedArea,
+      handleFitFrameToMask,
       handleFitToBbox,
       handleFlip,
       handleGroup,

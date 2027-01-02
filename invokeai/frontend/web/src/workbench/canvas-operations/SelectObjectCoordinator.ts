@@ -1,4 +1,9 @@
-import type { CommitGeneratedImageResult } from '@workbench/canvas-engine/api';
+import type {
+  CommitGeneratedImageResult,
+  CommitMaskImageResult,
+  CommitMaskImageResultOptions,
+  MaskImageResultTarget,
+} from '@workbench/canvas-engine/api';
 import type { RasterSurface } from '@workbench/canvas-engine/render/raster';
 import type { SaveSelectObjectSessionResult, SelectObjectSaveTarget } from '@workbench/canvas-operations/api';
 import type {
@@ -55,16 +60,37 @@ export const createSelectObjectOperationCoordinator = (
               includePoints: state.input.includePoints.map((point) => ({ ...point })),
               type: 'visual',
             }
-          : { prompt: state.input.prompt, type: 'prompt' },
+          : state.input.type === 'detect'
+            ? { ...state.input, labels: [...state.input.labels] }
+            : { prompt: state.input.prompt, type: 'prompt' },
       invert: state.invert,
       isolatedPreview: state.isolatedPreview,
       model: state.model,
+      objectCount: state.preview?.objects?.length ?? null,
       pointLabel,
+      separateObjects: state.separateObjects,
       sourceRect: startContext.sourceRect,
       status: commitOwner?.session === session ? 'committing' : state.status,
     });
     deps.invalidateOverlay();
   };
+
+  /**
+   * A detect input takes the installed detector: the default one while it has none, the current record of the one it
+   * names, and the default again once that one is uninstalled.
+   */
+  const fillDetector = (): void => {
+    const input = session?.getSnapshot().input;
+    if (input?.type !== 'detect') {
+      return;
+    }
+    const detector = deps.resolveDetector(input.detector);
+    if (detector !== input.detector) {
+      session?.update({ input: { ...input, detector } });
+    }
+  };
+
+  let modelsUnsubscribe: (() => void) | null = null;
 
   const revokeCommit = (): void => {
     commitToken += 1;
@@ -132,6 +158,8 @@ export const createSelectObjectOperationCoordinator = (
     unsubscribe = null;
     controllerUnsubscribe?.();
     controllerUnsubscribe = null;
+    modelsUnsubscribe?.();
+    modelsUnsubscribe = null;
     startContext = null;
     publishedGuard = null;
     pointLabel = 'include';
@@ -174,11 +202,77 @@ export const createSelectObjectOperationCoordinator = (
 
   const makeDurable = async (
     owner: CommitOwner,
-    callback: (imageName: string) => Promise<void>
+    callback: (imageName: string) => Promise<void>,
+    imageNames: readonly string[] = [owner.preview.image.imageName]
   ): Promise<{ status: 'ok' } | { status: 'failed'; message: string }> => {
     try {
-      await callback(owner.preview.image.imageName);
+      await Promise.all(imageNames.map((imageName) => callback(imageName)));
       return { status: 'ok' };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (finishCommit(owner)) {
+        owner.session.reportError({ code: 'commit-failed', detail: message });
+      }
+      return { message, status: 'failed' };
+    }
+  };
+
+  /** The mask images a result adds: one per detected object, or a single one for the whole selection. */
+  const maskImages = async (
+    preview: SelectObjectSessionPreview<RasterSurface>,
+    separate: boolean,
+    signal: AbortSignal
+  ): Promise<CommitMaskImageResultOptions['images']> => {
+    const [first, ...rest] = preview.objects ?? [];
+    if (first && (separate || rest.length === 0)) {
+      const toMask = ({ image, label, rect }: typeof first) => ({
+        image,
+        rect,
+        ...(separate && label ? { name: label } : {}),
+      });
+      return [toMask(first), ...rest.map(toMask)];
+    }
+    if (!first) {
+      return [{ image: preview.image, rect: preview.rect }];
+    }
+    // One mask for all objects still ends at its painted area, so fitting the frame to it means something.
+    const rect = rest.reduce((union, object) => {
+      const x = Math.min(union.x, object.rect.x);
+      const y = Math.min(union.y, object.rect.y);
+      return {
+        height: Math.max(union.y + union.height, object.rect.y + object.rect.height) - y,
+        width: Math.max(union.x + union.width, object.rect.x + object.rect.width) - x,
+        x,
+        y,
+      };
+    }, first.rect);
+    return [{ image: await deps.cropPreview(preview, rect, signal), rect }];
+  };
+
+  /** Makes the preview's masks durable and adds them; the owner is rechecked after every await. */
+  const commitMasks = async (
+    owner: CommitOwner,
+    target: MaskImageResultTarget,
+    durable: (imageName: string) => Promise<void>
+  ): Promise<CommitMaskImageResult | { status: 'failed'; message: string }> => {
+    const separate = owner.session.getSnapshot().separateObjects;
+    try {
+      const images = await maskImages(owner.preview, separate, owner.controller.signal);
+      if (!isOwnerCurrent(owner)) {
+        return { status: 'stale' };
+      }
+      const durability = await makeDurable(
+        owner,
+        durable,
+        images.map(({ image }) => image.imageName)
+      );
+      if (durability.status === 'failed') {
+        return durability;
+      }
+      if (!isOwnerCurrent(owner)) {
+        return { status: 'stale' };
+      }
+      return await deps.commitMask(owner.preview, images, target, owner.controller.signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (finishCommit(owner)) {
@@ -228,6 +322,7 @@ export const createSelectObjectOperationCoordinator = (
         operation,
       });
       const installed = session;
+      modelsUnsubscribe = deps.subscribeModels(fillDetector);
       unsubscribe = installed.subscribe(() => {
         if (
           commitOwner?.session === installed &&
@@ -269,6 +364,7 @@ export const createSelectObjectOperationCoordinator = (
         pointLabel = nextPointLabel;
       }
       session.update(sessionChanges);
+      fillDetector();
       syncStore();
       return 'updated';
     },
@@ -276,7 +372,7 @@ export const createSelectObjectOperationCoordinator = (
       invalidateCommit();
       return session?.process() ?? Promise.resolve('stale');
     },
-    apply: async (durable): Promise<CommitGeneratedImageResult> => {
+    apply: async (durable) => {
       const currentSession = session;
       const preview = currentPreview();
       if (!currentSession || !preview) {
@@ -290,22 +386,27 @@ export const createSelectObjectOperationCoordinator = (
         invalidateCommit();
         return { status: 'stale' };
       }
-      const durability = await makeDurable(owner, durable);
-      if (durability.status === 'failed') {
-        return durability;
-      }
-      if (!isOwnerCurrent(owner)) {
-        return { status: 'stale' };
-      }
-      let result: CommitGeneratedImageResult;
-      try {
-        result = await deps.commitGenerated(preview, { mode: 'replace', signal: owner.controller.signal });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (finishCommit(owner)) {
-          owner.session.reportError({ code: 'commit-failed', detail: message });
+      let result: CommitGeneratedImageResult | CommitMaskImageResult;
+      if (preview.objects) {
+        // Detect mode's main action adds the masks rather than replacing the layer.
+        result = await commitMasks(owner, 'inpaint_mask', durable);
+      } else {
+        const durability = await makeDurable(owner, durable);
+        if (durability.status === 'failed') {
+          return durability;
         }
-        return { message, status: 'failed' };
+        if (!isOwnerCurrent(owner)) {
+          return { status: 'stale' };
+        }
+        try {
+          result = await deps.commitGenerated(preview, { mode: 'replace', signal: owner.controller.signal });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (finishCommit(owner)) {
+            owner.session.reportError({ code: 'commit-failed', detail: message });
+          }
+          return { message, status: 'failed' };
+        }
       }
       if (!isOwnerCurrent(owner)) {
         return result;
@@ -345,28 +446,29 @@ export const createSelectObjectOperationCoordinator = (
         }
         return result;
       }
-      const durability = await makeDurable(owner, durable);
-      if (durability.status === 'failed') {
-        return durability;
-      }
-      if (!isOwnerCurrent(owner)) {
-        return { status: 'stale' };
-      }
       let result: SaveSelectObjectSessionResult;
-      try {
-        result =
-          target === 'raster' || target === 'control'
-            ? await deps.commitGenerated(preview, {
-                mode: target === 'raster' ? 'copy-raster' : 'copy-control',
-                signal: owner.controller.signal,
-              })
-            : await deps.commitMask(preview, target, owner.controller.signal);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (finishCommit(owner)) {
-          owner.session.reportError({ code: 'commit-failed', detail: message });
+      if (target !== 'raster' && target !== 'control') {
+        result = await commitMasks(owner, target, durable);
+      } else {
+        const durability = await makeDurable(owner, durable);
+        if (durability.status === 'failed') {
+          return durability;
         }
-        return { message, status: 'failed' };
+        if (!isOwnerCurrent(owner)) {
+          return { status: 'stale' };
+        }
+        try {
+          result = await deps.commitGenerated(preview, {
+            mode: target === 'raster' ? 'copy-raster' : 'copy-control',
+            signal: owner.controller.signal,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (finishCommit(owner)) {
+            owner.session.reportError({ code: 'commit-failed', detail: message });
+          }
+          return { message, status: 'failed' };
+        }
       }
       if (!isOwnerCurrent(owner)) {
         return result;

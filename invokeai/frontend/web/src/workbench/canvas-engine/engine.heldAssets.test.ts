@@ -253,12 +253,14 @@ const cases: HeldCase[] = [
     act: async ({ engine }) =>
       engine.layers.commitMaskImageResult({
         guard: await guardFor(engine, 'a'),
-        image: resultImage('mask-result.png'),
-        rect: resultRect,
+        images: [
+          { image: resultImage('mask-result.png'), rect: resultRect },
+          { image: resultImage('mask-result-2.png'), rect: resultRect },
+        ],
         target: 'inpaint_mask',
       }),
-    heldAfterOp: ['mask-result.png'],
-    heldAfterUndo: ['mask-result.png'],
+    heldAfterOp: ['mask-result.png', 'mask-result-2.png'],
+    heldAfterUndo: ['mask-result.png', 'mask-result-2.png'],
     layers: [imageLayer('a', 'original-mask-result.png')],
     name: 'mask result',
   },

@@ -72,8 +72,9 @@ const inspectUtilityEnqueueResult = (result: unknown) => {
 export type UtilityCompletedOutputReconciler = (
   itemIds: number[],
   outputNodeId?: string,
-  signal?: AbortSignal
-) => Promise<UtilityImageOutput | null>;
+  signal?: AbortSignal,
+  resultNodeIds?: readonly string[]
+) => Promise<(UtilityImageOutput & { results?: Record<string, unknown> }) | null>;
 
 export interface UtilityReconcileRetryPolicy {
   delayMs: number;
@@ -110,6 +111,8 @@ export interface RunUtilityGraphOptions {
   graph: QueueBackendGraph;
   /** Defaults to the first image-bearing completion for our origin. */
   outputNodeId?: string;
+  /** Nodes whose raw results are returned too; the run resolves only with all of them. */
+  resultNodeIds?: readonly string[];
   /** Raw listeners survive socket recreation; clears, bulk cancels or deletes and reconnects re-read the item. */
   hub: UtilityHub;
   enqueue?: UtilityEnqueue;
@@ -131,6 +134,8 @@ export interface UtilityGraphResult {
   imageName: string;
   origin: string;
   width: number;
+  /** Present when `resultNodeIds` was given: each node's raw result by node id. */
+  results?: Readonly<Record<string, unknown>>;
 }
 
 const extractImageOutput = (result: InvocationCompleteEvent['result'] | undefined): UtilityImageOutput | null => {
@@ -154,9 +159,18 @@ const extractImageOutput = (result: InvocationCompleteEvent['result'] | undefine
 export const reconcileUtilityCompletedOutput: UtilityCompletedOutputReconciler = async (
   itemIds,
   outputNodeId,
-  signal
+  signal,
+  resultNodeIds = []
 ) => {
   const owner = captureAccountScope();
+  let image: UtilityImageOutput | null = null;
+  const nodeResults: Record<string, unknown> = {};
+  const complete = () => {
+    if (!image || resultNodeIds.some((nodeId) => !(nodeId in nodeResults))) {
+      return null;
+    }
+    return resultNodeIds.length > 0 ? { ...image, results: nodeResults } : image;
+  };
   for (const itemId of itemIds) {
     if (!isAccountScopeCurrent(owner)) {
       throw new Error('Utility account scope expired.');
@@ -187,16 +201,21 @@ export const reconcileUtilityCompletedOutput: UtilityCompletedOutputReconciler =
     const results = item.session?.results ?? {};
     const preparedSourceMapping = item.session?.prepared_source_mapping ?? {};
     for (const [preparedNodeId, result] of Object.entries(results)) {
-      if (outputNodeId && (preparedSourceMapping[preparedNodeId] ?? preparedNodeId) !== outputNodeId) {
+      const nodeId = preparedSourceMapping[preparedNodeId] ?? preparedNodeId;
+      if (resultNodeIds.includes(nodeId)) {
+        nodeResults[nodeId] = result;
+      }
+      if (image || (outputNodeId && nodeId !== outputNodeId)) {
         continue;
       }
-      const output = extractImageOutput(result as InvocationCompleteEvent['result']);
-      if (output) {
-        return output;
-      }
-      if (outputNodeId) {
+      image = extractImageOutput(result as InvocationCompleteEvent['result']);
+      if (!image && outputNodeId) {
         throw new Error(`Queue item ${itemId} returned malformed output for node ${outputNodeId}.`);
       }
+    }
+    const output = complete();
+    if (output) {
+      return output;
     }
   }
   return null;
@@ -552,7 +571,7 @@ export const submitUtilityGraph = async (options: SubmitUtilityGraphOptions): Pr
 };
 
 export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<UtilityGraphResult> => {
-  const { graph, hub, outputNodeId, prepend, signal } = options;
+  const { graph, hub, outputNodeId, prepend, resultNodeIds, signal } = options;
   const owner = captureAccountScope();
   const enqueue = options.enqueue ?? enqueueUtility;
   const cancel = options.cancel ?? cancelQueueItems;
@@ -582,6 +601,14 @@ export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<Utilit
     const outputReads = new AbortController();
     const outputSignal = AbortSignal.any([owner.signal, outputReads.signal]);
     let capturedOutput: { height: number; imageName: string; width: number } | null = null;
+    const capturedResults: Record<string, unknown> = {};
+    /** The captured image with every requested result, or null while any of them is still missing. */
+    const completeCapture = (): Omit<UtilityGraphResult, 'origin'> | null => {
+      if (!capturedOutput || resultNodeIds?.some((nodeId) => !(nodeId in capturedResults))) {
+        return null;
+      }
+      return resultNodeIds ? { ...capturedOutput, results: capturedResults } : capturedOutput;
+    };
     let cancellationRequested = false;
     let cancellationStarted = false;
     let enqueueResult: { itemIds: number[]; enqueued: number } | null = null;
@@ -662,7 +689,7 @@ export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<Utilit
       }
     };
 
-    const settleResolve = (output: { height: number; imageName: string; width: number }): void => {
+    const settleResolve = (output: Omit<UtilityGraphResult, 'origin'>): void => {
       if (settled) {
         return;
       }
@@ -690,8 +717,9 @@ export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<Utilit
       ) {
         return;
       }
-      if (capturedOutput) {
-        settleResolve(capturedOutput);
+      const captured = completeCapture();
+      if (captured) {
+        settleResolve(captured);
         return;
       }
       reconciliationAttempts += 1;
@@ -716,14 +744,20 @@ export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<Utilit
         }
       };
       void Promise.resolve()
-        .then(() => (settled ? null : reconcileCompletedOutput(reconciliationItemIds, outputNodeId, outputSignal)))
+        .then(() => {
+          if (settled) {
+            return null;
+          }
+          return reconcileCompletedOutput(reconciliationItemIds, outputNodeId, outputSignal, resultNodeIds);
+        })
         .then((output) => {
           reconciliationInFlight = false;
           if (settled) {
             return;
           }
-          if (capturedOutput) {
-            settleResolve(capturedOutput);
+          const complete = completeCapture();
+          if (complete) {
+            settleResolve(complete);
           } else if (output) {
             settleResolve(output);
           } else if (reconciliationAttempts >= reconcileMaxAttempts) {
@@ -734,9 +768,10 @@ export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<Utilit
         })
         .catch((cause: unknown) => {
           reconciliationInFlight = false;
-          if (settled || capturedOutput) {
-            if (capturedOutput) {
-              settleResolve(capturedOutput);
+          const complete = completeCapture();
+          if (settled || complete) {
+            if (complete) {
+              settleResolve(complete);
             }
             return;
           }
@@ -783,15 +818,18 @@ export const runUtilityGraph = (options: RunUtilityGraphOptions): Promise<Utilit
           if (event.origin !== origin) {
             return;
           }
-          if (outputNodeId && event.invocation_source_id !== outputNodeId) {
-            return;
+          const isRequested = resultNodeIds?.includes(event.invocation_source_id) === true;
+          if (isRequested) {
+            capturedResults[event.invocation_source_id] = event.result;
           }
-          const output = extractImageOutput(event.result);
+          const isOutput = !outputNodeId || event.invocation_source_id === outputNodeId;
+          const output = isOutput ? extractImageOutput(event.result) : null;
           if (output) {
             capturedOutput = output;
-            if (completionReceived) {
-              settleResolve(output);
-            }
+          }
+          const complete = output || isRequested ? completeCapture() : null;
+          if (complete && completionReceived) {
+            settleResolve(complete);
           }
         })
       );

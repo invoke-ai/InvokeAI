@@ -18,6 +18,7 @@ import {
   type SamSessionErrorCode,
   type SamSessionSnapshot,
   type SelectObjectSaveTarget,
+  usesExactOutline,
 } from '@workbench/canvas-operations/api';
 import { patchWorkbenchPreferences } from '@workbench/settings/store';
 import { useSamSession } from '@workbench/widgets/canvas/engineStoreHooks';
@@ -30,6 +31,7 @@ import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OperationActions } from './OperationActions';
+import { SamDetectSettings } from './SamDetectSettings';
 
 export interface SamActionEligibility {
   canApply: boolean;
@@ -63,6 +65,7 @@ const SAM_ERROR_TRANSLATION_KEYS: Record<SamSessionErrorCode, string> = {
   locked: 'widgets.layers.selectObject.errorLocked',
   'no-output': 'widgets.layers.selectObject.errorNoOutput',
   'not-ready': 'widgets.layers.selectObject.errorNotReady',
+  'nothing-found': 'widgets.layers.selectObject.errorNothingFound',
   'output-dimension': 'widgets.layers.selectObject.errorOutputDimension',
   queue: 'widgets.layers.selectObject.errorQueue',
   reconcile: 'widgets.layers.selectObject.errorReconcile',
@@ -132,7 +135,7 @@ const PointCount = ({ children }: { children: string }) => (
   </Text>
 );
 
-/** What to select: points and a box drawn on the canvas, or a prompt; plus invert. */
+/** What to select: points and a box drawn on the canvas, a prompt, or detected objects; plus invert. */
 const SamInputSettings = ({ engine }: ToolFormProps) => {
   const { t } = useTranslation();
   const session = useSamSession(engine);
@@ -155,15 +158,27 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
     <>
       <PropertySegmentedRow
         disabled={disabled}
+        isContentSized
         label={t('widgets.layers.selectObject.mode')}
         options={[
           { label: t('widgets.layers.selectObject.visual'), value: 'visual' },
           { label: t('widgets.layers.selectObject.promptMode'), value: 'prompt' },
+          { label: t('widgets.layers.selectObject.detectMode'), value: 'detect' },
         ]}
         value={input.type}
         onValueChange={(inputType) => operations.updateSelectObjectSession({ inputType })}
       />
-      {input.type === 'prompt' ? (
+      {input.type === 'detect' ? (
+        <SamDetectSettings
+          disabled={disabled}
+          input={input}
+          objectCount={session.objectCount}
+          separateObjects={session.separateObjects}
+          onChange={(next) => operations.updateSelectObjectSession({ input: next })}
+          onSeparateObjectsChange={(separateObjects) => operations.updateSelectObjectSession({ separateObjects })}
+          onTextKeyDown={runOnEnter}
+        />
+      ) : input.type === 'prompt' ? (
         <PropertyControlRow label={t('widgets.layers.selectObject.prompt')} labelId={promptLabelId}>
           <Input
             aria-labelledby={promptLabelId}
@@ -223,12 +238,14 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
           </PropertyControlRow>
         </>
       )}
-      <PropertySwitchRow
-        checked={session.invert}
-        disabled={disabled}
-        label={t('widgets.layers.selectObject.invert')}
-        onCheckedChange={(invert) => operations.updateSelectObjectSession({ invert })}
-      />
+      {input.type === 'detect' ? null : (
+        <PropertySwitchRow
+          checked={session.invert}
+          disabled={disabled}
+          label={t('widgets.layers.selectObject.invert')}
+          onCheckedChange={(invert) => operations.updateSelectObjectSession({ invert })}
+        />
+      )}
     </>
   );
 };
@@ -255,41 +272,50 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
   const eligibility = getSamActionEligibility(session);
   const settingsLocked = !eligibility.canEditInputs;
   const processingLocked = settingsLocked || isSamProcessingStatus(session.status);
+  const isDetect = session.input.type === 'detect';
+  // Detection only uses Segment Anything while it traces outlines.
+  const usesSam = session.input.type !== 'detect' || usesExactOutline(session.input);
   return (
     <>
-      <PropertyControlRow label={t('widgets.layers.selectObject.model')} labelId={modelLabelId}>
-        <Select
-          collection={modelCollection}
+      {usesSam ? (
+        <PropertyControlRow label={t('widgets.layers.selectObject.model')} labelId={modelLabelId}>
+          <Select
+            collection={modelCollection}
+            disabled={processingLocked}
+            gridColumn="2 / -1"
+            ids={{ label: modelLabelId }}
+            value={[session.model]}
+            onValueChange={({ value }) => {
+              const model = value[0];
+              if (model === 'segment-anything-2-large' || model === 'segment-anything-huge') {
+                operations.updateSelectObjectSession({ model });
+              }
+            }}
+          />
+        </PropertyControlRow>
+      ) : null}
+      {isDetect ? null : (
+        <PropertySwitchRow
+          checked={session.applyPolygonRefinement}
           disabled={processingLocked}
-          gridColumn="2 / -1"
-          ids={{ label: modelLabelId }}
-          value={[session.model]}
-          onValueChange={({ value }) => {
-            const model = value[0];
-            if (model === 'segment-anything-2-large' || model === 'segment-anything-huge') {
-              operations.updateSelectObjectSession({ model });
-            }
-          }}
+          label={t('widgets.layers.selectObject.refine')}
+          onCheckedChange={(value) => toggleSamSetting(operations, 'applyPolygonRefinement', value)}
         />
-      </PropertyControlRow>
-      <PropertySwitchRow
-        checked={session.applyPolygonRefinement}
-        disabled={processingLocked}
-        label={t('widgets.layers.selectObject.refine')}
-        onCheckedChange={(value) => toggleSamSetting(operations, 'applyPolygonRefinement', value)}
-      />
+      )}
       <PropertySwitchRow
         checked={session.autoProcess}
         disabled={settingsLocked}
         label={t('widgets.layers.selectObject.autoProcess')}
         onCheckedChange={(value) => toggleSamSetting(operations, 'autoProcess', value)}
       />
-      <PropertySwitchRow
-        checked={session.isolatedPreview}
-        disabled={settingsLocked}
-        label={t('widgets.layers.selectObject.isolatedPreview')}
-        onCheckedChange={(value) => toggleSamSetting(operations, 'isolatedPreview', value)}
-      />
+      {isDetect ? null : (
+        <PropertySwitchRow
+          checked={session.isolatedPreview}
+          disabled={settingsLocked}
+          label={t('widgets.layers.selectObject.isolatedPreview')}
+          onCheckedChange={(value) => toggleSamSetting(operations, 'isolatedPreview', value)}
+        />
+      )}
     </>
   );
 };
@@ -300,12 +326,19 @@ const useSamStatus = (engine: ToolFormProps['engine']): OperationStatus | null =
   if (!session) {
     return null;
   }
-  const busyKey = getSamBusyTranslationKey(session.status);
+  const busyKey =
+    session.status === 'processing-sam' && session.input.type === 'detect'
+      ? 'widgets.layers.selectObject.statusProcessingDetect'
+      : getSamBusyTranslationKey(session.status);
+  // Finding nothing is an answer, not a failure.
+  const foundNothing = session.error?.code === 'nothing-found';
   return {
     busyText: busyKey ? t(busyKey) : null,
-    error: session.error
-      ? { detail: session.error.detail ?? null, text: t(getSamErrorTranslationKey(session.error.code)) }
-      : null,
+    notice: foundNothing ? t(getSamErrorTranslationKey('nothing-found')) : null,
+    error:
+      session.error && !foundNothing
+        ? { detail: session.error.detail ?? null, text: t(getSamErrorTranslationKey(session.error.code)) }
+        : null,
     source: t('widgets.layers.selectObject.sourceLayerLabel', {
       height: session.sourceRect.height,
       name: session.layerName,
@@ -324,8 +357,17 @@ const SamActions = ({ engine }: ToolFormProps) => {
     return null;
   }
   const eligibility = getSamActionEligibility(session);
+  const isDetect = session.input.type === 'detect';
   return (
     <OperationActions
+      // Detect mode's main action adds masks, and says how many.
+      applyLabel={
+        isDetect
+          ? t('widgets.layers.selectObject.addMasks', {
+              count: session.separateObjects ? (session.objectCount ?? 1) : 1,
+            })
+          : undefined
+      }
       applying={session.status === 'committing'}
       canApply={eligibility.canApply}
       canCancel={eligibility.canCancel}
@@ -336,7 +378,7 @@ const SamActions = ({ engine }: ToolFormProps) => {
           ? null
           : {
               disabled: !eligibility.canProcess,
-              label: t('widgets.layers.selectObject.findObject'),
+              label: t(isDetect ? 'widgets.layers.selectObject.findObjects' : 'widgets.layers.selectObject.findObject'),
               loading: isSamProcessingStatus(session.status),
               onRun: actions.process,
             }

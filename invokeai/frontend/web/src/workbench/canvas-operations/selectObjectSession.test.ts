@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SelectObjectSessionDeps } from './selectObjectSession';
 
-import { createSelectObjectSession } from './selectObjectSession';
+import { createSelectObjectSession, isSamRunError } from './selectObjectSession';
 
 const layer: CanvasRasterLayerContractV2 = {
   blendMode: 'normal',
@@ -337,6 +337,7 @@ describe('createSelectObjectSession', () => {
       model: 'segment-anything-2-large',
       preview: null,
       retrying: false,
+      separateObjects: true,
       sourceGuard: null,
       status: 'ready',
     });
@@ -399,5 +400,142 @@ describe('createSelectObjectSession', () => {
     await expect(pending).resolves.toBe('stale');
     expect(harness.deps.publishPreview).not.toHaveBeenCalled();
     expect(harness.unsubscribe).toHaveBeenCalledOnce();
+  });
+});
+
+describe('createSelectObjectSession in detect mode', () => {
+  const detector = {
+    base: 'any',
+    hash: 'h',
+    key: 'k',
+    labels: ['face', 'hand'],
+    name: 'Faces',
+    type: 'object_detector' as const,
+  };
+  const input = {
+    detector,
+    labels: ['face'],
+    outline: false,
+    scoreThreshold: 0.4,
+    text: '',
+    type: 'detect' as const,
+  };
+  const objects = (count: number) => ({
+    bounding_boxes: Array.from({ length: count }, () => ({ label: 'face', x_max: 4, x_min: 1, y_max: 4, y_min: 1 })),
+    collection: Array.from({ length: count }, (_, index) => ({ image_name: `object-${index}.png` })),
+  });
+  const detectHarness = (count = 2) =>
+    createHarness({
+      runGraph: vi.fn(() =>
+        Promise.resolve({
+          height: 12,
+          imageName: 'union.png',
+          results: { 'sam-objects': objects(count) },
+          width: 16,
+        })
+      ),
+    });
+
+  it('shows the preview over the image whatever the isolation setting says', async () => {
+    const harness = detectHarness();
+    harness.session.update({ input });
+
+    await expect(harness.session.process()).resolves.toBe('published');
+    expect(harness.session.getSnapshot().preview).toMatchObject({ isolated: false });
+    expect(harness.session.getSnapshot().preview?.objects).toHaveLength(2);
+    harness.session.update({ isolatedPreview: false });
+    harness.session.update({ isolatedPreview: true });
+    expect(harness.session.getSnapshot().preview).toMatchObject({ isolated: false });
+  });
+
+  it('does not detect again for settings the graph does not use, including one mask per object', async () => {
+    const harness = detectHarness();
+    harness.session.update({ input });
+    await harness.session.process();
+    const { preview } = harness.session.getSnapshot();
+
+    harness.session.update({ separateObjects: false });
+    harness.session.update({ invert: true });
+    harness.session.update({ model: 'segment-anything-huge' });
+    harness.session.update({ applyPolygonRefinement: true });
+
+    expect(harness.session.getSnapshot()).toMatchObject({ preview, separateObjects: false });
+    await expect(harness.session.process()).resolves.toBe('deduped');
+    expect(harness.deps.runGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps saying nothing was found through changes the run does not depend on', async () => {
+    const harness = detectHarness(0);
+    harness.session.update({ input });
+    await harness.session.process();
+
+    harness.session.update({ separateObjects: false });
+
+    expect(harness.session.getSnapshot()).toMatchObject({ error: { code: 'nothing-found' }, status: 'error' });
+    harness.session.update({ input: { ...input, scoreThreshold: 0.2 } });
+    expect(harness.session.getSnapshot()).toMatchObject({ error: null, status: 'ready' });
+  });
+
+  it('detects again for the Segment Anything model while outlines are on', async () => {
+    const harness = detectHarness();
+    harness.session.update({ input: { ...input, outline: true } });
+    await harness.session.process();
+
+    // Outlines are always refined, so the other modes' setting changes nothing here.
+    harness.session.update({ applyPolygonRefinement: true });
+    await expect(harness.session.process()).resolves.toBe('deduped');
+    harness.session.update({ model: 'segment-anything-huge' });
+
+    expect(harness.session.getSnapshot().preview).toBeNull();
+    await expect(harness.session.process()).resolves.toBe('published');
+    expect(harness.deps.runGraph).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores the Segment Anything model for SAM 3 with exact outlines still switched on', async () => {
+    const harness = detectHarness();
+    const sam3 = { ...detector, labels: null, type: 'sam3' as const };
+    harness.session.update({ input: { ...input, detector: sam3, outline: true, text: 'button' } });
+    await harness.session.process();
+
+    harness.session.update({ model: 'segment-anything-huge' });
+
+    await expect(harness.session.process()).resolves.toBe('deduped');
+    expect(harness.session.getSnapshot()).toMatchObject({ input: { outline: true } });
+  });
+
+  it('reports nothing found without a preview or a retry', async () => {
+    const harness = detectHarness(0);
+    harness.session.update({ input });
+
+    await expect(harness.session.process()).resolves.toBe('error');
+
+    expect(harness.session.getSnapshot()).toMatchObject({
+      error: { code: 'nothing-found' },
+      preview: null,
+      status: 'error',
+    });
+    expect(isSamRunError('nothing-found')).toBe(false);
+  });
+
+  it('keeps only the classes another detector has, and each mode its own input', () => {
+    const harness = detectHarness();
+    harness.session.update({ input: { ...input, labels: ['face', 'hand'] } });
+    harness.session.update({ input: { ...input, detector: { ...detector, key: 'k2', labels: ['Face'] } } });
+    expect(harness.session.getSnapshot().input).toMatchObject({ labels: ['Face'] });
+
+    harness.session.update({ inputType: 'prompt' });
+    harness.session.update({ inputType: 'detect' });
+    expect(harness.session.getSnapshot().input).toMatchObject({ detector: { key: 'k2' }, labels: ['Face'] });
+
+    harness.session.reset();
+    harness.session.update({ inputType: 'detect' });
+    expect(harness.session.getSnapshot().input).toEqual({
+      detector: null,
+      labels: [],
+      outline: false,
+      scoreThreshold: 0.4,
+      text: '',
+      type: 'detect',
+    });
   });
 });

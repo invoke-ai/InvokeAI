@@ -52,7 +52,7 @@ def test_polygon_refinement_keeps_non_empty_masks_when_one_mask_is_empty():
     square = torch.from_numpy(_square_mask()).bool()
     empty = torch.zeros_like(square)
 
-    refined = invocation._apply_polygon_refinement([square, empty, square.clone()])
+    refined = invocation._apply_polygon_refinement([square, empty, square.clone()], lambda: False)
 
     assert len(refined) == 3
     assert all(m.dtype == torch.bool and m.shape == square.shape for m in refined)

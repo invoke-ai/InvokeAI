@@ -34,15 +34,19 @@ const expandRectToGrid = (rect: Rect, gridSize: number): Rect => {
   return { height, width, x, y };
 };
 
-/** Union document bounds of enabled, renderable, nonempty layers matching predicate; return null when none qualify. */
+/**
+ * Union document bounds of renderable, nonempty layers matching predicate; null when none qualify. Layers switched off
+ * are left out unless asked for.
+ */
 export const unionRenderableBounds = (
   doc: CanvasDocumentContractV3,
-  predicate: (layer: CanvasLayerContract) => boolean
+  predicate: (layer: CanvasLayerContract) => boolean,
+  includeDisabled = false
 ): Rect | null => {
   let bounds: Rect | null = null;
   for (const leaf of compileDocumentLeaves(doc)) {
     const layer = leaf.layer;
-    if (!leaf.contributionEnabled || !isRenderableLayer(layer) || !predicate(layer)) {
+    if ((!includeDisabled && (!leaf.contributionEnabled || !isRenderableLayer(layer))) || !predicate(layer)) {
       continue;
     }
     const layerBounds = getSourceBounds(layer, doc);
@@ -64,13 +68,21 @@ export const computeFitBboxToLayers = (doc: CanvasDocumentContractV3, gridSize: 
   return isEmpty(fitted) ? null : fitted;
 };
 
-/** The outward-snapped frame around visible inpaint masks padded by `maskBlur` plus the margin, or null. */
+/**
+ * The outward-snapped frame around inpaint masks padded by `maskBlur` plus the margin, or null. Without `layerIds` it
+ * takes every mask in use; masks named there count even when switched off.
+ */
 export const computeFitBboxToMasks = (
   doc: CanvasDocumentContractV3,
   gridSize: number,
-  maskBlur: number
+  maskBlur: number,
+  layerIds?: ReadonlySet<string>
 ): Rect | null => {
-  const bounds = unionRenderableBounds(doc, (layer) => layer.type === 'inpaint_mask');
+  const bounds = unionRenderableBounds(
+    doc,
+    (layer) => layer.type === 'inpaint_mask' && (!layerIds || layerIds.has(layer.id)),
+    layerIds !== undefined
+  );
   if (!bounds) {
     return null;
   }

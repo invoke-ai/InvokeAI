@@ -105,11 +105,11 @@ def test_every_connection_the_panel_compiles_is_one_the_queue_will_accept(contra
     )
 
 
-# The number of architectures each panel supports (for utility: operations, i.e. Select Object visual and
-# prompt, one per control filter, PBR maps, transform resampling). A contract that silently stopped
+# The number of architectures each panel supports (for utility: operations, i.e. Select Object visual,
+# prompt and detect, one per control filter, PBR maps, transform resampling). A contract that silently stopped
 # being regenerated would make every assertion below vacuous, so the count is pinned: a new
 # architecture updates this number and the fixture in the same commit.
-SUPPORTED_BASE_COUNTS = {"generate": 19, "video": 3, "upscale": 9, "utility": 22}
+SUPPORTED_BASE_COUNTS = {"generate": 19, "video": 3, "upscale": 9, "utility": 23}
 
 # Floors separating "the fixture records literals" from "it records a fraction of them". Set just
 # under the current numbers (generate: 83 node types carrying 400 scalar values; video: 25 carrying
