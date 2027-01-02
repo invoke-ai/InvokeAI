@@ -1,7 +1,7 @@
 ---
 title: NVFP4 गणना
 description: योग्य हार्डवेयर पर समर्थित NVFP4 layers को native FP4 matrix multiplication से चलाएँ।
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 sidebar:
   order: 8
 ---
@@ -55,12 +55,13 @@ CPU architecture, PyTorch और CUDA तालिका से मेल खा
 या उससे नया है। ड्राइवर का वर्शन पुराना हो, उपलब्ध न हो या उसका फ़ॉर्मैट अमान्य हो, तो InvokeAI decoded weights
 इस्तेमाल करता है।
 
-**WSL2.** `nvfp4_compute: true` होने पर NVIDIA RTX Spark N1X (SM 12.1) aarch64 Linux guest में PyTorch का
-सुरक्षित `scaled_mm` पथ इस्तेमाल कर सकता है। इसके लिए Microsoft का standard WSL2 kernel, PyTorch
-`2.14.1+cu130` और CUDA 13.0 चाहिए। HIP runtime नहीं होना चाहिए। NVML में Windows host के driver का वही
-जाँचा गया वर्शन `621.47` दिखना चाहिए। दूसरे WSL2 कॉन्फ़िगरेशन, जिनमें desktop RTX 50 सीरीज़ और दूसरे
-driver वर्शन शामिल हैं, decoded weights इस्तेमाल करते हैं। WSL2 में Triton multiplication की ट्यून की गई
-प्रोफ़ाइल उपलब्ध नहीं हैं। जाँच की प्रक्रिया के लिए
+**WSL2.** `nvfp4_compute: true` होने पर PyTorch का सुरक्षित `scaled_mm` पथ aarch64 Linux guest में
+NVIDIA RTX Spark N1X (6144-कोर Blackwell RTX GPU, SM 12.1) या x86_64 Linux guest में desktop
+NVIDIA GeForce RTX 5090 (SM 12.0) के साथ उपलब्ध है। दोनों के लिए Microsoft के standard WSL2 kernel का
+वर्शन फ़ॉर्मैट, PyTorch `2.14.1+cu130` और CUDA 13.0 चाहिए। HIP runtime नहीं होना चाहिए। NVML में
+Windows host के driver का वही जाँचा गया वर्शन `621.47` दिखना चाहिए। दूसरे WSL2 कॉन्फ़िगरेशन decoded
+weights इस्तेमाल करते हैं। WSL2 में Triton multiplication की ट्यून की गई प्रोफ़ाइल इस्तेमाल नहीं होतीं।
+जाँच की प्रक्रिया के लिए
 [WSL2 पर desktop RTX 50 सीरीज़](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2) देखें।
 
 Invoke ने Linux और Windows ARM64 वाले Spark सिस्टम पर सीधे परीक्षण किए। x86_64 पर समुदाय ने SM 12.0 वाले दो कार्ड जाँचे।
@@ -153,6 +154,11 @@ InvokeAI पहले GPU पर एक छोटा multiplication आज़म
 ## मापे गए परिणाम
 
 **Windows 11 x64 पर RTX 5090 के साथ Z-Image Turbo।** Native NVFP4 का समय, छवि की समानता और checkpoint का आकार जानने के लिए [BF16, scaled FP8 और INT8 के साथ तुलना](/configuration/optimization/fp8-storage/#measured-configurations) देखें।
+
+**WSL2 पर RTX 5090 के साथ Z-Image Turbo।** 1024×1024 और 2048×2048 पर जाँचे गए प्रॉम्प्ट और रिज़ॉल्यूशन
+के चार अलग-अलग संयोजनों में से तीन में native और decoded NVFP4, दोनों मूल BF16 छवियों की तुलना में
+PSNR के 20 dB लक्ष्य तक नहीं पहुँचे।
+[पूरी छवि जनरेशन के परिणाम](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
 
 **Linux x86_64 पर RTX 5080 के साथ Z-Image Turbo।** असली चेकपॉइंट वेट और सिंथेटिक कंडीशनिंग के साथ छह
 प्रोफ़ाइल के आउटपुट और वॉर्मअप के बाद GPU मेमोरी का अधिकतम इस्तेमाल PyTorch के सुरक्षित पथ के बराबर रहे।

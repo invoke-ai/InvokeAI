@@ -1,7 +1,7 @@
 ---
 title: Qualify Triton NVFP4
 description: Compare the experimental Triton native NVFP4 strategy with the protected PyTorch strategy.
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 ---
 
 Run GPU qualification from the repository root on the exact Blackwell device and software stack you want to
@@ -206,11 +206,17 @@ limited exception to the held-out hardware requirement.
 
 ### Desktop RTX 50-series on WSL2
 
-Desktop RTX 50-series uses decoded NVFP4 in WSL2. To qualify protected PyTorch multiplication on one
-configuration, start with an idle x86-64 Windows host, an SM 12.0 GPU, and a Linux guest running the
-standard Microsoft WSL2 kernel. Its release must have three or four numeric components followed by
-`-microsoft-standard-WSL2`, as in `6.18.58.1-microsoft-standard-WSL2`. Use the Windows GPU driver exposed
-to WSL2. Run these commands in PowerShell on the Windows host and save their output.
+The desktop GeForce RTX 5090 (x86_64, SM 12.0) can use protected PyTorch NVFP4 in WSL2 on the
+[qualified guest and Windows driver](/configuration/optimization/nvfp4-compute/#native-eligibility).
+Other desktop WSL2 configurations use decoded weights. To verify a supported configuration or qualify
+an additional one, start with an idle x86-64 Windows host, one visible SM 12.0 GPU and a Linux guest with
+the standard Microsoft WSL2 kernel release format. The release must have three or four dot-separated ASCII
+decimal components followed by `-microsoft-standard-WSL2` (case-insensitive). The N1X and 5090 tests
+both used WSL `3.0.5.0` and kernel `6.18.58.1-microsoft-standard-WSL2`. Eligibility checks the kernel
+release format. The numeric release and the WSL package version are recorded for reproducibility.
+
+Use the Windows GPU driver exposed to WSL2. Run these commands in PowerShell on the host and save their
+output.
 
 ```powershell
 wsl.exe --version
@@ -236,14 +242,17 @@ from invokeai.backend.util.nvml import driver_version
 assert torch.cuda.device_count() == 1
 print(torch.cuda.get_device_properties(0))
 print("PyTorch", torch.__version__, torch.version.git_version)
-print("CUDA", torch.version.cuda, "HIP", torch.version.hip, "Triton", version("triton"))
+print("CUDA", torch.version.cuda, "HIP", torch.version.hip)
+print("torchvision", version("torchvision"), "Triton", version("triton"))
 print("InvokeAI NVML driver", driver_version())
 PY
 ```
 
 Check that the guest GPU identity matches the target, the distribution is registered as WSL version 2 and
-InvokeAI's NVML driver string matches the Windows host's `driver_version` exactly. Keep these readings with
-the results. Check the host for competing work before starting the GPU tests.
+InvokeAI's NVML driver string matches the Windows host's `driver_version` exactly. Keep these readings
+with the results. Check the host for competing work before starting the GPU tests. For a configuration
+already admitted by the release gate, go directly to the native qualifier below on the clean checkout.
+For a new configuration, run the two baseline controls on the clean checkout first.
 
 ```sh
 export PYTHONOPTIMIZE=0
@@ -255,19 +264,22 @@ CUDA_VISIBLE_DEVICES=0 INVOKEAI_NVFP4_QUALIFY=raw uv run --no-sync pytest -q -m 
 
 The decoded control requests native compute and verifies decoded linear with zero `aten::_scaled_mm_v2`
 calls on both streams. Raw mode repeats the control, then uses isolated raw launches to verify overlapping
-streams against independent expected values. Both modes leave production dispatch in place.
+streams against independent expected values. Both modes leave production dispatch in place. Stop if
+either control fails or the GPU resets or hangs. Qualification also requires the protected native,
+recovery and full-generation checks below.
 
-Use a separate disposable checkout or worktree at that revision for a local desktop candidate. In
-`invokeai/backend/quantization/torch_builds.py`, change the architecture and exact PyTorch and CUDA
-values in `is_wsl2_nvfp4_build()` to the recorded x86_64 Linux guest tuple. Keep the no-HIP and standard
-Microsoft WSL2 checks. In `invokeai/backend/quantization/nvfp4_capability.py`, replace the
-`_WSL2_N1X_DEVICE` tuple in that checkout with the exact device name reported by PyTorch, `(12, 0)`, and
-the corroborated Windows driver string. Keep the WSL Triton profile exclusion and all runtime safeguards.
-Save the patch with the result so others can reproduce the same local candidate.
+After both controls pass, use a separate disposable checkout or worktree at the same revision with its
+own locked environment. In `invokeai/backend/quantization/torch_builds.py`, replace just the `x86_64`
+entry in `_WSL2_NVFP4_DEVICE_PROFILES` with the exact device name reported by PyTorch, `(12, 0)` and the
+corroborated Windows host driver string. Keep the guest build check in `wsl2_nvfp4_device_for_build()`,
+the WSL Triton profile exclusion and all runtime safeguards. Save the local patch with the result so
+others can reproduce the candidate.
 
-Run these checks from the candidate's repository root with its locked environment.
+Run these checks from the repository root with assertions enabled, using the clean checkout for an
+already supported configuration or the disposable candidate for a new one.
 
 ```sh
+export PYTHONOPTIMIZE=0
 CUDA_VISIBLE_DEVICES=0 INVOKEAI_NVFP4_QUALIFY=native uv run --no-sync pytest -q -m slow -s \
   tests/backend/quantization/test_nvfp4_qualification.py
 CUDA_VISIBLE_DEVICES=0 uv run --no-sync pytest -q -m slow \
@@ -278,10 +290,11 @@ CUDA_VISIBLE_DEVICES='' uv run --no-sync pytest -q \
 ```
 
 Require the native qualifier to count the expected `aten::_scaled_mm_v2` calls, complete the first-use
-and residency checks, and decode with native compute off or on a secondary stream. Check real arithmetic
-and corruption detection in the device tests. The CPU tests exercise fallback and failure handling.
+and residency checks, and decode with native compute off or on a secondary stream. The separate raw
+overlap check also runs at the end of this qualifier. Check real arithmetic and corruption detection
+in the device tests. The CPU tests exercise fallback and failure handling.
 
-For a separate hardware recovery run, use `uv run --no-sync python` from the candidate checkout with the
+For a separate hardware recovery run, use `uv run --no-sync python` from the same checkout with the
 same CUDA device, inference mode and the default stream. Build a resident `NVFP4Linear` from the packed
 tensors and retain the independent dense weight from `nvfp4_signed_tensors("w", signs)` in
 `tests/fixtures/quantized_payloads.py`. Use a seeded 128×128 Boolean sign mask.
@@ -308,8 +321,10 @@ Rerun the native qualifier in a fresh process to verify recovery.
 Before proposing support, run a real local checkpoint through full generation with multiple fixed prompts
 and seeds. Use the same weights for decoded and native NVFP4, and include the original BF16 checkpoint
 where available. Fix precision, components, scheduler, resolution, step count and quality criteria before
-running. The [Family E2E runner](/development/guides/family-e2e/) rejects WSL2 because guest NVML lacks
-per-process GPU memory reporting.
+running. For Z-Image Turbo, compare 1024×1024 and 2048×2048 if both fit. Report image quality against
+the original BF16 images and differences between decoded and native at each size. The
+[Family E2E runner](/development/guides/family-e2e/) rejects WSL2 because guest NVML lacks per-process
+GPU memory reporting.
 
 In the isolated guest server's `invokeai.yaml`, set `node_cache_size: 0` to bypass cached invocation
 outputs. Run the same saved workflow through the ordinary queue for each arm, changing only the
@@ -322,11 +337,18 @@ and reserved bytes. Label any Windows `nvidia-smi` samples as adapter-wide.
 For a separate audit, wrap a warmed production denoise in [the installed-model trace](#trace-an-installed-model)
 on its execution thread and default CUDA stream. The trace uses CUDA events and counts completed native
 and decoded projections and fallback reasons. Verify zero tuned Triton multiplies. The trace requires
-completed native work. Use the decoded qualifier's ATen counts for the decoded control. For stronger
-backend evidence, capture an executed cuBLASLt matmul with both operands in FP4.
+completed native work. Use the native qualifier's opt-out ATen counts to verify decoded execution with
+native compute off on an admitted stack or local candidate. On the unmodified checkout for a new stack,
+the baseline decoded qualifier instead verifies that the release gate refuses native compute even when
+requested. For stronger backend evidence, capture an executed cuBLASLt matmul with both operands in FP4.
 
-Report passes, failures and skipped cases for that exact device and stack. Qualify new host drivers
-separately. The measured driver version is an exact match for the candidate.
+Report passes, failures, skipped cases and image quality misses for that exact device and stack. Include
+the revision, candidate diff if used, host and guest versions, test logs and workload settings with the
+images and measurements. Qualify new host drivers separately. The measured driver version is an exact
+match for the candidate. The linked WSL2 test used a disposable checkout of `bf369f7cef` with the N1X
+rule replaced by the exact RTX 5090 rule. The public summaries provide full-generation comparisons
+and report recovery status. They omit the raw Stage 2 recovery logs.
+[RTX 5090 Z-Image Turbo results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
 
 ### Targeted RTX 50-series sweep
 

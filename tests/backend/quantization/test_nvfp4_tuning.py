@@ -167,10 +167,38 @@ def gb10_build(monkeypatch, profiled_stack):
     return replace(context, identity=("NVIDIA GB10", "uuid"))
 
 
-def test_wsl2_does_not_inherit_linux_arm64_release_profiles(monkeypatch, gb10_build):
-    assert tuning._release_profiles()
-    monkeypatch.setattr(tuning.platform, "release", lambda: "6.18.58.1-microsoft-standard-WSL2")
-    monkeypatch.setattr(tuning, "_PROFILES", tuning._release_profiles())
+@pytest.mark.parametrize(
+    ("machine", "native_gpu", "native_sm", "native_driver"),
+    [
+        pytest.param("aarch64", "NVIDIA GB10", (12, 1), "580.178.04", id="spark-n1x"),
+        pytest.param("x86_64", "NVIDIA GeForce RTX 5090", (12, 0), "620.85.02", id="rtx-5090"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("release", "gpu_bridge"),
+    [
+        pytest.param("6.18.58.1-microsoft-standard-WSL2", False, id="standard"),
+        pytest.param("6.18.58.1-custom-WSL2", False, id="custom-marker"),
+        pytest.param("6.18.58.1-custom", True, id="dxg-only"),
+    ],
+)
+def test_wsl2_does_not_inherit_native_release_profiles(
+    monkeypatch, gb10_build, machine, native_gpu, native_sm, native_driver, release, gpu_bridge
+):
+    monkeypatch.setattr(tuning.platform, "machine", lambda: machine)
+    monkeypatch.setattr(tuning, "_device_identity", lambda _: pytest.fail("release profile check queried a device"))
+    native = replace(gb10_build, identity=(native_gpu, "uuid"), capability=native_sm, driver=native_driver)
+    native_profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", native_profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", native_profiles)
+    assert tuning.has_triton_profiles("single", context=native)
+    assert tuning.has_calibrated_qwen_group() is (machine == "aarch64")
+
+    monkeypatch.setattr(tuning.platform, "release", lambda: release)
+    monkeypatch.setattr(torch_builds, "_has_wsl_gpu_bridge", lambda: gpu_bridge)
+    wsl_profiles = tuning._release_profiles()
+    monkeypatch.setattr(tuning, "_RELEASE_PROFILES", wsl_profiles)
+    monkeypatch.setattr(tuning, "_PROFILES", wsl_profiles)
     assert not tuning.has_calibrated_qwen_group()
     assert not any(tuning.has_triton_profiles(stage) for stage in ("single", "group", "cross"))
 

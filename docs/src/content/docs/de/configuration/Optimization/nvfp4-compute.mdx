@@ -1,7 +1,7 @@
 ---
 title: NVFP4-Berechnung
 description: Unterstützte NVFP4-Schichten mit nativer FP4-Matrixmultiplikation ausführen, wenn qualifizierte Hardware verfügbar ist.
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 sidebar:
   order: 8
 ---
@@ -55,12 +55,14 @@ InvokeAI prüft zur Laufzeit, ob Betriebssystem, CPU-Architektur, PyTorch und CU
 und der Treiber mindestens die angegebene Version hat. Bei fehlender, fehlerhafter oder älterer Treiberversion
 verwendet InvokeAI dekodierte Gewichte.
 
-**WSL2.** Mit `nvfp4_compute: true` kann die NVIDIA RTX Spark N1X (SM 12.1) den abgesicherten PyTorch-Pfad
-`scaled_mm` in einem aarch64-Linux-Gast mit dem Microsoft-Standardkernel für WSL2, PyTorch `2.14.1+cu130`,
-CUDA 13.0 und ohne HIP-Laufzeit verwenden. NVML muss genau die qualifizierte Version `621.47` des
-Windows-Hosttreibers melden. Andere WSL2-Konfigurationen, darunter Desktop-GPUs der RTX-50-Serie und andere
-Treiberversionen, verwenden dekodierte Gewichte. Optimierte Triton-Multiplikationsprofile sind in WSL2 nicht
-verfügbar. Das Prüfverfahren steht unter [Desktop-GPUs der RTX-50-Serie in WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2).
+**WSL2.** Mit `nvfp4_compute: true` steht der abgesicherte PyTorch-Pfad `scaled_mm` in einem
+aarch64-Linux-Gast mit NVIDIA RTX Spark N1X (Blackwell-RTX-GPU mit 6144 Kernen, SM 12.1) oder in einem
+x86_64-Linux-Gast mit der Desktop-GPU NVIDIA GeForce RTX 5090 (SM 12.0) zur Verfügung. Beide
+Konfigurationen erfordern das Versionsformat des Microsoft-Standardkernels für WSL2, PyTorch
+`2.14.1+cu130`, CUDA 13.0 und keine HIP-Laufzeit. NVML muss genau die qualifizierte Version `621.47`
+des Windows-Hosttreibers melden. Andere WSL2-Konfigurationen verwenden dekodierte Gewichte. In WSL2
+kommen keine optimierten Triton-Multiplikationsprofile zum Einsatz.
+Das Prüfverfahren steht unter [Desktop-GPUs der RTX-50-Serie in WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2).
 
 Invoke hat Spark-Systeme mit Linux und Windows ARM64 direkt getestet. Unter x86_64 testete die Community zwei Karten mit SM 12.0.
 Beim [Linux-Test mit der RTX 5080](https://github.com/invoke-ai/InvokeAI/pull/10670#issuecomment-8112252935) kam ein temporäres Qualifikationsprofil zum Einsatz.
@@ -159,6 +161,11 @@ optionale Triton-Kompilierung können bei einer neuen Größe die erste Generier
 ## Gemessene Ergebnisse
 
 **Z-Image Turbo unter Windows 11 x64 mit der RTX 5090.** Der [Vergleich mit BF16, skaliertem FP8 und INT8](/configuration/optimization/fp8-storage/#measured-configurations) zeigt Laufzeiten, Bildähnlichkeit und Checkpoint-Größen für natives NVFP4.
+
+**Z-Image Turbo unter WSL2 mit der RTX 5090.** Natives und dekodiertes NVFP4 verfehlten in
+jeweils drei von vier Kombinationen aus Prompt und Auflösung den PSNR-Zielwert von 20 dB für die Ähnlichkeit
+mit den ursprünglichen BF16-Bildern. Getestet wurden 1024×1024 und 2048×2048.
+[Ergebnisse der vollständigen Bildgenerierung](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
 
 **Z-Image Turbo unter Linux x86_64 mit der RTX 5080.** Mit echten Checkpoint-Gewichten und synthetischer
 Konditionierung lieferten die sechs Profile dieselben Ausgaben und denselben GPU-Spitzenspeicher nach dem

@@ -1,7 +1,7 @@
 ---
 title: NVFP4 Compute
 description: Run supported NVFP4 transformer layers with native FP4 matrix multiplication when qualified hardware is available.
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 sidebar:
   order: 8
 ---
@@ -53,11 +53,12 @@ The table lists the requirements for protected native PyTorch `scaled_mm` on nat
 the OS, CPU architecture, PyTorch and CUDA match the table and that the driver meets or exceeds the listed
 minimum. InvokeAI uses decoded weights if the driver version is older, missing or malformed.
 
-**WSL2.** With `nvfp4_compute: true`, the NVIDIA RTX Spark N1X (SM 12.1) can use protected PyTorch
-`scaled_mm` in an aarch64 Linux guest with the standard Microsoft WSL2 kernel, PyTorch `2.14.1+cu130`,
-CUDA 13.0 and no HIP runtime. NVML must report the exact qualified Windows host driver `621.47`.
-Other WSL2 configurations, including desktop RTX 50-series and other driver versions, use decoded
-weights. Tuned Triton multiplication profiles are unavailable in WSL2.
+**WSL2.** With `nvfp4_compute: true`, protected PyTorch `scaled_mm` is available on an aarch64 Linux guest
+with the NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU, SM 12.1) or an x86_64 Linux guest with the
+desktop NVIDIA GeForce RTX 5090 (SM 12.0). Both require the standard Microsoft WSL2 kernel release
+format, PyTorch `2.14.1+cu130`, CUDA 13.0 and no HIP runtime. NVML must report the exact qualified
+Windows host driver `621.47`. Other WSL2 configurations use decoded weights. WSL2 uses no tuned
+Triton multiplication profiles.
 See [Desktop RTX 50-series on WSL2](/development/guides/qualify-nvfp4-triton/#desktop-rtx-50-series-on-wsl2)
 for the qualification procedure.
 
@@ -155,6 +156,10 @@ successful GPU test alone confirms native execution or a speedup. See
 ## Measured results
 
 **Z-Image Turbo on Windows 11 x64, RTX 5090.** See the [comparison with BF16, scaled FP8 and INT8](/configuration/optimization/fp8-storage/#measured-configurations) for native NVFP4 timings, image similarity and checkpoint sizes.
+
+**Z-Image Turbo on WSL2, RTX 5090.** Native and decoded NVFP4 each missed the 20 dB PSNR
+target against the original BF16 images in three of four distinct prompt and resolution cases at
+1024×1024 and 2048×2048. [Full generation results](https://github.com/invoke-ai/InvokeAI/pull/10801#issuecomment-8291598380)
 
 **Z-Image Turbo on Linux x86_64, RTX 5080.** With real checkpoint weights and synthetic conditioning,
 the six profiles matched protected PyTorch outputs and peak warm GPU memory with zero fallbacks.

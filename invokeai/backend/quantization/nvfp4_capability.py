@@ -14,9 +14,9 @@ from invokeai.backend.quantization.nvfp4_health import classify_scaled_mm_error
 from invokeai.backend.quantization.nvfp4_validation import NVFP4ValidationError, validate_nvfp4_output
 from invokeai.backend.quantization.torch_builds import (
     is_wsl,
-    is_wsl2_nvfp4_build,
     nvfp4_driver_comparison,
     nvfp4_driver_for_build,
+    wsl2_nvfp4_device_for_build,
 )
 from invokeai.backend.util import nvml
 from invokeai.backend.util.logging import InvokeAILogger
@@ -24,7 +24,6 @@ from invokeai.backend.util.oom import is_oom_error
 
 logger = InvokeAILogger.get_logger(__name__)
 _SERIAL = "single-device default stream"
-_WSL2_N1X_DEVICE = ("NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)", (12, 1), "621.47")
 
 
 @functools.cache
@@ -120,7 +119,7 @@ def _scaled_mm_v2_recipe() -> tuple[list[int], list[int]] | None:
 
 def safe_nvfp4_execution_context() -> bool:
     """The build gate alone. Each launch must also check the device, dtype and current stream."""
-    return nvfp4_driver_for_build() is not None or is_wsl2_nvfp4_build()
+    return nvfp4_driver_for_build() is not None or wsl2_nvfp4_device_for_build() is not None
 
 
 def _build_gate_reason() -> str | None:
@@ -130,7 +129,8 @@ def _build_gate_reason() -> str | None:
         return f"torch {torch.__version__} uses a shared device allocation for the FP4/FP8 scale product"
     if is_wsl():
         return (
-            f"the WSL2 guest on {platform.machine()} with torch {torch.__version__} (CUDA {torch.version.cuda}) "
+            f"the WSL2 guest on {platform.machine()} with kernel {platform.release()!r} and "
+            f"torch {torch.__version__} (CUDA {torch.version.cuda}) "
             "is unqualified for native NVFP4 (NVML reports the Windows host driver)"
         )
     return (
@@ -164,12 +164,16 @@ def _device_identity(device: torch.device) -> tuple[tuple[str, str], tuple[int, 
 
 def _device_stack_refusal(name: str, capability: tuple[int, int], driver: str | None) -> str | None:
     if is_wsl():
-        if (name, capability, driver) != _WSL2_N1X_DEVICE:
-            return (
-                f"WSL2 requires an RTX Spark N1X with SM 12.1 and Windows host driver {_WSL2_N1X_DEVICE[2]} "
-                f"(reported {driver})"
-            )
-        return None
+        expected = wsl2_nvfp4_device_for_build()
+        if expected is None:
+            return "the WSL2 guest build is unqualified for native NVFP4"
+        if (name, capability, driver) == expected:
+            return None
+        expected_name, (major, minor), expected_driver = expected
+        return (
+            f"WSL2 on {platform.machine()} requires {expected_name} with SM {major}.{minor} and "
+            f"Windows host driver {expected_driver} (reported {driver!r})"
+        )
     if capability[0] != 12:
         major, minor = capability
         return f"it needs compute capability 12.x (Blackwell), this GPU has {major}.{minor}"
