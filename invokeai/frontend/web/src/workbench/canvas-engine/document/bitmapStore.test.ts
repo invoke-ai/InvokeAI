@@ -211,6 +211,99 @@ describe('createBitmapStore', () => {
     h.store.dispose();
   });
 
+  it('shares an upload for identical pixels even if the first layer is discarded', async () => {
+    const uploaded = createDeferred<CanvasImageUploadResult>();
+    const uploadImage = vi.fn(() => uploaded.promise);
+    const h = createHarness({ uploadImage });
+
+    h.store.markLayerDirty(LAYER);
+    h.store.markLayerDirty('other');
+    const flush = h.store.flushPendingUploads();
+    await drainUntil(() => uploadImage.mock.calls.length > 0);
+    h.store.discardLayer(LAYER);
+    uploaded.resolve({ height: 10, imageName: 'shared', width: 10 });
+    await flush;
+
+    expect(uploadImage).toHaveBeenCalledOnce();
+    expect(h.dispatch).toHaveBeenCalledOnce();
+    expect(h.dispatch.mock.calls[0]?.[0]).toMatchObject({
+      id: 'other',
+      source: { bitmap: { imageName: 'shared' } },
+    });
+    h.store.dispose();
+  });
+
+  it('shares identical uploads across live layers but keeps each offset', async () => {
+    const h = createHarness();
+
+    h.store.markLayerDirty(LAYER);
+    const first = h.store.flushPendingUploads({ layerIds: [LAYER] });
+    h.setOffset({ x: 10, y: 20 });
+    h.store.markLayerDirty('other');
+    await Promise.all([first, h.store.flushPendingUploads()]);
+
+    expect(h.uploadImage).toHaveBeenCalledOnce();
+    expect(h.dispatch.mock.calls.map(([action]) => action)).toMatchObject([
+      { id: LAYER, source: { bitmap: { imageName: 'img-0' }, offset: { x: 0, y: 0 } } },
+      { id: 'other', source: { bitmap: { imageName: 'img-0' }, offset: { x: 10, y: 20 } } },
+    ]);
+    h.store.dispose();
+  });
+
+  it('lets each layer retry after a shared failure and reuses an earlier successful retry', async () => {
+    const retry = createDeferred<void>();
+    const sleep = vi.fn().mockResolvedValueOnce(undefined).mockReturnValueOnce(retry.promise);
+    const uploadImage = vi
+      .fn<() => Promise<CanvasImageUploadResult>>()
+      .mockRejectedValueOnce(new Error('temporary failure'))
+      .mockResolvedValue({ height: 10, imageName: 'retried', width: 10 });
+    const h = createHarness({ sleep, uploadImage });
+
+    h.store.markLayerDirty(LAYER);
+    h.store.markLayerDirty('other');
+    const flush = h.store.flushPendingUploads();
+    await drainUntil(() => h.dispatch.mock.calls.length === 1);
+    retry.resolve();
+    await flush;
+
+    expect(sleep).toHaveBeenCalledTimes(2);
+    expect(uploadImage).toHaveBeenCalledTimes(2);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    for (const [action] of h.dispatch.mock.calls) {
+      expect(action).toMatchObject({ source: { bitmap: { imageName: 'retried' } } });
+    }
+    h.store.dispose();
+  });
+
+  it('does not reuse a pending upload across reset or let it clear its replacement', async () => {
+    const old = createDeferred<CanvasImageUploadResult>();
+    const current = createDeferred<CanvasImageUploadResult>();
+    const uploadImage = vi.fn().mockReturnValueOnce(old.promise).mockReturnValue(current.promise);
+    const h = createHarness({ uploadImage });
+
+    h.store.markLayerDirty(LAYER);
+    const first = h.store.flushPendingUploads({ layerIds: [LAYER] });
+    await drainUntil(() => uploadImage.mock.calls.length === 1);
+    h.store.reset();
+    h.store.markLayerDirty('second');
+    const second = h.store.flushPendingUploads({ layerIds: ['second'] });
+    await drainUntil(() => uploadImage.mock.calls.length === 2);
+    old.resolve({ height: 10, imageName: 'old', width: 10 });
+    await first;
+    h.store.markLayerDirty('third');
+    const third = h.store.flushPendingUploads({ layerIds: ['third'] });
+    await drainUntil(() => uploadImage.mock.calls.length > 2);
+    current.resolve({ height: 10, imageName: 'current', width: 10 });
+    await Promise.all([second, third]);
+
+    expect(uploadImage).toHaveBeenCalledTimes(2);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    for (const [action] of h.dispatch.mock.calls) {
+      expect(action).toMatchObject({ source: { bitmap: { imageName: 'current' } } });
+    }
+    h.store.dispose();
+  });
+
   it('dispatches the content-rect offset alongside the bitmap ref (paint persistence round-trip)', async () => {
     const h = createHarness({ offset: { x: 40, y: 25 } });
 

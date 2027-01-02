@@ -133,6 +133,7 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
   const inFlight = new Map<string, Promise<void>>();
   const failureCounts = new Map<string, number>();
   const reportedStreaks = new Set<string>();
+  const uploadsByHash = new Map<string, Promise<CanvasImageUploadResult>>();
   const hashToImage = new Map<string, CanvasImageUploadResult>();
   const lastApplied = new Map<string, string>();
   const pendingClears = new Set<string>();
@@ -200,6 +201,7 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
   };
 
   const uploadWithRetry = async (
+    hash: string,
     blob: Blob,
     isCurrentGeneration: () => boolean
   ): Promise<CanvasImageUploadResult | null> => {
@@ -217,20 +219,33 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
           }
         }
       }
-      if (!isCurrentGeneration()) {
-        return null;
+      // Another layer can finish while this one waits to retry.
+      const cached = hashToImage.get(hash);
+      if (cached) {
+        return cached;
       }
+      // Share only the upload attempt. Each layer owns its generation and retry budget.
+      let upload = uploadsByHash.get(hash);
       try {
-        const result = await deps.uploadImage(blob);
+        if (!upload) {
+          upload = deps.uploadImage(blob);
+          uploadsByHash.set(hash, upload);
+        }
+        const result = await upload;
         if (!isCurrentGeneration()) {
           return null;
         }
+        rememberDedupe(hash, result);
         return result;
       } catch (error) {
         if (!isCurrentGeneration()) {
           return null;
         }
         lastError = error;
+      } finally {
+        if (uploadsByHash.get(hash) === upload) {
+          uploadsByHash.delete(hash);
+        }
       }
     }
     throw lastError ?? new Error('Canvas image upload failed');
@@ -374,7 +389,7 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
       touchDedupe(hash, result);
     } else {
       try {
-        const uploaded = await uploadWithRetry(blob, isCurrentGeneration);
+        const uploaded = await uploadWithRetry(hash, blob, isCurrentGeneration);
         if (!uploaded) {
           return;
         }
@@ -383,7 +398,6 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
         requeueFailure(error);
         return;
       }
-      rememberDedupe(hash, result);
     }
 
     if (!isCurrentGeneration()) {
@@ -658,6 +672,7 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
     pendingClears.clear();
     suspensions.clear();
     notifySuspensionWaiters();
+    uploadsByHash.clear();
     // Retain content-addressed `hashToImage`.
     lastApplied.clear();
     // A reused layer id must start with a closed circuit.
@@ -677,6 +692,7 @@ export const createBitmapStore = (deps: BitmapStoreDeps): BitmapStore => {
     suspensions.clear();
     notifySuspensionWaiters();
     inFlight.clear();
+    uploadsByHash.clear();
     hashToImage.clear();
     lastApplied.clear();
     layerGenerations.clear();
