@@ -24,11 +24,11 @@ from invokeai.app.invocations.text_encoder.ideogram4_text_encoder import Ideogra
 from invokeai.app.invocations.text_encoder.ltx2_text_encoder import LTX2TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.sd3_text_encoder import Sd3TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.z_image_text_encoder import ZImageTextEncoderInvocation
-from invokeai.backend.ltx2.text_conditioning import estimate_tower_working_memory
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
+from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 
 
 class _StopAtPatching(Exception):
@@ -45,11 +45,15 @@ class _LoadedModel:
         self.config = SimpleNamespace(format=model_format)
         self.compute_device = torch.device("cpu")
         self.working_mem_bytes: int | None = None
+        self.working_memory: WorkingMemoryEstimate | None = None
         self.stop_on_device = False
 
     @contextmanager
-    def model_on_device(self, working_mem_bytes: int | None = None):
+    def model_on_device(
+        self, working_mem_bytes: int | None = None, *, working_memory: WorkingMemoryEstimate | None = None
+    ):
         self.working_mem_bytes = working_mem_bytes
+        self.working_memory = working_memory
         if self.stop_on_device:
             raise _StopOnDevice
         yield (None, self.model)
@@ -277,14 +281,15 @@ def test_the_wan_node_reserves_a_gguf_encoders_dequant_transient(kind: str) -> N
         assert not encoder.working_mem_bytes
 
 
-@pytest.mark.parametrize("kind", ["gguf", "nvfp4", "dense"])
-def test_the_ltx2_tower_reserves_a_gguf_transient_on_top_of_its_estimate(kind: str) -> None:
-    """LTX-2 reserves its measured tower estimate for every build. It was measured on the int8 tower, so a
-    module-quantized tower's dequant transient is already in it (nvfp4 stands in here); only a GGUF tower,
-    which dequantizes through its weights instead, adds one on top."""
+@pytest.mark.parametrize("kind, weights", [("gguf", "gguf"), ("nvfp4", "int8"), ("dense", "int8")])
+def test_the_ltx2_tower_reserves_the_figure_measured_for_its_weights(kind: str, weights: str) -> None:
+    """LTX-2's tower is measured per kind of weights. The int8 tower's own dequant transient is in its figure, which
+    every build but GGUF reserves (nvfp4 stands in here for a module-quantized one); only a GGUF tower, which
+    dequantizes through its weights, adds its largest layer's on top."""
     model_format = ModelFormat.GGUFQuantized if kind == "gguf" else ModelFormat.Checkpoint
     tower = _LoadedModel(_encoder(kind), model_format)
     tower.stop_on_device = True
+    tower.compute_device = torch.device("mps")  # no device this test runs on, so the figure can only be the tower's
     context = MagicMock()
     context.models.load.side_effect = [tower, _LoadedModel(object())]
     node = LTX2TextEncoderInvocation.model_construct(
@@ -296,12 +301,15 @@ def test_the_ltx2_tower_reserves_a_gguf_transient_on_top_of_its_estimate(kind: s
     with pytest.raises(_StopOnDevice):
         node._encode_with_tower(context, ["a prompt"])
 
-    estimate = estimate_tower_working_memory(tower.model, 1024)
-    if kind == "gguf":
-        # At least the bfloat16 copy of the one packed 128x64 weight.
-        assert tower.working_mem_bytes is not None and tower.working_mem_bytes - estimate > 128 * 64 * 2
-    else:
-        assert tower.working_mem_bytes == estimate
+    reserved = tower.working_memory
+    assert reserved is not None
+    assert reserved.estimator == "ltx2.text_tower"
+    assert "conv_backend=mps" in reserved.source
+    assert reserved.features["weights"] == weights
+    # At least the bfloat16 copy of the one packed 128x64 weight.
+    dequant_bytes = reserved.features["dequant_bytes"]
+    assert isinstance(dequant_bytes, int)
+    assert dequant_bytes > 128 * 64 * 2 if kind == "gguf" else dequant_bytes == 0
 
 
 @pytest.mark.parametrize("node_name", ["flux_t5", "sd3_t5"])

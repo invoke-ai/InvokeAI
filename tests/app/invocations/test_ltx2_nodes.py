@@ -1726,7 +1726,7 @@ class _LoadedModel:
         self.compute_device = torch.device("cpu")
 
     @contextmanager
-    def model_on_device(self, working_mem_bytes: int | None = None):
+    def model_on_device(self, **_reservation: object):
         yield None, self.model
 
 
@@ -1768,3 +1768,41 @@ def test_the_prompt_node_lets_go_of_the_tower_before_it_loads_the_connectors(mon
     node.invoke(context)
 
     assert tower_alive_at_connector_load == [False]
+
+
+def test_the_prompt_node_lets_go_of_one_prompts_states_before_it_encodes_the_next(monkeypatch) -> None:
+    """One prompt's stacked states are 368 MiB. Held on the device while the next prompt encodes, they come on top of
+    that forward's own, and the tower's reservation does not cover them."""
+    from invokeai.app.invocations.model import LTX2TextEncoderField
+
+    class OnDevice:
+        """A tensor on the device: `cpu()` copies it instead of returning it."""
+
+        def cpu(self) -> torch.Tensor:
+            return torch.zeros(1)
+
+    encoded: list[weakref.ref] = []
+    alive_at_encode: list[int] = []
+
+    def encode(*_args: object, **_kwargs: object) -> tuple[OnDevice, OnDevice]:
+        gc.collect()
+        alive_at_encode.append(sum(ref() is not None for ref in encoded))
+        states, mask = OnDevice(), OnDevice()
+        encoded.extend((weakref.ref(states), weakref.ref(mask)))
+        return states, mask
+
+    monkeypatch.setattr(ltx2_text_encoder, "encode_hidden_states", encode)
+    context = _context()
+    context.models.load.side_effect = lambda _identifier: _LoadedModel(torch.nn.Linear(1, 1))
+    node = ltx2_text_encoder.LTX2TextEncoderInvocation(
+        id="prompt",
+        prompt="a cat",
+        text_encoder=LTX2TextEncoderField(
+            tokenizer=_identifier("tokenizer"),
+            text_encoder=_identifier("text_encoder"),
+            connectors=_identifier("connectors"),
+        ),
+    )
+
+    assert len(node._encode_with_tower(context, ["a cat", "blurry"])) == 2
+    assert alive_at_encode == [0, 0]

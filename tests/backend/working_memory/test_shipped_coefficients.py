@@ -86,10 +86,11 @@ OUT_OF_FIT = {
         "demand_peak",
     ): 5,
     ((), "AMD Radeon Pro W7900 Dual Slot (gfx1100)", "demand_peak"): 1,
-    ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 16 + 40 + 35,
+    ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 16 + 40 + 35 + 2,
     ((("allocator", "cudaMallocAsync"), ("conv_backend", "cudnn")), "NVIDIA GeForce RTX 4090", "demand_peak"): 15
     + 40
-    + 35,
+    + 35
+    + 2,
     ((("allocator", "native"), ("conv_backend", "cudnn")), "NVIDIA RTX 6000 Ada Generation", "demand_peak"): 12,
     (
         (("allocator", "cudaMallocAsync"), ("conv_backend", "cudnn")),
@@ -100,12 +101,12 @@ OUT_OF_FIT = {
         (("allocator", "native"), ("conv_backend", "miopen"), ("os", "windows")),
         "AMD Radeon RX 9060 XT (gfx1200)",
         "demand_peak",
-    ): 15 + 14,
+    ): 15 + 14 + 2,
     (
         (("allocator", "expandable"), ("conv_backend", "miopen"), ("os", "windows")),
         "AMD Radeon RX 9060 XT (gfx1200)",
         "demand_peak",
-    ): 16 + 14,
+    ): 16 + 14 + 2,
 }
 """The out-of-fit points by platform, device and method: the six CUDA forced-math-kernel decodes and encodes, which
 check the score-matrix term, the FLUX.3 and Krea-2 denoise checks, and the Wan denoise's 4-block forward on the W7900,
@@ -124,6 +125,9 @@ which check that the SDPA lines cover a SageAttention denoise.
 
 The Qwen-Image checks are, per platform, the real model's forwards (the 2511 Q4_K_M GGUF on every card, the fp8 build
 on the RTX 4090), their long captions, the random-weight long captions and the 4-block forward.
+
+The LTX-2 text tower's checks are, per platform, the Q4_K_M and Q5_K_M GGUF towers, whose demand includes the dequantized
+copy the estimate prices by quantization type.
 
 A point that leaves the fit needs an edit here."""
 

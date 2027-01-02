@@ -1,0 +1,328 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "values": {
+        "k_int8": 1405091840.0,
+        "b_int8": 0.0,
+        "k_gguf": 1169162240.0,
+        "b_gguf": 0.0
+      },
+      "stand_ins": [
+        "b_gguf",
+        "b_int8",
+        "k_gguf",
+        "k_int8"
+      ],
+      "provenance": "Declared stand-ins: every prompt is padded to the same length, so no size spans a fit. Each value is a demand with a margin of 5 %, rounded up to a whole MiB: the int8 tower's 1276 MiB, and for GGUF the larger of what the Q4_K_M and the Q5_K_M tower demanded above the estimate's `dequant_transient`, 1047 MiB (1374 and 1458 MiB in all). RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (the native allocator), 2027-01-02. The GGUF value is raised to where a F16 tower, whose dequantized copy is the smallest (225 MiB), reserves what the int8 one does. With the math attention kernel forced the int8 tower demanded no more (1220 MiB): the stacked states set the peak, not a score matrix. A bf16 tower, partly resident, demanded no more than the int8 one (1254 MiB)."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "values": {
+        "k_int8": 2051014656.0,
+        "b_int8": 0.0,
+        "k_gguf": 2597322752.0,
+        "b_gguf": 0.0
+      },
+      "stand_ins": [
+        "b_gguf",
+        "b_int8",
+        "k_gguf",
+        "k_int8"
+      ],
+      "provenance": "Declared stand-ins: every prompt is padded to the same length, so no size spans a fit. Each value is a demand with a margin of 10 %, rounded up to a whole MiB: the int8 tower's 1778 MiB, and for GGUF the larger of what the Q4_K_M and the Q5_K_M tower demanded above the estimate's `dequant_transient`, 2251 MiB (2578 and 2674 MiB in all). RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync, 2027-01-02. A bf16 tower, partly resident, demanded no more than the int8 one (1170 MiB). The GGUF towers' tensors take no more than under the native allocator (743 and 832 MiB allocated); the rest is the driver's pool, which the model cache trims at the next lock where the card is full. What the pool takes differs between runs of the same configuration, by up to 238 MiB, hence the larger margin. Partly resident, the int8 tower demanded up to 1778 MiB against 1234 fully resident."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "values": {
+        "k_int8": 1222639616.0,
+        "b_int8": 0.0,
+        "k_gguf": 986710016.0,
+        "b_gguf": 0.0
+      },
+      "stand_ins": [
+        "b_gguf",
+        "b_int8",
+        "k_gguf",
+        "k_int8"
+      ],
+      "provenance": "Declared stand-ins: every prompt is padded to the same length, so no size spans a fit. Each value is a demand with a margin of 5 %, rounded up to a whole MiB: the int8 tower's 1110 MiB, and for GGUF the larger of what the Q4_K_M and the Q5_K_M tower demanded above the estimate's `dequant_transient`, 800 MiB (1127 and 1227 MiB in all). RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True, 2027-01-02. The GGUF value is raised to where a F16 tower, whose dequantized copy is the smallest (225 MiB), reserves what the int8 one does."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "values": {
+        "k_int8": 1574961152.0,
+        "b_int8": 0.0,
+        "k_gguf": 1366294528.0,
+        "b_gguf": 0.0
+      },
+      "stand_ins": [
+        "b_gguf",
+        "b_int8",
+        "k_gguf",
+        "k_int8"
+      ],
+      "provenance": "Declared stand-ins: every prompt is padded to the same length, so no size spans a fit. Each value is a demand with a margin of 5 %, rounded up to a whole MiB: the int8 tower's 1430 MiB, and for GGUF the larger of what the Q4_K_M and the Q5_K_M tower demanded above the estimate's `dequant_transient`, 1240 MiB (1567 and 1680 MiB in all). RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (the native allocator), 2027-01-02."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native"
+      },
+      "values": {
+        "k_int8": 1793064960.0,
+        "b_int8": 0.0,
+        "k_gguf": 1584398336.0,
+        "b_gguf": 0.0
+      },
+      "stand_ins": [
+        "b_gguf",
+        "b_int8",
+        "k_gguf",
+        "k_int8"
+      ],
+      "provenance": "Every OS but Windows, which has its own entry. Declared stand-ins, not measured: the int8 tower peaked at 1.92 GiB of reserved memory on a Radeon Pro W7900 (gfx1100) while the encode still built a 0.33 GiB KV cache; the value is that figure without the cache, 1628 MiB, with a margin of 5 %, rounded up to a whole MiB. Whether that run also held the first prompt's states (368 MiB), which the node has since released, is not recorded, so the value may be that much too high. The GGUF value is the int8 one's distance to it under the same allocator on Windows."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "weights": "int8",
+        "dequant_bytes": 0
+      },
+      "measured_bytes": 1337982976,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "2027-01-02: RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (the native allocator). LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, the released int8 encoder, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1276 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1266 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 342835200
+      },
+      "measured_bytes": 1440743424,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "2027-01-02: RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (the native allocator). LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q4_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1374 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1372 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "native"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 468172800
+      },
+      "measured_bytes": 1528823808,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "2027-01-02: RTX 4090, torch 2.13.0+cu130, Windows, no allocator configuration (the native allocator). LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q5_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1458 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1458 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "weights": "int8",
+        "dequant_bytes": 0
+      },
+      "measured_bytes": 1864368128,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "2027-01-02: RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync. LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, the released int8 encoder, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1234 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (13: 1266 to 1778 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 342835200
+      },
+      "measured_bytes": 2703228928,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "2027-01-02: RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync. LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q4_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (2: 2578 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (2: 1874 to 2066 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "cudnn",
+        "allocator": "cudaMallocAsync"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 468172800
+      },
+      "measured_bytes": 2803892224,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 4090",
+      "provenance": "2027-01-02: RTX 4090, torch 2.13.0+cu130, Windows, PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync. LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q5_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (2: 2674 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1394 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "weights": "int8",
+        "dequant_bytes": 0
+      },
+      "measured_bytes": 1163919360,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "2027-01-02: RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True. LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, the released int8 encoder, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1108 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (2: 1110 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry. Both include what the driver maps at a process's first kernel: 119 MiB, measured with a small matmul before the fully resident window, since the 258 MiB which that kernel also keeps in shared memory, at every prompt length, would void the window as a spill."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 342835200
+      },
+      "measured_bytes": 1181745152,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "2027-01-02: RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True. LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q4_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1086 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1127 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry. Both include what the driver maps at a process's first kernel: 119 MiB, measured with a small matmul before the fully resident window, since the 258 MiB which that kernel also keeps in shared memory, at every prompt length, would void the window as a spill.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "expandable",
+        "os": "windows"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 468172800
+      },
+      "measured_bytes": 1286602752,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "2027-01-02: RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True. LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q5_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1166 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1227 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry. Both include what the driver maps at a process's first kernel: 119 MiB, measured with a small matmul before the fully resident window, since the 258 MiB which that kernel also keeps in shared memory, at every prompt length, would void the window as a spill.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "weights": "int8",
+        "dequant_bytes": 0
+      },
+      "measured_bytes": 1499463680,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "2027-01-02: RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (the native allocator). LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, the released int8 encoder, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1428 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1430 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry. Both include what the driver maps at a process's first kernel: 119 MiB, measured with a small matmul before the fully resident window, since the 258 MiB which that kernel also keeps in shared memory, at every prompt length, would void the window as a spill."
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 342835200
+      },
+      "measured_bytes": 1643118592,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "2027-01-02: RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (the native allocator). LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q4_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1482 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1567 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry. Both include what the driver maps at a process's first kernel: 119 MiB, measured with a small matmul before the fully resident window, since the 258 MiB which that kernel also keeps in shared memory, at every prompt length, would void the window as a spill.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    },
+    {
+      "estimator": "ltx2.text_tower",
+      "version": 1,
+      "platform": {
+        "conv_backend": "miopen",
+        "allocator": "native",
+        "os": "windows"
+      },
+      "features": {
+        "weights": "gguf",
+        "dequant_bytes": 468172800
+      },
+      "measured_bytes": 1761673216,
+      "method": "demand_peak",
+      "device": "AMD Radeon RX 9060 XT (gfx1200)",
+      "provenance": "2027-01-02: RX 9060 XT (gfx1200), torch 2.13.0+rocm10.1.0 (HIP 7.16.26385), Windows, ROCm SDPA guard installed, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False (the native allocator). LTX2TextEncoderInvocation._encode_with_tower on a prompt and the default negative prompt, 1024 tokens each, no KV cache, a Q5_K_M GGUF, with the server's runtime, one fresh process per run, the larger of its first and a later encode. demand_peak: the largest of fully resident runs (1: 1680 MiB, the driver, reserved and allocated peak over the resident weights) and partly resident ones (1: 1651 MiB, the driver's peak over its usage once the model cache had placed the weights, the rest streaming from RAM). No failed allocation or allocator retry. Both include what the driver maps at a process's first kernel: 119 MiB, measured with a small matmul before the fully resident window, since the 258 MiB which that kernel also keeps in shared memory, at every prompt length, would void the window as a spill.",
+      "in_fit": false,
+      "max_ratio": 1.2
+    }
+  ]
+}
