@@ -8,6 +8,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.layers.region_masked_layer_patch import RegionMaskedLayerPatch
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_DTYPE,
     dequantize_generated_fp8_weight,
@@ -23,18 +24,48 @@ from invokeai.backend.util.cast_to_device import cast_to_device
 
 def linear_lora_forward(input: torch.Tensor, lora_layer: LoRALayer, lora_weight: float) -> torch.Tensor:
     """An optimized implementation of the residual calculation for a sidecar linear LoRALayer."""
+    # As in merging: factors saved for a 1x1 convolution have two trailing dimensions.
+    up, mid, down = (
+        None if factor is None else factor.reshape(factor.shape[0], -1) if factor.ndim == 4 else factor
+        for factor in (lora_layer.up, lora_layer.mid, lora_layer.down)
+    )
+    bias = lora_layer.bias
+    if bias is not None and bias.is_sparse:
+        # LyCORIS' extract_diff writes a sparse residual in the shape of the weight, which is no module bias. The
+        # reshape raises for it, as merging does, where a square one would be added to the tokens one by one.
+        bias = bias.to_dense().reshape(up.shape[0])
+
     # up matrix and down matrix have different ranks so we can't simply multiply them
-    if lora_layer.up.shape[1] != lora_layer.down.shape[0]:
-        x = torch.nn.functional.linear(input, lora_layer.get_weight(lora_weight), bias=lora_layer.bias)
+    if mid is None and up.shape[1] != down.shape[0]:
+        x = torch.nn.functional.linear(input, lora_layer.fuse_weights(up, down), bias=bias)
         x *= lora_weight * lora_layer.scale()
         return x
 
-    x = torch.nn.functional.linear(input, lora_layer.down)
-    if lora_layer.mid is not None:
-        x = torch.nn.functional.linear(x, lora_layer.mid)
-    x = torch.nn.functional.linear(x, lora_layer.up, bias=lora_layer.bias)
+    x = torch.nn.functional.linear(input, down)
+    if mid is not None:
+        x = torch.nn.functional.linear(x, mid)
+    x = torch.nn.functional.linear(x, up, bias=bias)
     x *= lora_weight * lora_layer.scale()
     return x
+
+
+def _aggregated_linear_residual(
+    orig_module: torch.nn.Linear, input: torch.Tensor, patches_and_weights: list[tuple[BaseLayerPatch, float]]
+) -> torch.Tensor:
+    """The residual of patches that have no optimized implementation, from the weight update they add up to."""
+    weight, bias = orig_module._cast_weight_bias_for_input(input)
+    # Prepare the original parameters for the patch aggregation.
+    orig_params = {"weight": weight, "bias": bias}
+    # Filter out None values.
+    orig_params = {k: v for k, v in orig_params.items() if v is not None}
+
+    aggregated_param_residuals = orig_module._aggregate_patch_parameters(
+        patches_and_weights, orig_params=orig_params, device=input.device
+    )
+    residual_weight = orig_module._cast_tensor_for_input(aggregated_param_residuals["weight"], input)
+    residual_bias = orig_module._cast_tensor_for_input(aggregated_param_residuals.get("bias", None), input)
+    assert residual_weight is not None
+    return torch.nn.functional.linear(input, residual_weight, residual_bias)
 
 
 def autocast_linear_forward_sidecar_patches(
@@ -54,6 +85,9 @@ def autocast_linear_forward_sidecar_patches(
     unprocessed_patches_and_weights: list[tuple[BaseLayerPatch, float]] = []
     for patch, patch_weight in patches_and_weights:
         # Shallow copy the patch so that we can cast it to the target device without modifying the original patch.
+        region_mask = None
+        if isinstance(patch, RegionMaskedLayerPatch):
+            region_mask, patch = patch.mask, patch.layer
         patch = copy.copy(patch)
         patch.to(input.device)
 
@@ -63,7 +97,16 @@ def autocast_linear_forward_sidecar_patches(
             # aggregated in their own dtype below and cast afterwards.
             patch.to(dtype=input.dtype)
 
-        if isinstance(patch, FluxControlLoRALayer):
+        if region_mask is not None:
+            # Masked on its own: the mask belongs to this patch only.
+            if isinstance(patch, LoRALayer):
+                residual = linear_lora_forward(input, patch, patch_weight)
+            else:
+                residual = _aggregated_linear_residual(orig_module, input, [(patch, patch_weight)])
+            # The residual is a fresh tensor, and in place keeps it the only one beside the output.
+            residual *= region_mask.for_output(residual)
+            output += residual
+        elif isinstance(patch, FluxControlLoRALayer):
             # Note that we use the original input here, not the sliced input.
             output += linear_lora_forward(orig_input, patch, patch_weight)
         elif isinstance(patch, LoRALayer):
@@ -73,24 +116,14 @@ def autocast_linear_forward_sidecar_patches(
 
     # Finally, apply any remaining patches.
     if len(unprocessed_patches_and_weights) > 0:
-        weight, bias = orig_module._cast_weight_bias_for_input(input)
-        # Prepare the original parameters for the patch aggregation.
-        orig_params = {"weight": weight, "bias": bias}
-        # Filter out None values.
-        orig_params = {k: v for k, v in orig_params.items() if v is not None}
-
-        aggregated_param_residuals = orig_module._aggregate_patch_parameters(
-            unprocessed_patches_and_weights, orig_params=orig_params, device=input.device
-        )
-        residual_weight = orig_module._cast_tensor_for_input(aggregated_param_residuals["weight"], input)
-        residual_bias = orig_module._cast_tensor_for_input(aggregated_param_residuals.get("bias", None), input)
-        assert residual_weight is not None
-        output += torch.nn.functional.linear(input, residual_weight, residual_bias)
+        output += _aggregated_linear_residual(orig_module, input, unprocessed_patches_and_weights)
 
     return output
 
 
 class CustomLinear(torch.nn.Linear, CustomModuleMixin):
+    supports_region_masked_patches = True
+
     def _generated_fp8_weight_scale(self) -> torch.Tensor:
         scale = self._buffers.get("weight_scale")
         if (

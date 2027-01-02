@@ -1,10 +1,11 @@
+import itertools
 import json
 import math
 import statistics
 import time
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -31,7 +32,7 @@ from invokeai.app.invocations.metadata import (
     build_denoise_metadata,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import LoRAField, TransformerField
+from invokeai.app.invocations.model import LoRAField, TransformerField, active_regional_loras
 from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.krea2.attention import (
     Krea2RegionalPromptingState,
@@ -46,6 +47,7 @@ from invokeai.backend.krea2.reference_edit import (
     forward_with_references,
     precompute_reference_kv,
 )
+from invokeai.backend.krea2.regional_lora import krea2_token_kind
 from invokeai.backend.krea2.regional_prompting import (
     Krea2RegionalPromptingExtension,
     Krea2TextConditioning,
@@ -64,9 +66,10 @@ from invokeai.backend.krea2.style_reference_extension import Krea2StyleReference
 from invokeai.backend.krea2.text_encoding import KREA2_MAX_REFERENCE_IMAGES
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
-from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.patches.region_mask import SequenceRegionalLoRAs
 from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.rectified_flow.schedule_shift import ShiftFit, load_scheduler
@@ -137,7 +140,7 @@ class _Krea2StepBenchmark:
     title="Denoise - Krea-2",
     tags=["image", "krea2", "krea-2"],
     category="image",
-    version="1.6.0",
+    version="1.6.1",
     classification=Classification.Prototype,
 )
 class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -407,6 +410,24 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
             raise ValueError("Initial latents are required when a denoise mask is provided.")
         self._validate_reference_latent_combination()
 
+    def _validate_regional_lora_combination(self) -> None:
+        if not active_regional_loras(self.transformer.regional_loras):
+            return
+        if self.style_reference is not None and self.style_reference.style_strength > 0:
+            raise ValueError("Krea-2 regional LoRAs cannot be combined with a style reference. Disconnect one.")
+        if self._reference_latent_fields():
+            raise ValueError("Krea-2 regional LoRAs cannot be combined with reference latents. Disconnect one.")
+        # Its hook replaces the output of `img_in`, and with it a region LoRA's residual there.
+        if self._active_control_lora() is not None:
+            raise ValueError("Krea-2 regional LoRAs cannot be combined with a Control LoRA. Disconnect one.")
+
+    @staticmethod
+    def _prompt_mask_names(
+        conditioning_field: Krea2ConditioningField | list[Krea2ConditioningField],
+    ) -> list[str | None]:
+        fields = [conditioning_field] if isinstance(conditioning_field, Krea2ConditioningField) else conditioning_field
+        return [None if field.mask is None else field.mask.tensor_name for field in fields]
+
     def _reference_latent_fields(self) -> list[LatentsField]:
         if self.reference_latents is None:
             return []
@@ -572,6 +593,7 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
 
     def _run_diffusion(self, context: InvocationContext):
         self._validate_inputs()
+        self._validate_regional_lora_combination()
 
         device = TorchDevice.choose_torch_device()
         transformer_config = context.models.get_config(self.transformer.transformer)
@@ -662,6 +684,28 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
             )
             neg_prompt_embeds = neg_extension.regional_text_conditioning.prompt_embeds
 
+        regional_lora_fields = active_regional_loras(self.transformer.regional_loras)
+        regional_loras: SequenceRegionalLoRAs | None = None
+        pos_text_weights: list[torch.Tensor] = []
+        neg_text_weights: list[torch.Tensor] = []
+        if regional_lora_fields:
+            regional_loras = SequenceRegionalLoRAs(
+                [lora.mask.tensor_name for lora in regional_lora_fields],
+                context.tensors.load,
+                grid_size=(grid_height, grid_width),
+                token_kind=krea2_token_kind,
+            )
+            pos_text_weights = regional_loras.text_weights(
+                self._prompt_mask_names(self.positive_conditioning),
+                pos_extension.regional_text_conditioning.embedding_ranges,
+            )
+            if neg_extension is not None:
+                assert self.negative_conditioning is not None
+                neg_text_weights = regional_loras.text_weights(
+                    self._prompt_mask_names(self.negative_conditioning),
+                    neg_extension.regional_text_conditioning.embedding_ranges,
+                )
+
         # Load initial latents (img2img).
         init_latents = context.tensors.load(self.latents.latents_name) if self.latents else None
         if init_latents is not None:
@@ -750,6 +794,7 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
         # progress, and the un-entered wrappers keep the LoRA records shielded from eviction until the patcher pins them.
         loaded_loras = [(lora, self._load_lora(context, lora)) for lora in self.transformer.loras if lora.weight != 0]
         loaded_control_lora = self._load_lora(context, control_lora) if control_lora is not None else None
+        loaded_regional_loras = [(lora, self._load_lora(context, lora)) for lora in regional_lora_fields]
         # The Control LoRA's block layers go on with the others; its input projection goes on as a hook below.
         patch_loras = (
             loaded_loras if loaded_control_lora is None else [*loaded_loras, (control_lora, loaded_control_lora)]
@@ -767,7 +812,10 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
             reference_seq_len=reference_seq_len,
             cache_references=cache_references,
             cfg=do_cfg,
-            loras=[(lora_info.model, lora_info.config.file_size) for _, lora_info in patch_loras],
+            # The estimate prices the layers themselves, so it gets the region LoRAs unmasked.
+            loras=[
+                (lora_info.model, lora_info.config.file_size) for _, lora_info in [*patch_loras, *loaded_regional_loras]
+            ],
             regional_mask_bytes=self._regional_attention_mask_bytes(
                 pos_extension,
                 neg_extension,
@@ -814,12 +862,27 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
                 else None
             )
 
+            patch_specs: Iterable[PatchSpec] = (
+                (lora_info.model, lora.weight, lora_info.model_in_ram()) for lora, lora_info in patch_loras
+            )
+            if regional_loras is not None:
+                # After the other LoRAs: a module that already has a sidecar would not merge them into its weights.
+                regional_specs = (
+                    (
+                        regional_loras.mask_patch(
+                            index, lora_info.model, prefix=KREA2_LORA_TRANSFORMER_PREFIX, name=lora.lora.name
+                        ),
+                        lora.weight,
+                        lora_info.model_in_ram(),
+                    )
+                    for index, (lora, lora_info) in enumerate(loaded_regional_loras)
+                )
+                patch_specs = itertools.chain(patch_specs, regional_specs)
+
             exit_stack.enter_context(
                 LayerPatcher.apply_smart_model_patches(
                     model=transformer,
-                    patches=(
-                        (lora_info.model, lora.weight, lora_info.model_in_ram()) for lora, lora_info in patch_loras
-                    ),
+                    patches=patch_specs,
                     prefix=KREA2_LORA_TRANSFORMER_PREFIX,
                     dtype=inference_dtype,
                     cached_weights=cached_weights,
@@ -928,12 +991,16 @@ class Krea2DenoiseInvocation(BaseInvocation, WithMetadata):
                 # cfg ~4. The single reference pass above is shared by both.
                 with style_pass:
                     self._install_attention_payload(attention_state, pos_attention_payload)
+                    if regional_loras is not None:
+                        regional_loras.set_pass(pos_text_weights)
                     noise_pred_cond = predict(model_latents, pos_prompt_embeds, timestep, position_ids)
 
                     if self._should_apply_cfg_for_step(
                         cfg_scale[step_idx], has_negative_conditioning=neg_prompt_embeds is not None
                     ):
                         self._install_attention_payload(attention_state, neg_attention_payload)
+                        if regional_loras is not None:
+                            regional_loras.set_pass(neg_text_weights)
                         noise_pred_uncond = predict(model_latents, neg_prompt_embeds, timestep, neg_position_ids)
                         noise_pred = noise_pred_uncond + cfg_scale[step_idx] * (noise_pred_cond - noise_pred_uncond)
                     else:

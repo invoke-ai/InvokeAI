@@ -202,6 +202,10 @@ layers और `diff_b` bias deltas, जैसे Comfy-Org के Turbo LoRA म
 NVFP4) पर LoRA को packed weights में merge करने के बजाय उनके साथ-साथ लागू किया जाता है। किसी इनपुट इमेज को एडिट करने के लिए train किए गए LoRAs को
 reference इमेज चाहिए; [Edit LoRAs](#edit-loras-and-reference-images) देखें।
 
+Workflow editor में **Apply Regional LoRA - Krea-2** किसी LoRA को केवल mask के भीतर लागू करता है। Region को उसी mask
+वाला prompt दें, नहीं तो LoRA का असर लगभग नहीं होता। Regional LoRAs को style reference, reference latents या
+Control LoRA के साथ नहीं जोड़ा जा सकता।
+
 ## Edit LoRAs और reference इमेज
 
 कुछ Krea-2 LoRAs केवल टेक्स्ट से जनरेट करने के बजाय एक या अधिक इनपुट इमेज को बदलने के लिए
@@ -362,7 +366,7 @@ Krea-2 model चुने रहते हुए, अपनी इमेज क�
   latents पढ़ता है।
 - सामान्य LoRAs (transformer के इनपुट projection को train करने वाले भी), edit references, style reference,
   regional prompts, image-to-image और inpainting, Control LoRA के साथ मिल सकते हैं। Edit references
-  transformer का अपना इनपुट projection बनाए रखते हैं।
+  transformer का अपना इनपुट projection बनाए रखते हैं। Regional LoRAs इसके साथ नहीं मिलते।
 :::
 
 ## Attention backend

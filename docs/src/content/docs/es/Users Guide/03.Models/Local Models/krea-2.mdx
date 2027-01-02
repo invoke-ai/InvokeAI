@@ -202,6 +202,10 @@ como, cuando el LoRA incluye capas del codificador de texto, al codificador Qwen
 NVFP4), el LoRA se aplica junto a los pesos empaquetados en lugar de fusionarse con ellos. Los LoRA entrenados para editar una imagen de entrada
 necesitan imágenes de referencia; consulta [LoRA de edición](#edit-loras-and-reference-images).
 
+En el editor de workflows, **Apply Regional LoRA - Krea-2** aplica un LoRA solo dentro de una máscara. Da a la región
+un prompt con la misma máscara; si no, el LoRA apenas actúa. Los LoRA regionales no se pueden combinar con una
+referencia de estilo, con latentes de referencia ni con un Control LoRA.
+
 ## LoRA de edición e imágenes de referencia
 
 Algunos LoRA de Krea-2 están entrenados para transformar una o varias imágenes de entrada en lugar de generar solo a partir
@@ -362,7 +366,7 @@ fila **Model** elige el Control LoRA de Krea-2 instalado para ese tipo, o te per
   de control.
 - Los LoRA normales (incluidos los que entrenan la proyección de entrada del transformer), las referencias de edición, la referencia de estilo,
   los prompts regionales, imagen a imagen e inpainting se pueden combinar con un Control LoRA. Las referencias de edición conservan la
-  proyección de entrada propia del transformer.
+  proyección de entrada propia del transformer. Los LoRA regionales, en cambio, no.
 :::
 
 ## Backend de atención
