@@ -204,6 +204,9 @@ Runs a sequence of checks:
      using its inferred item root. When an `If.value` feeds `Collect.collection`, the possible item roots from all
      resolved branches must have one compatible root; mutually exclusive branches do not permit a heterogeneous
      collector input. For example, `If(Collect[int], StringCollection) -> Collect.collection` is rejected.
+   - `Iterate.item` is declared as `Any`. When a collector feeds a typed collection input, the item types of the
+     collections iterated into it are checked against that input too. Items of unknown type are accepted, and so are
+     mixed items that only reach untyped inputs.
    - Iterators over collectors validate their item consumers against the same inferred collector root type. Mixed
      `int` and `float` items therefore require consumers compatible with `float`.
    - If a branch is unresolved, retain the declared output compatibility behavior (`Any` for collector type

@@ -17,9 +17,11 @@ from invokeai.app.invocations.baseinvocation import (
     invocation,
     invocation_output,
 )
+from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
+from invokeai.app.invocations.collections import CollectionConcatInvocation
 from invokeai.app.invocations.fields import InputField, OutputField, OutputScope
 from invokeai.app.invocations.logic import IfInvocation
-from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation
+from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation, StateMergeInvocation
 from invokeai.app.invocations.math import AddInvocation
 from invokeai.app.invocations.metadata import MetadataInvocation, MetadataItemInvocation
 from invokeai.app.invocations.primitives import (
@@ -2492,6 +2494,154 @@ def test_graph_collector_rejects_mismatched_items_for_union_item_collection_inpu
 
     with pytest.raises(InvalidEdgeError, match="matching type"):
         g.add_edge(create_edge("collect", "collection", "target", "value"))
+
+
+def _create_iterated_collect_graph(collection_source: BaseInvocation, sink: BaseInvocation) -> Graph:
+    """An Iterate and an integer share a collector. Only the edges around the collector are left to add."""
+    nodes = (
+        collection_source,
+        IntegerInvocation(id="integer", value=7),
+        IterateInvocation(id="iterate"),
+        CollectInvocation(id="collect"),
+        sink,
+    )
+    return Graph(
+        nodes={node.id: node for node in nodes},
+        edges=[create_edge(collection_source.id, "collection", "iterate", "collection")],
+    )
+
+
+ITERATED_ITEM_EDGE = create_edge("iterate", "item", "collect", "item")
+INTEGER_ITEM_EDGE = create_edge("integer", "value", "collect", "item")
+COLLECTED_EDGE = create_edge("collect", "collection", "sink", "collection")
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [
+        (ITERATED_ITEM_EDGE, INTEGER_ITEM_EDGE, COLLECTED_EDGE),
+        (INTEGER_ITEM_EDGE, COLLECTED_EDGE, ITERATED_ITEM_EDGE),
+    ],
+    ids=["output last", "iterated item last"],
+)
+def test_graph_rejects_iterated_items_of_another_type_than_the_collection_input(edges: tuple[Edge, ...]):
+    source = StringCollectionInvocation(id="source", collection=["a", "b"])
+    graph = _create_iterated_collect_graph(source, IntegerCollectionInvocation(id="sink"))
+    invalid_graph = Graph(nodes=graph.nodes, edges=[*graph.edges, *edges])
+    for edge in edges[:-1]:
+        graph.add_edge(edge)
+
+    with pytest.raises(InvalidEdgeError, match="collect.collection -> sink.collection"):
+        graph.add_edge(edges[-1])
+    assert edges[-1] not in graph.edges
+
+    with pytest.raises(ValidationError, match="collect.collection -> sink.collection"):
+        Batch.model_validate({"graph": invalid_graph.model_dump()})
+
+
+def test_graph_rejects_iterated_items_of_another_type_through_if():
+    source = StringCollectionInvocation(id="source", collection=["a", "b"])
+    graph = _create_iterated_collect_graph(source, IntegerCollectionInvocation(id="sink"))
+    graph.add_node(IfInvocation(id="if"))
+    for edge in (
+        ITERATED_ITEM_EDGE,
+        INTEGER_ITEM_EDGE,
+        create_edge("collect", "collection", "if", "true_input"),
+        create_edge("collect", "collection", "if", "false_input"),
+    ):
+        graph.add_edge(edge)
+
+    with pytest.raises(InvalidEdgeError, match="if.value -> sink.collection"):
+        graph.add_edge(create_edge("if", "value", "sink", "collection"))
+
+
+def test_graph_rejects_iterated_items_of_another_type_through_a_second_iterator():
+    source = StringCollectionInvocation(id="source", collection=["a", "b"])
+    graph = _create_iterated_collect_graph(source, IntegerCollectionInvocation(id="sink"))
+    graph.add_node(IterateInvocation(id="second_iterate"))
+    graph.add_node(CollectInvocation(id="second_collect"))
+    for edge in (
+        ITERATED_ITEM_EDGE,
+        INTEGER_ITEM_EDGE,
+        create_edge("collect", "collection", "second_iterate", "collection"),
+        create_edge("second_iterate", "item", "second_collect", "item"),
+        create_edge("integer", "value", "second_collect", "item"),
+    ):
+        graph.add_edge(edge)
+
+    with pytest.raises(InvalidEdgeError, match="second_collect.collection -> sink.collection"):
+        graph.add_edge(create_edge("second_collect", "collection", "sink", "collection"))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        IntegerCollectionInvocation(id="source", collection=[1, 2]),
+        # Declares list[Any], so the item type is unknown until the graph runs.
+        CollectionConcatInvocation(id="source", first=[1], second=[2]),
+    ],
+    ids=["integers", "unknown type"],
+)
+def test_graph_collects_iterated_items_with_an_integer(source: BaseInvocation):
+    graph = _create_iterated_collect_graph(source, IntegerCollectionInvocation(id="sink"))
+    for edge in (ITERATED_ITEM_EDGE, INTEGER_ITEM_EDGE, COLLECTED_EDGE):
+        graph.add_edge(edge)
+
+    session = GraphExecutionState(graph=graph)
+    run_session_with_mock_context(session)
+
+    assert sorted(get_single_output_from_session(session, "sink").collection) == [1, 2, 7]
+
+
+def test_graph_accepts_mixed_iterated_items_for_an_untyped_collection_input():
+    source = StringCollectionInvocation(id="source", collection=["a", "b"])
+    graph = _create_iterated_collect_graph(source, CollectInvocation(id="sink"))
+    for edge in (ITERATED_ITEM_EDGE, INTEGER_ITEM_EDGE, COLLECTED_EDGE):
+        graph.add_edge(edge)
+
+    graph.validate_self()
+
+
+def test_graph_accepts_iterated_integers_for_a_float_collection_input():
+    source = IntegerCollectionInvocation(id="source", collection=[1, 2])
+    graph = _create_iterated_collect_graph(source, FloatCollectionInvocation(id="sink"))
+    graph.add_node(FloatInvocation(id="float", value=0.5))
+    for edge in (ITERATED_ITEM_EDGE, create_edge("float", "value", "collect", "item"), COLLECTED_EDGE):
+        graph.add_edge(edge)
+
+    graph.validate_self()
+
+
+@pytest.mark.parametrize("through_if", [False, True], ids=["direct", "through If"])
+def test_graph_rejects_collected_list_for_a_dictionary_input(through_if: bool):
+    graph = Graph()
+    graph.add_node(IntegerInvocation(id="integer", value=7))
+    graph.add_node(CollectInvocation(id="collect"))
+    graph.add_node(StateMergeInvocation(id="merge"))
+    graph.add_edge(INTEGER_ITEM_EDGE)
+    source = ("collect", "collection")
+    if through_if:
+        graph.add_node(IfInvocation(id="if"))
+        graph.add_edge(create_edge(*source, "if", "true_input"))
+        graph.add_edge(create_edge(*source, "if", "false_input"))
+        source = ("if", "value")
+    invalid_edge = create_edge(*source, "merge", "values")
+    invalid_graph = Graph(nodes=graph.nodes, edges=[*graph.edges, invalid_edge])
+
+    with pytest.raises(InvalidEdgeError, match="-> merge.values"):
+        graph.add_edge(invalid_edge)
+    with pytest.raises(ValidationError, match="-> merge.values"):
+        Batch.model_validate({"graph": invalid_graph.model_dump()})
+
+
+def test_graph_accepts_dictionary_for_a_dictionary_input():
+    graph = Graph()
+    graph.add_node(CallSavedWorkflowInvocation(id="call"))
+    graph.add_node(StateMergeInvocation(id="merge"))
+
+    graph.add_edge(create_edge("call", "values", "merge", "values"))
+
+    graph.validate_self()
 
 
 def test_graph_connects_iterator():
