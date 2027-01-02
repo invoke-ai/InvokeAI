@@ -16,6 +16,9 @@ class CustomModuleMixin:
     # as they were before it was wrapped.
     streams_weights: bool = True
 
+    # Whether the sidecar forward of the module multiplies a `RegionMaskedLayerPatch`'s residual by its mask.
+    supports_region_masked_patches: bool = False
+
     def __init__(self):
         self._device_autocasting_enabled = False
         self._patches_and_weights: list[tuple[BaseLayerPatch, float]] = []
