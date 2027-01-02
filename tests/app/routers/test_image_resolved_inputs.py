@@ -389,3 +389,29 @@ def test_missing_record_or_file_keeps_service_errors_and_http_404(
     with pytest.raises(ImageFileNotFoundException):
         images.get_resolved_inputs("image.png")
     assert client.get("/api/v1/images/i/image.png/workflow", headers=_auth(user1_token)).status_code == 404
+
+
+def test_resize_upload_scales_16_bit_grayscale(
+    client: TestClient,
+    mock_invoker: Invoker,
+    user1_token: str,
+    persisted_inputs: DiskImageFileStorage,
+) -> None:
+    mock_invoker.services.names = SimpleNameService()
+    mock_invoker.services.urls = LocalUrlService()
+    png = io.BytesIO()
+    Image.new("I;16", (32, 32), 32768).save(png, "PNG")
+
+    response = client.post(
+        "/api/v1/images/upload",
+        params={"image_category": "general", "is_intermediate": "false"},
+        headers=_auth(user1_token),
+        files={"file": ("depth.png", png.getvalue(), "image/png")},
+        data={"resize_to": '{"width":16,"height":16}'},
+    )
+
+    assert response.status_code == 201, response.text
+    record = mock_invoker.services.image_records.get(response.json()["image_name"])
+    with Image.open(persisted_inputs.get_path(record.image_name, image_subfolder=record.image_subfolder)) as saved:
+        assert saved.size == (16, 16)
+        assert saved.getpixel((0, 0)) == (128, 128, 128, 255)

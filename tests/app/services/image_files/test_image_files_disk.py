@@ -665,6 +665,7 @@ def test_large_16_bit_png_save_creates_thumbnail(tmp_path: Path):
             thumbnail.load()
             assert thumbnail.format == "WEBP"
             assert thumbnail.mode == "RGB"
+            assert thumbnail.getpixel((0, 0)) == (128, 128, 128)
     finally:
         image.close()
 

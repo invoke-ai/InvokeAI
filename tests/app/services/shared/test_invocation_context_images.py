@@ -33,6 +33,7 @@ from invokeai.app.services.shared.graph import (
 )
 from invokeai.app.services.shared.invocation_context import ImagesInterface
 from invokeai.app.services.workflow_records.workflow_records_common import WorkflowWithoutID
+from invokeai.app.util.thumbnails import make_thumbnail
 from tests.test_nodes import AnyTypeTestInvocation
 
 
@@ -101,6 +102,91 @@ def test_image_reads_reject_foreign_private_image(method_name: str, service_meth
         getattr(images, method_name)("private-image")
 
     getattr(services.images, service_method).assert_not_called()
+
+
+@pytest.mark.parametrize("source_mode", ["I;16", "I;16L", "I;16B"])
+@pytest.mark.parametrize(
+    ("samples", "expected"),
+    [
+        pytest.param((0, 128, 255), (0, 128, 255), id="already-byte-range"),
+        pytest.param((0, 128, 256), (0, 128, 255), id="above-byte-range"),
+        pytest.param((0, 255, 1000), (0, 255, 255), id="label-range"),
+        pytest.param((0, 255, 4095), (0, 255, 255), id="12-bit-maximum"),
+        pytest.param((0, 255, 8191), (0, 255, 255), id="largest-unscaled"),
+        pytest.param((0, 255, 8192), (0, 1, 32), id="smallest-scaled"),
+        pytest.param((0, 32768, 65535), (0, 128, 255), id="full-range"),
+    ],
+)
+def test_get_pil_converts_16_bit_grayscale_for_an_explicit_8_bit_mode(
+    source_mode: str, samples: tuple[int, ...], expected: tuple[int, ...]
+) -> None:
+    images, services = _make_interface(allowed=True)
+    cached = Image.new(source_mode, (3, 1))
+    cached.putdata(samples)
+    cached.info["comment"] = "depth metadata"
+    services.images.get_pil_image.return_value = cached
+    original = cached.tobytes()
+
+    assert images.get_pil("depth", "RGB").tobytes() == bytes(value for value in expected for _ in range(3))
+    gray = images.get_pil("depth", "L")
+    assert gray.tobytes() == bytes(expected)
+    assert gray.info == cached.info
+    assert gray.info is not cached.info
+    assert make_thumbnail(cached).tobytes() == bytes(value for value in expected for _ in range(3))
+    assert images.get_pil("depth").mode == source_mode
+    assert images.get_pil("depth").tobytes() == cached.tobytes() == original
+
+
+@pytest.mark.parametrize("white", [255, 4095])
+@pytest.mark.parametrize("resample", [Image.Resampling.BICUBIC, Image.Resampling.LANCZOS])
+def test_get_pil_preserves_resized_16_bit_low_range_masks(resample: Image.Resampling, white: int) -> None:
+    images, services = _make_interface(allowed=True)
+    mask = Image.new("I;16", (32, 32))
+    mask.putdata([white if 8 <= x < 24 and 8 <= y < 24 else 0 for y in range(32) for x in range(32)])
+    resized = mask.resize((64, 64), resample)
+    assert white < resized.getextrema()[1] <= 8191
+    services.images.get_pil_image.return_value = resized
+
+    gray = images.get_pil("mask", "L")
+    assert gray.getpixel((32, 32)) == 255
+    assert gray.tobytes() == resized.convert("L").tobytes()
+    assert make_thumbnail(resized).tobytes() == resized.convert("RGB").tobytes()
+
+
+def test_get_pil_preserves_16_bit_transparency_key() -> None:
+    images, services = _make_interface(allowed=True)
+    cached = Image.new("I;16", (3, 1))
+    cached.putdata((0, 32768, 65535))
+    cached.info["transparency"] = 65535
+    services.images.get_pil_image.return_value = cached
+
+    for mode in ("L", "RGBA"):
+        converted = images.get_pil("depth", mode)
+        legacy = cached.convert(mode)
+        assert converted.tobytes() == legacy.tobytes()
+        assert converted.info == legacy.info
+    assert make_thumbnail(cached).tobytes() == cached.convert("RGBA").tobytes()
+
+
+@pytest.mark.parametrize("mode", ["CMYK", "YCbCr", "LAB", "HSV"])
+def test_get_pil_scales_16_bit_grayscale_for_other_8_bit_modes(mode: str) -> None:
+    images, services = _make_interface(allowed=True)
+    cached = Image.new("I;16", (3, 1))
+    cached.putdata((0, 32768, 65535))
+    services.images.get_pil_image.return_value = cached
+    expected = Image.frombytes("L", (3, 1), bytes((0, 128, 255))).convert(mode)
+
+    assert images.get_pil("depth", mode).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("mode", ["I", "F"])
+def test_get_pil_keeps_16_bit_values_in_wider_modes(mode: str) -> None:
+    images, services = _make_interface(allowed=True)
+    cached = Image.new("I;16", (3, 1))
+    cached.putdata((0, 32768, 65535))
+    services.images.get_pil_image.return_value = cached
+
+    assert [images.get_pil("depth", mode).getpixel((x, 0)) for x in range(3)] == [0, 32768, 65535]
 
 
 def test_get_pil_keeps_the_cached_image_intact_when_the_conversion_fails() -> None:
