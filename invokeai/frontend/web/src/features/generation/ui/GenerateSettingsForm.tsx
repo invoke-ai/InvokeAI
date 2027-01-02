@@ -337,7 +337,12 @@ export const GenerateSettingsForm = ({
           onCommitImmediate={commitPatchImmediately}
         />
 
-        <GenerateProviderOptionsSection draft={draft} selectedModel={selectedModel} onCommit={commit} />
+        <GenerateProviderOptionsSection
+          draft={draft}
+          isCanvasSource={isCanvasSource}
+          selectedModel={selectedModel}
+          onCommit={commit}
+        />
 
         <GenerateComponentsSection draft={draft} selectedModel={selectedModel} onCommit={commitPatchImmediately} />
 

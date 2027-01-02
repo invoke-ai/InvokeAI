@@ -24,6 +24,11 @@ out. Create a branch with a name like user/chore/vX.X.X-prep and bump the versio
 `invokeai/version/invokeai_version.py` and commit locally. The web UI reads its version from the same file when it is
 built, so there is no separate frontend version to update.
 
+Pull the online catalog of external models into the release: run `uv run python scripts/sync_external_catalog.py`, review
+the changes with `git diff`, and commit them. The release then ships the provider files as they are on the day
+(see [External Provider Integration](/contributing/external-providers/)). A file that needs a newer Invoke than this release is
+skipped, and any refused file stops the sync before it writes anything.
+
 ## Release Workflow
 
 The `release.yml` workflow runs a number of jobs to handle code checks, tests, build and publish on PyPI.

@@ -403,6 +403,31 @@ describe('parseOpenApiToTemplates', () => {
     expect(templates.add?.outputs.value?.type.name).toBe('IntegerField');
   });
 
+  it('reads the choices of an enum output and none for an output with open values', () => {
+    const parsed = parseOpenApiToTemplates({
+      components: {
+        schemas: {
+          PickInvocation: {
+            class: 'invocation',
+            output: { $ref: '#/components/schemas/PickOutput' },
+            properties: { type: { default: 'pick' } },
+          },
+          PickOutput: {
+            class: 'output',
+            properties: {
+              name: { field_kind: 'output', type: 'string' },
+              scheduler: { enum: ['euler', 'ddim'], field_kind: 'output', type: 'string', ui_type: 'SchedulerField' },
+              type: { default: 'pick_output' },
+            },
+          },
+        },
+      },
+    });
+
+    expect(parsed.pick?.outputs.scheduler?.options).toEqual(['euler', 'ddim']);
+    expect(parsed.pick?.outputs.name?.options).toBeUndefined();
+  });
+
   it('preserves output scopes and hidden scheduler outputs', () => {
     const parsed = parseOpenApiToTemplates({
       components: {

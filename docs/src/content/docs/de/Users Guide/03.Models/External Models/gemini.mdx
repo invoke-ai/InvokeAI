@@ -16,16 +16,17 @@ Invoke unterstützt die Bildgenerierungsmodelle Gemini von Google über die Gemi
 
 ## Konfiguration
 
-Tragen Sie Ihren Schlüssel in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis ein:
+Tragen Sie Ihren Schlüssel im Modell-Manager unter **API-Schlüssel** ein oder fügen Sie ihn in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
 
 ```yaml
-external_gemini_api_key: "your-gemini-api-key"
-
-# Optional — only set this if you need to route requests through a different endpoint
-external_gemini_base_url: "https://generativelanguage.googleapis.com"
+external_providers:
+  gemini:
+    api_key: "your-gemini-api-key"
+    # Optional — only set this if you need to route requests through a different endpoint
+    base_url: "https://generativelanguage.googleapis.com"
 ```
 
-Starten Sie Invoke neu, damit die Änderung wirksam wird.
+Starten Sie Invoke nach dem Bearbeiten der Datei von Hand neu. [Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt Umgebungsvariablen und die Reihenfolge, in der Einstellungen gelten.
 
 ## Verfügbare Modelle
 

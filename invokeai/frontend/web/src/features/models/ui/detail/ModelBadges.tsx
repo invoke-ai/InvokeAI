@@ -1,4 +1,5 @@
 import type { ModelConfig } from '@features/models/core/types';
+import type { TFunction } from 'i18next';
 
 import { Badge } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel } from '@features/models/core/baseIdentity';
@@ -26,3 +27,21 @@ export const MissingFileBadge = () => {
     </Badge>
   );
 };
+
+/** A hosted model that cannot generate; the label says why. */
+export const LockedModelBadge = ({ label }: { label: string }) => (
+  <Badge colorPalette="orange" flexShrink={0} fontSize="xs" size="lg" variant="surface">
+    {label}
+  </Badge>
+);
+
+/** Short reason a hosted model is locked, or null; the detail view spells it out. */
+export const getExternalLockLabel = (
+  model: Pick<ModelConfig, 'definition_missing' | 'locked_version'>,
+  t: TFunction
+): string | null =>
+  model.definition_missing
+    ? t('models.externalLock.definitionMissing')
+    : model.locked_version
+      ? t('models.externalLock.requiresVersion', { version: model.locked_version })
+      : null;
