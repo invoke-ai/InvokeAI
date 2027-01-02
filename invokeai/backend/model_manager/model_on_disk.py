@@ -54,9 +54,10 @@ SAFETENSORS_DTYPES: dict[str, torch.dtype] = {
 }
 """safetensors dtype names mapped to their torch equivalents: every dtype `safetensors.torch` reads but F4, because the
 single-file loaders read through the header, and a missing name fails a file `load_file` loads -- at generation, since
-identification falls back to the full load and installs it. The sub-byte formats (F4, F6_E2M3, F6_E3M2) are absent:
-their header shapes count 4- and 6-bit elements, which no torch dtype stores one per element. `load_file` reads F4 as
-`float4_e2m1fn_x2` with the last dimension halved; no loader casts such a tensor, so it is refused here by name."""
+identification placeholders such entries (see `_placeholder_meta_tensor`) and installs the file without mapping it. The
+sub-byte formats (F4, F6_E2M3, F6_E3M2) are absent: their header shapes count 4- and 6-bit elements, which no torch
+dtype stores one per element. `load_file` reads F4 as `float4_e2m1fn_x2` with the last dimension halved; no loader
+casts such a tensor, so it is refused here by name."""
 
 # MXFP8 exponent grids, which loaders refuse by name (`fp8_scaled.reject_undecoded_mx_scale`), so they have to get as
 # far as that check. Guarded like `fp8_scaled._MX_SCALE_DTYPES`: older torch builds lack the dtype.
@@ -321,17 +322,37 @@ def safetensors_meta_state_dict(path: Path) -> StateDict:
     Raises:
         OSError: The file could not be read.
         ValueError: The header could not be parsed, or names a dtype with no entry in `SAFETENSORS_DTYPES`.
-            Identification falls back to loading the file for real.
+            Loaders refuse such a file by name; identification placeholders the entry instead of loading the file.
     """
     return _meta_state_dict_from_header(path, read_safetensors_header(path))
 
 
-def _meta_state_dict_from_header(path: Path, header: dict[str, Any]) -> StateDict:
+def _placeholder_meta_tensor(info: Mapping[str, Any]) -> torch.Tensor:
+    """A `meta` stand-in for a tensor whose dtype has no entry in `SAFETENSORS_DTYPES`.
+
+    Identification reads keys, shapes and dtypes only, so the stand-in just has to keep the entry present without
+    touching tensor data. F4 gets the tensor `load_file` would return (`float4_e2m1fn_x2`, last dimension halved,
+    since the header counts 4-bit elements) where torch has that dtype and the shape packs evenly. Anything else
+    (F6, a future dtype, an unpackable F4 shape) gets a `uint8` tensor of the header shape: the shape identification
+    probes is exact, and no config class reads values from a `meta` tensor.
+    """
+    shape = info["shape"]
+    if info["dtype"] == "F4" and hasattr(torch, "float4_e2m1fn_x2") and shape and shape[-1] % 2 == 0:
+        return torch.empty([*shape[:-1], shape[-1] // 2], dtype=torch.float4_e2m1fn_x2, device="meta")
+    return torch.empty(shape, dtype=torch.uint8, device="meta")
+
+
+def _meta_state_dict_from_header(
+    path: Path, header: dict[str, Any], *, placeholder_unmapped: bool = False
+) -> StateDict:
     state_dict: StateDict = {}
     for key, info in header.items():
         dtype = SAFETENSORS_DTYPES.get(info["dtype"])
         if dtype is None:
-            raise ValueError(f"{path.name} stores '{key}' as {info['dtype']}, a dtype this build cannot read.")
+            if not placeholder_unmapped:
+                raise ValueError(f"{path.name} stores '{key}' as {info['dtype']}, a dtype this build cannot read.")
+            state_dict[key] = _placeholder_meta_tensor(info)
+            continue
         state_dict[key] = torch.empty(info["shape"], dtype=dtype, device="meta")
     return state_dict
 
@@ -374,7 +395,10 @@ def _safetensors_state_dict_for_identification(path: Path) -> StateDict:
         return sdnq_sd_loader(path, compute_dtype=torch.float32)
     if header is not None:
         try:
-            return _meta_state_dict_from_header(path, header)
+            # Placeholder unmapped dtypes (F4/F6) instead of falling back to `load_file`: one such tensor must not
+            # memory-map the whole file for identification. Loaders still refuse them by name via
+            # `safetensors_meta_state_dict`.
+            return _meta_state_dict_from_header(path, header, placeholder_unmapped=True)
         except Exception:
             pass
     logger.debug(f"Could not read the safetensors header of {path}, loading the whole file")

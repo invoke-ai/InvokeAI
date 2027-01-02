@@ -60,6 +60,63 @@ def test_a_safetensors_dtype_without_a_torch_dtype_is_refused_by_name(tmp_path: 
         safetensors_meta_state_dict(path)
 
 
+def test_identification_placeholders_an_f4_tensor_instead_of_loading_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One F4 tensor must not send identification to `load_file`, which memory-maps the whole file and holds it for
+    the whole probe. The placeholder matches what `load_file` would return: `float4_e2m1fn_x2`, last dimension
+    halved from the header's 4-bit element count."""
+    if not hasattr(torch, "float4_e2m1fn_x2"):
+        pytest.skip("torch build has no float4_e2m1fn_x2")
+    path = tmp_path / "f4.safetensors"
+    save_file(
+        {
+            "some.block.0.weight": torch.zeros(4, 4),
+            "packed.weight": torch.zeros(4, 8, dtype=torch.uint8).view(torch.float4_e2m1fn_x2),
+        },
+        path,
+    )
+
+    def forbidden_load_file(*args: object, **kwargs: object) -> None:
+        raise AssertionError("identification loaded the whole file")
+
+    monkeypatch.setattr("safetensors.torch.load_file", forbidden_load_file)
+    state_dict = ModelOnDisk(path).load_state_dict()
+
+    assert state_dict["some.block.0.weight"].device.type == "meta"
+    packed = state_dict["packed.weight"]
+    assert packed.device.type == "meta"
+    assert packed.dtype == torch.float4_e2m1fn_x2
+    assert packed.shape == (4, 8)
+
+
+def test_identification_placeholders_an_f6_tensor_instead_of_loading_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F6 has no torch dtype at all, so the placeholder is a `uint8` meta tensor of the header shape: the entry
+    stays present for identification probes and the file is never mapped."""
+    header = json.dumps(
+        {
+            "some.block.0.weight": {"dtype": "F32", "shape": [4, 4], "data_offsets": [0, 64]},
+            "packed.weight": {"dtype": "F6_E3M2", "shape": [4], "data_offsets": [64, 67]},
+        }
+    ).encode()
+    path = tmp_path / "f6.safetensors"
+    path.write_bytes(len(header).to_bytes(8, "little") + header + bytes(67))
+
+    def forbidden_load_file(*args: object, **kwargs: object) -> None:
+        raise AssertionError("identification loaded the whole file")
+
+    monkeypatch.setattr("safetensors.torch.load_file", forbidden_load_file)
+    state_dict = ModelOnDisk(path).load_state_dict()
+
+    assert state_dict["some.block.0.weight"].device.type == "meta"
+    packed = state_dict["packed.weight"]
+    assert packed.device.type == "meta"
+    assert packed.dtype == torch.uint8
+    assert packed.shape == (4,)
+
+
 def test_index_keeps_packed_and_empty_tensor_keys_and_string_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
