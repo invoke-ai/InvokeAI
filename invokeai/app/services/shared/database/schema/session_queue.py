@@ -90,7 +90,8 @@ Index("idx_session_queue_workflow_call_id", session_queue.c.workflow_call_id)
 
 # When each account last had an item started, which decides whose turn is next. Kept apart from the items, so that
 # deleting or pruning them changes nobody's turn. No foreign key, like the items: starting one must not fail because
-# its account is gone.
+# its account is gone. Deleting an account deletes its turn but not its items: the pending ones still run, in turn as
+# those of an account never served, and record its turn again, which then stays. Account ids are not reused.
 session_queue_turns = table(
     "session_queue_turns",
     Column("user_id", Key(USER_ID_LENGTH), primary_key=True),

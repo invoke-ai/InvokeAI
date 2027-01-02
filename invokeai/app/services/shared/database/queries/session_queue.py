@@ -41,7 +41,7 @@ from invokeai.app.services.shared.database.dialect import (
     bound_set,
     fixed_limit,
     like_prefix,
-    upsert,
+    upsert_greatest,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, locking, mapped, read, write
 from invokeai.app.services.shared.database.schema.session_queue import (
@@ -416,7 +416,7 @@ _RANKED_PENDING = (
     .cte("user_next_item")
 )
 # The account served longest ago first. Read from its turn, not from its started items: those can be deleted. Accounts
-# never served sort first.
+# never served sort first. Turns are moments to the millisecond: between equal ones the lower item id goes first.
 _LAST_SERVED = (
     select(session_queue_turns.c.last_turn_at).where(session_queue_turns.c.user_id == _Q.user_id).scalar_subquery()
 )
@@ -480,7 +480,8 @@ def _transition(stamp: Optional[str]) -> Update:
 
 @functools.cache
 def _record_turn(dialect_name: str) -> Insert:
-    return upsert(dialect_name, session_queue_turns, update=("last_turn_at",))
+    # A start reads the clock before it waits for another start of the account, so the earlier moment can come last.
+    return upsert_greatest(dialect_name, session_queue_turns, "last_turn_at")
 
 
 def _stamp(status: str) -> Optional[str]:

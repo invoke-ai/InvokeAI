@@ -7,6 +7,7 @@ import unicodedata
 import pytest
 from sqlalchemy import Column, Index, Integer, MetaData, String, Table, bindparam, insert, select
 from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.engine import Dialect
 
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.dialect import (
@@ -21,10 +22,11 @@ from invokeai.app.services.shared.database.dialect import (
     like_contains_any,
     like_prefix,
     upsert,
+    upsert_greatest,
 )
 from invokeai.app.services.shared.database.schema.client_state import client_state
 from invokeai.app.services.shared.database.schema.images import images
-from invokeai.app.services.shared.database.schema.session_queue import session_queue
+from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_turns
 from invokeai.app.services.shared.database.schema.users import users
 
 
@@ -349,6 +351,24 @@ def test_an_upsert_compiles_for_postgresql() -> None:
     sql = str(statement.compile(dialect=postgresql.dialect()))
 
     assert "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at" in sql
+
+
+@pytest.mark.parametrize(
+    ("dialect", "raised"),
+    [
+        (sqlite.dialect(), "max(session_queue_turns.last_turn_at, excluded.last_turn_at)"),
+        (mysql.dialect(), "greatest(session_queue_turns.last_turn_at, VALUES(last_turn_at))"),
+        (mysql.dialect(is_mariadb=True), "greatest(session_queue_turns.last_turn_at, VALUES(last_turn_at))"),
+        (postgresql.dialect(), "greatest(session_queue_turns.last_turn_at, excluded.last_turn_at)"),
+    ],
+    ids=["sqlite", "mysql", "mariadb", "postgresql"],
+)
+def test_an_upsert_greatest_keeps_the_greater_value(dialect: Dialect, raised: str) -> None:
+    statement = upsert_greatest(dialect.name, session_queue_turns, "last_turn_at")
+
+    sql = " ".join(str(statement.compile(dialect=dialect)).split())
+
+    assert sql.endswith(f"last_turn_at = {raised}")
 
 
 def test_an_insert_ignore_compiles_for_postgresql() -> None:
