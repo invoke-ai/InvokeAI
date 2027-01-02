@@ -543,7 +543,11 @@ def test_collect_empty_path_fallback_reuses_input_edge_axes(monkeypatch: pytest.
         )
     )
     graph._invalidate_edge_indexes()
-    state = SimpleNamespace(graph=graph, source_prepared_mapping={"outer"})
+    state = SimpleNamespace(
+        graph=graph,
+        source_prepared_mapping={"outer"},
+        _materializer=lambda: SimpleNamespace(_get_collect_source_iterator_ids=lambda _source_id: []),
+    )
     axis_lookups = 0
 
     def get_edge_frame_axes(_state: object, _ancestry: object, edge: Edge, _cache: dict) -> tuple[str, ...]:

@@ -9,13 +9,25 @@ from unittest.mock import Mock
 
 import pytest
 
+from invokeai.app.invocations.collections import CollectionConcatInvocation
+from invokeai.app.invocations.logic import IfInvocation
+from invokeai.app.invocations.primitives import BooleanInvocation
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state, load_execution_state
 from invokeai.app.services.shared.graph import (
+    CollectInvocation,
+    Graph,
     GraphExecutionState,
+    IterateInvocation,
     _ExecutionScheduler,
     _GenericGraphSchedulerAdapter,
 )
 from tests.app.services.shared.test_execution_engine_fuzz import build
+from tests.test_nodes import (
+    AnyTypeTestInvocation,
+    FixedCollectionTestInvocation,
+    MarkedAnyTypeTestInvocation,
+    create_edge,
+)
 
 
 def _run_seed(
@@ -28,7 +40,27 @@ def _run_seed(
     completion_observer: Callable[[GraphExecutionState], None] | None = None,
 ) -> dict[str, list[tuple[tuple[int, ...], Any]]]:
     _, graph_factory = build(seed)
-    state = GraphExecutionState(graph=graph_factory())
+    return _run_graph(
+        graph_factory(),
+        compatibility=compatibility,
+        checkpoint=checkpoint,
+        checkpoint_when=checkpoint_when,
+        checkpoint_observer=checkpoint_observer,
+        completion_observer=completion_observer,
+    )
+
+
+def _run_graph(
+    graph: Graph,
+    *,
+    compatibility: bool,
+    checkpoint: int | None,
+    checkpoint_when: Callable[[GraphExecutionState], bool] | None = None,
+    checkpoint_observer: Callable[[GraphExecutionState], None] | None = None,
+    completion_observer: Callable[[GraphExecutionState], None] | None = None,
+    source_ids: tuple[str, ...] = ("if", "out", "out2"),
+) -> dict[str, list[tuple[tuple[int, ...], Any]]]:
+    state = GraphExecutionState(graph=graph)
     if compatibility:
         state._execution_scheduler = _ExecutionScheduler(state)
     route_type = type(state._scheduler())
@@ -51,11 +83,11 @@ def _run_seed(
         state.complete(node.id, node.invoke(Mock()))
 
     assert checkpoint_when is None or checkpointed, "semantic checkpoint was never reached"
-    assert state.is_complete(), f"seed={seed} route={route_type.__name__} stopped before source completion"
+    assert state.is_complete(), f"route={route_type.__name__} stopped before source completion"
     if completion_observer is not None:
         completion_observer(state)
     outputs: dict[str, list[tuple[tuple[int, ...], Any]]] = {}
-    for source_id in ("if", "out", "out2"):
+    for source_id in source_ids:
         executions = []
         for exec_id, prepared_source_id in state.prepared_source_mapping.items():
             if prepared_source_id != source_id or exec_id not in state.results:
@@ -289,3 +321,243 @@ def test_nested_if_activation_uses_matching_axis_frame(compatibility: bool, chec
         "out": [((0,), ["S", selected_value]), ((1,), ["S"])],
         "out2": [((), [["S", selected_value], ["S"]])],
     }
+
+
+def _nested_if_over_shared_iterate(outer_condition_axis: str) -> Graph:
+    """Nest a root-condition If, fed by a Collect, in an If whose second parent frame has an empty inner Iterate.
+
+    `early` reads the inner Iterate outside the If branches, so the Iterate runs before the nested If is prepared.
+    """
+    graph = Graph()
+    for node in (
+        CollectionConcatInvocation(id="source", first=[[["b"]], []]),
+        IterateInvocation(id="parents"),
+        CollectionConcatInvocation(id="children"),
+        IterateInvocation(id="items"),
+        MarkedAnyTypeTestInvocation(id="early", marker="early:"),
+        MarkedAnyTypeTestInvocation(id="item", marker="item:"),
+        CollectInvocation(id="collect"),
+        BooleanInvocation(id="root_condition", value=False),
+        IfInvocation(id="nested"),
+        FixedCollectionTestInvocation(id="condition"),
+        AnyTypeTestInvocation(id="true_value", value="T"),
+        IfInvocation(id="outer"),
+    ):
+        graph.add_node(node)
+    for edge in (
+        ("source", "collection", "parents", "collection"),
+        ("parents", "item", "children", "first"),
+        ("children", "collection", "items", "collection"),
+        ("items", "item", "early", "value"),
+        ("items", "item", "item", "value"),
+        ("item", "value", "collect", "item"),
+        ("root_condition", "value", "nested", "condition"),
+        ("collect", "collection", "nested", "false_input"),
+        (outer_condition_axis, "item", "condition", "value"),
+        ("condition", "condition", "outer", "condition"),
+        ("true_value", "value", "outer", "true_input"),
+        ("nested", "value", "outer", "false_input"),
+    ):
+        graph.add_edge(create_edge(*edge))
+    return graph
+
+
+@pytest.mark.parametrize("compatibility", [False, True], ids=["auto", "compatibility"])
+@pytest.mark.parametrize(
+    "checkpoint", [None, *range(1, 17)], ids=lambda step: "fresh" if step is None else f"at-{step}"
+)
+def test_nested_if_runs_in_parent_frame_with_empty_collect(compatibility: bool, checkpoint: int | None) -> None:
+    outputs = _run_graph(
+        _nested_if_over_shared_iterate("parents"),
+        compatibility=compatibility,
+        checkpoint=checkpoint,
+        source_ids=("collect", "nested", "outer"),
+    )
+
+    collected = [((0,), ["item:['b']"]), ((1,), [])]
+    assert outputs == {"collect": collected, "nested": collected, "outer": [((0,), "T"), ((1,), [])]}
+
+
+@pytest.mark.parametrize("compatibility", [False, True], ids=["auto", "compatibility"])
+@pytest.mark.parametrize(
+    "checkpoint", [None, *range(1, 13)], ids=lambda step: "fresh" if step is None else f"at-{step}"
+)
+def test_nested_if_skips_empty_parent_frame_without_enclosing_if(compatibility: bool, checkpoint: int | None) -> None:
+    """The outer If runs per item, so the empty parent frame has no outer If to admit the Collect there."""
+    outputs = _run_graph(
+        _nested_if_over_shared_iterate("items"),
+        compatibility=compatibility,
+        checkpoint=checkpoint,
+        source_ids=("collect", "nested", "outer"),
+    )
+
+    collected = [((0,), ["item:['b']"])]
+    assert outputs == {"collect": collected, "nested": collected, "outer": [((0, 0), "T")]}
+
+
+@pytest.mark.parametrize("compatibility", [False, True], ids=["auto", "compatibility"])
+def test_nested_if_runs_in_empty_frame_of_collect_with_root_collection(compatibility: bool) -> None:
+    """A root list on the Collect is a shallower input; it must not hide the parent frame without items."""
+    graph = _nested_if_over_shared_iterate("parents")
+    graph.add_node(CollectionConcatInvocation(id="root_list", first=["S"]))
+    graph.add_edge(create_edge("root_list", "collection", "collect", "collection"))
+
+    outputs = _run_graph(graph, compatibility=compatibility, checkpoint=None, source_ids=("collect", "nested", "outer"))
+
+    collected = [((0,), ["S", "item:['b']"]), ((1,), ["S"])]
+    assert outputs == {"collect": collected, "nested": collected, "outer": [((0,), "T"), ((1,), ["S"])]}
+
+
+def _nested_if_over_chained_collects(outer_condition_axis: str, early_axis: str) -> Graph:
+    """Feed the nested If through two Collects over three Iterates; the second parent frame is empty at the middle one."""
+    graph = Graph()
+    for node in (
+        CollectionConcatInvocation(id="source", first=[[[["b"]]], []]),
+        IterateInvocation(id="parents"),
+        CollectionConcatInvocation(id="parent_children"),
+        IterateInvocation(id="groups"),
+        CollectionConcatInvocation(id="group_children"),
+        IterateInvocation(id="items"),
+        MarkedAnyTypeTestInvocation(id="early", marker="early:"),
+        MarkedAnyTypeTestInvocation(id="item", marker="item:"),
+        CollectInvocation(id="collect_items"),
+        CollectInvocation(id="collect_groups"),
+        BooleanInvocation(id="root_condition", value=False),
+        IfInvocation(id="nested"),
+        FixedCollectionTestInvocation(id="condition"),
+        AnyTypeTestInvocation(id="true_value", value="T"),
+        IfInvocation(id="outer"),
+    ):
+        graph.add_node(node)
+    for edge in (
+        ("source", "collection", "parents", "collection"),
+        ("parents", "item", "parent_children", "first"),
+        ("parent_children", "collection", "groups", "collection"),
+        ("groups", "item", "group_children", "first"),
+        ("group_children", "collection", "items", "collection"),
+        (early_axis, "item", "early", "value"),
+        ("items", "item", "item", "value"),
+        ("item", "value", "collect_items", "item"),
+        ("collect_items", "collection", "collect_groups", "item"),
+        ("root_condition", "value", "nested", "condition"),
+        ("collect_groups", "collection", "nested", "false_input"),
+        (outer_condition_axis, "item", "condition", "value"),
+        ("condition", "condition", "outer", "condition"),
+        ("true_value", "value", "outer", "true_input"),
+        ("nested", "value", "outer", "false_input"),
+    ):
+        graph.add_edge(create_edge(*edge))
+    return graph
+
+
+@pytest.mark.parametrize("compatibility", [False, True], ids=["auto", "compatibility"])
+@pytest.mark.parametrize("early_axis", ["groups", "items"])
+@pytest.mark.parametrize(
+    ("outer_condition_axis", "expected"),
+    [
+        (
+            "parents",
+            {
+                "collect_items": [((0, 0), ["item:['b']"]), ((1,), [])],
+                "nested": [((0,), [["item:['b']"]]), ((1,), [[]])],
+                "outer": [((0,), "T"), ((1,), [[]])],
+            },
+        ),
+        (
+            "groups",
+            {
+                "collect_items": [((0, 0), ["item:['b']"])],
+                "nested": [((0,), [["item:['b']"]])],
+                "outer": [((0, 0), "T")],
+            },
+        ),
+    ],
+    ids=["outer-if-per-parent", "outer-if-per-group"],
+)
+def test_nested_if_frames_follow_chained_collects(
+    outer_condition_axis: str,
+    expected: dict[str, list[tuple[tuple[int, ...], Any]]],
+    early_axis: str,
+    compatibility: bool,
+) -> None:
+    outputs = _run_graph(
+        _nested_if_over_chained_collects(outer_condition_axis, early_axis),
+        compatibility=compatibility,
+        checkpoint=None,
+        source_ids=("collect_items", "nested", "outer"),
+    )
+
+    assert outputs == expected
+
+
+@pytest.mark.parametrize("compatibility", [False, True], ids=["auto", "compatibility"])
+def test_empty_parent_frame_does_not_replace_unresolved_collect_frames(compatibility: bool) -> None:
+    """A per-item If over root values feeds the Collects, so their frames are unknown when the literal If is checked."""
+    graph = Graph()
+    for node in (
+        CollectionConcatInvocation(id="source", first=[[["a"]], []]),
+        IterateInvocation(id="parents"),
+        CollectionConcatInvocation(id="children"),
+        IterateInvocation(id="items"),
+        FixedCollectionTestInvocation(id="condition"),
+        AnyTypeTestInvocation(id="root_value", value="R"),
+        IfInvocation(id="per_item"),
+        CollectInvocation(id="selected"),
+        CollectInvocation(id="unselected"),
+        IfInvocation(id="literal", condition=True),
+    ):
+        graph.add_node(node)
+    for edge in (
+        ("source", "collection", "parents", "collection"),
+        ("parents", "item", "children", "first"),
+        ("children", "collection", "items", "collection"),
+        ("items", "item", "condition", "value"),
+        ("condition", "condition", "per_item", "condition"),
+        ("root_value", "value", "per_item", "true_input"),
+        ("root_value", "value", "per_item", "false_input"),
+        ("per_item", "value", "selected", "item"),
+        ("per_item", "value", "unselected", "item"),
+        ("selected", "collection", "literal", "true_input"),
+        ("unselected", "collection", "literal", "false_input"),
+    ):
+        graph.add_edge(create_edge(*edge))
+
+    outputs = _run_graph(graph, compatibility=compatibility, checkpoint=None, source_ids=("selected", "literal"))
+
+    collected = [((0,), ["R"]), ((1,), [])]
+    assert outputs == {"selected": collected, "literal": collected}
+
+
+@pytest.mark.parametrize("compatibility", [False, True], ids=["auto", "compatibility"])
+def test_root_collection_does_not_hide_unresolved_items_of_collect(compatibility: bool) -> None:
+    """Only the root list has frames when the literal If is checked; the per-item If has no condition result yet."""
+    graph = Graph()
+    for node in (
+        CollectionConcatInvocation(id="source", first=[[], [["a"]]]),
+        IterateInvocation(id="parents"),
+        CollectionConcatInvocation(id="children"),
+        IterateInvocation(id="items"),
+        IfInvocation(id="literal", condition=True),
+        CollectInvocation(id="collect"),
+        IfInvocation(id="per_item"),
+        FixedCollectionTestInvocation(id="condition"),
+        CollectionConcatInvocation(id="root_list", first=["S"]),
+    ):
+        graph.add_node(node)
+    for edge in (
+        ("source", "collection", "parents", "collection"),
+        ("parents", "item", "children", "first"),
+        ("children", "collection", "items", "collection"),
+        ("items", "item", "condition", "value"),
+        ("condition", "condition", "per_item", "condition"),
+        ("items", "item", "per_item", "false_input"),
+        ("per_item", "value", "collect", "item"),
+        ("root_list", "collection", "collect", "collection"),
+        ("collect", "collection", "literal", "true_input"),
+    ):
+        graph.add_edge(create_edge(*edge))
+
+    outputs = _run_graph(graph, compatibility=compatibility, checkpoint=None, source_ids=("collect", "literal"))
+
+    assert [path for path, _ in outputs["collect"]] == [(0,), (1,)]
+    assert outputs["literal"] == outputs["collect"]

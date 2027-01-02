@@ -703,6 +703,37 @@ def _get_if_static_frame_analysis(
     return branch_axes, final_axes
 
 
+def _get_empty_collect_frame_paths(
+    state: "GraphExecutionState", collect_id: str, inferring_if_ids: set[str]
+) -> set[tuple[int, ...]]:
+    """Return the parent frames where an unprepared Collect will run without items.
+
+    Collect also runs in a parent frame whose Iterate had no items, and no item path reveals that frame. It is created
+    there only if its activation dependencies on the Ifs around it are satisfied in that frame. Ifs whose frames are
+    still being inferred are left out of that check.
+    """
+    materializer = state._materializer()
+    empty_paths: set[tuple[int, ...]] = set()
+    for edge in state.graph._get_input_edges(collect_id):
+        # These axes stop at an upstream Collect, whose own inferred frames already include its empty ones.
+        axes = tuple(materializer._get_collect_source_iterator_ids(edge.source.node_id))
+        for axis_index, axis_id in enumerate(axes[1:], start=1):
+            empty_paths.update(
+                path
+                for parent_axes, path in materializer._get_empty_iterate_parent_groups(axis_id)
+                if parent_axes == axes[:axis_index]
+            )
+    return {
+        path
+        for path in empty_paths
+        if all(
+            state._is_activation_dependency_satisfied(dependency)
+            for dependency in _get_source_activation_dependencies_for_preparation(state, collect_id, path)
+            if dependency.owner_id not in inferring_if_ids
+        )
+    }
+
+
 def _get_effective_iteration_paths_for_edge(
     state: "GraphExecutionState",
     edge: Edge,
@@ -771,6 +802,9 @@ def _get_effective_iteration_paths_for_edge(
         if isinstance(source_node, CollectInvocation) and current_edge.source.field == COLLECTION_FIELD:
             input_edges = state.graph._get_input_edges(current_source_id)
             collapsed_paths: set[tuple[int, ...]] = set()
+            # A path shorter than its input's retained axes stands for every frame below it, until those are known.
+            stand_in_paths: set[tuple[int, ...]] = set()
+            has_input_without_paths = False
             frame_axes_cache = iterator_ancestry.frame_axes_cache
             retained_axes_by_edge = {
                 input_edge: _without_closed_axis(
@@ -785,6 +819,8 @@ def _get_effective_iteration_paths_for_edge(
                 input_paths = cache[input_edge]
                 group_depth = len(retained_axes_by_edge[input_edge])
                 collapsed_paths.update(path[:group_depth] for path in input_paths)
+                stand_in_paths.update(path for path in input_paths if len(path) < group_depth)
+                has_input_without_paths |= group_depth > 0 and not input_paths
             if not collapsed_paths and input_edges:
                 for input_edge in input_edges:
                     group_axes = retained_axes_by_edge[input_edge]
@@ -802,6 +838,16 @@ def _get_effective_iteration_paths_for_edge(
                                 else set()
                             )
                         )
+            if collapsed_paths:
+                if has_input_without_paths:
+                    # That input has no paths, or none are known yet, so every path found may stand for its frames.
+                    stand_in_paths.update(collapsed_paths)
+                # An empty frame below a stand-in would replace it and lose the other frames it stands for.
+                collapsed_paths.update(
+                    path
+                    for path in _get_empty_collect_frame_paths(state, current_source_id, visited_source_ids)
+                    if not any(path[:depth] in stand_in_paths for depth in range(len(path)))
+                )
             cache[cache_key] = collapsed_paths or ({()} if not input_edges else set())
             continue
         if isinstance(source_node, IfInvocation):
