@@ -815,14 +815,13 @@ def predict_nvfp4_install_host_size(
         output_bytes = payload.out_features * payload.in_features * dtype.itemsize
         transient_bytes = _decode_transient_bytes(payload.out_features, payload.in_features, dtype, torch.device("cpu"))
         peak = max(peak, completed_outputs + relayout_bytes + transient_bytes)
-        if dense:
-            peak = max(
-                peak,
-                completed_outputs
-                + relayout_bytes
-                + output_bytes
-                + finite_check_scratch_bytes((payload.out_features, payload.in_features)),
-            )
+        peak = max(
+            peak,
+            completed_outputs
+            + relayout_bytes
+            + output_bytes
+            + finite_check_scratch_bytes((payload.out_features, payload.in_features)),
+        )
         completed_outputs += output_bytes
     return peak
 
@@ -866,8 +865,7 @@ def install_nvfp4_layers(
             # compute to skip, so the captured activation scale and full-precision flag go with the dropped
             # payload. Nothing is refused -- the data simply has no consumer here.
             decoded = dequantize_nvfp4_weight(payload.weight, payload.weight_scale, payload.weight_scale_2, dtype)
-            if dense:
-                require_finite_dense_weight(decoded, architecture=architecture, path=path, source="nvfp4", dtype=dtype)
+            require_finite_dense_weight(decoded, architecture=architecture, path=path, source="nvfp4", dtype=dtype)
             sd[f"{path}.weight"] = decoded
             del payload
             continue

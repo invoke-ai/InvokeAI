@@ -25,6 +25,7 @@ from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization import nvfp4
+from invokeai.backend.quantization.dense_decode import finite_check_scratch_bytes
 from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Linear,
@@ -858,3 +859,84 @@ def test_buffers_left_in_ram_stream_per_call_and_a_resident_forward_never_waits_
 
     assert streamed.device == x.device
     assert torch.equal(streamed, resident)
+
+
+def test_widened_non_linear_nvfp4_layer_rejects_overflow_while_sibling_stays_packed() -> None:
+    model = torch.nn.Module()
+    model.embed = torch.nn.Embedding(128, 64, device="meta")
+    model.proj = torch.nn.Linear(64, 128, bias=False, device="meta")
+    codes = torch.full((128, 64), 2, dtype=torch.uint8)
+    sd = {
+        **_nvfp4_tensors("embed", codes, block_scale=2.0, global_scale=3e38),
+        **_nvfp4_tensors("proj", codes, block_scale=2.0, global_scale=0.25),
+    }
+    payloads = pop_nvfp4_layers(sd)
+
+    with pytest.raises(ValueError, match=r"does not decode to finite dense values"):
+        install_nvfp4_layers(model, sd, payloads, torch.bfloat16, dense=False, architecture="TestModel")
+
+    # Non-finite global scales are already rejected earlier during pop_nvfp4_layers.
+    nan_sd = _nvfp4_tensors("embed", codes, block_scale=2.0, global_scale=float("nan"))
+    with pytest.raises(ValueError, match=r"weight_scale_2 must be positive and finite"):
+        pop_nvfp4_layers(nan_sd)
+
+    # Valid control: finite non-linear weight decodes and sibling linear stays packed.
+    good_model = torch.nn.Module()
+    good_model.embed = torch.nn.Embedding(128, 64, device="meta")
+    good_model.proj = torch.nn.Linear(64, 128, bias=False, device="meta")
+    good_sd = {
+        **_nvfp4_tensors("embed", codes, block_scale=2.0, global_scale=0.25),
+        **_nvfp4_tensors("proj", codes, block_scale=2.0, global_scale=0.25),
+    }
+    good_payloads = pop_nvfp4_layers(good_sd)
+    packed = install_nvfp4_layers(
+        good_model, good_sd, good_payloads, torch.bfloat16, dense=False, architecture="TestModel"
+    )
+
+    assert packed == 1
+    assert isinstance(good_model.proj, NVFP4Linear)
+    assert torch.isfinite(good_sd["embed.weight"]).all()
+    assert torch.equal(good_sd["embed.weight"], torch.full((128, 64), 0.5, dtype=torch.bfloat16))
+
+
+def test_widened_skipped_nvfp4_linear_rejects_nonfinite_values_and_accepts_control() -> None:
+    codes = torch.full((128, 64), 2, dtype=torch.uint8)
+    model = torch.nn.Module()
+    model.skip_proj = torch.nn.Linear(64, 128, bias=False, device="meta")
+    sd = _nvfp4_tensors("skip_proj", codes, block_scale=2.0, global_scale=3e38)
+    payloads = pop_nvfp4_layers(sd)
+
+    with pytest.raises(ValueError, match=r"does not decode to finite dense values"):
+        install_nvfp4_layers(
+            model, sd, payloads, torch.bfloat16, skip_patterns=("skip_proj",), dense=False, architecture="TestModel"
+        )
+
+    good_model = torch.nn.Module()
+    good_model.skip_proj = torch.nn.Linear(64, 128, bias=False, device="meta")
+    good_sd = _nvfp4_tensors("skip_proj", codes, block_scale=2.0, global_scale=0.25)
+    good_payloads = pop_nvfp4_layers(good_sd)
+    packed = install_nvfp4_layers(
+        good_model,
+        good_sd,
+        good_payloads,
+        torch.bfloat16,
+        skip_patterns=("skip_proj",),
+        dense=False,
+        architecture="TestModel",
+    )
+
+    assert packed == 0
+    assert torch.isfinite(good_sd["skip_proj.weight"]).all()
+    assert torch.equal(good_sd["skip_proj.weight"], torch.full((128, 64), 0.5, dtype=torch.bfloat16))
+
+
+def test_predict_nvfp4_install_host_size_includes_finite_check_scratch_for_widened_layers() -> None:
+    model = torch.nn.Module()
+    model.embed = torch.nn.Embedding(128, 64, device="meta")
+    codes = torch.full((128, 64), 2, dtype=torch.uint8)
+    sd = _nvfp4_tensors("embed", codes, block_scale=2.0, global_scale=0.25)
+    payloads = pop_nvfp4_layers(sd)
+
+    output_bytes = 128 * 64 * torch.bfloat16.itemsize
+    expected_floor = output_bytes + finite_check_scratch_bytes((128, 64))
+    assert predict_nvfp4_install_host_size(model, payloads, torch.bfloat16, dense=False) >= expected_floor
