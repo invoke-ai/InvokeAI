@@ -12,6 +12,7 @@ from invokeai.app.services.shared.database.queries.base import IN_CHUNK
 from invokeai.app.services.shared.database.schema.boards import boards
 from invokeai.app.services.shared.database.schema.media_references import media_references
 from invokeai.app.services.shared.database.schema.projects import project_workspaces, projects
+from invokeai.app.services.shared.database.schema.session_queue import session_queue_turns
 from invokeai.app.services.shared.database.schema.users import users as users_table
 from invokeai.app.services.users import users_default
 from invokeai.app.services.users.users_common import (
@@ -161,6 +162,25 @@ def test_delete_user(user_service: UserService):
 
     retrieved_user = user_service.get(user.user_id)
     assert retrieved_user is None
+
+
+def test_delete_user_drops_its_place_in_the_queue_rotation_only(user_service: UserService, database: Database) -> None:
+    leaving, staying = (
+        user_service.create(
+            UserCreateRequest(email=f"{name}@example.com", username=name, password="TestPassword123")
+        ).user_id
+        for name in ("leaving", "staying")
+    )
+    with database.begin(write=True) as conn:
+        conn.execute(
+            insert(session_queue_turns),
+            [{"user_id": user_id, "last_turn_at": "2026-01-01 00:00:00.000"} for user_id in (leaving, staying)],
+        )
+
+    user_service.delete(leaving)
+
+    with database.begin(write=False) as conn:
+        assert conn.execute(select(session_queue_turns.c.user_id)).scalars().all() == [staying]
 
 
 def test_delete_user_drops_every_members_workspace_references_in_their_projects(

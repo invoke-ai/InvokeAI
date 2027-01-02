@@ -7,8 +7,11 @@ cleanly. On SQLite every transaction excludes the others, so those tests pass th
 """
 
 import asyncio
+import itertools
 import json
 import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Optional, cast
 
@@ -33,10 +36,12 @@ from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries import session_queue as queue_queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
 from invokeai.app.services.shared.database.queries.session_queue import SessionQueueQueries
-from invokeai.app.services.shared.database.schema.session_queue import session_queue
+from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_turns
 from invokeai.app.services.shared.database.schema.users import users
+from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
+from invokeai.app.services.users.users_default import UserService
 from tests.fixtures.races import waiting, when_called, while_in_flight
 from tests.test_nodes import PromptTestInvocation, TestEventService
 
@@ -125,6 +130,51 @@ def _row(database: Database, item_id: int) -> Optional[dict[str, Any]]:
     with database.begin(write=False) as conn:
         row = conn.execute(select(session_queue).where(session_queue.c.item_id == item_id)).first()
     return row._asdict() if row is not None else None
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every write happens a second after the one before: two claims within a millisecond would tie."""
+    seconds = itertools.count()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(queue_queries, "now_text", lambda: timestamp_text(start + timedelta(seconds=next(seconds))))
+
+
+def _moment(second: int) -> str:
+    return timestamp_text(datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=second))
+
+
+def _writes_at(monkeypatch: pytest.MonkeyPatch, *seconds: int) -> None:
+    """The next writes take these moments, in the order they read the clock; later ones the last."""
+    moments = [_moment(second) for second in seconds]
+    monkeypatch.setattr(queue_queries, "now_text", lambda: moments.pop(0) if len(moments) > 1 else moments[0])
+
+
+def _turns(database: Database) -> dict[str, str]:
+    with database.begin(write=False) as conn:
+        return {row.user_id: row.last_turn_at for row in conn.execute(select(session_queue_turns))}
+
+
+def _set_turns(database: Database, **seconds: int) -> None:
+    with database.begin(write=True) as conn:
+        turns = [{"user_id": user, "last_turn_at": _moment(second)} for user, second in seconds.items()]
+        conn.execute(insert(session_queue_turns), turns)
+
+
+# Every way an item starts, each of which records a turn.
+_STARTS = [
+    pytest.param(lambda q, item_id: q.session_queue.claim(item_id, None), id="claim"),
+    pytest.param(lambda q, item_id: q.session_queue.transition(item_id, "in_progress"), id="transition"),
+]
+
+
+def _serve(database: Database, user_id: str) -> int:
+    """Runs an item of the account to its end."""
+    item_id = _item(database, user_id=user_id)
+    queries = database.queries.session_queue
+    assert queries.claim(item_id, None) is not None
+    queries.transition(item_id, "completed")
+    return item_id
 
 
 def _status_events(events: TestEventService) -> list[tuple[int, str]]:
@@ -226,11 +276,11 @@ class TestDequeue:
         assert (other.device, mine.device) == ("other", "mine")
 
     def test_round_robin_serves_the_account_served_longest_ago(
-        self, database: Database, events: TestEventService, accounts: None
+        self, database: Database, events: TestEventService, accounts: None, clock: None
     ) -> None:
         queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
-        _item(database, user_id="alice", status="completed", started_at="2026-01-02 00:00:00.000")
-        _item(database, user_id="bob", status="completed", started_at="2026-01-01 00:00:00.000")
+        _serve(database, "bob")
+        _serve(database, "alice")
         _item(database, user_id="alice", priority=5)
         _item(database, user_id="bob", priority=0)
         bobs_best = _item(database, user_id="bob", priority=1)
@@ -238,6 +288,179 @@ class TestDequeue:
         served = queue.dequeue()
 
         assert served is not None and served.item_id == bobs_best
+
+    @pytest.mark.parametrize(
+        "forget",
+        [
+            pytest.param(lambda queue, item_id: queue.delete_queue_item(item_id), id="delete"),
+            pytest.param(lambda queue, item_id: queue.prune("default", user_id="bob"), id="prune"),
+            pytest.param(lambda queue, item_id: queue.clear("default", user_id="bob"), id="clear"),
+        ],
+    )
+    def test_removing_finished_items_does_not_change_whose_turn_it_is(
+        self,
+        database: Database,
+        events: TestEventService,
+        accounts: None,
+        clock: None,
+        forget: Callable[[SessionQueue, int], object],
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _serve(database, "alice")
+        bobs_finished = _serve(database, "bob")
+        forget(queue, bobs_finished)
+        assert _row(database, bobs_finished) is None
+        alices = _item(database, user_id="alice")
+        bobs = _item(database, user_id="bob", priority=5)
+
+        served = [queue.dequeue(), queue.dequeue()]
+
+        assert [item and item.item_id for item in served] == [alices, bobs]
+
+    def test_two_workers_start_items_of_one_account_side_by_side(self, database: Database, queue: SessionQueue) -> None:
+        # Both record the account's first turn: the second waits for the first, then both items run.
+        first_item, second_item = _item(database), _item(database)
+        outcomes: list[Any] = []
+
+        errors = while_in_flight(
+            database,
+            lambda q: q.session_queue.claim(first_item, "cuda:0"),
+            lambda: outcomes.append(database.queries.session_queue.claim(second_item, "cuda:1")),
+        )
+
+        assert errors == []
+        assert [outcome["status"] for outcome in outcomes] == ["in_progress"]
+
+    def test_an_account_never_served_goes_first(
+        self, database: Database, events: TestEventService, accounts: None, clock: None
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _serve(database, "alice")
+        _item(database, user_id="alice")
+        bobs = _item(database, user_id="bob")
+
+        served = queue.dequeue()
+
+        assert served is not None and served.item_id == bobs
+
+    def test_a_lost_claim_takes_no_turn(
+        self, database: Database, events: TestEventService, accounts: None, clock: None
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _serve(database, "alice")
+        canceled = _item(database, user_id="bob", status="canceled")
+        assert database.queries.session_queue.claim(canceled, None) is None
+        _item(database, user_id="alice")
+        bobs = _item(database, user_id="bob")
+
+        served = queue.dequeue()
+
+        assert served is not None and served.item_id == bobs
+
+    @pytest.mark.parametrize("start", _STARTS)
+    def test_a_turn_only_moves_forward(
+        self, database: Database, accounts: None, monkeypatch: pytest.MonkeyPatch, start: Callable[[Queries, int], Any]
+    ) -> None:
+        # The clock can read earlier than it did for the turn on record, when it is set back or when a start waited.
+        _writes_at(monkeypatch, 2, 3, 1)
+        items = [_item(database) for _ in range(3)]
+        recorded = []
+
+        for item_id in items:
+            start(database.queries, item_id)
+            recorded.append(_turns(database))
+
+        assert recorded == [{"alice": _moment(second)} for second in (2, 3, 3)]
+        rows = [_row(database, item_id) for item_id in items]
+        assert [(row["status"], row["started_at"]) for row in rows if row] == [
+            ("in_progress", _moment(second)) for second in (2, 3, 1)
+        ]
+
+    @pytest.mark.parametrize("served_before", [False, True], ids=["first-turn", "served-before"])
+    @pytest.mark.parametrize("start", _STARTS)
+    def test_starts_side_by_side_keep_the_latest_turn(
+        self,
+        database: Database,
+        events: TestEventService,
+        accounts: None,
+        monkeypatch: pytest.MonkeyPatch,
+        start: Callable[[Queries, int], Any],
+        served_before: bool,
+    ) -> None:
+        # The second start reads the clock before the first one does, then waits for it to commit.
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _set_turns(database, bob=2, **({"alice": 0} if served_before else {}))
+        later, earlier = _item(database), _item(database)
+        alices = _item(database)
+        bobs = _item(database, user_id="bob")
+        _writes_at(monkeypatch, 3, 1, 4)
+
+        errors = while_in_flight(database, lambda q: start(q, later), lambda: start(database.queries, earlier))
+
+        assert errors == []
+        rows = [_row(database, item_id) for item_id in (later, earlier)]
+        assert [(row["status"], row["started_at"]) for row in rows if row] == [
+            ("in_progress", _moment(3)),
+            ("in_progress", _moment(1)),
+        ]
+        assert _turns(database) == {"alice": _moment(3), "bob": _moment(2)}
+        # Bob was served before Alice's latest start, so he is next.
+        served = [queue.dequeue(), queue.dequeue()]
+        assert [item and item.item_id for item in served] == [bobs, alices]
+
+    @pytest.mark.parametrize("start", _STARTS)
+    def test_a_start_that_fails_or_is_rolled_back_leaves_the_turn(
+        self, database: Database, accounts: None, monkeypatch: pytest.MonkeyPatch, start: Callable[[Queries, int], Any]
+    ) -> None:
+        _set_turns(database, alice=1)
+        _writes_at(monkeypatch, 5)
+        for user in ("alice", "bob"):
+            start(database.queries, _item(database, user_id=user, status="canceled"))
+            rolled_back = _item(database, user_id=user)
+            with pytest.raises(RuntimeError, match="undone"), database.queries.transaction() as q:
+                start(q, rolled_back)
+                raise RuntimeError("undone")
+            row = _row(database, rolled_back)
+            assert row is not None and (row["status"], row["started_at"]) == ("pending", None)
+
+        assert _turns(database) == {"alice": _moment(1)}
+
+    def test_accounts_served_at_the_same_moment_go_by_the_age_of_their_next_items(
+        self, database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A turn is a moment to the millisecond, not a sequence: while turns tie, the lower item id goes first, whoever
+        # owns it and whatever its priority, so one account can go twice. The first later moment breaks the tie.
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _set_turns(database, alice=1, bob=1)
+        first, second, third = (_item(database) for _ in range(3))
+        bobs = _item(database, user_id="bob", priority=5)
+        _writes_at(monkeypatch, 1, 2, 3)
+
+        served = [queue.dequeue() for _ in range(4)]
+
+        assert [item and item.item_id for item in served] == [first, second, bobs, third]
+
+    def test_work_a_deleted_account_left_takes_turns_as_a_new_account(
+        self, database: Database, events: TestEventService, accounts: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        queue = _service(database, events, multiuser=True, session_queue_mode="round_robin")
+        _set_turns(database, alice=3, bob=1, carol=2)
+        left = [_item(database) for _ in range(2)]
+        bobs = _item(database, user_id="bob")
+        _writes_at(monkeypatch, 4, 5, 6)
+
+        UserService(database).delete("alice")
+
+        others = {"bob": _moment(1), "carol": _moment(2)}
+        assert _turns(database) == others
+        rows = [_row(database, item_id) for item_id in left]
+        assert [(row["status"], row["user_id"]) for row in rows if row] == [("pending", "alice")] * 2
+        served = queue.dequeue()
+        assert served is not None and served.item_id == left[0]
+        assert _turns(database) == {**others, "alice": _moment(4)}
+        rest = [queue.dequeue(), queue.dequeue()]
+        assert [item and item.item_id for item in rest] == [bobs, left[1]]
+        assert _turns(database) == {"alice": _moment(6), "bob": _moment(5), "carol": _moment(2)}
 
     def test_a_worker_prefers_an_item_whose_models_it_has_loaded(
         self, database: Database, events: TestEventService, accounts: None

@@ -1,4 +1,4 @@
-"""The session queue, and the receipts that make enqueueing idempotent."""
+"""The session queue, whose turn it is, and the receipts that make enqueueing idempotent."""
 
 from sqlalchemy import Column, ForeignKey, Index
 
@@ -87,6 +87,16 @@ Index("idx_session_queue_user_id", session_queue.c.user_id).ddl_if(dialect="sqli
 Index("idx_session_queue_user_started_at", session_queue.c.user_id, session_queue.c.started_at)
 Index("idx_session_queue_workflow_call_depth", session_queue.c.workflow_call_depth)
 Index("idx_session_queue_workflow_call_id", session_queue.c.workflow_call_id)
+
+# When each account last had an item started, which decides whose turn is next. Kept apart from the items, so that
+# deleting or pruning them changes nobody's turn. No foreign key, like the items: starting one must not fail because
+# its account is gone. Deleting an account deletes its turn but not its items: the pending ones still run, in turn as
+# those of an account never served, and record its turn again, which then stays. Account ids are not reused.
+session_queue_turns = table(
+    "session_queue_turns",
+    Column("user_id", Key(USER_ID_LENGTH), primary_key=True),
+    Column("last_turn_at", Timestamp(), nullable=False),
+)
 
 # What an enqueue request with an idempotency key did, so that sending it again does not enqueue it twice.
 session_queue_enqueue_receipts = table(

@@ -17,6 +17,7 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     bindparam,
+    func,
     literal_column,
 )
 from sqlalchemy.dialects import mysql, postgresql, sqlite
@@ -77,6 +78,33 @@ def upsert(dialect_name: str, table: Table, *, update: Sequence[str]) -> Insert:
             set_={name: on_postgresql.excluded[name] for name in update},
         )
     raise ValueError(f"No upsert for the {dialect_name} dialect")
+
+
+def upsert_greatest(dialect_name: str, table: Table, column: str) -> Insert:
+    """An INSERT into `table` that, where a row with the same primary key exists, raises that row's `column` to the
+    value it would have inserted instead, and leaves a greater or equal one as it is.
+
+    One statement, so the comparison is with the latest committed value, under the row's lock. The column must not
+    be nullable: the greatest of a NULL and a value is NULL. The table's unique keys are restricted as for `upsert`.
+    """
+    _require_only_primary_key(table)
+    stored = table.c[column]
+    if dialect_name in SERVER_DIALECTS:
+        on_server = mysql.insert(table)
+        return on_server.on_duplicate_key_update({column: func.greatest(stored, on_server.inserted[column])})
+    key = list(table.primary_key.columns)
+    if dialect_name == "sqlite":
+        # With two arguments, SQLite's max() is the greater of them, not an aggregate.
+        on_sqlite = sqlite.insert(table)
+        return on_sqlite.on_conflict_do_update(
+            index_elements=key, set_={column: func.max(stored, on_sqlite.excluded[column])}
+        )
+    if dialect_name == "postgresql":
+        on_postgresql = postgresql.insert(table)
+        return on_postgresql.on_conflict_do_update(
+            index_elements=key, set_={column: func.greatest(stored, on_postgresql.excluded[column])}
+        )
+    raise ValueError(f"No upsert_greatest for the {dialect_name} dialect")
 
 
 def insert_ignore(dialect_name: str, table: Table) -> Insert:
