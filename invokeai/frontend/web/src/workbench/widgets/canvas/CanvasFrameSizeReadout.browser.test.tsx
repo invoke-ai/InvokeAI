@@ -60,15 +60,16 @@ const SD1_MODEL = { base: 'sd-1', key: 'sd1', name: 'SD 1.5', type: 'main' } as 
 type ReadoutEngine = ComponentProps<typeof CanvasFrameSizeReadout>['engine'];
 
 const createFakeEngine = () => {
-  let preview: Rect | null = null;
+  const state = {
+    bboxAspectOverridden: false,
+    bboxOptions: { aspectLocked: true, aspectRatio: 1 },
+    bboxPreview: null as Rect | null,
+  };
   const listeners = new Set<() => void>();
   const engine = {
     interaction: {
-      get: (key: string) => (key === 'bboxPreview' ? preview : undefined),
-      subscribe: (key: string, listener: () => void) => {
-        if (key !== 'bboxPreview') {
-          return () => undefined;
-        }
+      get: (key: keyof typeof state) => state[key],
+      subscribe: (_key: string, listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
@@ -76,8 +77,12 @@ const createFakeEngine = () => {
   };
   return {
     engine: engine as unknown as ReadoutEngine,
+    setAspectOverride: (next: boolean) => {
+      state.bboxAspectOverridden = next;
+      listeners.forEach((listener) => listener());
+    },
     setPreview: (next: Rect | null) => {
-      preview = next;
+      state.bboxPreview = next;
       listeners.forEach((listener) => listener());
     },
   };
@@ -150,6 +155,16 @@ afterEach(async () => {
 });
 
 describe('CanvasFrameSizeReadout', () => {
+  it.each([450, 720])('shows the aspect override on a %ipx wide canvas', async (width) => {
+    const { setAspectOverride } = await mount(createProject({ frame: { height: 512, width: 512 } }), { width });
+    const indicator = page.getByRole('img', { name: 'Aspect ratio temporarily unlocked' });
+    await expect.element(indicator).not.toBeInTheDocument();
+    await act(() => setAspectOverride(true));
+    await expect.element(indicator).toBeVisible();
+    await act(() => setAspectOverride(false));
+    await expect.element(indicator).not.toBeInTheDocument();
+  });
+
   it('shows the render size each Render at mode generates at', async () => {
     // Optimal for model: a 1:2 frame grows toward SD 1.5's 512×512 area on its 8px grid. 720 tall needs 360 wide
     // (259,200 px, short of 262,144); 728 tall needs 364, which snaps to 368 (267,904 px).

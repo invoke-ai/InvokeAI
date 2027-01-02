@@ -348,6 +348,56 @@ afterEach(async () => {
   accountLifecycle.invalidate();
 });
 
+it('publishes each linked aspect lock toggle immediately', async () => {
+  storedValues().patchSnapshot({ aspectRatioId: '1:1', aspectRatioIsLocked: true, aspectRatioValue: 1 });
+  const adapter = buildAdapter();
+  adapter.project = { ...adapter.project, invocationSourceId: 'canvas' };
+  adapter.CanvasRenderSize = ({ children, frame }) => children({ controls: null, size: frame });
+  await renderAdapter(adapter);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+  const button = (action: 'lock' | 'unlock') =>
+    host!.querySelector<HTMLButtonElement>(`button[aria-label="widgets.generate.${action}AspectRatio"]`);
+  for (const [action, expected] of [
+    ['unlock', false],
+    ['lock', true],
+    ['unlock', false],
+  ] as const) {
+    await settle(() => button(action)!.click());
+    expect(storedValues().getSnapshot().aspectRatioIsLocked).toBe(expected);
+    expect(button(expected ? 'unlock' : 'lock')).not.toBeNull();
+  }
+});
+
+it('shows committed linked frame dimensions even when Generate stores a different processing size', async () => {
+  storedValues().patchSnapshot({ aspectRatioId: '1:1', aspectRatioIsLocked: true, height: 1024, width: 1024 });
+  const adapter = buildAdapter();
+  const dimensions = createExternalStoreCore({ height: 1016, width: 656 });
+  const resize = vi.fn();
+  adapter.project = { ...adapter.project, invocationSourceId: 'canvas' };
+  adapter.CanvasRenderSize = ({ children }) => children({ controls: null, size: { height: 1024, width: 1024 } });
+  adapter.linkedFrame = { dimensions, resize };
+  await renderAdapter(adapter);
+
+  expect(sliderNamed('widgets.generate.width')).toHaveAttribute('aria-valuenow', '656');
+  expect(sliderNamed('widgets.generate.height')).toHaveAttribute('aria-valuenow', '1016');
+  await settle(() =>
+    host!.querySelector<HTMLButtonElement>('button[aria-label="widgets.generate.unlockAspectRatio"]')!.click()
+  );
+  expect(storedValues().getSnapshot()).toMatchObject({ aspectRatioIsLocked: false, height: 1024, width: 1024 });
+  expect(resize).not.toHaveBeenCalled();
+
+  await settle(() => dimensions.setSnapshot({ height: 900, width: 700 }));
+  expect(sliderNamed('widgets.generate.width')).toHaveAttribute('aria-valuenow', '700');
+  expect(sliderNamed('widgets.generate.height')).toHaveAttribute('aria-valuenow', '900');
+
+  await settle(() =>
+    host!.querySelector<HTMLButtonElement>('button[aria-label="widgets.generate.swapWidthAndHeight"]')!.click()
+  );
+  expect(resize).toHaveBeenCalledExactlyOnceWith('project-1', { height: 700, width: 900 });
+  expect(storedValues().getSnapshot()).toMatchObject({ height: 1024, width: 1024 });
+});
+
 describe('Canvas hosted-provider preflight', () => {
   it('shows a conditional Canvas budget hint without a blocking issue', async () => {
     const model = {

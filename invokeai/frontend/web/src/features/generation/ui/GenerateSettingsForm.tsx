@@ -316,6 +316,7 @@ export const GenerateSettingsForm = ({
           projectId={projectId}
           selectedModel={selectedModel}
           onCommit={commit}
+          onCommitAspectLock={ui.project.invocationSourceId === 'canvas' ? commitPatchImmediately : commit}
           onResetSize={commitSizeReset}
         />
 

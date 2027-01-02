@@ -9,8 +9,10 @@ import { getQueueReadModelOptions } from '@features/queue';
 import { buildProjectQueueItemOriginPrefix } from '@features/queue/contracts';
 import { createQueueItemDTO, createQueueServer } from '@features/queue/data/queueServer.testing';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 import { shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
+import { createLiveCanvasEngines } from '@workbench/projects/projectAssets';
 import { getWorkbenchPreferences, patchWorkbenchPreferences } from '@workbench/settings/store';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
@@ -23,6 +25,7 @@ import { GenerationUiAdapterProvider } from './GenerationUiAdapter';
 type Insights = ReturnType<GenerationUiAdapter['queueInsights']['getSnapshot']>;
 
 let store: ReturnType<typeof createWorkbenchStore>;
+let liveCanvasEngines: ReturnType<typeof createLiveCanvasEngines>;
 let adapter: GenerationUiAdapter;
 let server: ReturnType<typeof createQueueServer>;
 let backendItems: QueueServerItemDTO[];
@@ -51,6 +54,7 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useOptionalWorkbenchCommands: () => store.commands,
   useWorkbenchCommands: () => store.commands,
   useWorkbenchInternalStore: () => store,
+  useWorkbenchLiveCanvasEngines: () => liveCanvasEngines,
 }));
 
 const selectSeeds = (insights: Insights) => insights.seedHistory;
@@ -144,6 +148,7 @@ beforeEach(() => {
     ],
   };
   store = createWorkbenchStore(state);
+  liveCanvasEngines = createLiveCanvasEngines();
   server = createQueueServer(backendItems);
   queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false } } });
   vi.stubGlobal('fetch', server.fetch);
@@ -158,6 +163,39 @@ afterEach(async () => {
   queryClient.clear();
   vi.unstubAllGlobals();
   accountLifecycle.invalidate();
+});
+
+describe('Generation adapter frame link', () => {
+  it('exposes the active project’s override only with a linked canvas and drops it on engine removal', async () => {
+    await render(null);
+    const projectId = store.getSnapshot().activeProject.id;
+    const frameAspectOverride = createExternalStoreCore({ inverted: false });
+    expect(adapter.frameAspectOverride).toBeUndefined();
+
+    const unsubscribe = liveCanvasEngines.register(projectId, {
+      commitFrame: () => false,
+      flushPendingPixels: () => Promise.resolve(),
+      frameAspectOverride: {
+        getSnapshot: () => frameAspectOverride.getSnapshot().inverted,
+        subscribe: frameAspectOverride.subscribe,
+      },
+      heldAssets: () => ({ images: [], videos: [] }),
+      subscribe: () => () => undefined,
+    });
+    expect(adapter.frameAspectOverride).toBeUndefined();
+    await act(() => store.commands.generation.setSource('canvas'));
+    expect(adapter.frameAspectOverride?.getSnapshot()).toBe(false);
+
+    const onOverride = vi.fn();
+    const unsubscribeOverride = adapter.frameAspectOverride?.subscribe(onOverride);
+    frameAspectOverride.setSnapshot({ inverted: true });
+    expect(onOverride).toHaveBeenCalledOnce();
+    expect(adapter.frameAspectOverride?.getSnapshot()).toBe(true);
+    unsubscribeOverride?.();
+
+    await act(unsubscribe);
+    expect(adapter.frameAspectOverride).toBeUndefined();
+  });
 });
 
 describe('Generation adapter queue insights', () => {

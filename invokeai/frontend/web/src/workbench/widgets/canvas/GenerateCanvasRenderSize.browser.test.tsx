@@ -142,6 +142,7 @@ const renderSizeSection = async (project: HarnessProject) => {
       projectId="project"
       selectedModel={SD1_MODEL}
       onCommit={vi.fn()}
+      onCommitAspectLock={vi.fn()}
       onResetSize={vi.fn()}
     />
   );

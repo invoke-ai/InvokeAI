@@ -134,7 +134,7 @@ describe('Canvas gesture guidance', () => {
       'workbench.shortcuts.actions.moveFrame',
       'workbench.shortcuts.actions.resizeFrame',
     ]);
-    expect(bbox).toContain('workbench.shortcuts.actions.ignoreGrid');
+    expect(bbox).toContain('workbench.shortcuts.actions.invertGridSnap');
     expect(bbox).toContain('workbench.shortcuts.actions.frameKey');
     const moveHints = hintLabels({ ...state, activeTool: 'move' });
     expect(moveHints[0]).toBe('workbench.shortcuts.actions.moveLayer');

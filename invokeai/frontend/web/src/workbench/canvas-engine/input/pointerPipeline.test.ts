@@ -500,6 +500,18 @@ describe('pointer pipeline: temporary modifier tools', () => {
     expect(h.setTool.mock.calls.slice(-2)).toEqual([['brush', { temporary: true }], ['bbox']]);
   });
 
+  it('restores the prior tool when C is released during a frame drag with Shift held', () => {
+    const h = createHarness({ tools: ['view', 'brush', 'bbox'] });
+    h.pipeline.onPointerEnter();
+    h.pipeline.onKeyDown(makeKeyEvent({ code: 'KeyC', key: 'c' }));
+    h.pipeline.onPointerDown(makePointerEvent());
+
+    h.pipeline.onKeyUp(makeKeyEvent({ code: 'KeyC', key: 'C', shiftKey: true }));
+    expect(h.setTool).toHaveBeenLastCalledWith('bbox', { temporary: true });
+    h.pipeline.onPointerUp(makePointerEvent({ buttons: 0 }));
+    expect(h.setTool).toHaveBeenLastCalledWith('brush', { temporary: true });
+  });
+
   it('ignores space/alt holds when the key event targets an editable element', () => {
     const h = createHarness({ tools: ['view', 'brush', 'colorPicker'] });
     h.pipeline.onPointerEnter();

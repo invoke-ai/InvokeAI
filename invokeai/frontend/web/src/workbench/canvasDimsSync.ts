@@ -203,6 +203,37 @@ const readModelType = (values: Record<string, unknown>): GenerateModelConfig['ty
     : 'main';
 };
 
+/** An explicit Size edit still applies when the same dimensions were already stored for processing. */
+export const resizeLinkedCanvasFrame = (
+  store: CanvasDimsSyncStore,
+  projectId: string,
+  size: Pick<Bbox, 'height' | 'width'>,
+  commitFrame: CanvasFrameCommit
+): void => {
+  const project = store.getState().projects.find((candidate) => candidate.id === projectId);
+  if (!project || project.invocation.sourceId !== 'canvas') {
+    return;
+  }
+  const values = getProjectWidgetValues(project, 'generate');
+  const base = readModelBase(values);
+  const variant = readModelVariant(values);
+  const grid = resolveModelGrid(base, variant);
+  if (grid === null) {
+    return;
+  }
+  const max = getDimensionMax(base ?? '', variant);
+  const width = clampDimension(size.width, grid, max);
+  const height = clampDimension(size.height, grid, max);
+  const bbox = project.canvas.document.bbox;
+  if (width === bbox.width && height === bbox.height) {
+    return;
+  }
+  const nextBbox = resizeBboxAroundCentre(bbox, { height, width });
+  if (!commitFrame(projectId, bbox, nextBbox)) {
+    store.commands.canvas.apply(projectId, { bbox: nextBbox, type: 'setCanvasBbox' }, 'system');
+  }
+};
+
 export const createCanvasDimsSync = (
   store: CanvasDimsSyncStore,
   commitFrame: CanvasFrameCommit = () => false

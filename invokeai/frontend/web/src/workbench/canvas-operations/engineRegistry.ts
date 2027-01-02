@@ -180,6 +180,10 @@ export const createEngineRegistry = (
             ).status === 'committed',
           // Document pushes cannot wait on an edit the user may never finish.
           flushPendingPixels: () => engine.lifecycle.flushPendingUploads({ waitForHeldPixels: false }),
+          frameAspectOverride: {
+            getSnapshot: () => engine.interaction.get('bboxAspectOverridden'),
+            subscribe: (listener) => engine.interaction.subscribe('bboxAspectOverridden', listener),
+          },
           heldAssets: () => engine.history.getHeldAssetRefs(),
           subscribe: (listener) => engine.interaction.subscribe('historyEpoch', listener),
         }) ?? (() => undefined);

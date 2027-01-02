@@ -19,6 +19,7 @@ import {
   createCanvasDimsSync,
   readCanvasFrameLock,
   reconcileCanvasDims,
+  resizeLinkedCanvasFrame,
 } from './canvasDimsSync';
 import { getProjectWidgetValues } from './widgetState';
 import { createWorkbenchStore } from './workbenchStore';
@@ -378,6 +379,23 @@ describe('createCanvasDimsSync (wiring)', () => {
     const { bbox: nextBbox } = getActiveGenerate(store.getState());
     expect(nextBbox).toEqual({ height: 1024, width: 512, x: 288, y: 48 });
     expect(getSyncDispatches() - before).toBe(1);
+    sync.dispose();
+  });
+
+  it('resizes an off-grid frame to the requested size even when Generate already stores it', () => {
+    const { store, sync } = setupCanvasStore();
+    const from = { height: 1016, width: 1023, x: 32, y: 48 };
+    dispatchCanvas(store, { bbox: from, type: 'setCanvasBbox' });
+    const { values } = getActiveGenerate(store.getState());
+    expect(values).toMatchObject({ height: 1016, width: 1024 });
+
+    const projectId = store.getState().activeProjectId;
+    const commit = vi.fn(() => false);
+    resizeLinkedCanvasFrame(store, projectId, { height: 1016, width: 1024 }, commit);
+
+    const next = { ...from, width: 1024 };
+    expect(commit).toHaveBeenCalledExactlyOnceWith(projectId, from, next);
+    expect(getActiveGenerate(store.getState()).bbox).toEqual(next);
     sync.dispose();
   });
 

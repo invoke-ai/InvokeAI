@@ -1,7 +1,7 @@
 /**
- * Bbox drags preview without dispatch. Handles resize, interior moves and outside is inert. Alt bypasses grid while
- * retaining integer pixels; Shift constrains movement/aspect, Ctrl/Command resizes symmetrically. Read modifiers per
- * sample. Release commits one changed bbox with undo; cancellation and zero change commit nothing.
+ * Bbox drags preview without dispatch. Handles resize, interior moves and outside is inert. Ctrl/Command inverts grid
+ * snapping. Shift constrains movement or inverts the aspect lock; Alt resizes symmetrically.
+ * Read modifiers per sample. Release commits one changed bbox with undo; cancellation and zero change commit nothing.
  */
 
 import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
@@ -38,6 +38,7 @@ interface GestureState {
   startDoc: Vec2;
   startScreen: Vec2;
   moved: boolean;
+  lastFreeResizePoint?: Vec2;
 }
 
 /** The bbox projected to screen space (axis-aligned; the view has no rotation). */
@@ -60,9 +61,7 @@ const nextBboxFor = (
   modifiers: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }
 ): Rect => {
   const grid = ctx.stores.bboxGrid.get();
-  // Snap to the model grid unless Alt bypasses it or the snap-to-grid setting is off. The geometry helpers still apply
-  // baseline whole-pixel alignment in either bypass case.
-  const snap = !modifiers.alt && ctx.stores.snapToGrid.get();
+  const snap = ctx.stores.snapToGrid.get() !== (modifiers.ctrl || modifiers.meta);
   const dx = point.x - state.startDoc.x;
   const dy = point.y - state.startDoc.y;
 
@@ -72,16 +71,13 @@ const nextBboxFor = (
   }
 
   const options = ctx.stores.bboxOptions.get();
-  const constrain = options.aspectLocked || modifiers.shift;
+  const constrain = options.aspectLocked !== modifiers.shift;
   // Locked → the option ratio; unlocked+shift → preserve the frame's own ratio.
   const ratio = options.aspectLocked
     ? options.aspectRatio
     : state.startBbox.height > 0
       ? state.startBbox.width / state.startBbox.height
       : 1;
-
-  // Ctrl (⌘ on macOS) mirrors the drag across the frame's center.
-  const symmetric = modifiers.ctrl || modifiers.meta;
 
   return resizeBbox({
     constrain,
@@ -92,7 +88,7 @@ const nextBboxFor = (
     ratio,
     snap,
     start: state.startBbox,
-    symmetric,
+    symmetric: modifiers.alt,
   });
 };
 
@@ -112,18 +108,26 @@ export const createBboxTool = (): Tool => {
       return target ? CURSOR_FOR_TARGET[target] : 'default';
     },
     id: 'bbox',
-    // Alt bypasses grid snapping for the drag, so holding it first must not switch to the color picker.
+    // Alt resizes from the center, so holding it first must not switch to the color picker.
     usesAltKey: true,
     onDeactivate: (ctx) => {
       state = null;
       hoverTarget = null;
+      ctx.stores.bboxAspectOverridden.set(false);
       clearPreview(ctx);
+    },
+    onModifierKey: (ctx, modifier, pressed) => {
+      if (modifier === 'Shift') {
+        ctx.stores.bboxAspectOverridden.set(pressed);
+      }
+      return false;
     },
     onPointerCancel: (ctx) => {
       state = null;
       clearPreview(ctx);
     },
     onPointerDown: (ctx, input) => {
+      ctx.stores.bboxAspectOverridden.set(input.modifiers.shift);
       if (state || (input.buttons & PRIMARY_BUTTON) === 0) {
         return;
       }
@@ -145,6 +149,7 @@ export const createBboxTool = (): Tool => {
       };
     },
     onPointerMove: (ctx, input) => {
+      ctx.stores.bboxAspectOverridden.set(input.modifiers.shift);
       if (!state) {
         const doc = ctx.getDocument();
         const target = doc ? bboxTargetAt(bboxToScreen(ctx, doc.bbox), input.screenPoint) : null;
@@ -163,10 +168,15 @@ export const createBboxTool = (): Tool => {
         state.moved = true;
       }
       const next = nextBboxFor(ctx, state, input.documentPoint, input.modifiers);
+      state.lastFreeResizePoint =
+        state.target !== 'move' && input.modifiers.shift && ctx.stores.bboxOptions.get().aspectLocked
+          ? input.documentPoint
+          : undefined;
       ctx.stores.bboxPreview.set(next);
       ctx.invalidate({ overlay: true });
     },
     onPointerUp: (ctx, input) => {
+      ctx.stores.bboxAspectOverridden.set(input.modifiers.shift);
       if (!state) {
         return;
       }
@@ -178,17 +188,24 @@ export const createBboxTool = (): Tool => {
         return;
       }
 
-      const next = roundBbox(nextBboxFor(ctx, current, input.documentPoint, input.modifiers));
+      const { aspectLocked } = ctx.stores.bboxOptions.get();
+      const lastFreePoint = current.lastFreeResizePoint;
+      const keepFreePreview = lastFreePoint?.x === input.documentPoint.x && lastFreePoint.y === input.documentPoint.y;
+      const modifiers = keepFreePreview ? { ...input.modifiers, shift: true } : input.modifiers;
+      const next = roundBbox(nextBboxFor(ctx, current, input.documentPoint, modifiers));
       if (bboxEquals(next, current.startBbox)) {
         clearPreview(ctx);
         return;
       }
 
-      ctx.commitStructural(
+      const result = ctx.commitStructural(
         'Set generation frame',
         { bbox: next, type: 'setCanvasBbox' },
         { bbox: roundBbox(current.startBbox), type: 'setCanvasBbox' }
       );
+      if (result.status === 'committed' && current.target !== 'move' && aspectLocked && modifiers.shift) {
+        ctx.stores.bboxOptions.set({ aspectLocked: true, aspectRatio: next.width / next.height });
+      }
       // The committed bbox now flows through the mirror; drop the preview.
       clearPreview(ctx);
     },

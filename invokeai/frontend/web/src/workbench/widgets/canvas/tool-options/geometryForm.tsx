@@ -17,6 +17,7 @@ import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { getBboxSizeForRatio, resizeBboxAroundCentre } from '@workbench/widgets/canvas/bboxGrid';
 import {
+  useBboxAspectOverride,
   useCanvasDocumentEditingLocked,
   useCanvasHasFloatingSelection,
   usePendingTransformLayerId,
@@ -222,6 +223,7 @@ const FrameSizeSettings = ({ engine }: ToolFormProps) => {
   const isLinked = sharesGenerateFrameLock(invocation, autoSwitch);
   const drivesGenerate = invocation.sourceId === 'canvas';
   const { bbox, commitBbox, grid, options, setHeight, setWidth } = useBboxEditor(engine);
+  const isAspectOverridden = useBboxAspectOverride(engine);
   const onWidth = useNumberCommit(setWidth);
   const onHeight = useNumberCommit(setHeight);
   const bboxRatio = bbox.height > 0 ? bbox.width / bbox.height : 1;
@@ -306,7 +308,11 @@ const FrameSizeSettings = ({ engine }: ToolFormProps) => {
               onChange={onAspectRatioChange}
             />
           </Flex>
-          <AspectRatioLockButton isLocked={options.aspectLocked} onToggle={onLockToggle} />
+          <AspectRatioLockButton
+            isLocked={options.aspectLocked}
+            isTemporarilyInverted={isAspectOverridden}
+            onToggle={onLockToggle}
+          />
         </Flex>
       </PropertyControlRow>
       {drivesGenerate ? (

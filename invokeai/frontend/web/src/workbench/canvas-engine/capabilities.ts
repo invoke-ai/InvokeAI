@@ -175,6 +175,8 @@ export interface CanvasInteractionState {
   vectorEditSession: VectorEditSession | null;
   psdExportStatus: PsdExportStatus;
   activeTool: ToolId;
+  /** Shift temporarily inverts the frame's aspect lock. */
+  bboxAspectOverridden: boolean;
   bboxGrid: number;
   bboxOptions: BboxToolOptions;
   bboxOverlay: boolean;

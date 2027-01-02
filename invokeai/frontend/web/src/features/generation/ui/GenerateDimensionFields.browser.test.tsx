@@ -131,6 +131,7 @@ const render = async (settings: Partial<GenerateSettings>, model: GenerateModelC
             projectId="project"
             selectedModel={model ?? undefined}
             onCommit={onCommit}
+            onCommitAspectLock={onCommit}
             onResetSize={onResetSize}
           />
         </I18nextProvider>
