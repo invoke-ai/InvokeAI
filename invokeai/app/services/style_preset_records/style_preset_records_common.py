@@ -136,7 +136,9 @@ async def parse_presets_from_file(file: "UploadFile") -> list[StylePresetWithout
 
 
 def _read_csv_rows(file: Any) -> list[dict[str, str]]:
-    csv_reader = csv.DictReader(codecs.iterdecode(file, "utf-8"))
+    # utf-8-sig also accepts the BOM spreadsheet apps prepend, which would otherwise
+    # stick to the first column name (BOM + "name") and fail validation.
+    csv_reader = csv.DictReader(codecs.iterdecode(file, "utf-8-sig"))
     return list(csv_reader)
 
 
