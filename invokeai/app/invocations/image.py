@@ -768,7 +768,7 @@ class MaskCombineInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Color Correct",
     tags=["image", "color"],
     category="image",
-    version="2.0.0",
+    version="2.0.1",
 )
 class ColorCorrectInvocation(BaseInvocation, WithMetadata, WithBoard):
     """
@@ -799,8 +799,10 @@ class ColorCorrectInvocation(BaseInvocation, WithMetadata, WithBoard):
         if reference_cdf[-1] > 0:
             reference_cdf = reference_cdf / reference_cdf[-1]
 
-        # Create lookup table using linear interpolation
-        lookup_table = numpy.interp(source_cdf, reference_cdf, numpy.arange(256))
+        # Create lookup table using linear interpolation, only over the levels the reference contains. A missing level
+        # repeats the CDF of the level below it, and interp resolves that tie to the highest level (255 at the top).
+        present = numpy.flatnonzero(reference_hist)
+        lookup_table = numpy.interp(source_cdf, reference_cdf[present], present)
 
         # Apply lookup table to source image
         return lookup_table[source].astype(numpy.uint8)

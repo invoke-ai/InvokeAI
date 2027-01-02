@@ -29989,7 +29989,7 @@
         "tags": ["image", "color"],
         "title": "Color Correct",
         "type": "object",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
