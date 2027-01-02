@@ -70,3 +70,10 @@ def is_linux_gb10_build() -> bool:
         and platform.system() == "Linux"
         and platform.machine() == "aarch64"
     )
+
+
+def is_discrete_cuda_build() -> bool:
+    if (str(torch.__version__), torch.version.cuda, torch.version.hip) != ("2.14.1+cu130", "13.0", None):
+        return False
+    system, machine = platform.system(), platform.machine()
+    return (system == "Linux" and machine == "x86_64") or (system == "Windows" and machine in {"AMD64", "x86_64"})

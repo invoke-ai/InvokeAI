@@ -4,13 +4,18 @@ import math
 import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from logging import getLogger
+from functools import lru_cache
+from logging import DEBUG, Logger
 from pathlib import Path
 from typing import Any, Literal, get_args
 
 import torch
 
-from invokeai.backend.model_manager.memory_capacity import conversion_driver_free, integrated_cuda_conversion_free
+from invokeai.backend.model_manager.memory_capacity import (
+    conversion_driver_free,
+    discrete_cuda_conversion_free,
+    qualified_cuda_conversion_free,
+)
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_DTYPE,
     INPUT_SCALE_SUFFIXES,
@@ -22,8 +27,12 @@ from invokeai.backend.quantization.fp8_scaled import (
 from invokeai.backend.quantization.int8_convrot import (
     CONVROT_GROUP_SIZE,
     Int8ConvrotPayload,
+    Int8Rotation,
+    _hadamard_build_peak_bytes,
     _scale_weight_in_place,
     dequantize_convrot_weight,
+    detect_int8_rotation,
+    int8_cpu_matmul_settings,
     quantize_dense_to_int8convrot,
     shared_regular_hadamard,
 )
@@ -32,9 +41,11 @@ from invokeai.backend.quantization.nvfp4 import NVFP4Payload, dequantize_nvfp4_w
 from invokeai.backend.quantization.torch_builds import (
     LINUX_GB10_DEVICE_PROFILE,
     WINDOWS_N1X_DEVICE_PROFILE,
+    is_discrete_cuda_build,
     is_linux_gb10_build,
     is_windows_n1x_build,
 )
+from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.oom import is_oom_error
 from invokeai.backend.util.ram import HostMemoryReserver
 
@@ -52,6 +63,18 @@ _CPU_ROW_CHUNK = 128
 _INT8_ROW_CHUNK = 256
 _INT8_CUDA_ROW_CHUNK_ELEMENTS = 4_194_304
 _INT8_CUDA_WIDTHS = frozenset({2048, 4096, 8192, 16384})
+_INT8_CUDA_ROW_CHUNKS = {
+    (2560, 2560): 1280,
+    (6912, 2560): 1152,
+    (3840, 3840): 640,
+    (10240, 3840): 640,
+    (2560, 6912): 512,
+    (6144, 6144): 512,
+    (1536, 6144): 512,
+    (16384, 6144): 512,
+    (3840, 10240): 256,
+}
+_FP8_DISCRETE_MIN_SOURCE_BYTES = 2 * 2**20
 _SCRATCH_BYTES_PER_ELEMENT = 64
 _CUDA_HEADROOM_SLACK = 512 * 2**20
 _INT8_MARKER_BYTES = b'{"format":"int8_tensorwise","convrot":true,"convrot_groupsize":256}'
@@ -60,7 +83,6 @@ DenseStorage = Literal["fp8_invokeai", "int8", "nvfp4"]
 DENSE_STORAGES: tuple[DenseStorage, ...] = get_args(DenseStorage)
 _NVFP4_MARKER_BYTES = b'{"format":"nvfp4"}'
 _FULL_PRECISION_MATMUL_HINT = "full_precision_matrix_mult"
-_logger = getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -157,6 +179,8 @@ class _Candidate:
     row_chunk: int
     encode_device: torch.device
     host_scratch_bytes: int
+    cuda_peak_bytes: int
+    int8_rotation: Int8Rotation | None
 
 
 def _empty_plan(storage: DenseStorage, reason: str) -> DenseWeightsPlan:
@@ -364,6 +388,7 @@ def read_dense_weights(
         raise ValueError(f"Unsupported dense weight storage format: {storage}")
     from safetensors import safe_open
 
+    logger = InvokeAILogger.get_logger(__name__)
     with safe_open(path, framework="pt", device="cpu", backend="pread") as file:
         patterns = tuple(skip_patterns)
         plan = _plan_dense_weights(
@@ -381,230 +406,304 @@ def read_dense_weights(
             check_cancelled=check_cancelled,
         )
         if plan._declined:
-            return _decline(path, storage, plan.reason)
+            logger.info("Dense storage request '%s' skipped for %s: %s.", storage, path.name, plan.reason)
+            return None
         check_cancelled and check_cancelled()
-        candidate_by_key = {candidate.output_key: candidate for candidate in plan._candidates}
-        candidate_keys = set(candidate_by_key)
+        candidate_keys = {candidate.output_key for candidate in plan._candidates}
         packed_bytes = sum(candidate.packed_bytes for candidate in plan._candidates)
 
-        def admit_plan() -> None:
-            _admit(
+        def admit_plan(dense_fallbacks: set[str] | None = None) -> int:
+            if dense_fallbacks:
+                remaining = candidate_keys - dense_fallbacks
+                remaining_bytes = sum(
+                    candidate.packed_bytes for candidate in plan._candidates if candidate.output_key in remaining
+                )
+            else:
+                remaining = candidate_keys
+                remaining_bytes = packed_bytes
+            return _admit(
                 reserve,
                 plan._converted_meta,
                 dtype,
                 model,
                 patterns,
                 plan._output_views,
-                candidate_keys,
-                packed_bytes,
+                remaining,
+                remaining_bytes,
                 plan._largest_source_bytes,
                 plan._max_encoder_scratch,
             )
 
         try:
-            admit_plan()
+            host_peak = admit_plan()
         except MemoryError:
-            cuda_candidates = [candidate for candidate in plan._candidates if candidate.encode_device.type == "cuda"]
-            if storage not in ("fp8_invokeai", "int8", "nvfp4") or not cuda_candidates:
+            if not any(candidate.encode_device.type == "cuda" for candidate in plan._candidates):
                 raise
             initial_scratch_bytes = plan._max_encoder_scratch
             # Re-plan the whole read on CPU before touching a source tensor. The reservation callback is the
             # host-memory authority, and the CPU estimate must be smaller before a second admission is useful.
-            cpu = torch.device("cpu")
-            cpu_row_chunk = _INT8_ROW_CHUNK if storage == "int8" else _CPU_ROW_CHUNK
-            plan._candidates = [
-                replace(
-                    candidate,
-                    row_chunk=cpu_row_chunk,
-                    encode_device=cpu,
-                    host_scratch_bytes=_candidate_host_scratch_bytes(
-                        storage,
-                        candidate.shape,
-                        candidate.source_bytes,
-                        cpu_row_chunk,
-                        cpu,
-                        candidate_unified=False,
-                    ),
-                )
-                if candidate.encode_device.type == "cuda"
-                else candidate
-                for candidate in plan._candidates
-            ]
-            plan._max_encoder_scratch = max(candidate.host_scratch_bytes for candidate in plan._candidates)
+            _replan_on_cpu(plan)
             if plan._max_encoder_scratch >= initial_scratch_bytes:
                 raise
-            candidate_by_key = {candidate.output_key: candidate for candidate in plan._candidates}
-            _logger.info(
-                "Integrated-CUDA %s staging did not pass host admission for %s; retrying the full read on CPU.",
+            logger.info(
+                "CUDA %s staging did not pass host admission for %s; retrying the full read on CPU.",
                 storage,
                 path.name,
             )
-            admit_plan()
-        normalized_sd: dict[str, torch.Tensor] = {}
-        payloads: dict[str, NVFP4Payload] = {}
-        generated_fp8: set[str] = set()
-        dense_fallbacks: set[str] = set()
-        fallback_reasons: dict[str, int] = {}
-        track_progress = report_progress is not None
-        total_read_bytes = sum(plan._raw_tensors[key].storage_bytes for key in plan._by_raw) if track_progress else 1
-        total_encode_elements = (
-            sum(math.prod(candidate.shape) for candidate in plan._candidates) if track_progress else 1
+            host_peak = admit_plan()
+        if storage in ("fp8_invokeai", "int8") and logger.isEnabledFor(DEBUG):
+            cuda_peaks = [candidate.cuda_peak_bytes for candidate in plan._candidates if candidate.cuda_peak_bytes]
+            cuda_peak = max(cuda_peaks, default=0)
+            logger.debug(
+                "Dense storage plan '%s' for %s on %s: cpu_layers=%d cuda_layers=%d "
+                "host_peak_bytes=%d cuda_peak_bytes=%d cuda_headroom_bytes=%d.",
+                storage,
+                path.name,
+                device,
+                len(plan._candidates) - len(cuda_peaks),
+                len(cuda_peaks),
+                host_peak,
+                cuda_peak,
+                _cuda_headroom(cuda_peak) if cuda_peak else 0,
+            )
+        last_progress = -1.0
+
+        def advance_progress(value: float) -> None:
+            nonlocal last_progress
+            if report_progress is not None and value > last_progress:
+                report_progress(value)
+                last_progress = value
+
+        for retry_on_cpu in (False, True):
+            if retry_on_cpu:
+                check_cancelled and check_cancelled()
+                _replan_on_cpu(plan)
+                logger.info(
+                    "Discrete CUDA %s conversion encountered an unsupported operation for %s; "
+                    "retrying the full read on CPU.",
+                    storage,
+                    path.name,
+                )
+                admit_plan()
+            result = _read_dense_payloads(
+                file,
+                path,
+                dtype,
+                plan,
+                admit_plan,
+                check_cancelled,
+                advance_progress if report_progress is not None else None,
+                logger,
+            )
+            if result is not None:
+                return result
+        raise AssertionError("CPU conversion cannot decline with an unsupported discrete CUDA operation.")
+
+
+def _replan_on_cpu(plan: DenseWeightsPlan) -> None:
+    cpu = torch.device("cpu")
+    cpu_row_chunk = _INT8_ROW_CHUNK if plan.storage == "int8" else _CPU_ROW_CHUNK
+    plan._candidates = [
+        replace(
+            candidate,
+            row_chunk=cpu_row_chunk,
+            encode_device=cpu,
+            cuda_peak_bytes=0,
+            int8_rotation=None,
+            host_scratch_bytes=_candidate_host_scratch_bytes(
+                plan.storage,
+                candidate.shape,
+                candidate.source_bytes,
+                cpu_row_chunk,
+                cpu,
+                candidate_unified=False,
+            ),
         )
-        read_bytes = 0
-        encoded_elements = 0
+        if candidate.encode_device.type == "cuda"
+        else candidate
+        for candidate in plan._candidates
+    ]
+    plan._max_encoder_scratch = max(candidate.host_scratch_bytes for candidate in plan._candidates)
 
-        def report(value: float) -> None:
-            if report_progress is not None:
-                report_progress(max(0.0, min(0.85, value)))
 
-        def completed_progress() -> float:
-            return 0.4 * read_bytes / max(total_read_bytes, 1) + 0.45 * encoded_elements / max(total_encode_elements, 1)
+def _read_dense_payloads(
+    file: Any,
+    path: Path,
+    dtype: torch.dtype,
+    plan: DenseWeightsPlan,
+    admit_plan: Callable[[set[str]], int],
+    check_cancelled: Callable[[], None] | None,
+    report_progress: Callable[[float], None] | None,
+    logger: Logger,
+) -> DenseWeights | None:
+    # Returning None drops the partial read before another plan is admitted.
+    storage = plan.storage
+    candidate_by_key = {candidate.output_key: candidate for candidate in plan._candidates}
+    normalized_sd: dict[str, torch.Tensor] = {}
+    payloads: dict[str, NVFP4Payload] = {}
+    generated_fp8: set[str] = set()
+    dense_fallbacks: set[str] = set()
+    fallback_reasons: dict[str, int] = {}
+    track_progress = report_progress is not None
+    total_read_bytes = sum(plan._raw_tensors[key].storage_bytes for key in plan._by_raw) if track_progress else 1
+    total_encode_elements = sum(math.prod(candidate.shape) for candidate in plan._candidates) if track_progress else 1
+    read_bytes = 0
+    encoded_elements = 0
 
-        for raw_key, outputs in plan._by_raw.items():
-            check_cancelled and check_cancelled()
-            raw_tensor = file.get_tensor(raw_key)
-            raw_metadata = plan._raw_tensors[raw_key]
-            if track_progress:
-                read_bytes += raw_metadata.storage_bytes
-                report(completed_progress())
-            if tuple(raw_tensor.shape) != raw_metadata.shape or raw_tensor.dtype != raw_metadata.dtype:
-                raise ValueError(f"{path.name}: tensor '{raw_key}' changed shape or dtype after its header was read.")
-            if not raw_tensor.is_contiguous():
-                raise ValueError(f"{path.name}: tensor '{raw_key}' was not contiguous after its header was read.")
-            retained_views: dict[str, torch.Tensor] = {}
-            try:
-                for output in outputs:
-                    value = raw_tensor.as_strided(output.shape, output.stride, output.storage_offset)
-                    try:
-                        candidate = candidate_by_key.get(output.key)
-                        if candidate is None:
-                            retained_views[output.key] = value if value.is_contiguous() else value.contiguous()
-                            continue
+    in_callback = False
 
-                        candidate_elements = math.prod(candidate.shape)
+    def report(value: float) -> None:
+        nonlocal in_callback
+        if report_progress is not None:
+            in_callback = True
+            report_progress(max(0.0, min(0.85, value)))
+            in_callback = False
 
-                        candidate_progress = None
-                        if track_progress:
+    def check_encoding_cancelled() -> None:
+        nonlocal in_callback
+        if check_cancelled is not None:
+            in_callback = True
+            check_cancelled()
+            in_callback = False
 
-                            def candidate_progress(
-                                fraction: float, candidate_elements: int = candidate_elements
-                            ) -> None:
-                                progress_value = completed_progress() + 0.45 * candidate_elements * fraction / max(
-                                    total_encode_elements, 1
-                                )
-                                report(progress_value)
+    encoding_cancelled = check_encoding_cancelled if check_cancelled is not None else None
 
-                            candidate_progress(0.0)
-                        if storage == "nvfp4":
-                            payload = _encode_candidate(value, candidate, check_cancelled, candidate_progress)
-                            decoded_fits = _decoded_fits_dtype(payload, dtype, check_cancelled)
-                            fallback_reason = f"decoded values do not fit {dtype}"
-                        elif storage == "fp8_invokeai":
-                            encoded_fp8 = _encode_scaled_fp8_weight(
-                                value,
-                                candidate.path,
-                                dtype,
-                                candidate.row_chunk,
-                                candidate.encode_device,
-                                check_cancelled,
-                                candidate_progress,
-                            )
-                            decoded_fits = encoded_fp8 is not None
-                            fallback_reason = f"decoded values do not fit {dtype}"
-                        else:
-                            encoded_int8 = _encode_int8_weight(
-                                value,
-                                candidate.path,
-                                dtype,
-                                candidate.row_chunk,
-                                check_cancelled,
-                                candidate_progress,
-                                encode_device=candidate.encode_device,
-                            )
-                            decoded_fits = encoded_int8 is not None
-                            fallback_reason = f"the FP32 rotation overflowed or decoded values do not fit {dtype}"
-                        if track_progress:
-                            encoded_elements += candidate_elements
-                        if not decoded_fits:
-                            if not _dense_cast_fits_dtype(value, dtype, check_cancelled):
-                                raise ValueError(
-                                    f"{storage} layer '{candidate.path}': {fallback_reason}, and the dense alternative "
-                                    "would also cast to non-finite values."
-                                )
-                            if storage == "nvfp4":
-                                del payload
-                            elif storage == "int8":
-                                del encoded_int8
-                            fallback_reasons[fallback_reason] = fallback_reasons.get(fallback_reason, 0) + 1
-                            dense_fallbacks.add(output.key)
-                            remaining = candidate_keys - dense_fallbacks
-                            remaining_bytes = sum(
-                                entry.packed_bytes for entry in plan._candidates if entry.output_key in remaining
-                            )
-                            _admit(
-                                reserve,
-                                plan._converted_meta,
-                                dtype,
-                                model,
-                                patterns,
-                                plan._output_views,
-                                remaining,
-                                remaining_bytes,
-                                plan._largest_source_bytes,
-                                plan._max_encoder_scratch,
-                            )
-                            retained_views[output.key] = value.clone()
-                            continue
-                        if storage == "nvfp4":
-                            payloads[candidate.path] = payload
-                        elif storage == "fp8_invokeai":
-                            assert encoded_fp8 is not None
-                            codes, scale = encoded_fp8
-                            normalized_sd[output.key] = codes
-                            normalized_sd[f"{candidate.path}.weight_scale"] = scale
-                            generated_fp8.add(candidate.path)
-                        else:
-                            assert encoded_int8 is not None
-                            normalized_sd[output.key] = encoded_int8.weight
-                            normalized_sd[f"{candidate.path}.weight_scale"] = encoded_int8.weight_scale
-                            normalized_sd[f"{candidate.path}.comfy_quant"] = torch.tensor(
-                                list(_INT8_MARKER_BYTES), dtype=torch.uint8
-                            )
-                    finally:
-                        del value
-                normalized_sd.update(retained_views)
-            finally:
-                del retained_views, raw_tensor
-        plan._converted_meta.clear()
+    def completed_progress() -> float:
+        return 0.4 * read_bytes / max(total_read_bytes, 1) + 0.45 * encoded_elements / max(total_encode_elements, 1)
+
+    for raw_key, outputs in plan._by_raw.items():
+        check_cancelled and check_cancelled()
+        raw_tensor = file.get_tensor(raw_key)
+        raw_metadata = plan._raw_tensors[raw_key]
         if track_progress:
-            report(0.85)
-        skipped_count = sum(plan._skipped.values())
-        details = []
-        if plan._skipped:
-            details.append(
-                "skipped " + ", ".join(f"{reason}={count}" for reason, count in sorted(plan._skipped.items()))
-            )
-        if fallback_reasons:
-            details.append(
-                "retaining the dense source after fallback "
-                + ", ".join(f"{reason}={count}" for reason, count in sorted(fallback_reasons.items()))
-            )
-        detail = "; ".join(details)
-        _logger.info(
-            "Dense storage request '%s' for %s encoded %d linear(s), fell back %d, skipped %d target linear(s)%s.",
-            storage,
-            path.name,
-            len(candidate_keys - dense_fallbacks),
-            len(dense_fallbacks),
-            skipped_count,
-            f"; {detail}" if detail else "",
+            read_bytes += raw_metadata.storage_bytes
+            report(completed_progress())
+        if tuple(raw_tensor.shape) != raw_metadata.shape or raw_tensor.dtype != raw_metadata.dtype:
+            raise ValueError(f"{path.name}: tensor '{raw_key}' changed shape or dtype after its header was read.")
+        if not raw_tensor.is_contiguous():
+            raise ValueError(f"{path.name}: tensor '{raw_key}' was not contiguous after its header was read.")
+        retained_views: dict[str, torch.Tensor] = {}
+        try:
+            for output in outputs:
+                value = raw_tensor.as_strided(output.shape, output.stride, output.storage_offset)
+                try:
+                    candidate = candidate_by_key.get(output.key)
+                    if candidate is None:
+                        retained_views[output.key] = value if value.is_contiguous() else value.contiguous()
+                        continue
+
+                    candidate_elements = math.prod(candidate.shape)
+
+                    candidate_progress = None
+                    if track_progress:
+
+                        def candidate_progress(fraction: float, candidate_elements: int = candidate_elements) -> None:
+                            progress_value = completed_progress() + 0.45 * candidate_elements * fraction / max(
+                                total_encode_elements, 1
+                            )
+                            report(progress_value)
+
+                        candidate_progress(0.0)
+                    if storage == "nvfp4":
+                        payload = _encode_candidate(value, candidate, check_cancelled, candidate_progress)
+                        decoded_fits = _decoded_fits_dtype(payload, dtype, check_cancelled)
+                        fallback_reason = f"decoded values do not fit {dtype}"
+                    else:
+                        try:
+                            if storage == "fp8_invokeai":
+                                encoded_fp8 = _encode_scaled_fp8_weight(
+                                    value,
+                                    candidate.path,
+                                    dtype,
+                                    candidate.row_chunk,
+                                    candidate.encode_device,
+                                    encoding_cancelled,
+                                    candidate_progress,
+                                )
+                                decoded_fits = encoded_fp8 is not None
+                                fallback_reason = f"decoded values do not fit {dtype}"
+                            else:
+                                encoded_int8 = _encode_int8_weight(
+                                    value,
+                                    candidate.path,
+                                    dtype,
+                                    candidate.row_chunk,
+                                    encoding_cancelled,
+                                    candidate_progress,
+                                    encode_device=candidate.encode_device,
+                                    rotation_strategy=candidate.int8_rotation,
+                                )
+                                decoded_fits = encoded_int8 is not None
+                                fallback_reason = f"the FP32 rotation overflowed or decoded values do not fit {dtype}"
+                        except RuntimeError as error:
+                            if (
+                                in_callback
+                                or candidate.encode_device.type != "cuda"
+                                or not _is_unsupported_cuda_error(error)
+                                or not is_discrete_cuda_build()
+                            ):
+                                raise
+                            return None
+                    if track_progress:
+                        encoded_elements += candidate_elements
+                    if not decoded_fits:
+                        if not _dense_cast_fits_dtype(value, dtype, check_cancelled):
+                            raise ValueError(
+                                f"{storage} layer '{candidate.path}': {fallback_reason}, and the dense alternative "
+                                "would also cast to non-finite values."
+                            )
+                        if storage == "nvfp4":
+                            del payload
+                        elif storage == "int8":
+                            del encoded_int8
+                        fallback_reasons[fallback_reason] = fallback_reasons.get(fallback_reason, 0) + 1
+                        dense_fallbacks.add(output.key)
+                        admit_plan(dense_fallbacks)
+                        retained_views[output.key] = value.clone()
+                        continue
+                    if storage == "nvfp4":
+                        payloads[candidate.path] = payload
+                    elif storage == "fp8_invokeai":
+                        assert encoded_fp8 is not None
+                        codes, scale = encoded_fp8
+                        normalized_sd[output.key] = codes
+                        normalized_sd[f"{candidate.path}.weight_scale"] = scale
+                        generated_fp8.add(candidate.path)
+                    else:
+                        assert encoded_int8 is not None
+                        normalized_sd[output.key] = encoded_int8.weight
+                        normalized_sd[f"{candidate.path}.weight_scale"] = encoded_int8.weight_scale
+                        normalized_sd[f"{candidate.path}.comfy_quant"] = torch.tensor(
+                            list(_INT8_MARKER_BYTES), dtype=torch.uint8
+                        )
+                finally:
+                    del value
+            normalized_sd.update(retained_views)
+        finally:
+            del retained_views, raw_tensor
+    plan._converted_meta.clear()
+    if track_progress:
+        report(0.85)
+    skipped_count = sum(plan._skipped.values())
+    details = []
+    if plan._skipped:
+        details.append("skipped " + ", ".join(f"{reason}={count}" for reason, count in sorted(plan._skipped.items())))
+    if fallback_reasons:
+        details.append(
+            "retaining the dense source after fallback "
+            + ", ".join(f"{reason}={count}" for reason, count in sorted(fallback_reasons.items()))
         )
-        return DenseWeights(normalized_sd, payloads, frozenset(generated_fp8))
-
-
-def _decline(path: Path, storage: str, reason: str) -> None:
-    _logger.info("Dense storage request '%s' skipped for %s: %s.", storage, path.name, reason)
-    return None
+    detail = "; ".join(details)
+    logger.info(
+        "Dense storage request '%s' for %s encoded %d linear(s), fell back %d, skipped %d target linear(s)%s.",
+        storage,
+        path.name,
+        len(candidate_by_key) - len(dense_fallbacks),
+        len(dense_fallbacks),
+        skipped_count,
+        f"; {detail}" if detail else "",
+    )
+    return DenseWeights(normalized_sd, payloads, frozenset(generated_fp8))
 
 
 def _has_quantization_hints(
@@ -818,51 +917,6 @@ def _select_candidates(
             continue
         eligible[path] = (weight_key, view.raw_key, module)
 
-    fp8_cuda_free = None
-    if (
-        storage == "fp8_invokeai"
-        and device.type == "cuda"
-        and compute_dtype is torch.bfloat16
-        and any(output_views[weight_key].dtype is torch.bfloat16 for weight_key, _raw_key, _module in eligible.values())
-    ):
-        fp8_cuda_free = _integrated_cuda_memory_free(device, "fp8_invokeai")
-
-    int8_cuda_plans: dict[str, int] = {}
-    if storage == "int8" and device.type == "cuda" and eligible:
-        required_free = 0
-        metadata_qualified = True
-        for path, (weight_key, _raw_key, _module) in eligible.items():
-            view = output_views[weight_key]
-            rows, cols = view.shape
-            if view.dtype is not torch.bfloat16 or compute_dtype is not torch.bfloat16 or cols not in _INT8_CUDA_WIDTHS:
-                metadata_qualified = False
-                break
-            # Fixes each GEMM at 16,384 groups, the reduction shape validated against CPU bytes.
-            row_chunk = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
-            source_bytes = rows * cols * view.dtype.itemsize
-            scratch_bytes = row_chunk * cols * _SCRATCH_BYTES_PER_ELEMENT
-            elements = rows * cols
-            # The source, temporary CUDA payload, and canonical CPU payload coexist during integrated-CUDA encoding.
-            device_peak = (
-                2 * source_bytes
-                + 2 * elements
-                + 2 * rows * torch.float32.itemsize
-                + scratch_bytes
-                + CONVROT_GROUP_SIZE**2 * torch.float32.itemsize
-            )
-            slack = max(_CUDA_HEADROOM_SLACK, device_peak // 4)
-            if rows % row_chunk or source_bytes > _CUDA_STAGING_BYTES or scratch_bytes > _CUDA_STAGING_BYTES:
-                metadata_qualified = False
-                break
-            int8_cuda_plans[path] = row_chunk
-            required_free = max(required_free, device_peak + slack)
-        if metadata_qualified:
-            cuda_free = _integrated_cuda_memory_free(device, "int8")
-            if cuda_free is None or required_free > cuda_free:
-                int8_cuda_plans.clear()
-        else:
-            int8_cuda_plans.clear()
-
     del modules, model_weight_ranges
     overlapping_paths: set[str] = set()
     for path, (weight_key, raw_key, _module) in eligible.items():
@@ -875,27 +929,91 @@ def _select_candidates(
             if sibling_path in eligible:
                 overlapping_paths.add(sibling_path)
 
+    for path in overlapping_paths:
+        del eligible[path]
+        record_skip("overlapping source views")
+
+    fp8_cuda_free = None
+    fp8_cuda_paths: set[str] = set()
+    int8_cuda_plans: dict[str, tuple[int, int]] = {}
+    int8_rotation = None
+    dedicated = False
+    if storage in ("fp8_invokeai", "int8") and device.type == "cuda" and compute_dtype is torch.bfloat16:
+        bf16_views = {
+            path: output_views[weight_key]
+            for path, (weight_key, _raw_key, _module) in eligible.items()
+            if output_views[weight_key].dtype is torch.bfloat16
+        }
+        if bf16_views:
+            dedicated = is_discrete_cuda_build()
+            if storage == "int8" and len(bf16_views) == len(eligible):
+                int8_cuda_plans = _plan_int8_cuda(bf16_views, device, dedicated, check_cancelled)
+                if dedicated and int8_cuda_plans:
+                    if device.index is None:
+                        device = torch.device("cuda", torch.cuda.current_device())
+                    check_cancelled and check_cancelled()
+                    int8_rotation = detect_int8_rotation()
+                    if int8_rotation is not None and _discrete_cuda_parity(
+                        device, storage, int8_rotation, check_cancelled
+                    ):
+                        cuda_free = _cuda_conversion_memory_free(device, storage, dedicated)
+                        required_free = max(_cuda_headroom(peak) for _, peak in int8_cuda_plans.values())
+                        if cuda_free is None or cuda_free < required_free:
+                            int8_rotation = None
+                    else:
+                        int8_rotation = None
+                    if int8_rotation is None:
+                        int8_cuda_plans.clear()
+            elif storage == "fp8_invokeai":
+                minimum = _FP8_DISCRETE_MIN_SOURCE_BYTES if dedicated else 0
+                for path, view in bf16_views.items():
+                    check_cancelled and check_cancelled()
+                    if (
+                        minimum < view.end - view.start <= _CUDA_STAGING_BYTES
+                        and _fp8_cuda_row_chunk(view.shape[1]) > 0
+                    ):
+                        fp8_cuda_paths.add(path)
+                if fp8_cuda_paths:
+                    fp8_cuda_free = _cuda_conversion_memory_free(device, storage, dedicated)
+                if (
+                    dedicated
+                    and fp8_cuda_free is not None
+                    and any(
+                        _fp8_encoding_plan(device, view.end - view.start, view.shape, fp8_cuda_free)[1] == device
+                        for path, view in bf16_views.items()
+                        if path in fp8_cuda_paths
+                    )
+                ):
+                    if device.index is None:
+                        device = torch.device("cuda", torch.cuda.current_device())
+                    fp8_cuda_free = (
+                        _cuda_conversion_memory_free(device, storage, dedicated)
+                        if _discrete_cuda_parity(device, storage, None, check_cancelled)
+                        else None
+                    )
+
     plans: list[_Candidate] = []
     for path, (weight_key, raw_key, _module) in eligible.items():
         check_cancelled and check_cancelled()
-        if path in overlapping_paths:
-            record_skip("overlapping source views")
-            continue
         view = output_views[weight_key]
         rows, cols = view.shape
         source_bytes = rows * cols * view.dtype.itemsize
+        cuda_peak = 0
         if storage == "nvfp4":
             row_chunk, encode_device = _encoding_plan(device, source_bytes, view.shape, cuda_free)
         elif storage == "int8":
             if int8_cuda_plans:
-                row_chunk, encode_device = int8_cuda_plans[path], device
+                row_chunk, cuda_peak = int8_cuda_plans[path]
+                encode_device = device
             else:
                 row_chunk, encode_device = _INT8_ROW_CHUNK, torch.device("cpu")
-        elif view.dtype is torch.bfloat16:
+        elif path in fp8_cuda_paths:
             row_chunk, encode_device = _fp8_encoding_plan(device, source_bytes, view.shape, fp8_cuda_free)
+            if encode_device.type == "cuda":
+                cuda_peak = _fp8_cuda_peak_bytes(source_bytes, view.shape, row_chunk)
         else:
             row_chunk, encode_device = _CPU_ROW_CHUNK, torch.device("cpu")
-        candidate_unified = unified or (storage == "fp8_invokeai" and fp8_cuda_free is not None)
+        candidate_unified = unified or (storage in ("fp8_invokeai", "int8") and not dedicated)
         host_scratch = _candidate_host_scratch_bytes(
             storage, (rows, cols), source_bytes, row_chunk, encode_device, candidate_unified
         )
@@ -917,6 +1035,8 @@ def _select_candidates(
                 row_chunk=row_chunk,
                 encode_device=encode_device,
                 host_scratch_bytes=host_scratch,
+                cuda_peak_bytes=cuda_peak,
+                int8_rotation=int8_rotation,
             )
         )
     return plans, skipped
@@ -937,7 +1057,9 @@ def _candidate_host_scratch_bytes(
         chunk_scratch += CONVROT_GROUP_SIZE * CONVROT_GROUP_SIZE * torch.float32.itemsize
     arrays = elements + elements // 8 if storage == "nvfp4" else 0
     if storage == "int8" and encode_device.type == "cuda":
-        # Integrated CUDA shares the admitted host pool. The source and CPU payload are charged separately by _admit.
+        if not candidate_unified:
+            return _hadamard_build_peak_bytes(CONVROT_GROUP_SIZE)
+        # Integrated CUDA shares the host pool. The source and CPU payload are charged separately by _admit.
         return source_bytes + elements + rows * torch.float32.itemsize + chunk_scratch
     host_scratch = arrays + chunk_scratch if encode_device.type == "cpu" or candidate_unified else 0
     if candidate_unified and encode_device.type == "cuda":
@@ -949,22 +1071,50 @@ def _candidate_host_scratch_bytes(
     return host_scratch
 
 
-def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_invokeai", "int8"]) -> int | None:
-    """Return integrated-pool headroom for the measured encoder configuration."""
+def _plan_int8_cuda(
+    views: Mapping[str, _OutputView],
+    device: torch.device,
+    dedicated: bool,
+    check_cancelled: Callable[[], None] | None,
+) -> dict[str, tuple[int, int]]:
+    plans: dict[str, tuple[int, int]] = {}
+    for path, view in views.items():
+        check_cancelled and check_cancelled()
+        rows, cols = view.shape
+        # Fixed chunks pin the reduction shape validated against CPU bytes.
+        if cols in _INT8_CUDA_WIDTHS:
+            row_chunk = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
+        else:
+            row_chunk = _INT8_CUDA_ROW_CHUNKS.get((rows, cols), 0)
+        source_bytes = view.end - view.start
+        chunk_scratch = row_chunk * cols * _SCRATCH_BYTES_PER_ELEMENT
+        if (
+            not row_chunk
+            or rows % row_chunk
+            or source_bytes > _CUDA_STAGING_BYTES
+            or chunk_scratch > _CUDA_STAGING_BYTES
+        ):
+            return {}
+        packed_bytes = rows * (cols + torch.float32.itemsize)
+        peak = source_bytes + packed_bytes
+        if not dedicated:
+            peak += source_bytes + packed_bytes
+        peak += chunk_scratch + CONVROT_GROUP_SIZE**2 * torch.float32.itemsize
+        plans[path] = (row_chunk, peak)
+    required_free = max(_cuda_headroom(peak) for _, peak in plans.values())
+    cuda_free = _cuda_conversion_memory_free(device, "int8", dedicated)
+    return plans if cuda_free is not None and cuda_free >= required_free else {}
+
+
+def _cuda_conversion_memory_free(
+    device: torch.device, storage: Literal["fp8_invokeai", "int8"], dedicated: bool = False
+) -> int | None:
+    """Sample the selected device once for a qualified build and CUDA memory topology."""
     windows_n1x = is_windows_n1x_build()
     linux_gb10 = is_linux_gb10_build()
-    if device.type != "cuda" or (not windows_n1x and not linux_gb10):
+    if device.type != "cuda" or not (dedicated or windows_n1x or linux_gb10):
         return None
     try:
-        if not torch.cuda.is_available():
-            return None
-        properties = torch.cuda.get_device_properties(device)
-        name = getattr(properties, "name", None)
-        expected_profile = WINDOWS_N1X_DEVICE_PROFILE if windows_n1x else LINUX_GB10_DEVICE_PROFILE
-        if (properties.major, properties.minor) != expected_profile[1] or (
-            (linux_gb10 or storage == "int8") and name != expected_profile[0]
-        ):
-            return None
         if storage == "int8":
             matmul = torch.backends.cuda.matmul
             precision = getattr(matmul, "fp32_precision", None)
@@ -975,7 +1125,12 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_inv
                 return None
             if getattr(torch.backends.cuda.preferred_blas_library(), "name", None) != "Cublas":
                 return None
-        return integrated_cuda_conversion_free(device)
+        if dedicated:
+            return discrete_cuda_conversion_free(device)
+        name, capability, _driver = WINDOWS_N1X_DEVICE_PROFILE if windows_n1x else LINUX_GB10_DEVICE_PROFILE
+        return qualified_cuda_conversion_free(
+            device, name=name if linux_gb10 or storage == "int8" else None, capability=capability
+        )
     except RuntimeError as error:
         if is_oom_error(error):
             raise
@@ -987,17 +1142,27 @@ def _integrated_cuda_memory_free(device: torch.device, storage: Literal["fp8_inv
         raise
 
 
+def _cuda_headroom(peak: int) -> int:
+    return peak + max(_CUDA_HEADROOM_SLACK, peak // 4)
+
+
+def _fp8_cuda_peak_bytes(source_bytes: int, shape: tuple[int, ...], row_chunk: int) -> int:
+    chunk_scratch = min(row_chunk, shape[0]) * shape[1] * _SCRATCH_BYTES_PER_ELEMENT
+    return source_bytes + math.prod(shape) + torch.float32.itemsize + chunk_scratch
+
+
+def _fp8_cuda_row_chunk(cols: int) -> int:
+    return min(_CUDA_ROW_CHUNK, _CUDA_STAGING_BYTES // (_SCRATCH_BYTES_PER_ELEMENT * cols))
+
+
 def _fp8_encoding_plan(
     device: torch.device, source_bytes: int, shape: tuple[int, ...], cuda_free: int | None
 ) -> tuple[int, torch.device]:
     if device.type == "cuda" and source_bytes <= _CUDA_STAGING_BYTES and cuda_free is not None:
-        rows_per_chunk = min(_CUDA_ROW_CHUNK, _CUDA_STAGING_BYTES // (_SCRATCH_BYTES_PER_ELEMENT * shape[1]))
+        rows_per_chunk = _fp8_cuda_row_chunk(shape[1])
         if rows_per_chunk > 0:
-            elements = math.prod(shape)
-            chunk_scratch = min(rows_per_chunk, shape[0]) * shape[1] * _SCRATCH_BYTES_PER_ELEMENT
-            device_peak = source_bytes + elements + torch.float32.itemsize + chunk_scratch
-            slack = max(_CUDA_HEADROOM_SLACK, device_peak // 4)
-            if cuda_free >= device_peak + slack:
+            device_peak = _fp8_cuda_peak_bytes(source_bytes, shape, rows_per_chunk)
+            if cuda_free >= _cuda_headroom(device_peak):
                 return rows_per_chunk, device
     return _CPU_ROW_CHUNK, torch.device("cpu")
 
@@ -1026,11 +1191,12 @@ def _admit(
     packed_bytes: int,
     largest_source_bytes: int,
     max_encoder_scratch: int,
-) -> None:
+) -> int:
     retained = [view for key, view in output_views.items() if key not in packed_keys]
     retained_cast_bytes = sum(math.prod(view.shape) * dtype.itemsize for view in retained)
     retained_storage_bytes = sum(_union_bytes(group) for group in _views_by_raw(retained).values())
     final_output_bytes = packed_bytes + max(retained_cast_bytes, retained_storage_bytes)
+    host_peak = final_output_bytes + largest_source_bytes + max_encoder_scratch
     reserve_for_load(
         reserve,
         state_dict,
@@ -1040,10 +1206,11 @@ def _admit(
         fp8_layers={},
         nvfp4_payloads={},
         skip_patterns=patterns,
-        extra_host_bytes=final_output_bytes + largest_source_bytes + max_encoder_scratch,
+        extra_host_bytes=host_peak,
         folded_keys=packed_keys,
         folded_output_bytes=packed_bytes,
     )
+    return host_peak
 
 
 def _views_by_raw(views: Iterable[_OutputView]) -> dict[str, list[_OutputView]]:
@@ -1125,7 +1292,7 @@ def _encode_candidate(
             del source
 
 
-def _encode_scaled_fp8_weight(
+def _encode_scaled_fp8(
     weight: torch.Tensor,
     path: str,
     compute_dtype: torch.dtype,
@@ -1187,6 +1354,109 @@ def _encode_scaled_fp8_weight(
             del source
 
 
+# The reader's layer observer does not count the parity fixture as a model layer.
+_encode_scaled_fp8_weight = _encode_scaled_fp8
+
+
+def _discrete_cuda_parity(
+    device: torch.device,
+    storage: Literal["fp8_invokeai", "int8"],
+    rotation: Int8Rotation | None,
+    check_cancelled: Callable[[], None] | None,
+) -> bool:
+    check_cancelled and check_cancelled()
+    cpu_settings = int8_cpu_matmul_settings() if rotation is not None else None
+    if storage == "int8" and cpu_settings is None:
+        return False
+    passed = _probe_discrete_cuda_parity(device, storage, rotation, cpu_settings)
+    check_cancelled and check_cancelled()
+    return passed
+
+
+@lru_cache(maxsize=16)
+@torch.no_grad()
+def _probe_discrete_cuda_parity(
+    device: torch.device,
+    storage: Literal["fp8_invokeai", "int8"],
+    rotation: Int8Rotation | None,
+    _cpu_settings: tuple[int, bool, bool, bool, tuple[str, ...]] | None,
+) -> bool:
+    cpu = torch.device("cpu")
+    try:
+        if storage == "fp8_invokeai":
+            # Scale 2 exposes a halfway rounding case and both zero signs.
+            weight = torch.tensor(
+                [[896.0, -896.0, 2.125, -2.125], [0.0, -0.0, 0.00390625, -0.00390625]],
+                dtype=torch.bfloat16,
+                device=cpu,
+            ).repeat(128, 64)
+            expected = _encode_scaled_fp8(weight, "parity probe", torch.bfloat16, _CPU_ROW_CHUNK, cpu)
+            actual = _encode_scaled_fp8(weight, "parity probe", torch.bfloat16, _CUDA_ROW_CHUNK, device)
+            return (
+                expected is not None
+                and actual is not None
+                and torch.equal(expected[0].view(torch.uint8), actual[0].view(torch.uint8))
+                and torch.equal(expected[1].view(torch.int32), actual[1].view(torch.int32))
+            )
+
+        assert rotation is not None
+        # The first code is 2 for the full FP32 sum and 3 for the separate half sums.
+        weight = torch.zeros((4, CONVROT_GROUP_SIZE), dtype=torch.bfloat16, device=cpu)
+        weight[0, [0, 128, 129, 130]] = torch.tensor([1032, 2**-14, -996, 4], dtype=weight.dtype, device=cpu)
+        weight[1] = -weight[0]
+        weight[2, 0] = 17
+        # Repeat one CPU chunk to reach a validated CUDA chunk without repeating reference work.
+        cols = 2048
+        cuda_rows = _INT8_CUDA_ROW_CHUNK_ELEMENTS // cols
+        repeats = cuda_rows // _INT8_ROW_CHUNK
+        weight = weight.repeat(_INT8_ROW_CHUNK // weight.shape[0], cols // CONVROT_GROUP_SIZE)
+        expected_int8 = quantize_dense_to_int8convrot(weight, "parity probe", row_chunk=_INT8_ROW_CHUNK)
+        actual_int8 = quantize_dense_to_int8convrot(
+            weight.repeat(repeats, 1).to(device),
+            "parity probe",
+            row_chunk=cuda_rows,
+            cuda_candidate=True,
+            rotation_strategy=rotation,
+        )
+        return torch.equal(
+            actual_int8.weight.cpu().view(repeats, *expected_int8.weight.shape),
+            expected_int8.weight.expand(repeats, -1, -1),
+        ) and torch.equal(
+            actual_int8.weight_scale.cpu().view(repeats, *expected_int8.weight_scale.shape).view(torch.int32),
+            expected_int8.weight_scale.view(torch.int32).expand(repeats, -1, -1),
+        )
+    except RuntimeError as error:
+        if _is_unsupported_cuda_error(error):
+            return False
+        raise
+
+
+def _is_unsupported_cuda_error(error: RuntimeError) -> bool:
+    accelerator_error = getattr(torch, "AcceleratorError", None)
+    if type(error) not in (RuntimeError, NotImplementedError, accelerator_error) or is_oom_error(error):
+        return False
+    message = str(error)
+    first_line = message.partition("\n")[0]
+    error_code = getattr(error, "error_code", None)
+    # CUDA runtime's cudaErrorNoKernelImageForDevice and cudaErrorNotSupported.
+    support_code = {
+        "CUDA error: no kernel image is available for execution on the device": 209,
+        "CUDA error: operation not supported": 801,
+    }.get(first_line)
+    return "CUDA error:" not in message.removeprefix("CUDA error: ") and (
+        (support_code is not None and error_code in (None, support_code))
+        or (
+            error_code is None
+            and first_line.startswith(
+                (
+                    "CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling ",
+                    "CUDA error: CUBLAS_STATUS_ARCH_MISMATCH when calling ",
+                )
+            )
+        )
+    )
+
+
 def _encode_int8_weight(
     weight: torch.Tensor,
     path: str,
@@ -1196,6 +1466,7 @@ def _encode_int8_weight(
     report_progress: Callable[[float], None] | None = None,
     *,
     encode_device: torch.device | None = None,
+    rotation_strategy: Int8Rotation | None = None,
 ) -> Int8ConvrotPayload | None:
     target = weight.device if encode_device is None else encode_device
     source = weight if weight.device == target else weight.to(target)
@@ -1208,6 +1479,7 @@ def _encode_int8_weight(
                 check_cancelled=check_cancelled,
                 report_progress=report_progress,
                 cuda_candidate=target.type == "cuda",
+                rotation_strategy=rotation_strategy or Int8Rotation.FULL,
             )
         except ValueError as error:
             if "finite weights of extreme magnitude overflow the fp32 rotation" not in str(error):
