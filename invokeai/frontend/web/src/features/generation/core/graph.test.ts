@@ -974,7 +974,10 @@ describe('family graph facts', () => {
 
   it.each(familyCases)('$label hands out the facts its emitted graph carries', ({ base, recipe, shape }) => {
     const { model, settings } = recipes[recipe](base, shape);
-    const { conditioning, denoise, denoiseSize, graph, latents, layoutPrompt } = build(model, settings);
+    const { canvasReferencePrompt, conditioning, denoise, denoiseSize, graph, latents, layoutPrompt } = build(
+      model,
+      settings
+    );
     const sourceOf = (nodeId: string, field: string) => {
       const edge = getEdge(graph, nodeId, field);
       return edge ? { field: edge.source.field, nodeId: edge.source.node_id } : undefined;
@@ -1031,6 +1034,13 @@ describe('family graph facts', () => {
         expect(reaches(conditioning.negative.node.id, conditioning.negative.collector.id)).toBe(true);
         expect(sourceOf(denoise.id, 'negative_conditioning')?.nodeId).toBe(conditioning.negative.collector.id);
       }
+    }
+
+    expect(canvasReferencePrompt === null).toBe(base !== 'sensenova');
+    if (canvasReferencePrompt) {
+      expect(canvasReferencePrompt).toBe(graph.nodes[canvasReferencePrompt.id]);
+      expect(canvasReferencePrompt.type).toBe('sensenova_prompt');
+      expect(sourceOf(denoise.id, 'conditioning')?.nodeId).toBe(canvasReferencePrompt.id);
     }
 
     expect(layoutPrompt === null).toBe(!['flux3', 'ideogram-4', 'moss-image'].includes(base));

@@ -135,7 +135,9 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
     if (mode === 'inpaint') {
       reasons.push(`${model.name} does not support inpainting on the canvas yet. Remove or disable the inpaint mask.`);
     } else if (mode === 'outpaint') {
-      reasons.push(`${model.name} does not support outpainting on the canvas.`);
+      reasons.push(
+        `${model.name} does not support outpainting on the canvas. Fit the frame entirely inside opaque image content.`
+      );
     }
   }
 
@@ -1171,7 +1173,10 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
   let inpaint: CanvasInpaintSources | undefined;
   if (mode === 'img2img') {
     if (model.base === 'sensenova') {
-      const prompt = backendGraph.nodes.pos_cond;
+      const prompt = family.canvasReferencePrompt;
+      if (!prompt) {
+        throw new Error('SenseNova Canvas editing requires a native reference-conditioning node.');
+      }
       const references = prompt.reference_images;
       // Keep the composite out of the authored reference list so Recall All cannot duplicate it.
       prompt.reference_images = [

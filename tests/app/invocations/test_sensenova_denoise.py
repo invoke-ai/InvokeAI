@@ -189,3 +189,33 @@ def test_denoise_rejects_invalid_image_guidance(denoise_context, value):
         sensenova.SenseNovaDenoiseInvocation(
             id="denoise", model=invocation.model, conditioning=invocation.conditioning, img_cfg_scale=value
         )
+
+
+def test_measured_editing_passes_structured_reservation_without_weight_ceiling(denoise_context, monkeypatch):
+    invocation, context, model, handle, conditioning, sampler, _ = denoise_context
+    invocation.cfg_scale = 4.0
+    invocation.img_cfg_scale = 2.0
+    conditioning.image_input_ids = torch.ones((1, 270), dtype=torch.long)
+    conditioning.reference_embeds = torch.zeros((256, 64), dtype=torch.bfloat16)
+    conditioning.reference_grid_hw = torch.tensor([[32, 32]])
+    conditioning.image_context_token_id = 13
+    conditioning.image_start_token_id = 11
+    monkeypatch.setattr(sensenova, "supports_calibrated_working_memory", MagicMock(return_value=False))
+    measured = MagicMock(return_value=sentinel.editing_estimate)
+    fallback = MagicMock()
+    monkeypatch.setattr(sensenova, "estimate_sensenova_editing_working_memory", measured)
+    monkeypatch.setattr(sensenova, "estimate_working_memory_bytes", fallback)
+    invocation.invoke(context)
+    measured.assert_called_once_with(
+        model,
+        width=96,
+        height=64,
+        positive_tokens=300,
+        image_conditioned_tokens=270,
+        unconditional_tokens=9,
+        reference_tokens=256,
+        device=torch.device("cpu"),
+    )
+    fallback.assert_not_called()
+    handle.model_on_device.assert_called_once_with(working_mem_bytes=None, working_memory=sentinel.editing_estimate)
+    sampler.assert_called_once()

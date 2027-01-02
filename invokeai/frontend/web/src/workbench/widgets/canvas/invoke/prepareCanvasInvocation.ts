@@ -139,10 +139,12 @@ export const runCanvasInvocation = async (deps: RunCanvasInvocationDeps): Promis
     const composed = await deps.composeForGeneration({
       // Mode-union drift guard: `detectCanvasMode`'s facts/mode types must stay structurally identical to
       // canvas-operations' `GenerationModeFacts` / `GenerationCompositeMode` — tsc fails here on drift in either
-      // direction. A hosted model takes the frame's pixels as they are, with no masked tail: bounds that overlap the
-      // frame with nothing visible inside it leave an empty frame, which it generates from text.
+      // direction. Hosted and SenseNova models edit without a masked tail: overlapping bounds with no visible
+      // pixels leave an empty frame, which they generate from text.
       detectMode: (facts) =>
-        model.type === 'external_image_generator' && !facts.bboxHasContent ? 'txt2img' : detectCanvasMode(facts),
+        (model.type === 'external_image_generator' || model.base === 'sensenova') && !facts.bboxHasContent
+          ? 'txt2img'
+          : detectCanvasMode(facts),
       shouldCompositeControlLayer: (layer) => admitLayer(judge.control(layer), layer.id, controlInputs),
       shouldCompositeRegionalMask: (layer) => admitLayer(judge.regional(layer), layer.id, regionalInputs),
       signal: deps.signal,

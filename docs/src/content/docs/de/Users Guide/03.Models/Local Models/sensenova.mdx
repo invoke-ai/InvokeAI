@@ -1,7 +1,7 @@
 ---
 title: SenseNova
 description: Bilder mit dem nativen Modell SenseNova-U1.6-8B-MoT generieren und bearbeiten.
-lastUpdated: 2026-12-15
+lastUpdated: 2027-01-02
 sidebar:
   order: 9.5
 ---
@@ -58,7 +58,7 @@ Fügen Sie in Generate unter **Guidance** bis zu vier aktivierte Referenzbilder 
 
 **Image CFG** unter Render steuert den Einfluss der Referenzbilder. Der Standardwert ist 1.0; höhere Werte verstärken die Bildführung. Referenzbilder benötigen zusätzlichen Arbeitsspeicher während der Generierung. InvokeAI verteilt ein gemeinsames Budget von 4.194.304 Pixeln gleichmäßig auf die Referenzbilder, einschließlich des Canvas-Komposits. Große Referenzen werden bei Bedarf verkleinert. Bei quadratischen Referenzen betragen die maximalen Verarbeitungsgrößen 2048 × 2048 bei einer Referenz, 1440 × 1440 bei zwei, 1152 × 1152 bei drei und 1024 × 1024 bei vier. Dieses Budget ist unabhängig von der Ausgabeauflösung und garantiert nicht, dass die Generierung in den verfügbaren GPU-Speicher passt.
 
-Platzieren Sie auf dem Canvas ein Bild auf einer Rasterebene und positionieren Sie die Bounding Box über dem zu bearbeitenden Bereich. InvokeAI verwendet das zusammengesetzte Rasterbild innerhalb der Bounding Box als erste Referenz. Damit bleiben bis zu drei weitere aktivierte Referenzen unter Guidance möglich. Beschreiben Sie die gewünschte Änderung im Prompt und starten Sie die Generierung. Das Modell bearbeitet die gesamte Bounding Box, nicht eine gemalte Maske. Mit **Scale Before Processing** ändern Sie die Verarbeitungsauflösung; die Ausgabe wird wieder auf die Größe der Bounding Box skaliert. Die herkömmliche Denoising-Stärke ist hier nicht anwendbar.
+Platzieren Sie auf dem Canvas ein Bild auf einer Rasterebene und positionieren Sie die Bounding Box über dem zu bearbeitenden Bereich. InvokeAI verwendet das zusammengesetzte Rasterbild innerhalb der Bounding Box als erste Referenz. Damit bleiben bis zu drei weitere aktivierte Referenzen unter Guidance möglich. Beschreiben Sie die gewünschte Änderung im Prompt und starten Sie die Generierung. Das Modell bearbeitet die gesamte Bounding Box, nicht eine gemalte Maske. Mit **Scale Before Processing** ändern Sie die Verarbeitungsauflösung; die Ausgabe wird wieder auf die Größe der Bounding Box skaliert. Die herkömmliche Denoising-Stärke ist hier nicht anwendbar. Für die Bildbearbeitung muss die Bounding Box vollständig von deckenden Bildinhalten ausgefüllt sein. Eine Bounding Box ohne sichtbare Pixel erzeugt ein Bild aus Text und kann alle vier hinzugefügten Referenzen verwenden.
 
 Die Bildmetadaten speichern Image CFG, Shift und die vom Benutzer hinzugefügten Referenzbilder für **Recall All**. Das automatisch verwendete Canvas-Komposit wird nicht zu den wiederhergestellten Guidance-Referenzen hinzugefügt.
 

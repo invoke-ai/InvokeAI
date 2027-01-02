@@ -877,6 +877,7 @@ Paths below are relative to `invokeai/frontend/web/src/features/generation/core/
        // Null when the architecture has no image-to-latents node; Canvas then refuses the image modes.
        latents: { encodeType: 'new_model_i2l', vae: { field: 'vae', node: modelLoader } },
        layoutPrompt: null,
+       canvasReferencePrompt: null,
      };
    };
    ```
@@ -886,6 +887,7 @@ Paths below are relative to `invokeai/frontend/web/src/features/generation/core/
    - `latents`: the encode node type and the VAE the graph decodes with, the same source the decode reads. SD families also name the UNet and the fp32 switch.
    - `conditioning`: the global prompt nodes and collectors regional guidance copies and joins, plus any reference-image collectors the builder wired. Mask-based regional guidance requires this record to be non-null.
    - `layoutPrompt`: the node a layout architecture places regions on.
+   - `canvasReferencePrompt`: the native reference-conditioning node Canvas prepends its composite to (SenseNova), or null.
 
    It still depends on these conventions:
    - Node ids `positive_prompt`, `negative_prompt` and `seed`.

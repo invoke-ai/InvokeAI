@@ -114,6 +114,26 @@ def inspect_sensenova_checkpoint(
     return declared, shards, shapes
 
 
+def _validate_tensor_shapes(
+    expected: dict[str, list[int]],
+    actual: dict[str, list[int]],
+    *,
+    index_label: str,
+    tensor_label: str,
+) -> None:
+    """Validate the complete declared key set and tensor geometry before loading."""
+    missing = sorted(expected.keys() - actual.keys())
+    unexpected = sorted(actual.keys() - expected.keys())
+    if missing or unexpected:
+        raise ValueError(
+            f"{index_label} index does not match the model: missing={missing[:8]}, unexpected={unexpected[:8]}"
+        )
+
+    for name, shape in actual.items():
+        if shape != expected[name]:
+            raise ValueError(f"{tensor_label} tensor {name} has shape {shape}, expected {expected[name]}.")
+
+
 def get_sensenova_vision_encoder_size(directory: Path) -> int:
     """Size the independently cached BF16 vision tower, not the checkpoint folder."""
     _, _, shapes = inspect_sensenova_checkpoint(directory)
@@ -146,16 +166,7 @@ def load_sensenova_vision_encoder(directory: Path) -> "NEOVisionModel":
         if name.startswith(_VISION_ENCODER_PREFIX)
     }
 
-    missing = sorted(expected.keys() - actual.keys())
-    unexpected = sorted(actual.keys() - expected.keys())
-    if missing or unexpected:
-        raise ValueError(
-            f"SenseNova vision tower index does not match the model: missing={missing[:8]}, unexpected={unexpected[:8]}"
-        )
-
-    for name, shape in actual.items():
-        if shape != expected[name]:
-            raise ValueError(f"SenseNova vision tensor {name} has shape {shape}, expected {expected[name]}.")
+    _validate_tensor_shapes(expected, actual, index_label="SenseNova vision tower", tensor_label="SenseNova vision")
 
     state_dict: dict[str, torch.Tensor] = {}
     for shard, keys in shards.items():
@@ -195,21 +206,11 @@ def load_sensenova_checkpoint(directory: Path) -> "NEOChatModel":
 
     expected = {name: list(tensor.shape) for name, tensor in model.state_dict().items()}
 
-    missing = sorted(expected.keys() - shapes.keys())
-    unexpected = sorted(shapes.keys() - expected.keys())
+    _validate_tensor_shapes(expected, shapes, index_label="SenseNova checkpoint", tensor_label="SenseNova")
 
-    if missing or unexpected:
-        raise ValueError(
-            f"SenseNova checkpoint index does not match the model: missing={missing[:8]}, unexpected={unexpected[:8]}"
-        )
-
-    for name, shape in shapes.items():
-        if shape != expected[name]:
-            raise ValueError(f"SenseNova tensor {name} has shape {shape}, expected {expected[name]}.")
-
-    # Text-to-image uses neither the understanding vision tower nor the
-    # language output head. Validate the full checkpoint above, but do not
-    # materialize these unused weights or admit them to the model cache.
+    # The understanding vision tower is cached separately for reference editing.
+    # Neither it nor the language output head is needed by the generation model.
+    # Validate the full checkpoint above without materializing those weights here.
     model.vision_model = None
     model.language_model.lm_head = None
 

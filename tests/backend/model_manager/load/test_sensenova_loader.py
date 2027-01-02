@@ -526,6 +526,28 @@ def test_vision_encoder_loader_loads_only_tower(tiny_checkpoint, tokenizer_check
         assert torch.equal(tensor, expected[f"vision_model.{name}"]), name
 
 
+@pytest.mark.parametrize("vision_only", [False, True])
+def test_checkpoint_loaders_reject_unexpected_tensor(tiny_checkpoint, vision_only):
+    from invokeai.backend.sensenova.checkpoint import load_sensenova_checkpoint, load_sensenova_vision_encoder
+
+    directory, _ = tiny_checkpoint
+    index_path = directory / "model.safetensors.index.json"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    name = "vision_model.unexpected_tensor"
+    shard = next(directory.glob("*.safetensors"))
+    weights = load_file(shard)
+    weights[name] = torch.zeros((1,), dtype=torch.bfloat16)
+    save_file(weights, shard)
+    index["weight_map"][name] = shard.name
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+
+    loader = load_sensenova_vision_encoder if vision_only else load_sensenova_checkpoint
+    expected_name = "unexpected_tensor" if vision_only else name
+    with pytest.raises(ValueError, match="index does not match the model") as error:
+        loader(directory)
+    assert f"unexpected=['{expected_name}']" in str(error.value)
+
+
 @pytest.mark.parametrize(
     ("missing", "message"),
     [(True, "vision tower index does not match"), (False, "has shape")],

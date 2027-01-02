@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "coefficients": [
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "values": {
+        "k_prefix_score": 15
+      },
+      "provenance": "2027-01-02 RTX 5090 Laptop (SM120, 25622740992 device bytes), Windows, PyTorch 2.14.1+cu130, cuDNN 92400, native allocator. R4A native BF16 eager attention, 32 heads, 8 KV heads, head dimension 128. Length: attention-only / mask-plus-attention peak bytes: 1024: 467664896/425721856; 2048: 1688207360/1660944384; 4096: 6553600000/6627000320; 4352: 7388266496/7484735488; maximum 13.9375 bytes per score; round up to 15. R4C and R6A full-model demand points bound the combined phase-aware estimator. This hand-set score coefficient is not a linear fit of full-model demand; Runtime eligibility uses Windows CUDA, native allocator, native BF16 (SM80+), bounded measured output sizes and token envelope, default or cuDNN-first SDPA policy and a fused-attention probe. Transfer to other qualifying CUDA devices is an analytical inference from tensor sizes and retained conservative activation allowances, not cross-device measurement. Other configurations retain the original estimate."
+    }
+  ],
+  "points": [
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 4360,
+        "image_conditioned_tokens": 4107,
+        "unconditional_tokens": 0,
+        "reference_tokens": 4096,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 8835301376,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R4C full-two-branch: 8835301376 bytes, 8589842816 resident parameter bytes, 8 GiB residency target"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 2048,
+        "height": 2048,
+        "positive_tokens": 4385,
+        "image_conditioned_tokens": 4113,
+        "unconditional_tokens": 9,
+        "reference_tokens": 4096,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 8919187456,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R4C full-three-branch: 8919187456 bytes, 8589842816 resident parameter bytes, 8 GiB residency target; R6A prefix-dominated: 8917090304 bytes, 9840630144 resident parameter bytes, ordinary cache admission without explicit residency ceiling"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 4360,
+        "image_conditioned_tokens": 0,
+        "unconditional_tokens": 0,
+        "reference_tokens": 4096,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 7755268096,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R4C single-branch: 7755268096 bytes, 8589842816 resident parameter bytes, 8 GiB residency target"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1536,
+        "height": 1536,
+        "positive_tokens": 4325,
+        "image_conditioned_tokens": 0,
+        "unconditional_tokens": 9,
+        "reference_tokens": 4050,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 7616856064,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R4C equal-cfg: 7616856064 bytes, 8589842816 resident parameter bytes, 8 GiB residency target"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1536,
+        "height": 1536,
+        "positive_tokens": 2323,
+        "image_conditioned_tokens": 2061,
+        "unconditional_tokens": 9,
+        "reference_tokens": 2048,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 2661285888,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R4C medium-three-branch: 2661285888 bytes, 8589842816 resident parameter bytes, 8 GiB residency target"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 4552,
+        "image_conditioned_tokens": 4107,
+        "unconditional_tokens": 0,
+        "reference_tokens": 4096,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 8420065280,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R4C long-prompt: 8420065280 bytes, 8589842816 resident parameter bytes, 8 GiB residency target; R6A long-prompt: 8420065280 bytes, 9010157952 resident parameter bytes, ordinary cache admission without explicit residency ceiling"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 2048,
+        "height": 2048,
+        "positive_tokens": 1288,
+        "image_conditioned_tokens": 1035,
+        "unconditional_tokens": 9,
+        "reference_tokens": 1024,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 4032823296,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R6A generation-dominated: 4032823296 bytes, 17434417536 resident parameter bytes, ordinary cache admission without explicit residency ceiling"
+    },
+    {
+      "estimator": "denoise.sensenova_editing",
+      "version": 1,
+      "platform": {},
+      "features": {
+        "width": 2048,
+        "height": 2048,
+        "positive_tokens": 2982,
+        "image_conditioned_tokens": 2715,
+        "unconditional_tokens": 9,
+        "reference_tokens": 2700,
+        "generation_attention_bytes": 0
+      },
+      "measured_bytes": 4164943872,
+      "method": "demand_peak",
+      "device": "NVIDIA GeForce RTX 5090 Laptop GPU",
+      "provenance": "2027-01-02; Windows, RTX 5090 Laptop, torch 2.14.1+cu130, native allocator, cuDNN 92400, full BF16 checkpoint, eight steps, fresh process, max cold/warm D3DKMT/allocator demand; R6A generation-transition: 4164943872 bytes, 15955925376 resident parameter bytes, ordinary cache admission without explicit residency ceiling"
+    }
+  ]
+}

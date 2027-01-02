@@ -161,6 +161,28 @@ def test_edit_prompt_encodes_ordered_references_with_one_vision_lock(editing_pro
     assert result.conditioning.conditioning_name == "saved-edit"
 
 
+def test_edit_prompt_enforces_shared_budget_for_large_references(editing_prompt, monkeypatch):
+    invocation, context, tower, handle, _ = editing_prompt
+    context.images.get_pil.side_effect = [Image.new("RGB", (2048, 2048)), Image.new("RGB", (2048, 2048))]
+    handle.model_on_device.return_value.__enter__.return_value = (None, tower)
+
+    def encode(locked_tower, pixels, grid, *, device):
+        assert grid.tolist() == [[90, 90]], "shared reference budget must reach the invocation"
+        assert pixels.shape[0] == 90 * 90
+        return torch.zeros((2025, 64), dtype=torch.bfloat16)
+
+    monkeypatch.setattr(sensenova, "encode_reference_patches", encode)
+    tokenize = MagicMock(return_value=SenseNovaConditioningInfo(torch.tensor([[1]]), torch.tensor([[2]])))
+    monkeypatch.setattr(sensenova, "tokenize_edit_prompt", tokenize)
+
+    invocation.invoke(context)
+
+    assert context.images.get_pil.call_args_list == [call("first", mode="RGBA"), call("second", mode="RGBA")]
+    assert tokenize.call_args.args[4].tolist() == [[90, 90], [90, 90]]
+    assert tokenize.call_args.args[3].shape == (4050, 64)
+    context.conditioning.save.assert_called_once()
+
+
 def test_edit_prompt_cancel_between_references_does_not_save(editing_prompt, monkeypatch):
     invocation, context, tower, handle, _ = editing_prompt
     handle.model_on_device.return_value.__enter__.return_value = (None, tower)

@@ -44,6 +44,7 @@ from invokeai.backend.sensenova.sampling import (
     validate_vision_image_size,
 )
 from invokeai.backend.sensenova.working_memory import (
+    estimate_sensenova_editing_working_memory,
     estimate_sensenova_working_memory,
     estimate_working_memory_bytes,
     supports_calibrated_working_memory,
@@ -355,6 +356,17 @@ class SenseNovaDenoiseInvocation(BaseInvocation, WithMetadata):
                 device=device,
             )
         else:
+            working_memory = estimate_sensenova_editing_working_memory(
+                model,
+                width=self.width,
+                height=self.height,
+                positive_tokens=positive_tokens,
+                unconditional_tokens=unconditional_tokens,
+                device=device,
+                image_conditioned_tokens=image_conditioned_tokens,
+                reference_tokens=reference_tokens,
+            )
+        if working_memory is None:
             working_mem_bytes = estimate_working_memory_bytes(
                 model,
                 width=self.width,

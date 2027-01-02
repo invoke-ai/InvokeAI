@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from invokeai.backend.sensenova import working_memory
+from invokeai.backend.util.sdpa_scope import DEFAULT_SDPA_PRIORITY
 from invokeai.backend.working_memory.platform import Platform
 
 
@@ -202,8 +203,11 @@ def test_fallback_reserves_eager_attention_for_long_prompts(model, monkeypatch):
     assert reservation == 42367426560
 
 
-@pytest.mark.parametrize("image_conditioned_tokens", [0, 9000, 12000])
-def test_editing_fallback_accounts_for_active_prefixes(model, monkeypatch, image_conditioned_tokens):
+@pytest.mark.parametrize(
+    ("image_conditioned_tokens", "expected_bytes"),
+    [(0, 52380903424), (9000, 54105352192), (12000, 90472456192)],
+)
+def test_editing_fallback_accounts_for_active_prefixes(model, monkeypatch, image_conditioned_tokens, expected_bytes):
     monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: 0)
     positive_tokens = 9000
     unconditional_tokens = 9
@@ -218,20 +222,9 @@ def test_editing_fallback_accounts_for_active_prefixes(model, monkeypatch, image
         reference_tokens=reference_tokens,
         device=torch.device("cuda:0"),
     )
-    branches = 3 if image_conditioned_tokens else 2
-    longest_prefix = max(positive_tokens, image_conditioned_tokens)
-    # Each active branch retains one prefix and one generated image allocation.
-    kv_bytes = (
-        2 * 42 * 8 * 128 * 2 * ((positive_tokens + unconditional_tokens + image_conditioned_tokens) + branches * 1024)
-    )
-    assert reservation == (
-        2**30
-        + kv_bytes
-        + longest_prefix * 8 * 128 * 2
-        + (longest_prefix + 1024) * 512 * 1024
-        + 32 * longest_prefix**2 * 17
-        + reference_tokens * 4096 * 2
-    )
+    # Frozen byte counts for the original unmeasured fallback; do not repeat
+    # the production formula in the test or change its existing contract.
+    assert reservation == expected_bytes
 
 
 def test_editing_fallback_prices_longest_image_conditioned_prefix(model, monkeypatch):
@@ -268,3 +261,246 @@ def test_reference_conditioning_is_outside_calibrated_regime(model, monkeypatch)
         reference_tokens=256,
         device=torch.device("cuda:0"),
     )
+
+
+# Real BF16 checkpoint, RTX 5090 Laptop, Windows native CUDA allocator,
+# torch 2.14.1+cu130, 8 steps, Jan 2 2027. R4C used an 8 GiB
+# residency target; R6A used normal cache admission.
+# Demand is the maximum of driver/reserved/allocated cold and warm peaks
+# above the loaded-model baseline (windows-d3dkmt). These are independent
+# measured observations, not a reproduction of the reservation formula.
+@pytest.mark.parametrize(
+    ("size", "positive", "image", "unconditional", "references", "trial", "demand", "legacy"),
+    [
+        (1024, 4360, 4107, 0, 4096, 13974394880, 8835301376, 16089131008),
+        (2048, 4385, 4113, 9, 4096, 14099323360, 8919187456, 19600323104),
+        (1024, 4360, 0, 0, 4096, 13267859456, 7755268096, 15206434816),
+        (1536, 4325, 0, 9, 4050, 13098751712, 7616856064, 16305452320),
+        (1536, 2323, 2061, 9, 2048, 5654414560, 2661285888, 8401581856),
+        (1024, 4552, 4107, 0, 4096, 14929418240, 8420065280, 17154058240),
+        (2048, 1288, 1035, 9, 1024, 6422642688, 4032823296, 7325108224),
+        (2048, 2982, 2715, 9, 2700, 7909217152, 4164943872, 12745845888),
+    ],
+    ids=[
+        "two-branch",
+        "three-branch",
+        "single",
+        "equal-cfg",
+        "medium",
+        "long-prompt",
+        "generation-dominated",
+        "phase-transition",
+    ],
+)
+def test_editing_reservation_covers_measured_points(
+    model, monkeypatch, size, positive, image, unconditional, references, trial, demand, legacy
+):
+    monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: 0)
+    monkeypatch.setattr(working_memory, "platform_for", lambda device: Platform("cudnn", "native", "windows"))
+    monkeypatch.setattr(working_memory, "_matches_measured_editing_runtime", lambda device: True)
+    estimate = working_memory.estimate_sensenova_editing_working_memory(
+        model,
+        width=size,
+        height=size,
+        positive_tokens=positive,
+        image_conditioned_tokens=image,
+        unconditional_tokens=unconditional,
+        reference_tokens=references,
+        device=torch.device("cuda:0"),
+    )
+    assert estimate is not None
+    assert estimate.estimator == "denoise.sensenova_editing"
+    reservation = estimate.reservation_bytes
+    assert reservation == trial
+    assert reservation >= 1.15 * demand
+    assert reservation < legacy
+    assert (
+        working_memory.estimate_working_memory_bytes(
+            model,
+            width=size,
+            height=size,
+            positive_tokens=positive,
+            image_conditioned_tokens=image,
+            unconditional_tokens=unconditional,
+            reference_tokens=references,
+            device=torch.device("cuda:0"),
+        )
+        == legacy
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["linux", "rocm", "async", "expandable", "cpu", "geometry", "large-output", "rectangular", "long-prompt", "math"],
+)
+def test_editing_unmeasured_regime_retains_legacy(model, monkeypatch, change):
+    args = {
+        "width": 1024,
+        "height": 1024,
+        "positive_tokens": 4360,
+        "image_conditioned_tokens": 4107,
+        "unconditional_tokens": 0,
+        "reference_tokens": 4096,
+        "device": torch.device("cuda:0"),
+    }
+    platform = Platform("cudnn", "native", "windows")
+    if change == "linux":
+        platform = Platform("cudnn", "native", "linux")
+    elif change == "rocm":
+        platform = Platform("miopen", "native", "windows")
+    elif change == "async":
+        platform = Platform("cudnn", "cudaMallocAsync", "windows")
+    elif change == "expandable":
+        platform = Platform("cudnn", "expandable", "windows")
+    elif change == "cpu":
+        args["device"] = torch.device("cpu")
+    elif change == "geometry":
+        model.config.llm_config.num_hidden_layers = 48
+    elif change == "large-output":
+        args["width"] = args["height"] = 2080
+    elif change == "rectangular":
+        args["height"] = 1536
+    elif change == "long-prompt":
+        args["positive_tokens"] = 4609
+    monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: 2**30 if change == "math" else 0)
+    _mock_measured_runtime(monkeypatch)
+    monkeypatch.setattr(working_memory, "platform_for", lambda device: platform)
+    assert working_memory.estimate_sensenova_editing_working_memory(model, **args) is None
+    actual = working_memory.estimate_working_memory_bytes(model, **args)
+    # An always-unqualified platform forces the existing fallback for these
+    # exact same inputs, independently of the new guard being tested.
+    monkeypatch.setattr(working_memory, "platform_for", lambda device: Platform("cpu", "native", "other"))
+    assert actual == working_memory.estimate_working_memory_bytes(model, **args)
+
+
+def _mock_measured_runtime(monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (12, 0))
+    monkeypatch.setattr(torch.backends.cuda, "cudnn_sdp_enabled", lambda: True)
+    monkeypatch.setattr(torch.backends.cuda, "flash_sdp_enabled", lambda: True)
+    monkeypatch.setattr(torch.backends.cuda, "mem_efficient_sdp_enabled", lambda: True)
+    monkeypatch.setattr(torch.backends.cuda, "math_sdp_enabled", lambda: True)
+    monkeypatch.setattr(working_memory, "sdpa_priority_order", lambda: list(DEFAULT_SDPA_PRIORITY))
+
+
+@pytest.mark.parametrize(
+    ("change", "eligible"),
+    [
+        (None, True),
+        ("ampere", True),
+        ("ada", True),
+        ("older", False),
+        ("torch", True),
+        ("cuda", True),
+        ("cudnn", True),
+        ("disabled", False),
+        ("exclusive", False),
+        ("order", False),
+        ("query", False),
+        ("unknown-order", False),
+        ("hip", False),
+        ("cudnn-first", True),
+    ],
+)
+def test_editing_runtime_qualification(monkeypatch, change, eligible):
+    _mock_measured_runtime(monkeypatch)
+    monkeypatch.setattr(working_memory, "platform_for", lambda device: Platform("cudnn", "native", "windows"))
+    capability = {"ampere": (8, 0), "ada": (8, 9), "older": (7, 5)}.get(change, (12, 0))
+    if change == "torch":
+        monkeypatch.setattr(torch, "__version__", "2.14.2+cu130")
+    elif change == "cuda":
+        monkeypatch.setattr(torch.version, "cuda", "13.1")
+    elif change == "cudnn":
+        monkeypatch.setattr(torch.backends.cudnn, "version", lambda: 92401)
+    elif change == "disabled":
+        monkeypatch.setattr(torch.backends.cuda, "cudnn_sdp_enabled", lambda: False)
+    elif change == "exclusive":
+        monkeypatch.setattr(torch.backends.cuda, "math_sdp_enabled", lambda: False)
+    elif change == "order":
+        monkeypatch.setattr(working_memory, "sdpa_priority_order", lambda: list(reversed(DEFAULT_SDPA_PRIORITY)))
+    elif change == "unknown-order":
+        monkeypatch.setattr(working_memory, "sdpa_priority_order", lambda: None)
+    elif change == "hip":
+        monkeypatch.setattr(torch.version, "hip", "test")
+    elif change == "cudnn-first":
+        monkeypatch.setattr(
+            working_memory,
+            "sdpa_priority_order",
+            lambda: [DEFAULT_SDPA_PRIORITY[1], DEFAULT_SDPA_PRIORITY[0], *DEFAULT_SDPA_PRIORITY[2:]],
+        )
+
+    def device_capability(device):
+        assert device == torch.device("cuda:2")
+        if change == "query":
+            raise RuntimeError("cannot query device")
+        return capability
+
+    def unexpected_device_properties(device):
+        raise AssertionError("Device identity must not be part of eligibility")
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", device_capability)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", unexpected_device_properties)
+    assert working_memory._matches_measured_editing_runtime(torch.device("cuda:2")) is eligible
+
+
+@pytest.mark.parametrize(
+    ("changes", "eligible"),
+    [
+        ({}, True),
+        ({"width": 992, "height": 992}, False),
+        ({"width": 1024, "height": 1024}, True),
+        ({"width": 1056, "height": 1056}, False),
+        ({"width": 2080, "height": 2080}, False),
+        ({"reference_tokens": 1023}, False),
+        ({"reference_tokens": 4097, "positive_tokens": 4200, "image_conditioned_tokens": 4110}, False),
+        ({"reference_tokens": 4096, "positive_tokens": 4552, "image_conditioned_tokens": 4113}, True),
+        ({"positive_tokens": 4553}, False),
+        ({"positive_tokens": 1480}, True),
+        ({"positive_tokens": 1481}, False),
+        ({"image_conditioned_tokens": 1041}, True),
+        ({"image_conditioned_tokens": 1042}, False),
+        ({"positive_tokens": 1023}, False),
+        ({"image_conditioned_tokens": 4114}, False),
+        ({"image_conditioned_tokens": 1023}, False),
+        ({"image_conditioned_tokens": 0, "unconditional_tokens": 0}, True),
+        ({"unconditional_tokens": 10}, False),
+        ({"unconditional_tokens": 1}, False),
+    ],
+)
+def test_editing_shape_qualification_boundaries(model, monkeypatch, changes, eligible):
+    monkeypatch.setattr(working_memory, "_matches_measured_editing_runtime", lambda device: True)
+    monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: 0)
+    monkeypatch.setattr(working_memory, "platform_for", lambda device: Platform("cudnn", "native", "windows"))
+    args = {
+        "width": 2048,
+        "height": 2048,
+        "positive_tokens": 1288,
+        "image_conditioned_tokens": 1035,
+        "unconditional_tokens": 9,
+        "reference_tokens": 1024,
+        "device": torch.device("cuda:2"),
+    }
+    args.update(changes)
+    assert (working_memory.estimate_sensenova_editing_working_memory(model, **args) is not None) is eligible
+
+
+def test_generation_phase_is_required_for_measured_boundary(model, monkeypatch):
+    monkeypatch.setattr(working_memory, "_matches_measured_editing_runtime", lambda device: True)
+    monkeypatch.setattr(working_memory, "sdpa_score_matrix_bytes", lambda **kwargs: 0)
+    monkeypatch.setattr(working_memory, "platform_for", lambda device: Platform("cudnn", "native", "windows"))
+    estimate = working_memory.estimate_sensenova_editing_working_memory(
+        model,
+        width=2048,
+        height=2048,
+        positive_tokens=1288,
+        image_conditioned_tokens=1035,
+        unconditional_tokens=9,
+        reference_tokens=1024,
+        device=torch.device("cuda:2"),
+    )
+    assert estimate is not None
+    # R6A actual full-checkpoint demand, 17434417536 resident parameter bytes.
+    assert estimate.reservation_bytes == 6422642688
+    assert estimate.reservation_bytes >= 1.15 * 4032823296
+    assert any(term.name == "generation_phase" and term.included for term in estimate.terms)
+    assert not any(term.name == "prefix_scores" and term.included for term in estimate.terms)
