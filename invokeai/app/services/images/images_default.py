@@ -174,7 +174,15 @@ class ImageService(ImageServiceABC):
                         except Exception as e:
                             self.__invoker.services.logger.warning(f"Failed to add image to board {board_id}: {str(e)}")
                 self._record_file_size(image_name, image_subfolder)
-            image_dto = self.get_dto(image_name)
+            try:
+                image_dto = self.get_dto(image_name)
+            except Exception:
+                # The record and files are written, but the caller only learns that the save
+                # failed. Leaving them would put an image in the gallery that nothing refers to,
+                # and a retry would add a second copy.
+                self.__invoker.services.logger.error(f"Failed to read back saved image {image_name}")
+                self.__clean_up_failed_save(image_name, image_subfolder)
+                raise
 
             self._on_changed(image_dto)
             return image_dto
@@ -215,7 +223,7 @@ class ImageService(ImageServiceABC):
         removed without a journal would leave them orphaned for good.
         """
         with self._image_mutation_lock():
-            # A subfolder move that ran while the file save was failing may have relocated the
+            # A subfolder move that ran while the save was failing may have relocated the
             # just-saved record, and partial files can be left at either path. Journal both the
             # captured subfolder and the one the record names now. A record that is already gone
             # (a concurrent delete won the race) or a faulting record store leaves us only the
@@ -226,8 +234,8 @@ class ImageService(ImageServiceABC):
                 if record.image_subfolder != image_subfolder:
                     delete_subfolders.append(record.image_subfolder)
             except Exception as lookup_error:
-                # Best effort: a record-store fault here must not mask the ImageFileSaveException
-                # this cleanup is running for. We may then purge only the captured subfolder, so
+                # Best effort: a record-store fault here must not mask the save error this
+                # cleanup is running for. We may then purge only the captured subfolder, so
                 # say so — if the record had been relocated, its files need a manual sweep.
                 self.__invoker.services.logger.warning(
                     f"Could not confirm the subfolder of {image_name} during save-failure cleanup: {str(lookup_error)}"

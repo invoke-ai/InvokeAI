@@ -233,11 +233,23 @@ const addFluxKontextReferenceImages = (
       continue;
     }
 
+    // FLUX.2 sizes its references in the denoise; Kontext takes them as they come.
+    const prep =
+      type === 'flux_kontext_reference_image'
+        ? addNode(graph, {
+            id: createId('flux_kontext_image_prep'),
+            images: [toImageField(image)],
+            type: 'flux_kontext_image_prep',
+          })
+        : null;
     const kontext = addNode(graph, {
       id: createId('flux_kontext'),
-      image: toImageField(image),
+      ...(prep ? {} : { image: toImageField(image) }),
       type: 'flux_kontext',
     });
+    if (prep) {
+      addEdge(graph, prep, 'image', kontext, 'image');
+    }
     const collect = addNode(graph, {
       id: createId(type === 'flux2_reference_image' ? 'flux2_kontext_collect' : 'flux_kontext_collect'),
       type: 'collect',
@@ -1331,6 +1343,15 @@ const buildQwenImagePipeline = (input: FamilyPipelineInput, extras: QwenImagePip
   };
 };
 
+/** diffusers' `calculate_dimensions(1024 * 1024, ratio)`: about one megapixel, sides on a 32-pixel grid. */
+const getQwenImageEditReferenceSize = (image: GenerateReferenceImageAsset): { width: number; height: number } => {
+  const { width, height } = getEffectiveReferenceImage(image);
+  const idealWidth = Math.sqrt((1024 * 1024 * width) / height);
+  const toGrid = (side: number) => Math.max(32, Math.round(side / 32) * 32);
+
+  return { height: toGrid((idealWidth * height) / width), width: toGrid(idealWidth) };
+};
+
 const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsIntermediate, projectSettings) => {
   const pipeline = buildQwenImagePipeline(
     toGeneratePipelineInput(settings, model, outputIsIntermediate, projectSettings, getDenoiseSize(settings, model)),
@@ -1377,7 +1398,12 @@ const buildQwenImageGraph: GenerateGraphBuilder = (settings, model, outputIsInte
 
     const firstImage = qwenReferenceImages[0]?.config.image;
     if (firstImage) {
-      const refI2l = addNode(graph, { id: createId('qwen_ref_i2l'), type: QWEN_IMAGE_ENCODE_TYPE });
+      // Without a size the denoise shrinks the latents of a larger image instead, which garbles the reference.
+      const refI2l = addNode(graph, {
+        id: createId('qwen_ref_i2l'),
+        ...getQwenImageEditReferenceSize(firstImage),
+        type: QWEN_IMAGE_ENCODE_TYPE,
+      });
       const refImageNode = addNode(graph, {
         id: createId('qwen_ref_img_for_vae'),
         image: toImageField(firstImage),

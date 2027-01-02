@@ -23,8 +23,10 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_file,
 )
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import (
+    QWEN3_5_FINAL_NORM_VARIANTS,
     get_qwen3_5_variant,
     is_text_llm_qwen3_5_file,
+    qwen3_5_final_norm_scale_problem,
     raise_for_unsupported_qwen3_5_quantization,
 )
 from invokeai.backend.model_manager.configs.qwen3_encoder import (
@@ -147,8 +149,8 @@ class TextLLM_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
     The layout is transformers' own `Qwen3_5ForConditionalGeneration` state dict, as ComfyUI exports the FLUX.3
     prompt upsampler (bf16, or `int8_tensorwise` with a multi-token-prediction head the loader drops). The file
     carries weights only; the loader supplies config, tokenizer and processor from the vendored Qwen3.5 assets,
-    which exist for the 9B. The same file is Comfy-Org's MOSS-Image text encoder, so it also serves as a Qwen3.5
-    encoder (role).
+    which exist for the 9B. The same file can also serve as a Qwen3.5 encoder for MOSS-Image when its final norm
+    is unscaled.
     """
 
     type: Literal[ModelType.TextLLM] = Field(default=ModelType.TextLLM)
@@ -174,7 +176,13 @@ class TextLLM_Checkpoint_Config(Checkpoint_Config_Base, Config_Base):
             )
         raise_for_unsupported_qwen3_5_quantization(mod, state_dict)
         variant = get_qwen3_5_variant(state_dict, QWEN3_5_VL_LANGUAGE_MODEL_PREFIX)
-        return cls(**override_fields, roles=[ModelRole(type=ModelType.Qwen35Encoder, variant=variant)])
+        roles = []
+        # The Text LLM can decode a marked unrotated INT8 norm. The encoder role needs an unscaled final norm.
+        if variant not in QWEN3_5_FINAL_NORM_VARIANTS or not qwen3_5_final_norm_scale_problem(
+            state_dict, QWEN3_5_VL_LANGUAGE_MODEL_PREFIX
+        ):
+            roles.append(ModelRole(type=ModelType.Qwen35Encoder, variant=variant))
+        return cls(**override_fields, roles=roles)
 
 
 class TextLLM_Qwen3VLEncoder_Config(Checkpoint_Config_Base, Config_Base):
