@@ -34,6 +34,7 @@ from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.videos.videos_common import VideoDTO
 from invokeai.app.services.wildcard_records.wildcard_records_common import build_wildcard_manager
 from invokeai.app.util.step_callback import PreviewRender, diffusion_step_callback
+from invokeai.app.util.thumbnails import convert_image_mode
 from invokeai.app.util.tiny_autoencoder_previews import TinyAutoencoderPreviews
 from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -415,7 +416,7 @@ class ImagesInterface(InvocationContextInterface):
         if mode and mode != image.mode:
             try:
                 # convert makes a copy!
-                image = image.convert(mode)
+                image = convert_image_mode(image, mode)
             except ValueError:
                 self._services.logger.warning(
                     f"Could not convert image from {image.mode} to {mode}. Using original mode instead."

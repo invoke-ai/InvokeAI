@@ -63,6 +63,7 @@ from invokeai.app.services.images.images_common import (
 from invokeai.app.services.intermediates.intermediates_base import IntermediatesCaller
 from invokeai.app.services.shared.database.queries.uploads import UploadRequest
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
+from invokeai.app.util import thumbnails
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
 
@@ -264,7 +265,7 @@ def ingest_image_bytes(
 
         try:
             # heuristic_resize_fast expects an RGB or RGBA image
-            np_image = pil_to_np(pil_image.convert("RGBA"))
+            np_image = pil_to_np(thumbnails.convert_image_mode(pil_image, "RGBA"))
             pil_image = np_to_pil(heuristic_resize_fast(np_image, (resize_dims.width, resize_dims.height)))
         except Exception:
             raise HTTPException(status_code=500, detail="Failed to resize image")
