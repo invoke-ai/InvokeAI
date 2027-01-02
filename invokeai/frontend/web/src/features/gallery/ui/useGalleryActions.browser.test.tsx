@@ -86,6 +86,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+vi.mock('@features/gallery/data/queries', () => ({ isImageIndexModelMissing: () => false }));
 vi.mock('@features/gallery/data/queryCache', () => ({
   addGalleryBoardToCaches: vi.fn(),
   canAddToCachedGalleryBoard: (boardId: string) => mocks.canAddToCachedGalleryBoard(boardId),

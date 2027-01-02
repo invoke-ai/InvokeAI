@@ -1,6 +1,6 @@
 ---
 title: Atajos de teclado
-description: Todos los atajos de teclado predeterminados de Invoke, dónde funciona cada uno y cómo cambiar, añadir, desactivar o restablecer atajos en Settings.
+description: Todos los atajos de teclado predeterminados de Invoke, dónde funciona cada uno y cómo cambiar, añadir, desactivar o restablecer atajos en Preferences.
 lastUpdated: 2026-12-20
 ---
 
@@ -15,33 +15,33 @@ En las tablas, <kbd>Mod</kbd> significa <kbd>Ctrl</kbd> en Windows y Linux y <kb
 - Los atajos de **App** funcionan en cualquier parte del espacio de trabajo.
 - Los atajos de **panel** (Canvas, Workflows, Viewer, Gallery, Queue) solo funcionan mientras ese panel tiene el foco del teclado. Haz clic en un panel, o mueve el foco a él, para dar prioridad a sus teclas. El panel central tiene el foco cuando se abre un proyecto, y lo recupera cuando una ventana con el foco se acopla o se cierra. Los atajos de Viewer pertenecen al panel **Preview**.
 - Cuando un atajo de panel usa la misma tecla que un atajo de App, el atajo del panel tiene prioridad mientras ese panel tiene el foco, y el atajo de App funciona en todos los demás lugares. Por ejemplo, <kbd>T</kbd> selecciona la herramienta de texto en el Canvas y contrae el panel izquierdo en otros lugares.
-- Mientras escribes en un campo de texto, los atajos de una sola tecla no hacen nada, para que nunca se interrumpa lo que escribes. Los atajos que tienen sentido al escribir un prompt siguen funcionando ahí: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, las teclas del historial de prompts y del peso del prompt, Open Project Switcher, Open Settings, la paleta de comandos y las teclas de foco de regiones y widgets.
+- Mientras escribes en un campo de texto, los atajos de una sola tecla no hacen nada, para que nunca se interrumpa lo que escribes. Los atajos que tienen sentido al escribir un prompt siguen funcionando ahí: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, las teclas del historial de prompts y del peso del prompt, Open Project Switcher, Open Preferences, la paleta de comandos y las teclas de foco de regiones y widgets.
 - Mientras hay un diálogo abierto, solo funciona el atajo de la paleta de comandos.
 - Un menú o una lista abiertos conservan sus propias teclas de flecha, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> y teclas de letras.
 - <kbd>Space</kbd> o <kbd>Enter</kbd> sin modificadores sobre un botón o mosaico con el foco siempre lo pulsan, sea cual sea el atajo. Del mismo modo, un control deslizante o un grupo de botones de opción con el foco conservan sus teclas de flecha, <kbd>Home</kbd> y <kbd>End</kbd>.
 - Algunos atajos, como el zoom <kbd>Mod</kbd>+<kbd>1</kbd> del Canvas, también son atajos del navegador. Solo funcionan cuando el navegador pasa las teclas a la página.
 
-El chip **Shortcuts** de la barra de estado enumera las teclas de lo que tenga el foco, incluidos los gestos de puntero del Canvas y las teclas que se mantienen pulsadas y que no se pueden personalizar, como mantener <kbd>C</kbd> para la herramienta de marco.
+El chip **Shortcuts** de la barra de estado enumera las teclas de lo que tenga el foco, incluidos los gestos de puntero del Canvas y las teclas que se mantienen pulsadas y que no se pueden personalizar, como mantener <kbd>C</kbd> para la herramienta de marco, o <kbd>A</kbd> o <kbd>R</kbd> mientras te desplazas para la opacidad o la dureza del pincel.
 
 ## Cambiar los atajos
 
-Abre **Settings** (<kbd>Mod</kbd>+<kbd>,</kbd>, o el menú de la aplicación) y elige **Keyboard shortcuts**. También puedes elegir **Keyboard Shortcuts** en la [paleta de comandos](#app), o **Keyboard shortcut settings** en el chip **Shortcuts** de la barra de estado.
+Abre **Preferences** (<kbd>Mod</kbd>+<kbd>,</kbd>, o el menú de la aplicación) y elige **Keyboard shortcuts**. También puedes elegir **Keyboard shortcuts** en la [paleta de comandos](#app), o **Keyboard shortcut settings** en el chip **Shortcuts** de la barra de estado.
 
-La lista **Hotkeys** agrupa todos los atajos en App, Canvas, Workflows, Viewer, Gallery y Queue, esté o no ese panel en tu diseño. **Search hotkeys** filtra la lista por nombre de comando o por tecla predeterminada. Tus atajos se guardan con tu cuenta y se aplican en todos los proyectos.
+La lista **Keyboard shortcuts** agrupa todos los atajos en App, Canvas, Workflows, Viewer, Gallery y Queue, esté o no ese panel en tu diseño. **Search shortcuts** filtra la lista por nombre de comando o por tecla predeterminada. Tus atajos se guardan con tu cuenta y se aplican en todos los proyectos.
 
 <Steps>
 1. Haz clic en un chip de tecla de una fila para cambiarlo. El chip muestra **Press keys**: pulsa la nueva combinación. Pulsa <kbd>Esc</kbd> para dejar de grabar sin cambiar el chip, o haz clic en el botón de papelera para quitar esa tecla.
-2. Haz clic en **+** (**Add hotkey**) para dar otra tecla al comando. Un comando puede tener varias.
-3. Haz clic en la marca de verificación (**Save hotkey edit**) para conservar el cambio, o en **×** (**Cancel hotkey edit**) para descartarlo.
+2. Haz clic en **+** (**Add shortcut**) para dar otra tecla al comando. Un comando puede tener varias.
+3. Haz clic en la marca de verificación (**Save shortcut edit**) para conservar el cambio, o en **×** (**Cancel shortcut edit**) para descartarlo.
 </Steps>
 
 - **Disable** quita todas las teclas de un comando. La fila muestra entonces **Disabled**.
-- Un punto junto al nombre de un comando indica un atajo que difiere de su valor predeterminado. El botón **Reset hotkey** de la fila lo devuelve al predeterminado; **Reset all**, en la parte superior de la lista, restablece todos los atajos.
+- Un punto junto al nombre de un comando indica un atajo que difiere de su valor predeterminado. El botón **Reset shortcut** de la fila lo devuelve al predeterminado; **Reset all**, en la parte superior de la lista, restablece todos los atajos.
 
 Invoke comprueba cada cambio antes de que lo guardes:
 
 - **Conflicts with …** (en rojo) significa que otro comando ya usa esa tecla donde funciona este, así que la tecla haría dos cosas a la vez. La marca de verificación sigue desactivada hasta que eliges otra tecla o cambias primero el otro comando.
-- **Duplicate binding in this hotkey** significa que la misma tecla aparece dos veces en una fila.
+- **Duplicate binding in this shortcut** significa que la misma tecla aparece dos veces en una fila.
 - **Takes this key from … while … has focus** y **… takes this key while … has focus** (en amarillo) significan que un atajo de panel y un atajo de App comparten la tecla. Esto está permitido: cada uno sigue funcionando en su propio lugar, como se describe en [Dónde funcionan los atajos](#where-shortcuts-work).
 
 ## App
@@ -60,12 +60,12 @@ Estos funcionan en cualquier parte del espacio de trabajo.
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Prompt History Prev / Prompt History Next | Recorre tu historial de prompts |
 | <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Prompt Weight Up / Prompt Weight Down | Sube o baja el peso de atención en la posición del cursor en un campo de prompt. Solo funciona cuando el modelo seleccionado lee la sintaxis de atención; <kbd>Ctrl</kbd> también es Control en macOS. |
 | <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Abre el selector de proyectos |
-| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Abre Settings |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Preferences | Abre Preferences |
 | <kbd>1</kbd> | Open Generate | Muestra el panel Generate |
 | <kbd>2</kbd> | Open Canvas | Muestra el Canvas en el centro |
 | <kbd>3</kbd> | Open Upscale | Muestra el panel Upscale |
 | <kbd>4</kbd> | Open Workflow editor | Muestra el Workflow editor en el centro |
-| <kbd>5</kbd> | Open Model Manager | Abre el Model Manager |
+| <kbd>5</kbd> | Open Models | Abre la página Models |
 | <kbd>6</kbd> | Open Queue | Muestra el panel Queue |
 
 ### Diseño y foco
@@ -82,7 +82,7 @@ Estos funcionan en cualquier parte del espacio de trabajo.
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+teclas de flecha (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+teclas de flecha en macOS) | Focus Region Left, Right, Up, Down | Mueve el foco del teclado a la región vecina del espacio de trabajo |
 | <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | Muestra el panel anterior o siguiente de la región con el foco |
 
-**Revert layout to saved preset**, **Save Layout Preset** y **Show widgets** no tienen teclas predeterminadas; asígnalas en Settings si las usas a menudo. Consulta la [visita guiada](/users-guide/workbench/introduction/) para conocer los diseños y los presets.
+**Revert layout to saved preset**, **Save Layout Preset** y **Show widgets** no tienen teclas predeterminadas; asígnalas en Preferences si las usas a menudo. Consulta la [visita guiada](/users-guide/workbench/introduction/) para conocer los diseños y los presets.
 
 ## Canvas
 
@@ -164,7 +164,11 @@ Estos funcionan mientras el Workflow editor tiene el foco.
 
 | Teclas | Comando | Qué hace |
 | --- | --- | --- |
-| <kbd>Shift</kbd>+<kbd>A</kbd> o <kbd>Space</kbd> | Add workflow node | Abre el selector de nodos |
+| <kbd>Shift</kbd>+<kbd>A</kbd> | Add workflow node | Abre el selector de nodos |
+| <kbd>H</kbd> | Select workflow pan tool | Herramienta de desplazamiento |
+| <kbd>M</kbd> | Select workflow box select tool | Herramienta de selección con recuadro |
+| <kbd>L</kbd> | Select workflow lasso tool | Herramienta de lazo |
+| <kbd>E</kbd> | Select workflow eraser tool | Herramienta de borrador |
 | <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection | Copia la selección actual |
 | <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection | Pega los nodos copiados y las conexiones entre ellos |
 | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections | También restaura las conexiones entrantes desde nodos que siguen en el workflow y quedaron fuera de la selección |
@@ -174,7 +178,9 @@ Estos funcionan mientras el Workflow editor tiene el foco.
 | <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit | Deshace el último cambio en el workflow |
 | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> o <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit | Rehace el último cambio deshecho |
 | <kbd>Mod</kbd>+<kbd>0</kbd> | Fit workflow to view | Encuadra todo el workflow |
-| <kbd>M</kbd> | Toggle workflow minimap | Muestra u oculta el minimapa |
+| <kbd>Shift</kbd>+<kbd>M</kbd> | Toggle workflow minimap | Muestra u oculta el minimapa |
+
+Si mantienes <kbd>Space</kbd> y arrastras, desplazas la vista con cualquier herramienta, también sobre los nodos.
 
 ## Viewer
 
@@ -221,4 +227,4 @@ Mientras una fila del panel Queue tiene el foco, <kbd>A</kbd> ejecuta **Recall A
 
 ## Image Map
 
-Mientras el Image Map tiene el foco, <kbd>Esc</kbd> ejecuta **Clear cluster selection**. Aparece en App, en Settings, mientras hay un Image Map abierto.
+Mientras el Image Map tiene el foco, <kbd>Esc</kbd> ejecuta **Clear cluster selection**. Aparece en App, en Preferences, mientras hay un Image Map abierto.

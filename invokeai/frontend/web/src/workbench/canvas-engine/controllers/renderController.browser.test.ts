@@ -48,11 +48,13 @@ const createAttachedInput = () => {
     getControlKeyState: () => pipeline.controlKeyState(),
     getInputElement: () => overlay,
     getInvertBrushSizeScroll: () => false,
+    getPaintHold: () => null,
     getScrollInput: () => 'auto',
     invalidate: () => undefined,
     isGestureActive: () => pipeline.isGestureActive(),
     onWheelWithoutControl: () => pipeline.onWheelWithoutControl(),
     stepActiveBrushSize: () => undefined,
+    stepPaintOption: () => undefined,
     trackpadDetected: { get: () => false, set: () => undefined },
     viewport,
   });

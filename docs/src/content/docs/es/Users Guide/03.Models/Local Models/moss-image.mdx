@@ -49,7 +49,7 @@ de OpenMOSS para la misma semilla y los mismos ajustes (51–53 dB de PSNR).
 
 ## Instalación
 
-La forma más sencilla es el paquete **MOSS-Image** del Model Manager. Instala **MOSS-Image Base** como un
+La forma más sencilla es el paquete **MOSS-Image** de la página Models. Instala **MOSS-Image Base** como un
 pipeline de Diffusers. **MOSS-Image SFT** no forma parte del paquete y se puede instalar por separado desde los
 modelos iniciales.
 
@@ -131,7 +131,7 @@ las exportaciones de torchao distintas de la disposición fp8 anterior (versione
 con capas cuantizadas por ComfyUI, las versiones nvfp4 y w4a8, y los archivos `Q8_CR` y `Q4_CR` de ComfyUI-GGUF. Instala en su lugar el archivo
 bf16, la versión fp8 o int8 anterior, o un GGUF. Para ahorrar VRAM con un archivo bf16, activa **FP8 Storage** en
 **Default Settings** del modelo. FP8 Storage no hace nada con un GGUF ni con la versión int8; la versión int8 mantiene en bf16 las capas que
-no cuantizó. El Model Manager puede seguir mostrando el interruptor para la versión int8, porque es el mismo tipo
+no cuantizó. La página Models puede seguir mostrando el interruptor para la versión int8, porque es el mismo tipo
 de archivo que la bf16. Ahí no tiene ningún efecto. En la versión fp8 solo mantiene empaquetadas las capas fp8 del archivo.
 
 La versión int8 y los GGUF ahorran memoria; no son más rápidos. En las mediciones de InvokeAI en una RTX 4090 tardaron
@@ -329,8 +329,8 @@ pesos en lugar de fusionarse con ellos.
 - Para los LoRA turbo y de destilación, usa los pasos y el CFG Scale de su ficha de modelo. Los repositorios DMD que también incluyen
   `time_embedding.safetensors` y `dataspace.safetensors` necesitan esos archivos y su propio sampler, que InvokeAI no
   carga, así que el LoRA por sí solo acelera solo en parte.
-- Una versión anterior de InvokeAI registraba los LoRA de MOSS-Image como LoRA de Z-Image o como modelos desconocidos. Selecciona uno en el
-  Model Manager y usa **Re-identify model**.
+- Una versión anterior de InvokeAI registraba los LoRA de MOSS-Image como LoRA de Z-Image o como modelos desconocidos. Selecciona uno en la página
+  Models y usa **Re-identify model**.
 
 ## Escalado
 

@@ -43,7 +43,7 @@ const Cover = ({ imageName }: { imageName: string | null }) =>
       fit="cover"
       flexShrink={0}
       loading="lazy"
-      rounded="md"
+      rounded="xs"
       src={absolutizeApiUrl(`/api/v1/images/i/${imageName}/thumbnail`)}
     />
   ) : (
@@ -56,7 +56,7 @@ const Cover = ({ imageName }: { imageName: string | null }) =>
       color="fg.subtle"
       flexShrink={0}
       justify="center"
-      rounded="md"
+      rounded="xs"
     >
       <Icon as={FolderIcon} boxSize="4" />
     </Flex>

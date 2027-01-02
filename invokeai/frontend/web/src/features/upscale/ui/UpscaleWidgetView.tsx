@@ -4,8 +4,19 @@ import type { ModelConfig, ModelTaxonomyType } from '@features/models';
 import type { UpscaleComponentField, UpscaleComponentSlot } from '@features/upscale/core/settings';
 import type { UpscaleMode, UpscaleWidgetValues } from '@features/upscale/core/types';
 import type { FeatureHintId } from '@platform/ui/hints/hintRegistry';
+import type { XYPadValue } from '@platform/ui/XYPad';
 
-import { Badge, Box, createListCollection, DataList, SegmentGroup, SimpleGrid, Stack, Text } from '@chakra-ui/react';
+import {
+  Badge,
+  Box,
+  createListCollection,
+  DataList,
+  Flex,
+  SegmentGroup,
+  SimpleGrid,
+  Stack,
+  Text,
+} from '@chakra-ui/react';
 import {
   addConcept,
   CapabilitiesGate,
@@ -86,6 +97,7 @@ import { Button } from '@platform/ui/Button';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { toaster } from '@platform/ui/toaster';
+import { XYPad } from '@platform/ui/XYPad';
 import { memo, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -186,6 +198,10 @@ const STEPS_SLIDER_MAX = 100;
 const CFG_SLIDER_MAX = 20;
 const ADVANCED_GRID_COLUMNS = { base: 1, md: 2 };
 const PRESET_ENTRIES = Object.entries(UPSCALE_PRESETS);
+const TREATMENT_DEFAULT: XYPadValue = {
+  x: UPSCALE_PRESETS.balanced.creativity,
+  y: UPSCALE_PRESETS.balanced.structure,
+};
 
 const isSelectableMainModel = (model: ModelConfig): boolean => isSupportedUpscaleMainModel(model);
 
@@ -279,7 +295,7 @@ const UpscaleOutputPreflight = memo(
     const isLargeOutput = outputMegapixels >= LARGE_OUTPUT_MEGAPIXELS;
 
     return (
-      <Stack bg="bg.muted" gap="2" px="2.5" py="2" rounded="md">
+      <Stack bg="bg.muted" gap="2" p="3" rounded="sm">
         <DataList.Root gap="1.5" orientation="horizontal">
           <DataList.Item>
             <DataList.ItemLabel color="fg.subtle" fontSize="xs">
@@ -628,6 +644,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
         patch({ upscaleModel: isSpandrelModelConfig(model) ? model : null }),
       steps: (steps: number) => patch({ steps }),
       structure: (structure: number) => patch({ structure }),
+      treatment: ({ x, y }: XYPadValue) => patch({ creativity: x, structure: y }),
       tileOverlap: (tileOverlap: number) => patch({ tileOverlap }),
       tileSize: (tileSize: number) => patch({ tileSize }),
       vae: (model: ModelConfig | null) => patch({ vae: isVaeModelConfig(model) ? model : null }),
@@ -655,7 +672,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
       patch({ tileControlnetModel: isTileControlNetCandidate(model, values.model) ? model : null }),
     [patch, values.model]
   );
-  // A required picker with nothing installed says so, beside its install action, rather than asking for a choice.
+  // With nothing installed, the picker's empty text and install action explain it, so the field adds no error.
   const hasSpandrelModels = useHasModelPickerCandidates({ modelTypes: SPANDREL_MODEL_TYPES });
   const hasMainModels = useHasModelPickerCandidates({ filter: isSelectableMainModel, modelTypes: MAIN_MODEL_TYPES });
   const hasTileControlNets = useHasModelPickerCandidates({
@@ -713,6 +730,39 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
     values.upscaleModel !== null &&
     getSpandrelNativeScale(values.upscaleModel) === null;
 
+  const treatmentPad = useMemo(
+    () => ({
+      points: PRESET_ENTRIES.map(([id, preset]) => ({
+        id,
+        label: t(`widgets.upscale.presets.${id}`),
+        x: preset.creativity,
+        y: preset.structure,
+      })),
+      value: { x: values.creativity, y: values.structure },
+      x: {
+        label: t('widgets.upscale.creativity'),
+        max: UPSCALE_CREATIVITY_MAX,
+        min: UPSCALE_CREATIVITY_MIN,
+        step: 1,
+      },
+      y: { label: t('widgets.upscale.structure'), max: UPSCALE_STRUCTURE_MAX, min: UPSCALE_STRUCTURE_MIN, step: 1 },
+    }),
+    [t, values.creativity, values.structure]
+  );
+  const creativityField = (
+    <ScrubberField
+      error={errors.creativity}
+      hint="creativity"
+      label={t('widgets.upscale.creativity')}
+      marks={CREATIVITY_MARKS}
+      max={UPSCALE_CREATIVITY_MAX}
+      min={UPSCALE_CREATIVITY_MIN}
+      step={1}
+      value={values.creativity}
+      onChange={set.creativity}
+    />
+  );
+
   const form = (
     <Stack gap={0} minW={0}>
       <GenerationSettingsSection
@@ -732,19 +782,11 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
           />
           <Field
             error={
-              values.upscaleModel
+              values.upscaleModel || hasSpandrelModels === false
                 ? undefined
-                : hasSpandrelModels === false
-                  ? t('widgets.upscale.spandrelModelNotInstalled')
-                  : t('widgets.upscale.spandrelModelRequired')
+                : t('widgets.upscale.spandrelModelRequired')
             }
-            helpText={
-              !values.upscaleModel
-                ? undefined
-                : isNativeScaleUnknown
-                  ? t('widgets.upscale.nativeScaleUnknown')
-                  : t('widgets.upscale.spandrelModelHelp')
-            }
+            helpText={values.upscaleModel && isNativeScaleUnknown ? t('widgets.upscale.nativeScaleUnknown') : undefined}
             hint="upscaleModel"
             label={t('widgets.upscale.spandrelModel')}
           >
@@ -753,6 +795,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
               invalid={!values.upscaleModel}
               modelTypes={SPANDREL_MODEL_TYPES}
               placeholder={t('widgets.upscale.selectSpandrelModel')}
+              scopeLabel={t('widgets.upscale.spandrelModelsScope')}
               value={values.upscaleModel?.key ?? null}
               onChange={set.spandrelModel}
             />
@@ -763,7 +806,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
           <ScrubberField
             error={errors.scale}
             formatValue={formatScale}
-            helpText={t('widgets.upscale.scaleHelp')}
             hint="upscaleScale"
             label={t('widgets.upscale.scale')}
             marks={SCALE_MARKS}
@@ -800,34 +842,37 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
               })}
             </SegmentGroup.Root>
           ) : null}
-          {isRefine ? (
-            <ScrubberField
-              error={errors.creativity}
-              helpText={t('widgets.upscale.creativityHelp')}
-              hint="creativity"
-              label={t('widgets.upscale.creativity')}
-              marks={CREATIVITY_MARKS}
-              max={UPSCALE_CREATIVITY_MAX}
-              min={UPSCALE_CREATIVITY_MIN}
-              step={1}
-              value={values.creativity}
-              onChange={set.creativity}
-            />
+          {isRefine && showStructure ? (
+            <Flex gap="2" wrap="wrap">
+              <XYPad
+                defaultValue={TREATMENT_DEFAULT}
+                flexShrink={0}
+                points={treatmentPad.points}
+                value={treatmentPad.value}
+                w="6.5rem"
+                x={treatmentPad.x}
+                y={treatmentPad.y}
+                onChange={set.treatment}
+              />
+              {/* Too narrow for readable labels, the scrubbers wrap below the pad. */}
+              <Stack flex="1 1 8rem" gap="2.5" justify="center" minW="0">
+                {creativityField}
+                <ScrubberField
+                  error={errors.structure}
+                  hint="structure"
+                  label={t('widgets.upscale.structure')}
+                  marks={STRUCTURE_MARKS}
+                  max={UPSCALE_STRUCTURE_MAX}
+                  min={UPSCALE_STRUCTURE_MIN}
+                  step={1}
+                  value={values.structure}
+                  onChange={set.structure}
+                />
+              </Stack>
+            </Flex>
+          ) : isRefine ? (
+            creativityField
           ) : null}
-          {isRefine && showStructure && (
-            <ScrubberField
-              error={errors.structure}
-              helpText={t('widgets.upscale.structureHelp')}
-              hint="structure"
-              label={t('widgets.upscale.structure')}
-              marks={STRUCTURE_MARKS}
-              max={UPSCALE_STRUCTURE_MAX}
-              min={UPSCALE_STRUCTURE_MIN}
-              step={1}
-              value={values.structure}
-              onChange={set.structure}
-            />
-          )}
         </Stack>
       </GenerationSettingsSection>
 
@@ -863,13 +908,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
         >
           <Stack gap="2.5">
             <Field
-              error={
-                values.model
-                  ? undefined
-                  : hasMainModels === false
-                    ? t('widgets.upscale.mainModelNotInstalled')
-                    : t('widgets.upscale.mainModelRequired')
-              }
+              error={values.model || hasMainModels === false ? undefined : t('widgets.upscale.mainModelRequired')}
               hint="model"
               label={t('widgets.upscale.mainModel')}
             >
@@ -961,13 +1000,10 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             {tileControlNet?.required && (
               <Field
                 error={
-                  values.tileControlnetModel
+                  values.tileControlnetModel || hasTileControlNets === false
                     ? undefined
-                    : hasTileControlNets === false
-                      ? t('widgets.upscale.tileControlNetNotInstalled')
-                      : t('widgets.upscale.tileControlNetRequired')
+                    : t('widgets.upscale.tileControlNetRequired')
                 }
-                helpText={values.tileControlnetModel ? t('widgets.upscale.tileControlNetHelp') : undefined}
                 hint="tileControlNet"
                 label={t('widgets.upscale.tileControlNet')}
               >
@@ -978,6 +1014,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                   modelTypes={CONTROLNET_MODEL_TYPES}
                   placeholder={t('widgets.upscale.selectTileControlNet')}
                   relatedTo={values.model?.key ?? null}
+                  scopeLabel={t('widgets.upscale.tileControlNetsScope')}
                   value={values.tileControlnetModel?.key ?? null}
                   onChange={setTileControlNet}
                 />
@@ -995,6 +1032,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
                   modelTypes={CONTROLNET_MODEL_TYPES}
                   placeholder={t('widgets.upscale.selectOptionalTileControlNet')}
                   relatedTo={values.model?.key ?? null}
+                  scopeLabel={t('widgets.upscale.tileControlNetsScope')}
                   value={values.tileControlnetModel?.key ?? null}
                   onChange={setTileControlNet}
                 />
@@ -1011,7 +1049,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             ))}
             <ScrubberField
               error={errors.tileSize}
-              helpText={t('widgets.upscale.tileSizeHelp')}
               hint="tileSize"
               label={t('widgets.upscale.tileSize')}
               marks={TILE_SIZE_MARKS}
@@ -1023,7 +1060,6 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             />
             <ScrubberField
               error={errors.tileOverlap}
-              helpText={t('widgets.upscale.tileOverlapHelp')}
               hint="tileOverlap"
               label={t('widgets.upscale.tileOverlap')}
               marks={TILE_OVERLAP_MARKS}
@@ -1093,7 +1129,10 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
     <GenerationSectionPanel id={instance?.id}>
       <Stack gap={0} minW={0}>
         <Box px="2" pt="3" pb="3">
-          <Field helpText={t('widgets.upscale.modeHelp')} label={t('widgets.upscale.mode')}>
+          <Field
+            helpText={isRefine ? t('widgets.upscale.modeHelpRefine') : t('widgets.upscale.modeHelpModelOnly')}
+            label={t('widgets.upscale.mode')}
+          >
             <SegmentedControl
               ariaLabel={t('widgets.upscale.mode')}
               options={modeOptions}

@@ -46,27 +46,27 @@ Peak VRAM resolution, batch size, attention backend और [Low-VRAM mode](/conf
 <Tabs>
 <TabItem label="Starter Models">
 <Steps>
-1. **Model Manager** और उसका **Starter Models** टैब खोलें।
+1. **Models** और उसका **Starter Models** टैब खोलें।
 2. `SDNQ` सर्च करें।
 3. जो variant आप चाहते हैं उस पर **Install** क्लिक करें। हर entry अपना Hugging Face source दिखाती है।
 </Steps>
 </TabItem>
 <TabItem label="Hugging Face">
 <Steps>
-1. **Model Manager** खोलें, फिर **Add Model** और **HuggingFace** टैब।
+1. **Models** खोलें, फिर **Add models** और **HuggingFace** टैब।
 2. Repo दर्ज करें, उदाहरण के लिए `Disty0/FLUX.2-klein-9B-SDNQ-4bit-dynamic-svd-r32`।
 3. **Install** पर क्लिक करें। पूरा pipeline फ़ोल्डर डाउनलोड होता है: transformer, text encoder, tokenizer और VAE।
 </Steps>
 </TabItem>
 <TabItem label="Local folder">
-बहुत बड़े models के लिए, पहले repo डाउनलोड करें, उदाहरण के लिए `huggingface-cli` से, फिर **Add Model** और **Folder** से **pipeline root**
+बहुत बड़े models के लिए, पहले repo डाउनलोड करें, उदाहरण के लिए `huggingface-cli` से, फिर **Add models** और **Folder** से **pipeline root**
 (वह फ़ोल्डर जिसमें `model_index.json` है, `transformer/` नहीं) इंस्टॉल करें।
 </TabItem>
 </Tabs>
 
 InvokeAI SDNQ को `transformer/quantization_config.json` में `quant_method: "sdnq"` marker से पहचानता है। बिना marker वाले
 exports उनके weights से पहचाने जाते हैं: एक SDNQ tensor `<name>.weight` को मेल खाते
-`<name>.scale` के बगल में स्टोर करता है, और यह जोड़ी तब भी मिल जाती है जब sharding दोनों को अलग-अलग फ़ाइलों में रखती है। तब Model Manager
+`<name>.scale` के बगल में स्टोर करता है, और यह जोड़ी तब भी मिल जाती है जब sharding दोनों को अलग-अलग फ़ाइलों में रखती है। तब Models पेज
 format को **SDNQ** के रूप में दिखाता है।
 
 Transformer में ऐसे weights होने चाहिए जिन्हें SDNQ reader खोल सके, यानी `.safetensors`। Config और
@@ -139,7 +139,7 @@ int8 builds भी वहाँ समा जाते हैं। 12–16GB ca
 
 | लक्षण | कारण और समाधान |
 | --- | --- |
-| Klein SDNQ pipeline के लिए **Generate** कहता है कि उसे non-Diffusers FLUX.2 model के लिए Qwen3 Encoder चाहिए | Pipeline अपना Qwen3 encoder साथ लाती है, इसलिए यह नहीं दिखना चाहिए। Model शायद SDNQ pipelines के supported होने से पहले इंस्टॉल किया गया था और गलत format के साथ दर्ज है। इसे Model Manager में डिलीट करें और फिर से इंस्टॉल करें; तब यह अपने components के साथ SDNQ के रूप में दर्ज होता है। |
+| Klein SDNQ pipeline के लिए **Generate** कहता है कि उसे non-Diffusers FLUX.2 model के लिए Qwen3 Encoder चाहिए | Pipeline अपना Qwen3 encoder साथ लाती है, इसलिए यह नहीं दिखना चाहिए। Model शायद SDNQ pipelines के supported होने से पहले इंस्टॉल किया गया था और गलत format के साथ दर्ज है। इसे Models पेज पर डिलीट करें और फिर से इंस्टॉल करें; तब यह अपने components के साथ SDNQ के रूप में दर्ज होता है। |
 | पहचानी जा सकने वाली इमेज पर रंगीन static | Quantization-loader bug, टूटी हुई फ़ाइल नहीं। ऐतिहासिक रूप से यह diffusers-to-BFL conversion में गायब key permutations से आता था (जैसे `scale`/`shift` के अदला-बदली हुए हिस्से)। सटीक Hugging Face repo और उसी model और prompt के non-SDNQ build (उदाहरण के लिए GGUF Q4) के साथ side-by-side तुलना के साथ एक issue खोलें। |
 | `no safetensors files found` या `size mismatch for weight` | आपने एक subfolder इंस्टॉल किया। **Pipeline root** इंस्टॉल करें, यानी `model_index.json` वाला फ़ोल्डर, `transformer/` नहीं। |
 | Pipeline को अधूरा बताया जाता है | किसी quantized component में `.bin` या `.gguf` weights हैं: Invoke का SDNQ reader सिर्फ़ `.safetensors` पढ़ता है, इसलिए वह component गायब माना जाता है। Published SDNQ repos हर जगह safetensors देती हैं; यह आमतौर पर सिर्फ़ हाथ से convert किए गए model के साथ होता है। |

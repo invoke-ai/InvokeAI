@@ -89,7 +89,7 @@ const BrowserIssueAlert = ({
 
   return (
     <Alert.Root
-      borderRadius="md"
+      borderRadius="sm"
       data-browser-issue={issue.id}
       // A standing notice present on every visit, not an event: polite, so it never interrupts a screen reader.
       role="status"

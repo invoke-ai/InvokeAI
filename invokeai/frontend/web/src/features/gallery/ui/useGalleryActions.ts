@@ -6,6 +6,7 @@ import { formatGalleryMediaCounts } from '@features/gallery/core/mediaCounts';
 import { getGallerySettings } from '@features/gallery/core/settings';
 import { downloadGalleryArchive } from '@features/gallery/data/archives';
 import { createGalleryBoard, deleteGalleryBoard, updateGalleryBoard } from '@features/gallery/data/backend';
+import { isImageIndexModelMissing } from '@features/gallery/data/queries';
 import { addGalleryBoardToCaches, invalidateGallery, patchGalleryBoardCaches } from '@features/gallery/data/queryCache';
 import { downloadBlob } from '@platform/browser/downloadBlob';
 import {
@@ -417,7 +418,8 @@ export const useGalleryActions = ({
       setSearchTerm: gallery.setSearchTerm,
       setStarredOnly: gallery.setStarredOnly,
       setSemanticSearchText: gallery.setSemanticSearchText,
-      commitSemanticSearch: gallery.commitSemanticSearch,
+      // Without the index's model the server refuses to rank; GalleryWidgetView commits the text again once it arrives.
+      commitSemanticSearch: (text) => gallery.commitSemanticSearch(text, isImageIndexModelMissing(queryClient)),
       clearSearch: gallery.clearSearch,
       // Store references in widget values, reset pagination, and clear replaced text so hidden filters cannot
       // affect listing or Preview navigation.

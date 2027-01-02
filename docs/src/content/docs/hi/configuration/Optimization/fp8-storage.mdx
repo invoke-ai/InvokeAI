@@ -6,7 +6,7 @@ sidebar:
   order: 3
 ---
 
-Model Manager का प्रति-model **Weight Storage** विकल्प तय करता है कि समर्थित model load होने पर कौन-सी representation install होगी। यह global compute settings से अलग है, जो तय करती हैं कि गणना में योग्य installed weights कैसे इस्तेमाल होंगे। **Default** सामान्य विकल्प है। यह dense weights को dense रखता है और समर्थित प्रकाशित quantized weights को बनाए रखता है।
+Models पेज का प्रति-model **Weight Storage** विकल्प तय करता है कि समर्थित model load होने पर कौन-सी representation install होगी। यह global compute settings से अलग है, जो तय करती हैं कि गणना में योग्य installed weights कैसे इस्तेमाल होंगे। **Default** सामान्य विकल्प है। यह dense weights को dense रखता है और समर्थित प्रकाशित quantized weights को बनाए रखता है।
 
 Blackwell या अन्य NVFP4-सक्षम GPU पर [कौन-सा NVFP4 विकल्प चुनें](/configuration/optimization/nvfp4-compute/#for-best-results-on-blackwell-or-other-nvfp4-capable-gpus) देखें।
 
@@ -187,7 +187,7 @@ Wan 2.2 TI2V-5B के FP16 transformer का VRAM उपयोग 9.5 से 4
 (512², 20 steps)। [Low-VRAM mode](/configuration/optimization/low-vram-mode/) इन छोटी layers को RAM और VRAM के बीच
 stream भी कर सकता है।
 
-Model Manager में model चुनें, **Default Settings** में **Legacy FP8 storage** चालू करें और **Save Defaults** पर क्लिक
+Models पेज पर model चुनें, **Default Settings** में **Legacy FP8 storage** चालू करें और **Save Defaults** पर क्लिक
 करें। बदलाव अगले load पर लागू होता है। अगर model उपयोग में है, तो InvokeAI generation पूरी होने के बाद उसे cache से हटाता है।
 
 ### Model के अनुसार

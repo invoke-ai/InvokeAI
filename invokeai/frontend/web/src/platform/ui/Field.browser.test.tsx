@@ -1,16 +1,16 @@
-import { ChakraProvider, createListCollection, Input } from '@chakra-ui/react';
+import { ChakraProvider, Checkbox, createListCollection, Input } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 import { Combobox } from './Combobox';
 import { Field, useFieldLabelId } from './Field';
 import { FeatureHintsProvider } from './hints';
-import { getHintCard, openHintCard } from './hints/featureHint.testing';
+import { getHintButton, getHintCard, openHintCard } from './hints/featureHint.testing';
 import { ScrubberField } from './ScrubberField';
 import { Select } from './Select';
 
@@ -37,6 +37,12 @@ const DISMISSABLE_HINTS = { enabled: true, onDisable: vi.fn() };
 const STEP_COLLECTION = createListCollection({ items: [{ label: '30', value: '30' }] });
 const STEP_VALUE = ['30'];
 const SCHEDULER_OPTIONS = [{ label: 'Euler', value: 'euler' }];
+const LABEL_END_CHECKBOX = (
+  <Checkbox.Root defaultChecked>
+    <Checkbox.HiddenInput />
+    <Checkbox.Label>Include frame</Checkbox.Label>
+  </Checkbox.Root>
+);
 const noop = () => undefined;
 const LabelIdProbe = () => <output>{useFieldLabelId() ?? 'none'}</output>;
 
@@ -60,7 +66,6 @@ afterEach(async () => {
 
 const render = async (hinted: boolean) => {
   host = document.createElement('div');
-  // Inset from the parked pointer, and narrow enough to leave room for a hint card beside the field.
   host.style.cssText = 'width:120px;margin:120px 0 0 8px';
   document.body.append(host);
   root = createRoot(host);
@@ -83,70 +88,47 @@ const render = async (hinted: boolean) => {
 };
 
 describe('Field with a hint', () => {
-  /** Keep the hint trigger inside the label so its generated ID cannot replace the control's aria-labelledby target. */
-  it('keeps the Field-derived label id and text with and without a hint, the label text as hover target', async () => {
+  it('keeps the label id and the control named by the label text alone', async () => {
     const hinted = await render(true);
-    const hintedLabel = hinted.querySelector('label');
 
-    expect(hintedLabel?.id).toBe('steps-field-label');
-    expect(hintedLabel?.textContent).toBe('Steps');
-    expect(hinted.querySelector('[data-part="trigger"]')?.id).not.toBe('steps-field-label');
-    expect(hinted.querySelector('label [data-part="trigger"]')?.textContent).toBe('Steps');
-    await act(() => root?.unmount());
-    host?.remove();
-
-    const plain = await render(false);
-    const plainLabel = plain.querySelector('label');
-
-    expect(plainLabel?.id).toBe('steps-field-label');
-    expect(plainLabel?.textContent).toBe('Steps');
-    expect(plain.querySelector('[data-part="trigger"]')).toBeNull();
-  });
-
-  it('opens the card beside the field instead of over its control', async () => {
-    const hosted = await render(true);
-    const control = hosted.querySelector('input')!.getBoundingClientRect();
-    const card = await openHintCard(hosted.querySelector('[data-part="trigger"]')!);
-
-    expect(card.left).toBeGreaterThanOrEqual(control.right);
+    expect(hinted.querySelector('label')?.id).toBe('steps-field-label');
+    expect(getHintButton(hinted)?.closest('label')).not.toBeNull();
+    await expect.element(page.getByRole('textbox', { exact: true, name: 'Steps' })).toBeInTheDocument();
   });
 });
 
-describe('Field with its label inside the control', () => {
-  it('keeps the hint on the label text inside the trigger, without replacing the id that names the trigger', async () => {
+describe('Field with a control beside its label', () => {
+  it('keeps the label and the ids of the two controls apart', async () => {
     host = document.createElement('div');
-    host.style.cssText = 'width:200px;margin:120px 0 0 8px';
     document.body.append(host);
     root = createRoot(host);
     await act(() => {
       root?.render(
         <ChakraProvider value={system}>
-          <I18nextProvider i18n={i18n}>
-            <FeatureHintsProvider adapter={HINTS_ENABLED}>
-              <Field hint="steps" id="steps-field" label="Steps" labelPlacement="inside">
-                <Select collection={STEP_COLLECTION} value={STEP_VALUE} />
-              </Field>
-            </FeatureHintsProvider>
-          </I18nextProvider>
+          <Field label="Prompt" labelEnd={LABEL_END_CHECKBOX}>
+            <Input />
+          </Field>
         </ChakraProvider>
       );
     });
 
-    const trigger = host.querySelector<HTMLElement>('[data-scope="select"][data-part="trigger"]')!;
-    const hintTarget = trigger.querySelector<HTMLElement>('[data-scope="hover-card"][data-part="trigger"]')!;
-    expect(trigger.getAttribute('aria-labelledby')).toBe('steps-field-label');
-    expect(hintTarget.textContent).toBe('Steps');
-    expect(hintTarget.parentElement?.id).toBe('steps-field-label');
-    const card = await openHintCard(hintTarget);
-    expect(card.left).toBeGreaterThanOrEqual(trigger.getBoundingClientRect().right);
+    const prompt = page.getByRole('textbox', { exact: true, name: 'Prompt' });
+    const checkbox = page.getByRole('checkbox', { exact: true, name: 'Include frame' });
+    await expect.element(checkbox).toBeChecked();
+    expect(prompt.element().id).not.toBe(checkbox.element().id);
+    expect(prompt.element().hasAttribute('checked')).toBe(false);
+    await userEvent.click(page.getByText('Prompt'));
+    expect(document.activeElement).toBe(prompt.element());
   });
+});
 
+describe('Field with its label inside the control', () => {
   /**
    * The card portals out of the control but stays inside it in the React tree, where its events would bubble to the
    * trigger: a press on the card opened the dropdown, and the trigger's keydown took Enter from the card's actions.
    */
   it.each(['select', 'combobox'] as const)(
-    'keeps the %s closed while the hint card inside its label is used, by pointer or keyboard',
+    'keeps the %s closed while the hint inside its label is pressed and its card used',
     async (scope) => {
       const { onDisable } = DISMISSABLE_HINTS;
       onDisable.mockClear();
@@ -172,7 +154,12 @@ describe('Field with its label inside the control', () => {
         );
       });
       const control = host.querySelector(`[data-scope="${scope}"][aria-expanded]`)!;
-      await openHintCard(host.querySelector('[data-scope="hover-card"][data-part="trigger"]')!);
+      await expect.element(page.getByRole('combobox', { exact: true, name: 'Scheduler' })).toBeInTheDocument();
+      // The dropdown can open and close again within one press, so record every change rather than the end state.
+      const expandedStates: (string | null)[] = [];
+      const observer = new MutationObserver(() => expandedStates.push(control.getAttribute('aria-expanded')));
+      observer.observe(control, { attributeFilter: ['aria-expanded'] });
+      await openHintCard(getHintButton(host)!);
       const card = getHintCard()!;
       const dismiss = [...card.querySelectorAll('button')].find(
         (button) => button.textContent === "Don't show me these"
@@ -181,10 +168,6 @@ describe('Field with its label inside the control', () => {
       // Count the link's activations without opening its page.
       const followed = vi.fn((event: MouseEvent) => event.preventDefault());
       learnMore.addEventListener('click', followed);
-      // The dropdown can open and close again within one press, so record every change rather than the end state.
-      const expandedStates: (string | null)[] = [];
-      const observer = new MutationObserver(() => expandedStates.push(control.getAttribute('aria-expanded')));
-      observer.observe(control, { attributeFilter: ['aria-expanded'] });
 
       await userEvent.click(dismiss);
       expect(onDisable).toHaveBeenCalledTimes(1);
@@ -231,8 +214,8 @@ describe('Field with its label inside the control', () => {
         </ChakraProvider>
       );
     });
-    await openHintCard(host.querySelector('[data-scope="hover-card"][data-part="trigger"]')!);
-    const heading = [...getHintCard()!.querySelectorAll('p')].find((paragraph) => paragraph.textContent === 'Steps')!;
+    await openHintCard(getHintButton(host)!);
+    const heading = getHintCard()!.querySelector('[data-part="title"]')!;
 
     await userEvent.dblClick(heading);
 

@@ -402,7 +402,7 @@ const MODEL_BASES = ['sd-1', 'sdxl', 'flux', 'flux2', 'qwen-image'];
 const MODEL_TYPES = ['main', 'lora', 'controlnet', 'vae', 'embedding'];
 const MAIN_MODEL_BASES = ['sd-1', 'sdxl', 'sdxl-refiner'];
 
-/** The source of the hosted record the mock starter catalog also lists, so the Model Manager shows it read-only. */
+/** The source of the hosted record the mock starter catalog also lists, so Models shows it read-only. */
 export const CATALOG_MANAGED_EXTERNAL_SOURCE = 'external://gemini/gemini-2.5-flash-image';
 
 /** No shipped provider accepts a mask, so none advertises inpaint. */

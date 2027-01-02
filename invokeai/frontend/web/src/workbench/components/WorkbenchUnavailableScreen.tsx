@@ -101,7 +101,7 @@ export const WorkbenchUnavailableScreen = ({
     <Flex align="center" bg="bg" color="fg" h="100vh" justify="center" p="6" w="100vw">
       <Box
         borderColor="border.subtle"
-        borderRadius="xl"
+        borderRadius="lg"
         borderWidth="1px"
         maxW="2xl"
         p="6"
@@ -178,7 +178,7 @@ const RecoverableDraftRow = ({
   const { t } = useTranslation();
   const handleExport = useCallback(() => onExport(draft), [draft, onExport]);
   return (
-    <HStack borderColor="border.subtle" borderRadius="md" borderWidth="1px" p="3">
+    <HStack borderColor="border.subtle" borderRadius="sm" borderWidth="1px" p="3">
       <Stack flex="1" gap="0" minW="0">
         <Text fontWeight="semibold" truncate>
           {draft.projectId}

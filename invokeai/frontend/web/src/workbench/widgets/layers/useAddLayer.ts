@@ -11,7 +11,7 @@ import {
 import { useCanvasEngine } from '@workbench/canvas-operations/react';
 import { setLayerGroupExpanded } from '@workbench/layerPanelState';
 import { usePreparedCommit } from '@workbench/widgets/canvas/useStructuralCommit';
-import { useActiveProjectId, useActiveProjectSelector } from '@workbench/WorkbenchContext';
+import { useActiveProjectId } from '@workbench/WorkbenchContext';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -38,10 +38,6 @@ export const useAddLayer = (): ((id: AddLayerItemId) => void) => {
   const projectId = useActiveProjectId();
   const commitPrepared = usePreparedCommit(engine);
   const base = useSelectedModelBase();
-  const layerNames = useActiveProjectSelector(
-    (project) => getDocumentIndex(project.canvas.document).nodes.map((entry) => entry.node.name),
-    (left, right) => left.length === right.length && left.every((name, index) => name === right[index])
-  );
   return useCallback(
     (id: AddLayerItemId) => {
       if (!isAddLayerItemAvailable(id, base)) {
@@ -58,6 +54,8 @@ export const useAddLayer = (): ((id: AddLayerItemId) => void) => {
       };
       const document = engine?.document.getDocument();
       const maskLayers = () => (document ? getDocumentLeaves(document) : []);
+      // Read on demand: the footer keeps this hook mounted, where a subscription would rebuild the list on every edit.
+      const layerNames = document ? getDocumentIndex(document).nodes.map((entry) => entry.node.name) : [];
       switch (id) {
         case 'vector': {
           if (!engine) {
@@ -136,6 +134,6 @@ export const useAddLayer = (): ((id: AddLayerItemId) => void) => {
         }
       }
     },
-    [engine, base, commitPrepared, layerNames, projectId, t]
+    [engine, base, commitPrepared, projectId, t]
   );
 };

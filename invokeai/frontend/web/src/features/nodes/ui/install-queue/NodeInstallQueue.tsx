@@ -30,10 +30,10 @@ import {
   CheckIcon,
   DownloadIcon,
   MinusIcon,
-  RotateCcwIcon,
   SquareArrowOutUpRightIcon,
   TriangleAlertIcon,
   XIcon,
+  RotateCwIcon,
 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -227,7 +227,7 @@ const NodeInstallRow = ({
             {status === 'error' && source !== undefined ? (
               <ManagerQueueRowAction
                 disabled={false}
-                icon={RotateCcwIcon}
+                icon={RotateCwIcon}
                 label={t('nodes.retryInstall')}
                 unavailableReason={canRetry ? undefined : t('nodes.retryWaitsForInstall')}
                 onClick={() => onRetry(source)}

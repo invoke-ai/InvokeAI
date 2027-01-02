@@ -72,8 +72,6 @@ void i18n.use(initReactI18next).init({
             ideogram4ColorPalette: 'Color palette',
             ideogram4GuidanceScale: 'Guidance',
             ideogram4Mu: 'Mu',
-            ideogram4MuHelp:
-              'Timestep shift. Higher values spend more of the schedule at high noise. Set by the sampler preset unless overridden.',
             ideogram4PresetDerived: 'Set by the sampler preset unless overridden.',
             ideogram4SamplerPreset: 'Sampler preset',
             ideogram4Steps: 'Steps',
@@ -92,13 +90,10 @@ void i18n.use(initReactI18next).init({
               'Default: {{defaultLayers}}. Empty skips none.',
             mossImageSkipLayersInvalid: 'Enter comma-separated whole numbers from 0 to {{max}}.',
             seedVariance: 'Seed variance',
-            seedVarianceHelp: 'Perturbs conditioning so nearby seeds diverge more.',
             seedVarianceRandomize: 'Randomized channels',
             seedVarianceStrength: 'Variance strength',
             timestepShift: 'Shift',
             sensenovaTimestepShiftHelp: 'Adjusts the SenseNova flow-matching timestep schedule.',
-            qwenImageShiftHelp: 'Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.',
-            timestepShiftHelp: 'Auto derives the schedule shift from the image size.',
             recentSeeds: 'Recent seeds',
             render: 'Render',
             resetToDefault: 'Reset to default',
@@ -313,7 +308,7 @@ const slidersNamed = (label: string): Element[] =>
 const guidanceSlider = (label = 'Guidance'): Element | undefined => slidersNamed(label)[0];
 const guidanceFrame = (label = 'Guidance'): Element | null =>
   guidanceSlider(label)?.closest('[data-scope="scrubber"]') ?? null;
-const openAndBlurEditor = async (label = 'Guidance') => {
+const typeIntoEditor = async (text: string, label = 'Guidance') => {
   await settle(() => guidanceFrame(label)?.querySelector<HTMLButtonElement>('button[data-part="value"]')?.click());
   const editor = guidanceFrame(label)?.querySelector<HTMLInputElement>('input[data-part="value"]');
 
@@ -321,6 +316,7 @@ const openAndBlurEditor = async (label = 'Guidance') => {
     throw new Error(`The ${label} scrubber did not open its editor`);
   }
 
+  await act(() => userEvent.fill(editor, text));
   await settle(() => editor.blur());
 };
 
@@ -330,7 +326,7 @@ describe('GenerateRenderSection guidance field', () => {
   it('clamps a typed guidance to the ceiling the architecture declares', async () => {
     const onCommit = await render(flux2Model, { cfgScale: 30 });
 
-    await openAndBlurEditor();
+    await typeIntoEditor('45');
 
     expect(onCommit).toHaveBeenCalledWith({ cfgScale: 20 });
   });
@@ -428,13 +424,13 @@ describe('GenerateRenderSection model-family tuning', () => {
   it('toggles the shift override from its label without handing focus to the slider it pairs with', async () => {
     const onCommit = await render(zImageModel, { zImageShift: 2.5 }, true);
     const label = () => switchNamed('Shift')?.querySelector<HTMLElement>('[data-part="label"]');
-    const shiftInput = host?.querySelector<HTMLInputElement>('input[aria-label="Shift"]');
+    const [shiftSlider] = slidersNamed('Shift');
 
-    expect(shiftInput).not.toBeNull();
+    expect(shiftSlider).toBeDefined();
     await act(() => userEvent.click(label()!));
 
     expect(onCommit).toHaveBeenCalledWith({ zImageShift: null });
-    expect(document.activeElement).not.toBe(shiftInput);
+    expect(document.activeElement).not.toBe(shiftSlider);
     expect(slidersNamed('Shift')).toHaveLength(0);
 
     await act(() => userEvent.click(label()!));

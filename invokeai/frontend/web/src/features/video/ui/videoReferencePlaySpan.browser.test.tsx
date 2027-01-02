@@ -11,6 +11,7 @@ import { act, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
 import { VideoReferenceListField } from './VideoReferenceListField';
 import { VideoSourceClipField } from './VideoSourceClipField';
@@ -44,9 +45,7 @@ await i18n.use(initReactI18next).init({
             referenceDetailMatch: 'Match generation size',
             referenceDetailMax: 'Max detail',
             initialVideoBlocked: 'blocked',
-            referencesHelp: 'help',
             removeReference: 'Remove reference',
-            sampleLength: 'Sample Length',
             trim: 'Trim',
             trimEnd: 'End Frame',
             trimEndShort: 'End',
@@ -331,6 +330,15 @@ describe('video reference span playback', () => {
     expect(galleryMocks.resolve).toHaveBeenCalledTimes(1);
     expect(pauseButtons()).toHaveLength(0);
     expect(playButtons()).toEqual([first, second]);
+  });
+
+  it('keeps a typed trim on whole frames, which generation requires', async () => {
+    await render([videoReference({ endFrame: 199, startFrame: 0 })]);
+
+    await act(() => document.querySelector<HTMLElement>('button[data-part="value"][data-end="start"]')!.click());
+    await act(() => userEvent.keyboard('10.4{Enter}'));
+
+    expect(document.querySelector('[role="slider"][data-end="start"]')?.getAttribute('aria-valuenow')).toBe('10');
   });
 
   it('plays the trim as it now stands when pressed again after a pause', async () => {

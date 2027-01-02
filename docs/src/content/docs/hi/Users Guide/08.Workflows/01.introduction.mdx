@@ -65,7 +65,7 @@ Workflows **Workflow** layout (**Alt+4**) में बनाए और चल�
 
 ### ज़रूरी बातें
 
-* Editor में **Shift+A** या **Space** दबाकर, या उसके header में **+** बटन से **एक node जोड़ें**, फिर उसे नाम से सर्च करें।
+* Editor में **Shift+A** दबाकर, या उसके header में **+** बटन से **एक node जोड़ें**, फिर उसे नाम से सर्च करें।
 * एक node के दाईं ओर के output से दूसरे node के बाईं ओर के input तक drag करके **nodes जोड़ें**।
 * **चुनें कि कौन-सी इमेज रखी जाएँ।** सिर्फ़ वे nodes जिनमें **Save to Gallery** checked है, जो इमेज nodes के सबसे नीचे होता है, अपनी इमेज Gallery में भेजते हैं।
 * Editor के header में workflow के नाम से **workflows स्विच करें**: इसका मेनू project के workflows सूचीबद्ध करता है। उस मेनू के सबसे नीचे **New workflow** एक खाली workflow जोड़ता है, और **Workflow library…** उन्हें manage करने के लिए **Workflows** library खोलता है।
@@ -76,7 +76,7 @@ Workflows **Workflow** layout (**Alt+4**) में बनाए और चल�
 
 Generate पैनल एक लोमड़ी (fox) की picture बना सकता है, लेकिन फिर वह लोमड़ी को काटकर आपकी पसंद की photo पर नहीं रख सकता। यह walkthrough एक workflow बनाता है जो दोनों करता है: यह SDXL से एक सादे सफ़ेद background पर एक subject जनरेट करता है, फिर सफ़ेद को हटाने और subject को एक background इमेज पर composite करने के लिए **Image Compositor** node इस्तेमाल करता है। अंत में, यह workflow को एक सरल form देता है।
 
-आपको Model Manager से इंस्टॉल किया गया एक SDXL model और एक SDXL VAE, जैसे *sdxl-vae-fp16-fix* starter model, और Gallery में एक background इमेज चाहिए।
+आपको Models पेज से इंस्टॉल किया गया एक SDXL model और एक SDXL VAE, जैसे *sdxl-vae-fp16-fix* starter model, और Gallery में एक background इमेज चाहिए।
 
 ### 1. SDXL text-to-image workflow से शुरू करें
 
@@ -98,7 +98,7 @@ Generate पैनल एक लोमड़ी (fox) की picture बना �
 
 <Steps>
 
-1. **Space** दबाएँ और *compositor* type करें, फिर इसे जोड़ने के लिए **Image Compositor** पर क्लिक करें। इसे **Latents to Image** के दाईं ओर drag करें।
+1. **Shift+A** दबाएँ और *compositor* type करें, फिर इसे जोड़ने के लिए **Image Compositor** पर क्लिक करें। इसे **Latents to Image** के दाईं ओर drag करें।
 
 2. **Latents to Image** के **Image** output को **Image Compositor** के **Image Subject** input से जोड़ें।
 
@@ -151,7 +151,7 @@ Form में कोई सेटिंग जोड़ने के लिए,
 
 </Steps>
 
-<Image src={formEdit} alt="Edit mode में Workflow पैनल, जिसमें Form टैब form में जोड़ी गई सेटिंग्स को cards के रूप में सूचीबद्ध करता है और नीचे Node Inspector है।" width={380} />
+<Image src={formEdit} alt="Edit mode में Workflow पैनल, जिसमें Form टैब form में जोड़ी गई सेटिंग्स को cards के रूप में सूचीबद्ध करता है और नीचे Node inspector है।" width={380} />
 
 **View** में, form किसी भी जनरेशन पैनल की तरह काम करता है: prompt या background बदलें और **Invoke** दबाएँ। Form workflow का हिस्सा है, इसलिए यह उसके साथ सेव होता है, उसके साथ export होता है, और आपका workflow खोलने वाले हर व्यक्ति को दिखता है।
 

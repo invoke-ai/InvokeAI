@@ -15,7 +15,7 @@ Diese Seite beschreibt die Arbeit im Workflow-Editor im Detail. Eine Einführung
 
 ### Nodes hinzufügen und verbinden
 
-Um einen Node hinzuzufügen, drücken Sie im Editor **Shift+A** oder **Space** oder klicken Sie in der Kopfzeile des Editors auf **+** (**Add node**). Tippen Sie, um zu suchen: Jedes eingegebene Wort muss im Namen, Typ, in den Tags oder in der Kategorie des Nodes vorkommen. Nodes sind nach Kategorie gruppiert, jeweils mit einer kurzen Beschreibung und dem Node-Paket, aus dem sie stammen; Nodes, die noch in Entwicklung sind, tragen ein Hammersymbol (*Beta*). Klicken Sie auf einen Node, um ihn in der Nähe der Mitte der Ansicht hinzuzufügen.
+Um einen Node hinzuzufügen, drücken Sie im Editor **Shift+A** oder klicken Sie in der Kopfzeile des Editors auf **+** (**Add node**). Tippen Sie, um zu suchen: Jedes eingegebene Wort muss im Namen, Typ, in den Tags oder in der Kategorie des Nodes vorkommen. Nodes sind nach Kategorie gruppiert, jeweils mit einer kurzen Beschreibung und dem Node-Paket, aus dem sie stammen; Nodes, die noch in Entwicklung sind, tragen ein Hammersymbol (*Beta*). Klicken Sie auf einen Node, um ihn in der Nähe der Mitte der Ansicht hinzuzufügen.
 
 <Image src={nodePicker} alt="Die Node-Auswahl bei der Suche nach „compositor“ mit dem Node Image Compositor in der Kategorie Image." width={420} />
 
@@ -53,7 +53,7 @@ Jede Feldzeile zeigt ihre Aktionen, wenn Sie darauf zeigen oder den Tastaturfoku
 
 Die Auswahl eines Nodes hebt seine eigenen Verbindungen hervor und blendet die anderen ab; ist nichts ausgewählt, sehen alle Verbindungen gleich aus. Bei eingeschalteter Minimap erscheinen Nodes, die nicht laufen können oder fehlgeschlagen sind, darauf rot, und der laufende Node erscheint in der Akzentfarbe.
 
-Nach einem Lauf zeigt **Latest output** an einem Bild-Node dessen Ergebnis. Ein Node, dessen Typ diese Installation nicht hat, meist aus einem nicht installierten Node-Paket, weist darauf hin; wählen Sie ihn aus, um **Open Nodes Manager** zu erhalten, wo Sie das Paket installieren können (bei einer Mehrbenutzer-Installation nur Administratoren; andere werden gebeten, sich an einen Administrator zu wenden).
+Nach einem Lauf zeigt **Latest output** an einem Bild-Node dessen Ergebnis. Ein Node, dessen Typ diese Installation nicht hat, meist aus einem nicht installierten Node-Paket, weist darauf hin; wählen Sie ihn aus, um **Open Nodes** zu erhalten, wo Sie das Paket installieren können (bei einer Mehrbenutzer-Installation nur Administratoren; andere werden gebeten, sich an einen Administrator zu wenden).
 
 Wenn der Workflow nicht laufen kann, listet das Darüberfahren oder Klicken auf **Invoke** die Gründe auf. Probleme mit einem Node, etwa ein fehlender Pflichteingang, nennen Node und Eingang, und wenn Sie eines auswählen, wird dieser Node ausgewählt und der Editor zoomt zu ihm.
 
@@ -120,13 +120,14 @@ Die Community hat viele weitere Nodes geschrieben, von Bildeffekten bis zu Promp
 
 ## Tastenkürzel
 
-Wenn sich der Fokus im Graph-Editor des Workflows oder im linken Workflow-Panel befindet, drücken Sie **Shift+Z**, um den Fokus in die andere Ansicht zu verschieben. Um das Tastenkürzel zu ändern, suchen Sie **Switch workflow view** unter **Settings → Hotkeys**.
+Wenn sich der Fokus im Graph-Editor des Workflows oder im linken Workflow-Panel befindet, drücken Sie **Shift+Z**, um den Fokus in die andere Ansicht zu verschieben. Um das Tastenkürzel zu ändern, suchen Sie **Switch workflow view** unter **Preferences → Keyboard shortcuts**.
 
 Die folgenden Tastenkürzel funktionieren, während der Workflow-Editor den Fokus hat. Verwenden Sie unter macOS **Cmd** anstelle von **Ctrl**.
 
 | Tastenkürzel | Aktion |
 |---|---|
-| **Shift+A** oder **Space** | Einen Node hinzufügen |
+| **Shift+A** | Einen Node hinzufügen |
+| **H** / **M** / **L** / **E** | Zum Verschiebe-, Rahmenauswahl-, Lasso- oder Radierwerkzeug wechseln |
 | **Ctrl+C** / **Ctrl+V** | Nodes kopieren / einfügen, mit den Verbindungen zwischen ihnen |
 | **Ctrl+Shift+V** | Nodes einfügen und dabei die Verbindungen beibehalten, die sie aus dem Rest des Graphen gespeist haben |
 | **Ctrl+D** | Die ausgewählten Nodes duplizieren |
@@ -134,8 +135,9 @@ Die folgenden Tastenkürzel funktionieren, während der Workflow-Editor den Foku
 | **Delete** / **Backspace** | Die ausgewählten Nodes löschen |
 | **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Rückgängig / Wiederholen |
 | **Ctrl+0** | Den ganzen Workflow in die Ansicht einpassen, wie **Fit view** |
-| **M** | Die Minimap ein- oder ausblenden |
+| **Shift+M** | Die Minimap ein- oder ausblenden |
 | **Shift**-Ziehen | Nodes mit einem Rahmen auswählen |
+| **Space** gedrückt halten und ziehen | Die Ansicht mit jedem Werkzeug verschieben, auch über Nodes |
 | Ziehen mit mittlerer oder rechter Maustaste | Die Ansicht verschieben, während das Rahmenauswahl-, Lasso- oder Radierwerkzeug aktiv ist (mit dem Verschiebewerkzeug ziehen Sie auf einer leeren Fläche) |
 | **Ctrl** beim Ziehen gedrückt halten | Am Raster einrasten |
 | **Ctrl+Enter** | Invoke |

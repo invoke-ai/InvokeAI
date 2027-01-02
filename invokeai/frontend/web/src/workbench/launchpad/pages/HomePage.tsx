@@ -33,12 +33,8 @@ import { useTranslation } from 'react-i18next';
 
 const RECENT_PROJECT_COUNT = 4;
 const BROWSER_ISSUES_BANNER = <KnownBrowserIssuesAlert />;
-// Each section sits in its own wrapper so the hairline never restyles a bordered card, and wrappers left empty by a
-// panel that rendered nothing neither show nor earn a divider.
-const SECTION_DIVIDERS_SX: SystemStyleObject = {
-  '& > :empty': { display: 'none' },
-  '& > :not(:empty) ~ :not(:empty)': { borderTopColor: 'border.subtle', borderTopWidth: '1px', pt: '5' },
-};
+// A panel that rendered nothing leaves its wrapper empty, which must not add a gap.
+const SECTIONS_SX: SystemStyleObject = { '& > :empty': { display: 'none' } };
 
 /** Pinned projects lead the recent row, then the rest; each group keeps its last-edit order. */
 const pinnedFirst = (summaries: readonly ProjectSummary[], pinnedIds: readonly string[]): ProjectSummary[] => {
@@ -105,7 +101,7 @@ export const HomePage = () => {
       regionLabel={t('launchpad.sections.home')}
       title={greeting}
     >
-      <Stack css={SECTION_DIVIDERS_SX} gap="5">
+      <Stack css={SECTIONS_SX} gap="7">
         {/* Order panels by urgency; empty panels render nothing. The models panel loads its admin-only catalog and
             install data only for accounts that can manage models; everyone else learns who can add them. */}
         <Box>

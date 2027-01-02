@@ -27,7 +27,7 @@ Um mit einem anderen Zeitplan zu samplen, setzen Sie **Shift** am Node **Denoise
 
 ## Lizenz
 
-Krea-2 Turbo und Raw stehen unter der **Krea 2 Community License**. Die kommerzielle Nutzung des Modells und seiner Bilder ist nur Unternehmen mit weniger als 1 Mio. US-Dollar Jahresumsatz erlaubt; darüber ist eine Enterprise-Lizenz erforderlich. Weiterverbreitete Kopien müssen dem Modellnamen „Krea“ hinzufügen. Die vollständigen Diffusers-Repositorys sind zugangsbeschränkt: Akzeptieren Sie die Lizenz auf der HuggingFace-Seite des Modells und fügen Sie Ihr HuggingFace-Token unter **API Keys** im Model Manager hinzu. Die quantisierten GGUF-, NVFP4-, fp8- und int8-Kopien sind nicht zugangsbeschränkt, es gilt jedoch dieselbe Lizenz.
+Krea-2 Turbo und Raw stehen unter der **Krea 2 Community License**. Die kommerzielle Nutzung des Modells und seiner Bilder ist nur Unternehmen mit weniger als 1 Mio. US-Dollar Jahresumsatz erlaubt; darüber ist eine Enterprise-Lizenz erforderlich. Weiterverbreitete Kopien müssen dem Modellnamen „Krea“ hinzufügen. Die vollständigen Diffusers-Repositorys sind zugangsbeschränkt: Akzeptieren Sie die Lizenz auf der HuggingFace-Seite des Modells und fügen Sie Ihr HuggingFace-Token unter **API Keys** auf der Seite Models hinzu. Die quantisierten GGUF-, NVFP4-, fp8- und int8-Kopien sind nicht zugangsbeschränkt, es gilt jedoch dieselbe Lizenz.
 
 Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
 
@@ -54,7 +54,7 @@ Zu diesen Größen kommen der Qwen3-VL-Encoder und das kleine VAE hinzu. Der Enc
 
 ## Installation
 
-Am einfachsten ist das **Krea 2**-Bundle im Model Manager. Es installiert Krea-2 Turbo und Raw als
+Am einfachsten ist das **Krea 2**-Bundle auf der Seite Models. Es installiert Krea-2 Turbo und Raw als
 Diffusers-Pipelines, die Turbo-Transformer GGUF Q4_K_M, GGUF Q8_0 und NVFP4 sowie den eigenständigen Qwen-Image-VAE und den Qwen3-VL-4B-Encoder, die diese Transformer benötigen. Raw-Single-File-Builds sind einzelne Starter-Modelle.
 
 Krea-2 benötigt drei Komponenten:
@@ -100,7 +100,7 @@ den bf16-Safetensors-Encoder, sodass Encoder und Transformer gemeinsam auf die G
   als **Vision Tower** neben einem GGUF-Encoder aus, dann liest es die Referenzbilder von
   [Edit-LoRAs](#edit-loras-and-reference-images). Das Feld **Vision Tower** erscheint nur, solange ein GGUF-4B-Encoder
   ausgewählt ist, und ein Tower neben einem anderen Encoder wird abgelehnt: Diese bringen ihren eigenen mit. Ohne Tower wird ein GGUF-Encoder abgelehnt, wenn Referenzbilder verbunden sind. Ein Tower des 8B-Encoders passt nicht zu Krea-2. Der Tower läuft auf dem Gerät des Encoders; wenn der
-  Encoder im Model Manager auf CPU Only gesetzt ist, setzen Sie daher auch den Tower auf CPU Only.
+  Encoder auf der Seite Models auf CPU Only gesetzt ist, setzen Sie daher auch den Tower auf CPU Only.
   [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/#reference-images) liest seine Referenzen über
   den Tower des 8B-Encoders.
 - Die Encoder-Dateien `Q8_CR` und `Q4_CR` von ComfyUI-GGUF werden bei der Installation abgelehnt; aus ihnen wird nur der Transformer geladen.
@@ -303,7 +303,7 @@ Eine Krea-2-Control-LoRA steuert die Komposition mit einem Kontrollbild, etwa ei
 tut. Sie ist eine einzelne `.safetensors`-Datei, trainiert mit
 [Krea-2-controlnet](https://github.com/Tanmaypatil123/Krea-2-controlnet); die öffentlich verfügbare ist
 [Patil/Krea-2-depth-controlnet](https://huggingface.co/Patil/Krea-2-depth-controlnet)
-(`depth-control-lora.safetensors`). Sie ist kein Starter-Modell: Installieren Sie sie im Model Manager, indem Sie die
+(`depth-control-lora.safetensors`). Sie ist kein Starter-Modell: Installieren Sie sie auf der Seite Models, indem Sie die
 URL der Datei einfügen,
 `https://huggingface.co/Patil/Krea-2-depth-controlnet/resolve/main/depth-control-lora.safetensors`. Sie wird als
 **Control LoRA** für Krea-2 installiert, und ein Dateiname, der ihren Kontrolltyp nennt (`depth`, ...), setzt den passenden

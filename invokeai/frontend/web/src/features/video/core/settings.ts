@@ -115,34 +115,14 @@ export const VIDEO_REFERENCE_MAX_IMAGES = 9;
 /** A short default reference sample limits rows attended at every denoise step; 200 frames is ~8 s at 24 fps. */
 export const DEFAULT_REFERENCE_SAMPLE_FRAMES = 200;
 
-export const clampReferenceSampleFrames = (clip: VideoSourceClip, rawSampleFrames: number): number =>
+const clampReferenceSampleFrames = (clip: VideoSourceClip, rawSampleFrames: number): number =>
   Math.min(Math.max(1, Math.round(rawSampleFrames)), Math.max(0, clip.numFrames - 1) + 1);
 
-/** Requested sampleFrames stays separate from clamped bounds, so dragging past the end and back restores the length. */
-export const referenceSampleFrames = (reference: Extract<VideoReferenceItem, { kind: 'video' }>): number =>
-  clampReferenceSampleFrames(
-    reference.clip,
-    reference.sampleFrames ?? reference.clip.endFrame - reference.clip.startFrame + 1
-  );
-
-/** Clamps to 0 <= start <= end < numFrames, keeping the requested sample length across drags. */
-export const slideReferenceSampleWindow = (
-  clip: VideoSourceClip,
-  rawStart: number,
-  requestedSampleFrames?: number
-): VideoSourceClip => {
+/** Clamps to 0 <= start <= end < numFrames, keeping the length where it fits. */
+export const slideReferenceSampleWindow = (clip: VideoSourceClip, rawStart: number): VideoSourceClip => {
   const maxFrame = Math.max(0, clip.numFrames - 1);
-  const sampleFrames = clampReferenceSampleFrames(clip, requestedSampleFrames ?? clip.endFrame - clip.startFrame + 1);
+  const sampleFrames = clampReferenceSampleFrames(clip, clip.endFrame - clip.startFrame + 1);
   const startFrame = Math.min(Math.max(0, Math.round(rawStart)), maxFrame);
-
-  return { ...clip, endFrame: Math.min(startFrame + sampleFrames - 1, maxFrame), startFrame };
-};
-
-/** Grow from the current start, clamped to the clip; callers persist requested sampleFrames separately from bounds. */
-export const resizeReferenceSampleWindow = (clip: VideoSourceClip, rawSampleFrames: number): VideoSourceClip => {
-  const maxFrame = Math.max(0, clip.numFrames - 1);
-  const sampleFrames = clampReferenceSampleFrames(clip, rawSampleFrames);
-  const startFrame = Math.min(Math.max(0, clip.startFrame), maxFrame);
 
   return { ...clip, endFrame: Math.min(startFrame + sampleFrames - 1, maxFrame), startFrame };
 };
@@ -192,9 +172,8 @@ const sanitizeVideoReferences = (value: unknown, sourceVideoName?: string): Vide
   }
   valid = valid.map((entry, index) =>
     index !== flagged && entry.kind === 'video' && entry.fromSourceVideo === true
-      ? // Clear trimOverridden and sample intent with a demoted anchor flag so future adoption can derive a coherent
-        // default window.
-        { ...entry, fromSourceVideo: false, sampleFrames: undefined, trimOverridden: false }
+      ? // Clear trimOverridden with a demoted anchor flag so future adoption can derive a coherent default window.
+        { ...entry, fromSourceVideo: false, trimOverridden: false }
       : entry
   );
 
@@ -761,7 +740,7 @@ export const applyReferenceExtendNumFrames = (
     }
     changed = true;
 
-    return { ...entry, clip: { ...entry.clip, startFrame }, sampleFrames: undefined };
+    return { ...entry, clip: { ...entry.clip, startFrame } };
   });
 
   return changed ? next : references;
@@ -854,7 +833,6 @@ export const applyReferenceExtendSourceVideo = (
             entry.clip.startFrame
           ),
           conditioning,
-          sampleFrames: entry.sampleFrames,
           trimOverridden: true,
         };
       })

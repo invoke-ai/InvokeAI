@@ -13,17 +13,13 @@ import { useDndContext, useDndMonitor, useDroppable } from '@dnd-kit/core';
 import { galleryItems, galleryTransfers, toGalleryItemKey } from '@features/gallery';
 import { FindInGalleryThumbnailButton } from '@features/gallery/mediaSlot';
 import { getGalleryUploadAccept, GalleryPickerPopover } from '@features/gallery/picker';
-import { galleryImageUrls, galleryVideoUrls, isGalleryItemDragData } from '@features/gallery/utility';
+import { galleryImageUrls, isGalleryItemDragData } from '@features/gallery/utility';
 import { resolveMiniMaxH3ReferenceImage } from '@features/video/core/dimensions';
 import {
-  clampReferenceSampleFrames,
   createVideoReferenceEntry,
   formatReferencePromptLabels,
   DEFAULT_REFERENCE_IMAGE_DETAIL,
   referencePromptLabels,
-  referenceSampleFrames,
-  resizeReferenceSampleWindow,
-  slideReferenceSampleWindow,
 } from '@features/video/core/settings';
 import {
   assertAccountScopeCurrent,
@@ -31,19 +27,17 @@ import {
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
-import { Button, IconButton } from '@platform/ui/Button';
+import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { DropTargetOverlay } from '@platform/ui/DropTargetOverlay';
 import { DropZone } from '@platform/ui/DropZone';
 import { Field } from '@platform/ui/Field';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
-import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Select } from '@platform/ui/Select';
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ImagePlusIcon, UploadIcon, XIcon } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { PlayClipSpanButton } from './PlayClipSpanButton';
-import { TrimBoundThumb } from './TrimBoundThumb';
+import { ClipTrimRange } from './ClipTrimRange';
 import { useVideoUiActions } from './VideoUiContext';
 
 /** Reference order determines prompt labels and generation semantics. */
@@ -149,31 +143,13 @@ const ReferenceCard = memo(function ReferenceCard({
     },
     [index, onUpdate, reference]
   );
-  // Present start plus length while storing request bounds. Editing either control marks the anchor window overridden;
-  // derivation from the initial-video cutpoint is only a default.
-  const handleStartFrame = useCallback(
-    (rawStart: number) => {
-      if (reference.kind === 'video') {
-        // Capture pre-drag length once so subsequent steps slide the same window reversibly.
-        const sampleFrames = referenceSampleFrames(reference);
-
-        onUpdate(index, {
-          ...reference,
-          clip: slideReferenceSampleWindow(reference.clip, rawStart, sampleFrames),
-          sampleFrames,
-          ...(reference.fromSourceVideo === true ? { trimOverridden: true } : {}),
-        });
-      }
-    },
-    [index, onUpdate, reference]
-  );
-  const handleSampleFrames = useCallback(
-    (rawSampleFrames: number) => {
+  // Editing the trim marks the anchor window overridden; derivation from the initial-video cutpoint is only a default.
+  const handleTrim = useCallback(
+    (bounds: { endFrame: number; startFrame: number }) => {
       if (reference.kind === 'video') {
         onUpdate(index, {
           ...reference,
-          clip: resizeReferenceSampleWindow(reference.clip, rawSampleFrames),
-          sampleFrames: clampReferenceSampleFrames(reference.clip, rawSampleFrames),
+          clip: { ...reference.clip, ...bounds },
           ...(reference.fromSourceVideo === true ? { trimOverridden: true } : {}),
         });
       }
@@ -187,12 +163,6 @@ const ReferenceCard = memo(function ReferenceCard({
         : null,
     [reference, targetArea]
   );
-  // Store frames for the trim contract; show seconds to make sample duration readable.
-  const sampleFrames = reference.kind === 'video' ? reference.clip.endFrame - reference.clip.startFrame + 1 : 0;
-  const sampleSeconds =
-    reference.kind === 'video' && Number.isFinite(reference.clip.fps) && reference.clip.fps > 0
-      ? (sampleFrames / reference.clip.fps).toFixed(1)
-      : null;
   // Arm focus repair only if the arrow owns focus. Reordering can disable it; inspect the committed disabled state
   // because the anchor rule determines the endpoint. Some browsers click without focusing, so never steal focus from
   // the prompt.
@@ -232,9 +202,8 @@ const ReferenceCard = memo(function ReferenceCard({
 
   return (
     /* Prompt labels disambiguate each card's repeated controls. */
-    <Box aria-label={[...promptLabels, name].join(' ')} borderWidth="1px" p="2" role="group" rounded="md">
+    <Box aria-label={[...promptLabels, name].join(' ')} borderWidth="1px" p="2" role="group" rounded="sm">
       <HStack align="start" gap="2">
-        {reference.kind === 'video' ? <PlayClipSpanButton clip={reference.clip} /> : null}
         {reference.kind === 'image' ? (
           <Box
             bg="blackAlpha.300"
@@ -275,77 +244,32 @@ const ReferenceCard = memo(function ReferenceCard({
               })}
             </Text>
           ) : null}
-          {/* The second control edits length; its thumbnail shows the resulting end frame. */}
-          {reference.kind === 'video' ? (
-            <Stack gap="1">
-              <HStack gap="2">
-                <TrimBoundThumb
-                  fps={reference.clip.fps}
-                  frame={reference.clip.startFrame}
-                  label={t('widgets.video.trimStartShort')}
-                  name={name}
-                  src={galleryVideoUrls.full(name)}
-                  onFindInGallery={findReferenceInGallery}
-                />
-                <ScrubberField
-                  disabled={disabled}
-                  label={t('widgets.video.trimStart')}
-                  max={Math.max(0, reference.clip.numFrames - 1)}
-                  min={0}
-                  step={1}
-                  value={reference.clip.startFrame}
-                  onChange={handleStartFrame}
-                />
-              </HStack>
-              <HStack gap="2">
-                <TrimBoundThumb
-                  fps={reference.clip.fps}
-                  frame={reference.clip.endFrame}
-                  label={`${t('widgets.video.trimEndShort')} · ${reference.clip.endFrame}`}
-                  src={galleryVideoUrls.full(name)}
-                />
-                <ScrubberField
-                  disabled={disabled}
-                  label={
-                    sampleSeconds === null
-                      ? t('widgets.video.sampleLength')
-                      : t('widgets.video.sampleLengthWithSeconds', { seconds: sampleSeconds })
-                  }
-                  max={Math.max(1, reference.clip.numFrames - reference.clip.startFrame)}
-                  min={1}
-                  step={1}
-                  value={sampleFrames}
-                  onChange={handleSampleFrames}
-                />
-              </HStack>
-            </Stack>
-          ) : null}
         </Stack>
         <Stack gap="0">
           <IconButton
+            {...INSET_BUTTON_PROPS}
             ref={moveUpRef}
             aria-label={t('widgets.video.moveReferenceUp')}
             disabled={disabled || !canMoveUp}
-            size="sm"
             variant="ghost"
             onClick={handleMoveUp}
           >
             <ArrowUpIcon size={12} />
           </IconButton>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             ref={moveDownRef}
             aria-label={t('widgets.video.moveReferenceDown')}
             disabled={disabled || !canMoveDown}
-            size="sm"
             variant="ghost"
             onClick={handleMoveDown}
           >
             <ArrowDownIcon size={12} />
           </IconButton>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             aria-label={t('widgets.video.removeReference')}
             disabled={disabled}
-            size="sm"
             variant="ghost"
             onClick={handleRemove}
           >
@@ -353,6 +277,17 @@ const ReferenceCard = memo(function ReferenceCard({
           </IconButton>
         </Stack>
       </HStack>
+      {reference.kind === 'video' ? (
+        <Box mt="2">
+          <ClipTrimRange
+            clip={reference.clip}
+            disabled={disabled}
+            minFrames={1}
+            onChange={handleTrim}
+            onFindInGallery={findReferenceInGallery}
+          />
+        </Box>
+      ) : null}
     </Box>
   );
 });
@@ -721,7 +656,7 @@ export const VideoReferenceListField = memo(function VideoReferenceListField({
         />
       ))}
 
-      <Field helpText={t('widgets.video.referencesHelp')} label={t('widgets.video.addReference')}>
+      <Field hint="videoReferences" label={t('widgets.video.addReference')}>
         <DropZone
           ref={setNodeRef}
           {...(isInert ? DROP_ZONE_DISABLED_PROPS : {})}

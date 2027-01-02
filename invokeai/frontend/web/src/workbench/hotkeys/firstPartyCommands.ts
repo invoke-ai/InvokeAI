@@ -499,7 +499,7 @@ export const useRegisterFirstPartyCommands = () => {
       commandApi.register({
         handler: () => openWorkbenchSettings(),
         id: 'app.openSettings',
-        title: 'Open settings',
+        title: 'Open Preferences',
       }),
       commandApi.register({
         handler: () => layout.savePreset(queries.getSnapshot().activeProject.layout.presetId),
@@ -572,7 +572,7 @@ export const useRegisterFirstPartyCommands = () => {
       commandApi.register({
         handler: () => openModelManager({ projectId: queries.getSnapshot().activeProject.id }),
         id: 'app.selectModelsTab',
-        title: 'Open Model Manager',
+        title: 'Open Models',
       }),
       commandApi.register({
         handler: () =>

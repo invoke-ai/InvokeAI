@@ -90,27 +90,28 @@ export const InpaintMaskSettings = ({ engine, layer }: InpaintMaskSettingsProps)
   return (
     <Stack gap="2">
       <HStack gap="2">
-        <Field flexShrink="0" label={t('widgets.layers.maskFill.color')}>
-          <ColorPicker
-            aria-label={colorAria}
-            value={fill.color}
-            onSampleColor={sampleColor}
-            onValueChange={handleColorChange}
-            onValueChangeEnd={handleColorChangeEnd}
-          />
+        <Field flexShrink="0" label={t('widgets.layers.maskFill.color')} w="auto">
+          <HStack gap="1">
+            <ColorPicker
+              isControlHeight
+              aria-label={colorAria}
+              value={fill.color}
+              onSampleColor={sampleColor}
+              onValueChange={handleColorChange}
+              onValueChangeEnd={handleColorChangeEnd}
+            />
+            <Tooltip content={t('widgets.layers.maskFill.editInColorPane')}>
+              <IconButton
+                aria-label={t('widgets.layers.maskFill.editInColorPane')}
+                color="fg.muted"
+                variant="ghost"
+                onClick={handleArmTint}
+              >
+                <PaletteIcon size={14} />
+              </IconButton>
+            </Tooltip>
+          </HStack>
         </Field>
-        <Tooltip content={t('widgets.layers.maskFill.editInColorPane')}>
-          <IconButton
-            aria-label={t('widgets.layers.maskFill.editInColorPane')}
-            alignSelf="flex-end"
-            color="fg.muted"
-            size="sm"
-            variant="ghost"
-            onClick={handleArmTint}
-          >
-            <PaletteIcon size={14} />
-          </IconButton>
-        </Tooltip>
         <Field flex="1" label={t('widgets.layers.maskFill.style')} minW="0">
           <Select
             aria-label={t('widgets.layers.maskFill.style')}

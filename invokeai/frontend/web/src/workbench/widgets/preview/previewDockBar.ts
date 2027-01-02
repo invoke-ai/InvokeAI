@@ -5,11 +5,11 @@ export const PREVIEW_DOCK_BAR_PROPS = {
   bg: 'bg.subtle',
   borderColor: 'border.subtle',
   borderTopWidth: '1px',
+  boxSizing: 'content-box',
   flexShrink: 0,
-  px: '2',
-  w: 'full',
+  p: '1.5',
+  w: 'auto',
 } as const;
 
-/** The bar's height at a density; minimal Preview shows no filmstrip, so it shares compact's. */
-export const getPreviewDockBarHeight = (density: PreviewDensity): string =>
-  density === 'full' ? '3.75rem' : '2.75rem';
+/** Thumbnail size, and so the bar's height inside its padding. Minimal Preview has no filmstrip and shares compact's. */
+export const getPreviewDockBarSize = (density: PreviewDensity): string => (density === 'full' ? '12' : '8');

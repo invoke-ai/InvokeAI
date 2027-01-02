@@ -37,7 +37,6 @@ import {
   CropIcon,
   DropletIcon,
   EyeIcon,
-  FilmIcon,
   TrianglesCenterlineDashedVerticalIcon,
   TrianglesCenterlineDashedHorizontalIcon,
   FingerprintPatternIcon,
@@ -46,7 +45,6 @@ import {
   FolderPlusIcon,
   GaugeIcon,
   HazeIcon,
-  ImageIcon,
   ImagePlusIcon,
   LockIcon,
   LockOpenIcon,
@@ -56,21 +54,34 @@ import {
   Settings2Icon,
   ContrastIcon,
   RainbowIcon,
-  ScanSearchIcon,
   SlidersVerticalIcon,
   SplineIcon,
   SquareDashedIcon,
   SunMediumIcon,
-  UngroupIcon,
   WavesIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
   WorkflowIcon,
+  BlendIcon,
+  ChartScatterIcon,
+  CircleMinusIcon,
+  ExpandIcon,
+  FolderMinusIcon,
+  FunnelIcon,
+  Grid3x3Icon,
+  ScalingIcon,
+  ScissorsIcon,
+  ScissorsSquareDashedBottomIcon,
+  SquareDashedSearchIcon,
+  SquaresExcludeIcon,
+  SquaresIntersectIcon,
+  SquaresSubtractIcon,
+  SquaresUniteIcon,
 } from 'lucide-react';
 
 import { COLOR_LABEL_ITEMS } from './colorLabels';
 import { layerCommandLabel, layerCommandTargets, removeFromGroupCommand } from './layerCommands';
 import { canAddRegionalReferenceImage, canConvertRasterControl, canMergeLayerDown } from './layerOps';
+import { LAYER_KIND_ICONS } from './layerTypeIcon';
 
 export type LayerContextActionId =
   | 'add-reference-image'
@@ -314,7 +325,7 @@ export const ADJUSTMENT_ADD_ITEMS: readonly AdjustmentAddItem[] = [
   },
   { defaultLabel: 'Clarity', icon: FocusIcon, labelKey: 'widgets.layers.adjustments.clarity', type: 'clarity' },
   { defaultLabel: 'Dehaze', icon: HazeIcon, labelKey: 'widgets.layers.adjustments.dehaze', type: 'dehaze' },
-  { defaultLabel: 'Noise', icon: FilmIcon, labelKey: 'widgets.layers.adjustments.noise', type: 'noise' },
+  { defaultLabel: 'Noise', icon: ChartScatterIcon, labelKey: 'widgets.layers.adjustments.noise', type: 'noise' },
 ];
 
 /** An add-adjustment item's action id; noise is suffixed because `add-noise` is the inpaint mask's modifier. */
@@ -627,7 +638,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
             ? OPERATION_LOCKED_REASON
             : undefined,
     handler: ({ effects }) => effects.removeFromGroup(),
-    icon: UngroupIcon,
+    icon: FolderMinusIcon,
     id: 'remove-from-group',
     isEnabled: (context) => isOperationFree(context) && context.canRemoveFromGroup,
     isVisible: (context) => removeFromGroupCommand(context.document, actionTargets(context)) !== null,
@@ -651,7 +662,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Transform',
     handler: ({ effects }) => effects.transform(),
-    icon: SlidersHorizontalIcon,
+    icon: ScalingIcon,
     id: 'transform',
     isEnabled: hasTransformablePixels,
     isVisible: alwaysVisible,
@@ -675,7 +686,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Fit to frame',
     handler: ({ effects }) => effects.fitToBbox(),
-    icon: ImageIcon,
+    icon: ExpandIcon,
     id: 'fit-to-bbox',
     isEnabled: (context) => hasDocumentContent(context) && isLayerMutable(context),
     isVisible: alwaysVisible,
@@ -713,7 +724,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Filter',
     handler: ({ effects, layer }) => effects.startFilter(layer.id),
-    icon: SlidersHorizontalIcon,
+    icon: FunnelIcon,
     id: 'filter',
     isEnabled: hasMutablePixels,
     isVisible: hasFilterableLayerContent,
@@ -725,7 +736,6 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   },
   {
     defaultLabel: 'Select pixels',
-    descriptionKey: 'widgets.layers.actions.selectPixelsDescription',
     handler: ({ effects }) => effects.selectPixels(),
     hint: 'mod+click',
     icon: SquareDashedIcon,
@@ -740,7 +750,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Select object',
     handler: ({ effects, layer }) => effects.startSelectObject(layer.id),
-    icon: ScanSearchIcon,
+    icon: SquareDashedSearchIcon,
     id: 'select-object',
     isEnabled: hasMutablePixels,
     isVisible: hasFilterableLayerContent,
@@ -772,7 +782,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
         ? 'widgets.layers.actions.disableTransparencyEffect'
         : 'widgets.layers.actions.enableTransparencyEffect',
     handler: ({ effects }) => effects.patchConfig('control-transparency-effect'),
-    icon: SlidersHorizontalIcon,
+    icon: BlendIcon,
     id: 'control-transparency-effect',
     isEnabled: isLayerMutable,
     isVisible: alwaysVisible,
@@ -792,7 +802,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
         ? 'widgets.layers.actions.disableAutoNegative'
         : 'widgets.layers.actions.enableAutoNegative',
     handler: ({ effects }) => effects.patchConfig('regional-auto-negative'),
-    icon: SlidersHorizontalIcon,
+    icon: CircleMinusIcon,
     id: 'regional-auto-negative',
     isEnabled: isLayerMutable,
     isVisible: alwaysVisible,
@@ -853,7 +863,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Extract masked area',
     handler: ({ effects }) => effects.extractMaskedArea(),
-    icon: CropIcon,
+    icon: ScissorsSquareDashedBottomIcon,
     id: 'extract-masked-area',
     isEnabled: hasMutablePixels,
     isVisible: alwaysVisible,
@@ -898,7 +908,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
             ? 'widgets.layers.actions.mergeMasksIneligible'
             : OPERATION_LOCKED_REASON,
     handler: ({ effects }) => effects.mergeMasks(),
-    icon: MergeIcon,
+    icon: SquaresUniteIcon,
     id: 'merge-masks',
     isEnabled: (context) => isOperationFree(context) && context.mergeMasksEligibility === 'eligible',
     isVisible: (context) => isMultiTarget(context) && allTargetsInpaintMasks(context),
@@ -910,7 +920,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Intersect with layer below',
     handler: ({ effects }) => effects.booleanMerge('intersect'),
-    icon: MergeIcon,
+    icon: SquaresIntersectIcon,
     id: 'intersect',
     isEnabled: (context) => hasMutablePixels(context) && hasMergeableLayerBelow(context),
     isVisible: hasBooleanRasterPair,
@@ -923,7 +933,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Cutout with layer below',
     handler: ({ effects }) => effects.booleanMerge('cutout'),
-    icon: MergeIcon,
+    icon: ScissorsIcon,
     id: 'cutout',
     isEnabled: (context) => hasMutablePixels(context) && hasMergeableLayerBelow(context),
     isVisible: hasBooleanRasterPair,
@@ -936,7 +946,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Cutaway with layer below',
     handler: ({ effects }) => effects.booleanMerge('cutaway'),
-    icon: MergeIcon,
+    icon: SquaresSubtractIcon,
     id: 'cutaway',
     isEnabled: (context) => hasMutablePixels(context) && hasMergeableLayerBelow(context),
     isVisible: hasBooleanRasterPair,
@@ -949,7 +959,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Exclude layer below',
     handler: ({ effects }) => effects.booleanMerge('exclude'),
-    icon: MergeIcon,
+    icon: SquaresExcludeIcon,
     id: 'exclude',
     isEnabled: (context) => hasMutablePixels(context) && hasMergeableLayerBelow(context),
     isVisible: hasBooleanRasterPair,
@@ -1028,7 +1038,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Rasterize',
     handler: ({ effects }) => effects.rasterize(),
-    icon: ImageIcon,
+    icon: Grid3x3Icon,
     id: 'rasterize',
     isEnabled: hasMutablePixels,
     isVisible: (context) => isParametricRasterizable(context.layer),
@@ -1041,7 +1051,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Convert to Control Layer',
     handler: ({ effects }) => effects.convertTo('control'),
-    icon: SlidersHorizontalIcon,
+    icon: LAYER_KIND_ICONS.control,
     id: 'convert-to-control',
     isEnabled: isLayerMutable,
     isVisible: (context) => canConvertRasterControl(context.layer),
@@ -1054,7 +1064,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Convert to Raster Layer',
     handler: ({ effects }) => effects.convertTo('raster'),
-    icon: ImageIcon,
+    icon: LAYER_KIND_ICONS.raster,
     id: 'convert-to-raster',
     isEnabled: isLayerMutable,
     isVisible: alwaysVisible,
@@ -1067,7 +1077,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Convert to inpaint mask',
     handler: ({ effects }) => effects.convertTo('inpaint_mask'),
-    icon: ImageIcon,
+    icon: LAYER_KIND_ICONS.inpaint_mask,
     id: 'convert-to-inpaint-mask',
     isEnabled: isLayerMutable,
     isVisible: (context) => isPixelBackedLayer(context.layer),
@@ -1080,7 +1090,7 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
   {
     defaultLabel: 'Convert to regional guidance',
     handler: ({ effects }) => effects.convertTo('regional_guidance'),
-    icon: ImageIcon,
+    icon: LAYER_KIND_ICONS.regional_guidance,
     id: 'convert-to-regional-guidance',
     isEnabled: isLayerMutable,
     isVisible: (context) => isPixelBackedLayer(context.layer),

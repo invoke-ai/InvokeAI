@@ -80,9 +80,10 @@ export const WidgetPanelFrame = ({
   const visibleSizePx = measuredSizePx === null ? displaySizePx : Math.min(measuredSizePx, displaySizePx);
   const { max: maxPanelSizePx, min: minPanelSizePx } = getPanelSizeBounds(region);
   const focusRegionProps = useFocusRegionProps(region);
-  // This panel's outline, or a side divider's center neighbour, is drawn over the divider.
+  // This panel's outline, or its center neighbour's, runs through the divider's grip. The center covers a side divider
+  // whole but only part of the bottom one, whose line stays for the panels beside it.
   const highlightedRegion = useHighlightedRegion();
-  const isDividerOutlined = highlightedRegion === region || (highlightedRegion === 'center' && !isBottom);
+  const isDividerOutlined = highlightedRegion === region || highlightedRegion === 'center';
 
   const commitSize = useCallback(
     (sizePx: number) => {
@@ -108,10 +109,11 @@ export const WidgetPanelFrame = ({
     <ResizeHandle
       collapse={collapse}
       label={`Resize ${region} widget panel`}
-      lineHidden={isDividerOutlined}
+      lineHidden={isDividerOutlined && !(isBottom && highlightedRegion === 'center')}
       max={maxPanelSizePx}
       min={minPanelSizePx}
       orientation={isBottom ? 'horizontal' : 'vertical'}
+      outlined={isDividerOutlined}
       pane={isLeft ? 'before' : 'after'}
       paneRef={frameRef}
       renderedValue={visibleSizePx}
@@ -129,6 +131,8 @@ export const WidgetPanelFrame = ({
       flexShrink={isBottom ? 0 : 1}
       h={isBottom ? `${displaySizePx}px` : 'full'}
       minW="0"
+      // Puts the bottom divider on the row where the regions above draw their outlines.
+      mt={isBottom ? '-1px' : undefined}
       ref={bindFrame}
       w={isBottom ? 'full' : `${displaySizePx}px`}
       {...focusRegionProps}
@@ -312,6 +316,6 @@ export const FieldPlaceholder = ({ label, h }: { label: string; h: string }) => 
     <Text color="fg.muted" fontSize="xs" fontWeight="600" textTransform="uppercase">
       {label}
     </Text>
-    <Box bg="bg.subtle" borderWidth="1px" borderColor="border.subtle" h={h} rounded="md" w="full" />
+    <Box bg="bg.subtle" borderWidth="1px" borderColor="border.subtle" h={h} rounded="sm" w="full" />
   </Stack>
 );

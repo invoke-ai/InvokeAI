@@ -27,7 +27,7 @@ always and is identical with the setting on or off.
 
    It is a server setting and is off by default. See [All Settings](/configuration/invokeai-yaml/#all-settings).
 
-2. In **Model Manager → Starter Models**, install the Tiny AutoEncoder for the families you generate with
+2. In **Models → Starter models**, install the Tiny AutoEncoder for the families you generate with
    (search for *preview decoder*). Each one is 5 to 31 MB. Filtering by your model's family also shows its
    decoder, even when the decoder is filed under another family, and a selected bundle names its missing decoder
    in its summary line.
@@ -101,7 +101,7 @@ InvokeAI falls back to the linear preview by itself, and the generation always c
 ## Running the decoder on the CPU
 
 The switch only matters while `tiny_autoencoder_previews` is on. If the log line above appears, or your GPU is busy
-enough that you would rather keep its memory for the model, open the TAE in **Model Manager** and switch on
+enough that you would rather keep its memory for the model, open the TAE in **Models** and switch on
 **Decode previews on CPU**. The setting is saved at once. The decoder then lives in system RAM, never needs VRAM, and
 decodes in float32 on the CPU, so it also works while the generation model fills the GPU. The change applies from the
 next generation.

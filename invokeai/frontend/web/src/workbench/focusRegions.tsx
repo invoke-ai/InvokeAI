@@ -290,12 +290,12 @@ export const createWorkbenchFocusController = ({
 const FocusRegionContext = createContext<WorkbenchFocusController | null>(null);
 
 const highlightBase = {
-  borderRadius: 'md',
+  borderRadius: 'sm',
   content: '""',
   opacity: 0,
   pointerEvents: 'none',
   position: 'absolute',
-  // Above resize handles, so the outline runs through the middle of their grips.
+  // Over a resize divider's line and under its grip.
   zIndex: 4,
 } as const;
 
@@ -306,11 +306,11 @@ const fade = (property: string) =>
 const STROKES = {
   inside: {
     hidden: { border: '1px solid', borderColor: 'transparent', transition: fade('border-color') },
-    shown: { borderColor: 'accent.solid' },
+    shown: { borderColor: 'border.focusRegion' },
   },
   outside: {
     hidden: { outline: '1px solid', outlineColor: 'transparent', transition: fade('outline-color') },
-    shown: { outlineColor: 'accent.solid' },
+    shown: { outlineColor: 'border.focusRegion' },
   },
 } as const;
 

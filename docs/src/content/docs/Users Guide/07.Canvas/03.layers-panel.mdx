@@ -50,24 +50,25 @@ Each row shows, from left to right:
   * A dot (**Use in generation**). Filled, the layer takes part in generation; click it to leave the layer out, and it is then neither drawn on the canvas nor used. A dashed ring means the layer is on but a group above it is left out.
   * An eye (**Show on canvas**), which only takes the layer off the canvas: it still affects generation. While the dot is off, the eye is dimmed but keeps its setting for when the layer is used again.
 * On raster layers, one eye button (**Show or hide layer**). A hidden raster layer is off the canvas and takes no part in generation.
-* A lock button (**Toggle lock**), which prevents editing. Painting, moving or transforming a locked layer is refused with a notice that says so.
+* A padlock on a locked layer (**Toggle lock**). A locked layer cannot be edited: painting, moving or transforming it is refused with a notice that says so. Click the padlock to unlock it. A layer inside a locked group shows the padlock too, but only the group can unlock it.
 
 Rows can have child rows, shown with a chevron: adjustments and regenerate regions on raster layers, noise and denoise limits on inpaint masks, and reference images on regional guidance layers. A child row shows its icon (or the reference image), its name, its value where it has one, and its own eye button (**Enable/disable**), which turns it off without removing it. While its layer takes no part in generation, a child row's eye is dimmed and the child has no effect. Select a child row to edit it in the Layer pane. Thin lines run from each expanded layer or group down to its child rows and the layers inside it, so you can see what belongs where.
 
-The eye buttons of layers and child rows line up in one column at the right edge of the list, with the lock buttons in a column beside them and the dots of mask, regional guidance and control rows in a column before them, however deeply a layer is nested in groups.
+The eye buttons of layers and child rows line up in one column near the right edge of the list, with the padlocks of locked layers in a column beside them and the dots of mask, regional guidance and control rows in a column before them, however deeply a layer is nested in groups.
 
 Drag an adjustment to reorder it, or drop it on another raster layer or group, or among that layer's adjustments, to move it there as one undoable step. Reference images move between regional guidance layers the same way. A child row's right-click menu also has a **Move to layer** submenu listing the layers that can take it.
 
 ### Working with layers
 
-* **Add** a layer with the **+** button next to the Layers and History tabs, or by right-clicking empty space in the list. The new layer is placed above the selected one and selected.
+* **Add** a layer with the buttons at the bottom of the list: **New raster layer**, **New control layer**, **New inpaint mask** and **New regional guidance** add one in a click, and **+** (**Add layer**) opens every choice, including vector layers, regional reference images and new groups. Right-clicking empty space in the list opens the same menu. The new layer is placed above the selected one and selected.
 * **Select** a layer by clicking it. **Ctrl**-click adds or removes layers from the selection, and **Shift**-click selects a range. **Ctrl**-clicking a layer's thumbnail (**Cmd**-click on macOS) selects its pixels on the canvas instead, as **Select pixels** in its menu does; add **Shift** to add them to the selection, or **Alt** to subtract them.
 * **Rename** a layer by double-clicking its name or pressing **F2**. **Enter** saves and **Escape** cancels.
 * **Reorder** layers by dragging them, or with **Alt+↑** and **Alt+↓**. Layers can only move within their own stack.
 * **Blend mode** and **Opacity**, in the row above the list, apply to the selected layer. There are 16 blend modes, from Normal and Multiply to Color and Luminosity.
 * **Group** layers into folders with **Group selected layers**, or **Ctrl+G** on the canvas. **Alt+→** moves a layer into the group above it and **Alt+←** moves it out. A group's buttons apply to everything in it: a raster group's eye and lock, and a mask, regional guidance or control group's dot, eye and lock.
-* **Filter layers** at the bottom of the list shows only the layers whose names match.
-* The buttons beside the filter **Duplicate selected layers**, **Group selected layers** and **Delete selected layers**.
+* **Add adjustment**, at the bottom of the list, adds an adjustment to the selected raster layer or raster group.
+* **Lock selected**, **Group selected layers** and **Delete selected layers**, at the bottom right of the list, act on the selection. **Lock selected** locks every selected layer, or unlocks them when all are locked already.
+* **Filter layers**, the magnifier next to the Layers and History tabs, shows a field above the list: only the layers whose names match stay in the list. **Escape** clears the filter and hides the field.
 
 ## History
 
@@ -181,8 +182,8 @@ A control layer's Layer section always has the same rows, in this order: **Image
   * The **Detector settings** button next to it opens the detector's options. Changing the detector or its settings runs detection again in the background. A spinner shows while it is waiting, with *Waiting to run* and the detector's name, and while it runs, with *Running* and the detector's name.
   * If detection fails, a **Run again** button appears; hover over it for the reason. If the map is out of date, a **Detect again** button appears.
 * **Model** — chosen for you, in this order: the model you picked for this layer; the model you last picked for this type on the same main model family; the only installed model made for the type; a Union model that covers the type. When several models fit equally, the row asks you to choose one. The line under the row says which case applies, for example *ControlNet · your only depth model*. The menu groups the models under **Made for** the type, **Union** and **Purpose not set**; a layer without a type lists every installed control model for the model family under **Installed models**. Picking a model made for the type, or a Union model that covers it, remembers it for every layer of that type and model family, in every project; a **Purpose not set** model, or one made for another type, is used for this layer only. **Reset** drops this layer's own pick, so the remembered model, if any, or the automatic choice takes over; when the remembered model is the one in use, Reset forgets it and the layer returns to automatic. If no model fits, the line says so. For Anima, the list holds the ControlNet-LLLite control adapters but not the Inpainting adapter, which is chosen as the **Inpaint Adapter** in the Generate panel's Components section instead, and each LLLite model can drive only one control layer per generation.
-* **Weight** — how strongly the guide is followed. The slider runs from 0 to 2; for ControlNet, T2I Adapter and Control LoRA, the number field also accepts values down to −1. The default is 0.75 for ControlNet.
-* **Steps** — the part of the generation, from start to finish, in which the guide applies.
+* **Weight** — how strongly the guide is followed. The slider runs from 0 to 2; for ControlNet, T2I Adapter and Control LoRA, you can click the value and type one down to −1. The default is 0.75 for ControlNet.
+* **Steps** — the part of the generation, from start to finish, in which the guide applies. Drag either end of the range to resize it, or the middle to slide it; click a percentage to type it.
 * **Priority** — **Prompt**, **Balanced** or **Control**: whether the generation leans toward the prompt or toward the guide. It applies to SD 1.5 and SDXL ControlNet models only. A layer saved with the earlier **Unbalanced** mode shows it as a fourth, selected option until you choose another; new layers do not offer it.
 
 The layer's row in the list reads *Type · Detector · weight*, for example *Depth · Depth Anything · 0.75*, or *No image* or *Choose a type* while the layer is incomplete. A spinner shows on the row while its detector is waiting or running, and a warning icon when the layer needs attention; hover over the icon for the reason.
@@ -220,7 +221,7 @@ A regional guidance layer's reference image is a child row. Select it to set:
 
 ## Transform and Overview
 
-The **Transform** tab sets the selected layer's **Position**, **Size** and **Rotation** as numbers, as the Transform tool's options do: the reference point beside **Position** sets which point of the layer the numbers place and hold still, and the aspect lock beside **Size** keeps its proportions. **W** and **H** also take `50%`, `*2` or `/4` of the current size. The flip buttons beside **Rotation** mirror the layer in place across its center. Each change is a separate undoable step.
+The **Transform** tab sets the selected layer's **Position**, **Size** and **Rotation** as numbers, as the Transform tool's options do: the reference point beside **Position** sets which point of the layer the numbers place and hold still, and the aspect lock beside **Size** keeps its proportions. **W** and **H** also take `50%`, `*2` or `/4` of the current size. Drag the dial beside the **Rotation** field to turn the layer; **Shift** snaps to 15° steps. The flip buttons beside **Rotation** mirror the layer in place across its center. Each change is a separate undoable step.
 
 The **Overview** tab shows a thumbnail of the whole canvas with the visible area outlined. Click it to move the view.
 

@@ -30,7 +30,7 @@ gelten sowohl der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) a
 
 ## Installation
 
-Installieren Sie das Bundle **Anima** aus den Starter Models des Model Managers. Es enthält:
+Installieren Sie das Bundle **Anima** aus den Starter Models der Seite Models. Es enthält:
 
 - **Anima Base 1.0** — das Hauptmodell (Einzeldatei-Checkpoint, ~4,5 GB)
 - **Anima Qwen3 0.6B Text Encoder** (~1,2 GB)
@@ -183,7 +183,7 @@ aus Referenzbildern in die Generierung. Es wurde mit Anime-Bildern trainiert. Be
 der **SigLIP2**-Bild-Encoder installiert, mit dem es die Referenz liest (google/siglip2-base-patch16-512, ~1,5 GB). Wenn der
 Adapter aus einer anderen Quelle stammt, installiert Invoke den Encoder, wenn eine Referenz zum ersten Mal verwendet wird; im
 Mehrbenutzermodus geschieht das nur bei der Generierung eines Administrators, und alle anderen werden gebeten, ihn
-über den Model Manager installieren zu lassen.
+über die Seite Models installieren zu lassen.
 
 Um ihn zu verwenden, wählen Sie ein Anima-Modell aus und fügen im Abschnitt **Guidance** ein Referenzbild hinzu; der erste installierte
 Anima-IP-Adapter wird dafür ausgewählt. Die Zeile der Referenz hat ein Hauptbedienelement, **Strength**, von 0 bis 2
@@ -233,7 +233,7 @@ die Einstellungen **Weight**, **Begin Step Percent** und **End Step Percent**.
   jeder ein anderes Modell verwendet. Die Liste **Model** enthält die Control-Adapter (Sketch, Depth, Scribble,
   Lineart, Pose); der Inpainting-Adapter benötigt eine Inpaint-Maske statt eines Control-Bildes und wird dort daher nicht
   angeboten. Ein Adapter, der installiert wurde, bevor Invoke seine Art erfasst hat, erscheint als deaktivierter Eintrag
-  mit der Markierung **Needs re-identify**. Seine Seite im Model Manager erklärt dies und bietet **Re-identify model** an;
+  mit der Markierung **Needs re-identify**. Seine Seite unter **Models** erklärt dies und bietet **Re-identify model** an;
   nach Ihrer Bestätigung prüft Invoke die Datei erneut, und der Adapter wird verwendbar (oder ausgeblendet, wenn es der
   Inpainting-Adapter ist). Die erneute Identifizierung setzt die benutzerdefinierte Variante und die Standardeinstellungen des Modells zurück. Benutzer, die
   keine Modelle verwalten dürfen, sehen die Erklärung und werden gebeten, sich an einen Administrator zu wenden.

@@ -1,14 +1,24 @@
-import type { CanvasLayerSourceContract, GradientStop, GradientToolOptions } from '@workbench/canvas-engine/api';
+import type {
+  CanvasLayerSourceContract,
+  GradientStop,
+  GradientToolOptions,
+  LayerTransform,
+} from '@workbench/canvas-engine/api';
 import type { ToolFormProps, ToolPropertyForm } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 
 import { Box, chakra, Flex, IconButton as ChakraIconButton, Icon } from '@chakra-ui/react';
+import { AngleDial } from '@platform/ui/AngleDial';
 import { ColorPicker } from '@platform/ui/ColorPicker';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { DEFAULT_GRADIENT_OPTIONS, getDocumentLayer } from '@workbench/canvas-engine/api';
 import { useActiveColorPair } from '@workbench/widgets/canvas/color-system/useActiveColors';
 import { useGradientOptions } from '@workbench/widgets/canvas/engineStoreHooks';
-import { useSliderGesture } from '@workbench/widgets/canvas/tool-presentation/FormControls';
+import {
+  FormNumberField,
+  useNumberCommit,
+  useSliderGesture,
+} from '@workbench/widgets/canvas/tool-presentation/FormControls';
 import {
   EditTargetChip,
   PropertyControlRow,
@@ -22,6 +32,7 @@ import { PlusIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { gradientDialFrame } from './gradientAngle';
 import { insertStopAt, moveStop, recolorStop, removeStop, stopsToCssGradient } from './gradientStops';
 
 type GradientSource = Extract<CanvasLayerSourceContract, { type: 'gradient' }>;
@@ -35,13 +46,16 @@ const pairStopsOf = (pair: { background: string; foreground: string }): Gradient
   { color: `${pair.background}ff`, offset: 1 },
 ];
 
-const formatDegrees = (value: number): string => `${value}°`;
+const UNTRANSFORMED = { rotation: 0, scaleX: 1, scaleY: 1 };
+/** Whole turns removed and shown to two decimals; the stored angle stays as it is until edited. */
+const toShownAngle = (angle: number): number => (Math.round((((angle % 360) + 360) % 360) * 100) / 100) % 360;
 const formatPercent = (value: number): string => `${value}%`;
 
 interface SelectedGradient {
   id: string;
   name: string;
   source: GradientSource;
+  transform: LayerTransform;
 }
 
 /** Edits selected gradients or creation defaults; FG-to-BG follows the live pair until a stop is edited. */
@@ -55,10 +69,10 @@ const useGradientEditor = (engine: ToolFormProps['engine']) => {
       const { document } = project.canvas;
       const layer = document.selectedLayerId ? getDocumentLayer(document, document.selectedLayerId) : undefined;
       return layer && layer.type === 'raster' && layer.source.type === 'gradient'
-        ? { id: layer.id, name: layer.name, source: layer.source }
+        ? { id: layer.id, name: layer.name, source: layer.source, transform: layer.transform }
         : null;
     },
-    (a, b) => a?.id === b?.id && a?.name === b?.name && a?.source === b?.source
+    (a, b) => a?.id === b?.id && a?.name === b?.name && a?.source === b?.source && a?.transform === b?.transform
   );
   const kind: GradientKind = selected ? selected.source.kind : options.kind;
   const angle = selected ? selected.source.angle : options.angle;
@@ -140,6 +154,7 @@ const useGradientEditor = (engine: ToolFormProps['engine']) => {
     selectedName: selected?.name ?? null,
     setPreset,
     stops,
+    transform: selected?.transform ?? UNTRANSFORMED,
     updateStops,
   };
 };
@@ -361,30 +376,49 @@ const GradientSettings = ({ engine }: ToolFormProps) => {
   );
   const setKind = useCallback((next: GradientKind) => editor.apply({ kind: next }, true), [editor]);
   // Ticks preview through the options store; ONE document commit lands on release.
-  const previewAngle = useCallback((value: number) => editor.apply({ angle: Math.round(value) }, false), [editor]);
-  const setAngle = useCallback((value: number) => editor.apply({ angle: Math.round(value) }, true), [editor]);
-  const angleGesture = useSliderGesture(Math.round(editor.angle), setAngle, previewAngle);
+  const previewAngle = useCallback((angle: number) => editor.apply({ angle }, false), [editor]);
+  const setAngle = useCallback((angle: number) => editor.apply({ angle }, true), [editor]);
+  const angleGesture = useSliderGesture(editor.angle, setAngle, previewAngle);
+  const typeAngle = useCallback(
+    (value: number) => {
+      const angle = toShownAngle(value);
+      if (angle !== toShownAngle(editor.angle)) {
+        setAngle(angle);
+      }
+    },
+    [editor.angle, setAngle]
+  );
+  const onAngleCommit = useNumberCommit(typeAngle);
+  const dialFrame = useMemo(() => gradientDialFrame(editor.transform), [editor.transform]);
   return (
     <>
-      <EditTargetChip layerName={editor.selectedName} />
+      <EditTargetChip onHeading layerName={editor.selectedName} />
       <PropertySegmentedRow
         label={t('widgets.properties.rows.kind')}
         options={kindOptions}
         value={editor.kind}
         onValueChange={setKind}
       />
-      <ScrubberField
-        defaultValue={DEFAULT_GRADIENT_OPTIONS.angle}
-        disabled={editor.kind === 'radial'}
-        formatValue={formatDegrees}
-        label={t('widgets.canvas.toolOptions.gradientAngle')}
-        max={360}
-        min={-360}
-        step={1}
-        value={angleGesture.value}
-        onChange={angleGesture.onChange}
-        onChangeEnd={angleGesture.onChangeEnd}
-      />
+      <PropertyControlRow label={t('widgets.canvas.toolOptions.gradientAngle')}>
+        <Flex align="center" gap="2" gridColumn="2 / -1">
+          <FormNumberField
+            aria-label={t('widgets.canvas.toolOptions.gradientAngle')}
+            disabled={editor.kind === 'radial'}
+            suffix="°"
+            value={String(toShownAngle(angleGesture.value))}
+            onValueCommit={onAngleCommit}
+          />
+          <AngleDial
+            defaultValue={DEFAULT_GRADIENT_OPTIONS.angle}
+            disabled={editor.kind === 'radial'}
+            frame={dialFrame}
+            label={t('widgets.canvas.toolOptions.gradientAngle')}
+            value={angleGesture.value}
+            onChange={angleGesture.onChange}
+            onChangeEnd={angleGesture.onChangeEnd}
+          />
+        </Flex>
+      </PropertyControlRow>
     </>
   );
 };

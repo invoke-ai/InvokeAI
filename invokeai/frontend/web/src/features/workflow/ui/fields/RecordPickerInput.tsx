@@ -4,7 +4,7 @@ import { systemPromptsQueryOptions } from '@features/generation/systemPrompts';
 import { getFieldRecordId } from '@features/workflow/utility';
 import { Combobox, IconButton, Tooltip } from '@platform/ui';
 import { useQuery } from '@tanstack/react-query';
-import { RotateCcwIcon, XIcon } from 'lucide-react';
+import { XIcon, RotateCwIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -85,7 +85,7 @@ const RecordPickerInput = ({
               variant="ghost"
               onClick={onRetry}
             >
-              <RotateCcwIcon />
+              <RotateCwIcon />
             </IconButton>
           </Tooltip>
         ) : null}

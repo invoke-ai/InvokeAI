@@ -18,7 +18,7 @@ import Clapperboard from '@lucide/astro/icons/clapperboard';
 import Copy from '@lucide/astro/icons/copy';
 import Layers from '@lucide/astro/icons/layers';
 import MessageSquareText from '@lucide/astro/icons/message-square-text';
-import PersonStanding from '@lucide/astro/icons/person-standing';
+import PersonArmsSpread from '@lucide/astro/icons/person-arms-spread';
 import Scaling from '@lucide/astro/icons/scaling';
 import Search from '@lucide/astro/icons/search';
 import Sparkles from '@lucide/astro/icons/sparkles';
@@ -54,7 +54,7 @@ const placeholderIcons: Record<string, typeof Blocks> = {
   compositing: Layers,
   prompts: TextCursorInput,
   'language-models': MessageSquareText,
-  control: PersonStanding,
+  control: PersonArmsSpread,
   'video-3d': Clapperboard,
   sizing: Scaling,
   utility: Wrench,
@@ -420,7 +420,7 @@ const totalText = t('communityNodes.total', { count: packs.length });
       height: var(--docs-header-control-height);
       padding: 0 0.75rem 0 2.25rem;
       border: 1px solid var(--docs-border);
-      border-radius: var(--docs-header-control-radius);
+      border-radius: var(--docs-radius);
       background-color: var(--docs-surface);
       color: var(--docs-text-strong);
       font: inherit;
@@ -765,10 +765,10 @@ const totalText = t('communityNodes.total', { count: packs.length });
     }
 
     a {
-      color: var(--docs-accent);
+      color: var(--docs-link);
 
       &:hover {
-        color: var(--docs-accent-text);
+        color: var(--docs-text-strong);
       }
     }
 
@@ -780,7 +780,7 @@ const totalText = t('communityNodes.total', { count: packs.length });
   .summary code,
   .details__body code {
     padding: 0.0625rem 0.25rem;
-    border-radius: 3px;
+    border-radius: var(--docs-radius-xs);
     background-color: var(--docs-control);
     color: var(--docs-text);
     font-family: var(--__sl-font-mono);

@@ -1,6 +1,7 @@
 import { chakra } from '@chakra-ui/react';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from '@workbench/canvas-engine/api';
+import { COLOR_PREVIEW_SURFACE } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useLayoutEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -143,7 +144,7 @@ export const PaintStrokePreview = ({
     <chakra.canvas
       ref={canvasRef}
       aria-label={t('widgets.canvas.toolOptions.strokePreview')}
-      bg="bg.inset"
+      {...COLOR_PREVIEW_SURFACE}
       h="28"
       role="img"
       rounded="sm"

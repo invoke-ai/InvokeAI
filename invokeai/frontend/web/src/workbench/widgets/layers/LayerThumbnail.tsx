@@ -93,7 +93,7 @@ const LayerThumbnailContent = ({
       h="full"
       overflow="hidden"
       position="relative"
-      rounded="sm"
+      rounded="xs"
       w="full"
     >
       <canvas ref={bindCanvas} style={drawn ? CANVAS_STYLE : HIDDEN_STYLE} />

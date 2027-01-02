@@ -30,15 +30,15 @@ InvokeAI तीन लोकल model families का उपयोग करक�
 
 Editor की बाईं rail में (Generate और Upscale के बगल में) **Video** प्रविष्टि खोलें। यह पैनल एक पूरी वीडियो pipeline है: prompt टाइप करें, model चुनें, **Invoke** दबाएँ, और तैयार MP4 gallery में दिखता है।
 
-<Image src={videoOverview} alt="Wan 2.2 image-to-video model चुना हुआ Video पैनल, जिसमें एक prompt, first और last frame इमेज, और Initial Video तथा Dimensions सेक्शन हैं।" width={380} />
+<Image src={videoOverview} alt="Wan 2.2 image-to-video model चुना हुआ Video पैनल, जिसमें एक prompt, first और last frame इमेज, और Initial video तथा Dimensions सेक्शन हैं।" width={380} />
 
 ### जल्दी शुरुआत
 
 <Steps>
 
-1. **एक वीडियो model इंस्टॉल करें।** **Model Manager** खोलें और एक starter bundle इंस्टॉल करें: **Wan 2.2**, **MiniMax H3**, या **LTX 2.5**। हर एक में क्या है और आपके हार्डवेयर पर क्या फ़िट होता है, यह जानने के लिए नीचे [models](#the-models) देखें।
+1. **एक वीडियो model इंस्टॉल करें।** **Models** खोलें और एक starter bundle इंस्टॉल करें: **Wan 2.2**, **MiniMax H3**, या **LTX 2.5**। हर एक में क्या है और आपके हार्डवेयर पर क्या फ़िट होता है, यह जानने के लिए नीचे [models](#the-models) देखें।
 
-   कोई वीडियो model इंस्टॉल न होने पर, पैनल का model picker **Install a model** देता है, जो main models पर filter किया हुआ Add Models खोलता है; जो users models मैनेज नहीं कर सकते, उनसे किसी administrator से संपर्क करने को कहा जाता है।
+   कोई वीडियो model इंस्टॉल न होने पर, पैनल का model picker **Install a model** देता है, जो main models पर filter किया हुआ Add models खोलता है; जो users models मैनेज नहीं कर सकते, उनसे किसी administrator से संपर्क करने को कहा जाता है।
 
 2. **Video पैनल खोलें** और **Model** सेक्शन में अपना model चुनें। पैनल चुनाव के अनुसार खुद को ढाल लेता है — सेक्शन और फ़ील्ड दिखते हैं, गायब होते हैं, और अपनी range बदलते हैं ताकि वे उससे मेल खाएँ जो model वास्तव में कर सकता है।
 
@@ -57,14 +57,14 @@ Editor की बाईं rail में (Generate और Upscale के बग
 | आपके सेट किए गए inputs | क्या चलता है | Wan T2V‑A14B | Wan I2V‑A14B | Wan TI2V‑5B | MiniMax H3 | LTX-2 |
 |---|---|---|---|---|---|---|
 | सिर्फ़ prompt | Text to video | ✓ | — | ✓ | ✓ | ✓ |
-| First Frame | वीडियो आपकी इमेज से शुरू होता है | — | ✓ | ✓ | ✓ | ✓ |
-| सिर्फ़ Last Frame | वीडियो आपकी इमेज पर खत्म होता है | — | — | — | ✓ | ✓ |
-| First + Last Frame | दोनों के बीच interpolate करता है | — | ✓ | — | ✓ | ✓ |
-| Initial Video | Clip को बढ़ाता है | — | ✓ | ✓ | ✓ | ✓ |
-| Initial Video + Last Frame | एक मंज़िल वाली इमेज की ओर बढ़ाता है | — | ✓ | — | ✓ | ✓ |
-| Conditioning Clip, *उसका साउंडट्रैक* | Audio के लिए picture जनरेट करता है (audio-to-video) | — | — | — | — | ✓ |
-| Conditioning Clip, *उसका साउंडट्रैक* + First और/या Last Frame | Audio के लिए ऐसी picture जनरेट करता है जो आपकी इमेज से शुरू और/या उन पर खत्म होती है | — | — | — | — | ✓ |
-| Conditioning Clip, *उसकी picture* | वीडियो के लिए साउंडट्रैक जनरेट करता है (video-to-audio) | — | — | — | — | ✓ |
+| First frame | वीडियो आपकी इमेज से शुरू होता है | — | ✓ | ✓ | ✓ | ✓ |
+| सिर्फ़ Last frame | वीडियो आपकी इमेज पर खत्म होता है | — | — | — | ✓ | ✓ |
+| First + last frame | दोनों के बीच interpolate करता है | — | ✓ | — | ✓ | ✓ |
+| Initial video | Clip को बढ़ाता है | — | ✓ | ✓ | ✓ | ✓ |
+| Initial video + Last frame | एक मंज़िल वाली इमेज की ओर बढ़ाता है | — | ✓ | — | ✓ | ✓ |
+| Conditioning clip, *उसका साउंडट्रैक* | Audio के लिए picture जनरेट करता है (audio-to-video) | — | — | — | — | ✓ |
+| Conditioning clip, *उसका साउंडट्रैक* + First और/या last frame | Audio के लिए ऐसी picture जनरेट करता है जो आपकी इमेज से शुरू और/या उन पर खत्म होती है | — | — | — | — | ✓ |
+| Conditioning clip, *उसकी picture* | वीडियो के लिए साउंडट्रैक जनरेट करता है (video-to-audio) | — | — | — | — | ✓ |
 
 MiniMax H3 के **Ref2VA** transformer का अपना एक mode है — reference-conditioned जनरेशन — जिसका वर्णन [model के साथ](/users-guide/video-generation/minimax-h3/) किया गया है।
 
@@ -80,29 +80,29 @@ Prompt toolbar में इमेज वाले Generate पैनल के 
 
 ### Start और end इमेज
 
-दो drop targets: **First Frame** और **Last Frame**। Gallery से कोई इमेज खींचें (thumbnail या preview का frame), या एक अपलोड करें।
+दो drop targets: **First frame** और **Last frame**। Gallery से कोई इमेज खींचें (thumbnail या preview का frame), या एक अपलोड करें।
 
 * **First frame** वीडियो की शुरुआती इमेज तय करता है (image-to-video)।
 * **Last frame** तय करता है कि वीडियो कहाँ खत्म होता है। First frame के साथ मिलाने पर, model दोनों के बीच interpolate करता है। MiniMax H3 और LTX-2 पर last frame **अकेले** भी काम करता है — वीडियो आपकी इमेज की ओर बढ़ता है।
-* First frame सेट करने से **Initial Video सेक्शन disabled हो जाता है**, और इसका उल्टा भी: कोई clip या तो किसी स्थिर इमेज से शुरू हो सकता है या किसी वीडियो को आगे बढ़ा सकता है, दोनों नहीं। Disabled सेक्शन बताता है कि कौन-सा input हटाना है।
+* First frame सेट करने से **Initial video सेक्शन disabled हो जाता है**, और इसका उल्टा भी: कोई clip या तो किसी स्थिर इमेज से शुरू हो सकता है या किसी वीडियो को आगे बढ़ा सकता है, दोनों नहीं। Disabled सेक्शन बताता है कि कौन-सा input हटाना है।
 
 <Image src={videoStartEnd} alt="Start & End Images सेक्शन, जिसमें first frame और last frame सेट हैं, और हर एक के साथ Remove image है।" width={420} />
 
-### Initial Video
+### Initial video
 
 किसी मौजूदा वीडियो को **बढ़ाने** के लिए उसे drop या अपलोड करें। सेक्शन clip को live preview के साथ दिखाता है, और साथ में:
 
-* रखी जाने वाली range को trim करने के लिए **Start Frame / End Frame sliders** — खींचते समय छोटे thumbnails दोनों सीमाओं पर ठीक-ठीक frames दिखाते हैं।
+* **Trim** रखी जाने वाली range तय करता है। लंबाई बदलने के लिए कोई सिरा खींचें, या पूरी window खिसकाने के लिए बीच का हिस्सा; frame टाइप करने के लिए किसी संख्या पर क्लिक करें। Thumbnails दोनों सीमाओं के ठीक-ठीक frames दिखाते हैं, और उनके बीच रखी गई लंबाई seconds और frames में दिखती है।
 * नया हिस्सा trim किए गए clip के end frame से आगे बढ़ता है और एक smooth cross-fade के साथ जुड़ जाता है।
-* Continuation कहाँ पहुँचे, यह तय करने के लिए initial वीडियो के साथ एक **Last Frame** इमेज जोड़ें (TI2V‑5B पर उपलब्ध नहीं)।
+* Continuation कहाँ पहुँचे, यह तय करने के लिए initial वीडियो के साथ एक **Last frame** इमेज जोड़ें (TI2V‑5B पर उपलब्ध नहीं)।
 * Wan और LTX-2 पर, extension **source clip का frame rate अपनाता है** और FPS फ़ील्ड उसी के अनुसार lock हो जाता है। MiniMax H3 हमेशा अपने तय 24 fps पर जनरेट करता है।
-* LTX-2 पर clip के नीचे एक **Context Frames** control दिखता है: continuation को source के आखिरी कितने frames — picture *और* आवाज़ — दिए जाते हैं, और cross-fade कितना लंबा है। इसका help text दिखाता है कि run कितनी नई सामग्री जोड़ेगा। देखें [LTX-2 से बढ़ाना](/users-guide/video-generation/ltx-2/#extending-with-ltx-2)।
+* LTX-2 पर clip के नीचे एक **Context frames** control दिखता है: continuation को source के आखिरी कितने frames — picture *और* आवाज़ — दिए जाते हैं, और cross-fade कितना लंबा है। इसका help text दिखाता है कि run कितनी नई सामग्री जोड़ेगा। देखें [LTX-2 से बढ़ाना](/users-guide/video-generation/ltx-2/#extending-with-ltx-2)।
 
 Clip को एक जनरेशन की लंबाई से काफ़ी आगे बढ़ाने के लिए extend को बार-बार चलाएँ — हर output अगले run का initial वीडियो हो सकता है। देखें [लंबे वीडियो बनाना](#making-longer-videos)।
 
-![Clip लोड किए हुए Initial Video सेक्शन: उसका thumbnail और नाम, Remove video, और Start Frame तथा End Frame के thumbnails और मानों के साथ Trim controls।](../assets/video-panel-initial-video.png)
+![Clip लोड किए हुए Initial video सेक्शन: उसका thumbnail और नाम, Remove video, और Start frame तथा End frame के thumbnails और मानों के साथ Trim controls।](../assets/video-panel-initial-video.png)
 
-### Conditioning Clip (सिर्फ़ LTX-2)
+### Conditioning clip (सिर्फ़ LTX-2)
 
 LTX-2 किसी वीडियो में साउंडट्रैक जोड़ने, या किसी साउंडट्रैक में
 वीडियो जोड़ने की सुविधा देता है। ज़्यादा जानकारी के लिए कृपया [LTX-2](../ltx-2#conditioning-clip)
@@ -110,8 +110,8 @@ LTX-2 किसी वीडियो में साउंडट्रैक �
 
 ### Dimensions
 
-* **Aspect Ratio** presets (21:9 से 9:21 तक) text-to-video output तय करते हैं। जैसे ही conditioning मीडिया सेट होता है, **उसका aspect ratio लागू हो जाता है** और preset lock हो जाता है — readout source का नाम बताता है ("from the first frame")।
-* **Target Resolution** उस ratio के भीतर size का स्तर चुनता है:
+* **Aspect ratio** presets (21:9 से 9:21 तक) text-to-video output तय करते हैं। जैसे ही conditioning मीडिया सेट होता है, **उसका aspect ratio लागू हो जाता है** और preset lock हो जाता है — readout source का नाम बताता है ("from the first frame")।
+* **Target resolution** उस ratio के भीतर size का स्तर चुनता है:
   * Wan — **480p** और **720p** (native), **1080p** (training distribution से आगे extrapolated; नरम नतीजों की उम्मीद करें)।
   * MiniMax H3 — **768 highres** (native: छोटा किनारा 768) और **768 lowres** (तेज़ preview: लंबा किनारा 768), साथ में **480p** और **544p** draft presets (लक्षित छोटा किनारा, native area cap के भीतर)।
   * LTX-2 — एक pass में **512p**, **704p** (डिफ़ॉल्ट) और **768p**; **1024p** और **1536p** [two-stage](/users-guide/video-generation/ltx-2/#two-stage-presets) हैं, और काफ़ी धीमे हैं।
@@ -159,7 +159,7 @@ mode को अलग-अलग जगह "Lightning," "Turbo,"  और "Distill
 
 इमेज पैनल की तरह ही, अपने style/subject LoRAs जोड़ें — तीनों families पर, LTX-2 सहित। Compatibility हर family के अनुसार लागू होती है — A14B LoRA, TI2V‑5B पर नहीं चल सकता (tensor shapes अलग हैं), और पैनल उसे चुपचाप हटाने के बजाय यह बताता है।
 
-### Model Components
+### Model components
 
 यहाँ क्या दिखता है, यह model पर निर्भर करता है:
 
@@ -170,7 +170,7 @@ mode को अलग-अलग जगह "Lightning," "Turbo,"  और "Distill
 
 अगर Wan A14B की जोड़ी गलत तरीके से जुड़ी लगती है — उदाहरण के लिए main slot में low-noise tag वाली फ़ाइल — तो पैनल slots के नीचे एक **non-blocking सलाह** दिखाता है, एक-क्लिक वाले **Swap experts** action के साथ। Tags फ़ाइल के नाम के अनुमान से आते हैं और आपकी स्पष्ट wiring हमेशा जीतती है, इसलिए जानबूझकर की गई cross-wiring फिर भी चलती है (backend, जनरेशन के समय वही चेतावनी log करता है)।
 
-![Transformer (Low Noise) slot में high-noise expert के साथ Model Components सेक्शन, और Swap experts बटन के साथ "The filename tags suggest these two experts are swapped" सलाह।](../assets/video-panel-expert-advisory.png)
+![Transformer (Low Noise) slot में high-noise expert के साथ Model components सेक्शन, और Swap experts बटन के साथ "The filename tags suggest these two experts are swapped" सलाह।](../assets/video-panel-expert-advisory.png)
 
 ### Parameters वापस लाना
 
@@ -184,7 +184,7 @@ mode को अलग-अलग जगह "Lightning," "Turbo,"  और "Distill
 
 हर family छोटे clips पर train की गई है — Wan 81 frames (~5 s) पर, H3 345 (~14 s) तक पर, LTX-2 121 (24 fps पर ~5 s) पर। एक जनरेशन में ज़्यादा frames माँगने से temporal positional encoding, distribution से बाहर चली जाती है और सुसंगतता घटती है। लंबा बनाने का तरीका है **extend** करना: एक clip जनरेट करें, फिर उसे बार-बार आगे बढ़ाएँ।
 
-Extension तीनों families पर उपलब्ध है। LTX-2 का extension, picture के साथ-साथ साउंडट्रैक को भी आगे बढ़ाता है; इसके Context Frames control के लिए [LTX-2 से बढ़ाना](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) देखें।
+Extension तीनों families पर उपलब्ध है। LTX-2 का extension, picture के साथ-साथ साउंडट्रैक को भी आगे बढ़ाता है; इसके Context frames control के लिए [LTX-2 से बढ़ाना](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) देखें।
 
 ### Video पैनल से
 
@@ -192,9 +192,9 @@ Extension तीनों families पर उपलब्ध है। LTX-2 क
 
 1. **अपना शुरुआती clip जनरेट करें** (कोई भी mode)।
 
-2. **इसे gallery से Initial Video फ़ील्ड में खींचें।** End Frame slider से कोई भी कमज़ोर आखिरी हिस्सा trim करें — किसी जनरेशन के आखिरी frames कभी-कभी सबसे खराब होते हैं।
+2. **इसे gallery से Initial video फ़ील्ड में खींचें।** **Trim** range का दायाँ सिरा खींचकर कोई भी कमज़ोर आखिरी हिस्सा trim करें — किसी जनरेशन के आखिरी frames कभी-कभी सबसे खराब होते हैं।
 
-3. वैकल्पिक रूप से, continuation कहाँ पहुँचे यह तय करने के लिए एक **Last Frame** इमेज सेट करें।
+3. वैकल्पिक रूप से, continuation कहाँ पहुँचे यह तय करने के लिए एक **Last frame** इमेज सेट करें।
 
 4. **Invoke करें।** पैनल continuation को render करता है और उसे cross-fade के साथ आपके source से जोड़ देता है, और एक जुड़ा हुआ MP4 देता है। MiniMax H3 और LTX-2 पर साउंडट्रैक भी जोड़ के पार ले जाया जाता है।
 
@@ -251,7 +251,7 @@ Extension तीनों families पर उपलब्ध है। LTX-2 क
 
 Wan के लिए, `invokeai.yaml` में `wan_memory_optimization: true` जोड़ें और रीस्टार्ट करें, ताकि `enable_partial_loading` चालू होने पर लगभग 2 GiB resident transformer weights का लक्ष्य रखा जाए, denoise activation memory कम हो, और untiled VAE decode सीधे MP4 में stream हो। इससे जनरेशन काफ़ी धीमी हो सकती है और offload किए गए weights के लिए पर्याप्त system RAM चाहिए।
 
-* **Frame count से पहले resolution घटाएँ।** 1280×720 → 832×480 करने से memory ~2.4× घटती है; H3 पर, Target Resolution को **768 lowres** पर बदलें।
+* **Frame count से पहले resolution घटाएँ।** 1280×720 → 832×480 करने से memory ~2.4× घटती है; H3 पर, Target resolution को **768 lowres** पर बदलें।
 * **A14B से पहले TI2V-5B।** 832×480 पर TI2V-5B Q4_K_M का peak लगभग ~6–8 GB है, जबकि A14B Q4_K_M का ~12–14 GB।
 * ***Reference image encoder* step पर OOM** आमतौर पर पिछले run से allocator fragmentation के कारण होता है। server रीस्टार्ट करें और फिर कोशिश करें; अगर यह बार-बार दोहराया जा सके, तो issue दर्ज करें।
 
@@ -265,11 +265,11 @@ Wan के लिए, `invokeai.yaml` में `wan_memory_optimization: true` 
 
 ### Invoke बटन disabled है
 
-पैनल enqueue करने से पहले जाँच करता है, और बटन का tooltip हर कारण बताता है: चुने गए model के लिए असमर्थित input combination, कोई गायब ज़रूरी component (Wan single-file mains को एक VAE और encoder या एक component source चाहिए), गलत Wan family को लक्षित करने वाला LoRA, ऐसा conditioning मीडिया जिसके aspect ratio तक H3 नहीं पहुँच सकता (1:4–4:1 से बाहर), two-stage resolution के साथ जोड़ा गया LTX-2 conditioning clip, या ऐसा LTX-2 extension जिसके Context Frames कम से कम Frames के बराबर हों, trim किए गए source की लंबाई से ज़्यादा हों, या source के resolution के लिए बहुत बड़े हों। जो बताया गया है उसे ठीक करें और बटन फिर से सक्रिय हो जाता है।
+पैनल enqueue करने से पहले जाँच करता है, और बटन का tooltip हर कारण बताता है: चुने गए model के लिए असमर्थित input combination, कोई गायब ज़रूरी component (Wan single-file mains को एक VAE और encoder या एक component source चाहिए), गलत Wan family को लक्षित करने वाला LoRA, ऐसा conditioning मीडिया जिसके aspect ratio तक H3 नहीं पहुँच सकता (1:4–4:1 से बाहर), two-stage resolution के साथ जोड़ा गया LTX-2 conditioning clip, या ऐसा LTX-2 extension जिसके Context frames कम से कम Frames के बराबर हों, trim किए गए source की लंबाई से ज़्यादा हों, या source के resolution के लिए बहुत बड़े हों। जो बताया गया है उसे ठीक करें और बटन फिर से सक्रिय हो जाता है।
 
 ### TI2V-5B VAE state-dict load error
 
-अगर decode `size mismatch for ... AutoencoderKLWan` के साथ विफल होता है, तो transformer के लिए **गलत VAE** जुड़ा है: TI2V-5B को 48-channel Wan 2.2 VAE चाहिए, A14B variants को 16-channel Wan 2.1 VAE। पैनल में, Model Components में मेल खाने वाला VAE चुनें (जब model channel counts बताता है, तो selector पहले से compatible channel counts पर filter करता है)।
+अगर decode `size mismatch for ... AutoencoderKLWan` के साथ विफल होता है, तो transformer के लिए **गलत VAE** जुड़ा है: TI2V-5B को 48-channel Wan 2.2 VAE चाहिए, A14B variants को 16-channel Wan 2.1 VAE। पैनल में, Model components में मेल खाने वाला VAE चुनें (जब model channel counts बताता है, तो selector पहले से compatible channel counts पर filter करता है)।
 
 ### Preview इमेज नहीं दिखतीं
 

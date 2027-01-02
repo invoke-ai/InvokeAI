@@ -1,10 +1,11 @@
 import type { DynamicPromptsConfig } from '@features/generation/core/dynamicPrompts';
 import type { DynamicPromptsExpansion } from '@features/generation/ui/useDynamicPrompts';
 
-import { Badge, HStack, Menu, NumberInput, Portal, Stack, Text } from '@chakra-ui/react';
+import { Badge, HStack, Menu, Portal, Stack, Text } from '@chakra-ui/react';
 import {
   createDynamicPromptsSampleSeed,
   describeDynamicPromptsFailure,
+  DYNAMIC_PROMPTS_DEFAULT_MAX_PROMPTS,
   DYNAMIC_PROMPTS_MAX_PROMPTS,
   DYNAMIC_PROMPTS_MIN_PROMPTS,
   sanitizeMaxPrompts,
@@ -18,9 +19,10 @@ import { Field } from '@platform/ui/Field';
 import { MenuContent } from '@platform/ui/Menu';
 import { Row } from '@platform/ui/Row';
 import { Scrollable } from '@platform/ui/Scrollable';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ChevronDownIcon, ShuffleIcon } from 'lucide-react';
-import { useCallback, useId, useMemo } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /** Rendering every row of a 10,000-prompt expansion would cost more than it tells the user. */
@@ -34,6 +36,8 @@ const NO_HOVER_PROPS = { bg: 'transparent' } as const;
 const MENU_POSITIONING = { placement: 'bottom-start' } as const;
 
 export interface DynamicPromptsFieldConfig extends DynamicPromptsConfig {
+  /** The count a reset restores, where the panel starts from another than Generate's. */
+  defaultMaxPrompts?: number;
   /** A fixed seed applies to every image, so per-image sharing has nothing left to decide. */
   isSeedFixed: boolean;
   onChange: (patch: Partial<DynamicPromptsConfig>) => void;
@@ -66,11 +70,12 @@ export const DynamicPromptsPanel = ({
     (event: { value: string }) => onChange({ combinatorial: event.value !== 'random' }),
     [onChange]
   );
-  const handleMaxPromptsChange = useCallback(
-    ({ valueAsNumber }: { valueAsNumber: number }) => {
-      if (Number.isFinite(valueAsNumber)) {
-        onChange({ maxPrompts: sanitizeMaxPrompts(valueAsNumber) });
-      }
+  // Every new maximum asks the server to expand again, so a drag commits once, at its end.
+  const [liveMaxPrompts, setLiveMaxPrompts] = useState<number | null>(null);
+  const handleMaxPromptsEnd = useCallback(
+    (maxPrompts: number) => {
+      setLiveMaxPrompts(null);
+      onChange({ maxPrompts: sanitizeMaxPrompts(maxPrompts) });
     },
     [onChange]
   );
@@ -112,7 +117,7 @@ export const DynamicPromptsPanel = ({
 
   if (!config.enabled) {
     return (
-      <Stack gap="2.5">
+      <Stack gap="2.5" pb="3" px="3">
         <PromptPanelHeader label={t('widgets.generate.dynamicPrompts.title')} />
         {enabledSwitch}
       </Stack>
@@ -120,7 +125,7 @@ export const DynamicPromptsPanel = ({
   }
 
   return (
-    <Stack gap="2.5">
+    <Stack gap="2.5" pb="3" px="3">
       <PromptPanelHeader label={t('widgets.generate.dynamicPrompts.title')}>
         {/* Use a literal multiplication sign and tabular figures. */}
         <Badge
@@ -179,31 +184,30 @@ export const DynamicPromptsPanel = ({
             </Portal>
           </Menu.Root>
         </Field>
-        {/* Fixed width and no shrink: the mode field takes the slack instead. */}
-        <Field flex="0 0 auto" label={maxPromptsLabel} w="6.5rem">
-          <NumberInput.Root
-            allowMouseWheel
-            max={DYNAMIC_PROMPTS_MAX_PROMPTS}
-            min={DYNAMIC_PROMPTS_MIN_PROMPTS}
-            value={String(config.maxPrompts)}
-            onValueChange={handleMaxPromptsChange}
-          >
-            <NumberInput.Control />
-            <NumberInput.Input paddingStart="2" />
-          </NumberInput.Root>
-        </Field>
-        {/* Always rendered, merely hidden, so switching modes cannot reflow the row. */}
-        <Tooltip content={t('widgets.generate.dynamicPrompts.shuffle')}>
-          <IconButton
-            aria-label={t('widgets.generate.dynamicPrompts.shuffle')}
-            variant="ghost"
-            visibility={config.combinatorial ? 'hidden' : 'visible'}
-            onClick={handleShuffle}
-          >
-            <ShuffleIcon />
-          </IconButton>
-        </Tooltip>
+        {config.combinatorial ? null : (
+          <Tooltip content={t('widgets.generate.dynamicPrompts.shuffle')}>
+            <IconButton
+              aria-label={t('widgets.generate.dynamicPrompts.shuffle')}
+              variant="ghost"
+              onClick={handleShuffle}
+            >
+              <ShuffleIcon />
+            </IconButton>
+          </Tooltip>
+        )}
       </HStack>
+
+      <ScrubberField
+        defaultValue={config.defaultMaxPrompts ?? DYNAMIC_PROMPTS_DEFAULT_MAX_PROMPTS}
+        label={maxPromptsLabel}
+        max={DYNAMIC_PROMPTS_MAX_PROMPTS}
+        min={DYNAMIC_PROMPTS_MIN_PROMPTS}
+        scale="log"
+        step={1}
+        value={liveMaxPrompts ?? config.maxPrompts}
+        onChange={setLiveMaxPrompts}
+        onChangeEnd={handleMaxPromptsEnd}
+      />
 
       {config.combinatorial ? null : (
         <GenerateToggleSwitch

@@ -203,6 +203,8 @@ export interface CanvasInteractionState {
   layerQuickSwitch: LayerQuickSwitchState;
   marqueeOptions: MarqueeToolOptions;
   layerPixelEpoch: number;
+  /** Paints the fixed neutral checker instead of the theme's `checkerColors`. */
+  neutralSurround: boolean;
   /** Advances after the engine reacted to the document change. */
   documentEpoch: number;
   ruleOfThirds: boolean;
@@ -242,6 +244,7 @@ export type CanvasWritableInteractionKey = Extract<
   | 'lassoOptions'
   | 'layerQuickSwitch'
   | 'marqueeOptions'
+  | 'neutralSurround'
   | 'ruleOfThirds'
   | 'scrollInput'
   | 'shapeOptions'
@@ -282,9 +285,13 @@ export interface CanvasCoreStoreCapability {
 /** Owner of a key as the host's focus judge decides; `companion` acts on this canvas's layers. */
 export type CanvasKeyOwner = 'surface' | 'companion' | 'elsewhere';
 
+export type CanvasPaintReadoutOption = 'hardness' | 'opacity' | 'size';
+
 export interface CanvasSurfaceAttachOptions {
   /** Asked only on keydown, after the pipeline's own refusals; without it ownership comes from focus alone. */
   readonly resolveKeyOwner?: (event: KeyboardEvent) => CanvasKeyOwner;
+  /** Words the readout by the cursor; without it none is drawn. Opacity and hardness are 0–1, size is in pixels. */
+  readonly formatPaintReadout?: (option: CanvasPaintReadoutOption, value: number) => string;
 }
 
 export interface CanvasSurfaceCapability {
@@ -906,7 +913,7 @@ export { CanvasImageMissingError, type ImageResolver } from './render/rasterizer
 export type { Rect, SelectionOp, ToolId, Vec2 } from './types';
 export { adjustmentsKey, buildCurveLut, isIdentityAdjustments } from './render/adjustments';
 export { isAdjustmentRefusal, type AdjustmentRefusal, type AdjustmentRefusalReason } from './render/exactAdjustments';
-export { DEFAULT_CHECKER_COLORS } from './render/compositor';
+export { DEFAULT_CHECKER_COLORS, NEUTRAL_SURROUND_CHECKER_COLORS } from './render/compositor';
 export {
   getBaseRasterContentBounds,
   getCompositeLayerBounds,

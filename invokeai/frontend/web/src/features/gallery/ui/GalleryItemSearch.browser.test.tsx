@@ -15,6 +15,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import type { GalleryModelInstallStep, GalleryModelInstallStepProps } from './GalleryUiContext';
 import type { GalleryWidgetContextValue } from './GalleryWidgetContext';
 
 import { GalleryItemSearch, SEMANTIC_SEARCH_COMMIT_DEBOUNCE_MS } from './GalleryItemSearch';
@@ -42,9 +43,16 @@ let root: Root | null = null;
 let queryClient: QueryClient | null = null;
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const notificationsAdd = vi.fn();
 const noop = vi.fn();
 const NoopProvider = ({ children }: { children: ReactNode }) => children;
+const openAddModelsSearch = vi.fn();
+let installStepKind: GalleryModelInstallStep['kind'] = 'install';
+const ModelInstallStep = ({ children, modelName }: GalleryModelInstallStepProps) =>
+  children(
+    installStepKind === 'install'
+      ? { kind: 'install', open: () => openAddModelsSearch(modelName) }
+      : { kind: installStepKind }
+  );
 const adapter: GalleryUiAdapter = {
   ItemActionsProvider: NoopProvider,
   ImageContextMenu: () => null,
@@ -74,11 +82,12 @@ const adapter: GalleryUiAdapter = {
   galleryValues: resolvedValues(),
   getItemLabel: () => Promise.resolve(null),
   liveFollowEnabled: false,
+  ModelInstallStep,
   progressSessions: [],
   pinnedProgressSessionId: null,
   followedProgressSessionId: null,
   followProgressSession: noop,
-  notifications: { add: notificationsAdd, reportError: noop },
+  notifications: { add: noop, reportError: noop },
   openItemContextMenu: noop,
   projectId: 'project-1',
   projectName: 'Project',
@@ -220,7 +229,8 @@ beforeEach(() => {
   root = createRoot(host);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   Object.values(actions).forEach((action) => action.mockClear());
-  notificationsAdd.mockClear();
+  openAddModelsSearch.mockClear();
+  installStepKind = 'install';
   mocks.fetchImageIndexAvailability.mockReset();
 });
 
@@ -290,7 +300,6 @@ describe('GalleryItemSearch semantic filters', () => {
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(input.value.length - 1);
     expect(input.selectionEnd).toBe(input.selectionStart);
-    expect(notificationsAdd).not.toHaveBeenCalled();
 
     await typeInto('from:7d semantic:"red fox"');
     await act(() => getSemanticButton()?.click());
@@ -298,21 +307,13 @@ describe('GalleryItemSearch semantic filters', () => {
     expect(input.value).toBe('from:7d semantic:"red fox"');
   });
 
-  it('explains a missing model with the button and under the field, and still permits a search', async () => {
+  it('explains a missing model under a typed filter', async () => {
     await renderSearch({}, { modelName: 'DFN2B-CLIP', state: 'model_missing' });
-    await act(() => getSemanticButton()?.click());
+    await typeInto('semantic:dog');
 
-    expect(notificationsAdd).toHaveBeenCalledWith({
-      kind: 'info',
-      message: 'widgets.gallery.semanticSearchInstallModel:DFN2B-CLIP',
-      title: 'widgets.gallery.semanticSearchModelMissingTitle',
-    });
     const hint = host?.querySelector('[role="status"]');
     expect(hint?.textContent).toBe('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP');
     expect(getInput().getAttribute('aria-describedby')).toBe(hint?.id);
-    await typeInto('semantic:dog');
-    await act(() => getInput().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
-    expect(actions.commitSemanticSearch).toHaveBeenCalledWith('semantic:dog');
   });
 
   it('keeps mixed input live and commits the entire search only after the typing pause', async () => {
@@ -436,6 +437,77 @@ describe('GalleryItemSearch semantic filters', () => {
       expect(getInput().value).toBe('semantic:dog');
     }
   );
+});
+
+describe('GalleryItemSearch without the index model', () => {
+  const MISSING: ImageIndexAvailability = { modelName: 'DFN2B-CLIP', state: 'model_missing' };
+  const popoverText = () =>
+    document.querySelector('[data-scope="popover"][data-part="content"][data-state="open"]')?.textContent ?? '';
+
+  it('stays focusable without adding a filter, and opens Add Models on the model from its note', async () => {
+    await renderSearch({}, MISSING);
+    const button = getSemanticButton();
+
+    expect(button?.getAttribute('aria-disabled')).toBe('true');
+
+    button?.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(getInput().value).toBe('');
+    await vi.waitFor(() => expect(popoverText()).toContain('widgets.gallery.semanticSearchModelMissing:DFN2B-CLIP'));
+
+    await page.getByRole('button', { name: 'widgets.gallery.semanticSearchOpenAddModels' }).click();
+
+    expect(openAddModelsSearch).toHaveBeenCalledExactlyOnceWith('DFN2B-CLIP');
+  });
+
+  it.each<{ kind: Exclude<GalleryModelInstallStep['kind'], 'install'>; note: string }>([
+    { kind: 'ask-admin', note: 'widgets.gallery.semanticSearchModelAskAdmin' },
+    { kind: 'installing', note: 'widgets.gallery.semanticSearchModelInstalling' },
+  ])('says what to do next when the step is $kind', async ({ kind, note }) => {
+    installStepKind = kind;
+    await renderSearch({}, MISSING);
+
+    await act(() => getSemanticButton()?.click());
+
+    await vi.waitFor(() => expect(popoverText()).toContain(note));
+    expect(popoverText()).not.toContain('widgets.gallery.semanticSearchOpenAddModels');
+  });
+
+  it('keeps focus on the same button when the model arrives with its note open, and then adds the filter', async () => {
+    await renderSearch({}, MISSING);
+    const button = getSemanticButton();
+
+    button?.focus();
+    await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(popoverText()).not.toBe(''));
+
+    mocks.fetchImageIndexAvailability.mockResolvedValue({ modelName: null, state: 'ready' });
+    await act(() => queryClient?.refetchQueries());
+    await vi.waitFor(() => expect(button?.hasAttribute('aria-disabled')).toBe(false));
+
+    expect(getSemanticButton()).toBe(button);
+    expect(popoverText()).toBe('');
+    // Focus was in the note; the popover hands it back on the next frame.
+    await vi.waitFor(() => expect(document.activeElement).toBe(button));
+
+    await userEvent.keyboard('{Enter}');
+
+    expect(getInput().value).toBe('semantic:""');
+  });
+
+  it.each([
+    { availability: { modelName: null, state: 'ready' } as const, searches: true },
+    { availability: MISSING, searches: false },
+  ])('searches by a dropped file only with the model ($availability.state)', async ({ availability, searches }) => {
+    await renderSearch({}, availability);
+    const transfer = new DataTransfer();
+
+    transfer.items.add(new File(['x'], 'ref.png', { type: 'image/png' }));
+    await act(() => getInput().dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer })));
+
+    expect(actions.setSemanticImageQuery.mock.calls.length > 0).toBe(searches);
+  });
 });
 
 describe('GalleryItemSearch scope', () => {

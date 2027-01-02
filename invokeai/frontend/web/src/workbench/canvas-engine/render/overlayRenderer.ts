@@ -19,10 +19,11 @@ import { drawPolylineVertices, SHAPE_PREVIEW_COLOR, SHAPE_PREVIEW_DASH } from '.
 
 export const MIN_GRID_SPACING_PX = 8;
 
-const BBOX_COLOR = '#3b82f6';
+/** Neutral in every theme, between its casings: the frame marks where generation lands, not a selection. */
+const BBOX_COLOR = '#737373';
 const BBOX_DASH: readonly number[] = [4, 4];
-/** Accent hairline cased navy outside and white inside, so some band of every dash keeps about 3.8:1 contrast. */
-const BBOX_CASING_OUTSIDE = '#172554';
+/** Cased near-black outside and white inside, so some band of every dash keeps about 4.4:1 contrast. */
+const BBOX_CASING_OUTSIDE = '#0a0a0a';
 const BBOX_CASING_INSIDE = '#ffffff';
 /** CSS px; each edge fits a whole odd number of dashes and gaps, dashes at both corners. */
 const BBOX_FRAME_DASH_PX = 4;
@@ -58,8 +59,13 @@ const COLOR_LOUPE_DIAMETER_PX = 120;
 /** Each magnified pixel spans at least this many CSS pixels, and twice the canvas zoom. */
 const COLOR_LOUPE_MIN_CELL_PX = 8;
 const COLOR_LOUPE_RING = '#d4d4d4';
-const COLOR_LOUPE_LABEL_FONT = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-const COLOR_LOUPE_LABEL_FILL = 'rgba(0, 0, 0, 0.72)';
+const LABEL_FONT = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+const LABEL_FILL = 'rgba(0, 0, 0, 0.72)';
+const LABEL_HEIGHT_PX = 18;
+const LABEL_EDGE_MARGIN_PX = 4;
+/** The label sits outside a ring up to this radius and inside a larger one. */
+const LABEL_RING_MAX_PX = 60;
+const LABEL_GAP_PX = 8;
 
 /** Odd, so the sampled pixel sits at the center, with at least a one-pixel ring around the averaged square. */
 export const colorLoupePixels = (zoom: number, sampleSize = 1): number => {
@@ -75,6 +81,13 @@ export interface ColorLoupeOverlay {
   color: RgbaSample | null;
   sampleSize: number;
   checker: RasterSurface;
+}
+
+/** Text by the pointer, in CSS pixels. */
+export interface CursorLabelOverlay {
+  point: Vec2;
+  ringRadius: number;
+  text: string;
 }
 
 export interface RectShapePreview {
@@ -98,11 +111,14 @@ export interface OverlayState {
   bboxOverlay?: boolean;
   /** The theme's canvas surround, resolved by the widget. */
   bboxOverlayColor?: string;
+  /** Grid and rule-of-thirds lines, when the surround would hide the default mid-gray. */
+  gridColor?: string;
   ruleOfThirds?: boolean;
   showGrid?: boolean;
   gridSize?: number;
   cursor?: OverlayCursor | null;
   colorLoupe?: ColorLoupeOverlay | null;
+  cursorLabel?: CursorLabelOverlay | null;
   /** Four document-space content corners. */
   layerOutline?: readonly Vec2[] | null;
   transformFrame?: TransformFrameOverlay | null;
@@ -175,7 +191,7 @@ const drawGrid = (ctx: Ctx, state: OverlayState): void => {
   const bottom = Math.ceil(Math.max(...ys) / gridSize) * gridSize;
 
   ctx.save();
-  ctx.strokeStyle = GRID_COLOR;
+  ctx.strokeStyle = state.gridColor ?? GRID_COLOR;
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
   ctx.beginPath();
@@ -225,6 +241,51 @@ const strokeOutlined = (ctx: Ctx, light: string, lightWidth: number): void => {
   ctx.stroke();
 };
 
+const measureLabel = (ctx: Ctx, text: string): number => {
+  ctx.font = LABEL_FONT;
+  return ctx.measureText(text).width + 12;
+};
+
+/** A dark pill with light text, legible over any pixels. */
+const drawLabel = (ctx: Ctx, text: string, width: number, x: number, y: number): void => {
+  const end = LABEL_HEIGHT_PX / 2;
+  ctx.font = LABEL_FONT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  ctx.arc(x - width / 2 + end, y, end, Math.PI / 2, (Math.PI * 3) / 2);
+  ctx.arc(x + width / 2 - end, y, end, -Math.PI / 2, Math.PI / 2);
+  ctx.closePath();
+  ctx.fillStyle = LABEL_FILL;
+  ctx.fill();
+  ctx.fillStyle = CURSOR_LIGHT;
+  ctx.fillText(text, x, y);
+};
+
+/** Below the pointer, or above it at the bottom edge; always inside the viewport. */
+const drawCursorLabel = (ctx: Ctx, state: OverlayState): void => {
+  const label = state.cursorLabel;
+  if (!label) {
+    return;
+  }
+  ctx.save();
+  const width = measureLabel(ctx, label.text);
+  const ring = label.ringRadius <= LABEL_RING_MAX_PX ? label.ringRadius : 0;
+  const offset = Math.max(ring, 12) + LABEL_GAP_PX + LABEL_HEIGHT_PX / 2;
+  const insetX = width / 2 + LABEL_EDGE_MARGIN_PX;
+  const insetY = LABEL_HEIGHT_PX / 2 + LABEL_EDGE_MARGIN_PX;
+  const maxY = state.viewportSize.height - insetY;
+  const y = label.point.y + offset <= maxY ? label.point.y + offset : label.point.y - offset;
+  drawLabel(
+    ctx,
+    label.text,
+    width,
+    Math.round(Math.max(insetX, Math.min(state.viewportSize.width - insetX, label.point.x))),
+    Math.round(Math.max(insetY, Math.min(maxY, y)))
+  );
+  ctx.restore();
+};
+
 /** The picker hides the system cursor, so the averaged center square is boxed as the target. */
 const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
   const loupe = state.colorLoupe;
@@ -262,21 +323,7 @@ const drawColorLoupe = (ctx: Ctx, state: OverlayState): void => {
 
   if (loupe.color) {
     const label = `${loupe.color.r} ${loupe.color.g} ${loupe.color.b}`;
-    ctx.font = COLOR_LOUPE_LABEL_FONT;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const width = ctx.measureText(label).width + 12;
-    const height = 18;
-    const labelY = center.y + box / 2 + 12 + height / 2;
-    const end = height / 2;
-    ctx.beginPath();
-    ctx.arc(center.x - width / 2 + end, labelY, end, Math.PI / 2, (Math.PI * 3) / 2);
-    ctx.arc(center.x + width / 2 - end, labelY, end, -Math.PI / 2, Math.PI / 2);
-    ctx.closePath();
-    ctx.fillStyle = COLOR_LOUPE_LABEL_FILL;
-    ctx.fill();
-    ctx.fillStyle = CURSOR_LIGHT;
-    ctx.fillText(label, center.x, labelY);
+    drawLabel(ctx, label, measureLabel(ctx, label), center.x, center.y + box / 2 + 12 + LABEL_HEIGHT_PX / 2);
   }
   ctx.restore();
 };
@@ -541,7 +588,7 @@ const drawRuleOfThirds = (ctx: Ctx, state: OverlayState): void => {
   const r = transformBounds(state.view, state.bbox);
   ctx.save();
   ctx.setLineDash([]);
-  ctx.strokeStyle = GRID_COLOR;
+  ctx.strokeStyle = state.gridColor ?? GRID_COLOR;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 1; i <= 2; i++) {
@@ -755,6 +802,7 @@ export const renderOverlay = (
   drawGradientPreview(ctx, state);
   drawCursor(ctx, state);
   drawColorLoupe(ctx, state);
+  drawCursorLabel(ctx, state);
 
   ctx.restore();
 };

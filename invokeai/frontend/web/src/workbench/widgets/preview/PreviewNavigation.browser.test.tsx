@@ -133,7 +133,12 @@ const mocks = vi.hoisted(() => {
     extensions: null as unknown as ExtensionRegistry,
     project: {
       id: 'project-1',
-      widgetRegions: { center: { activeInstanceId: 'preview-instance', instanceIds: ['preview-instance'] } },
+      widgetRegions: {
+        bottom: { activeInstanceId: '', instanceIds: [] },
+        center: { activeInstanceId: 'preview-instance', instanceIds: ['preview-instance'] },
+        left: { activeInstanceId: '', instanceIds: [] },
+        right: { activeInstanceId: '', instanceIds: [] },
+      },
       queue: { items: [] as unknown[] },
       settings: { antialiasProgressImages: false, viewerAutoSwitch: 'off' },
       widgetInstances: {
@@ -151,7 +156,13 @@ const mocks = vi.hoisted(() => {
         'preview-instance': { id: 'preview-instance', typeId: 'preview' },
       },
     },
-    galleryItemFilters: [] as Array<{ boardId: string; mediaKind?: string; starred?: boolean }>,
+    galleryItemFilters: [] as Array<{
+      boardId: string;
+      mediaKind?: string;
+      semanticQuery?: unknown;
+      starred?: boolean;
+    }>,
+    isRankingHeld: false,
     galleryStripFetches: [] as Array<{ boardId: string; starred?: boolean }>,
     galleryStripItems: [] as Array<GalleryImageItem | GalleryVideoItem>,
     galleryItemPageOffsets: [] as number[],
@@ -302,6 +313,12 @@ vi.mock('@features/gallery/queries', () => ({
   galleryBoardExists: () => Promise.resolve(true),
   galleryBoardsOptions: () => ({ queryFn: () => [], queryKey: ['test-boards'], staleTime: Infinity }),
   getGalleryListingBoardsQuery: () => ({}),
+  galleryRankingHoldOptions: () => ({
+    enabled: false,
+    initialData: mocks.isRankingHeld,
+    queryFn: () => mocks.isRankingHeld,
+    queryKey: ['test-ranking-hold'],
+  }),
   galleryStarredStripOptions: (query: { boardId: string; starred?: boolean }) => ({
     queryFn: () => {
       mocks.galleryStripFetches.push(query);
@@ -870,6 +887,7 @@ beforeEach(() => {
   };
   mocks.project.widgetInstances.gallery.state.values.selectedImageName = 'newest';
   mocks.galleryItemFilters.length = 0;
+  mocks.isRankingHeld = false;
   mocks.galleryStripFetches.length = 0;
   mocks.galleryStripItems = [];
   mocks.galleryItemPageOffsets.length = 0;
@@ -1250,6 +1268,15 @@ describe('preview keyboard navigation boundary', () => {
     expect(signal.aborted).toBe(true);
     expect(mocks.commands.gallery.selectItem).not.toHaveBeenCalled();
     accountLifecycle.invalidate();
+  });
+
+  it.each([true, false])('navigates a ranking only while the index can rank (held: %s)', async (isHeld) => {
+    mocks.isRankingHeld = isHeld;
+    setGalleryValues({ semanticImageQuery: { imageName: 'ref.png', kind: 'image' } });
+    await render();
+
+    expect(mocks.galleryItemFilters.length).toBeGreaterThan(0);
+    expect(mocks.galleryItemFilters.some((query) => query.semanticQuery !== undefined)).toBe(!isHeld);
   });
 
   it('walks the starred strip into the unstarred listing and back, as the grid lays them out', async () => {

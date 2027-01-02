@@ -22,7 +22,12 @@ import {
   listSemanticGalleryItemNames,
   searchGallerySemantic,
 } from './backend';
-import { canonicalizeGalleryItemsFilter, galleryItemNamesOptions, type GalleryItemsFilter } from './queries';
+import {
+  canonicalizeGalleryItemsFilter,
+  galleryItemNamesOptions,
+  imageIndexAvailabilityOptions,
+  type GalleryItemsFilter,
+} from './queries';
 
 const backendImage = (name: string) => ({
   created_at: '2026-08-02',
@@ -139,6 +144,7 @@ describe('semantic search scope', () => {
 
   it('sends metadata, both bounds and starred-only to the ranking endpoint before its limit', async () => {
     const client = new QueryClient();
+    client.setQueryData(imageIndexAvailabilityOptions().queryKey, { modelName: null, state: 'ready' });
     const filter: GalleryItemsFilter = {
       boardId: 'board-a',
       createdFrom: '2026-07-03',

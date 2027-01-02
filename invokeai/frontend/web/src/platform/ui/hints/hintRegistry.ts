@@ -1,44 +1,32 @@
-import type { HoverCard } from '@chakra-ui/react';
-
-type HintPlacement = NonNullable<NonNullable<HoverCard.RootProps['positioning']>['placement']>;
-
 interface HintDefinition {
-  /** Support article opened by the card's "Learn more" link. */
+  /** Page opened by the card's "Learn more" link. */
   href?: string;
-  /** Override DEFAULT_HINT_PLACEMENT when the card would cover its own control. */
-  placement?: HintPlacement;
 }
-
-/** Cards sit beside the panel (see `FeatureHint`'s anchor) rather than over the control they explain. */
-export const DEFAULT_HINT_PLACEMENT: HintPlacement = 'right';
-
-const SUPPORT_ADVANCED_SETTINGS = 'https://support.invoke.ai/support/solutions/articles/151000178161-advanced-settings';
-const SUPPORT_CONCEPTS = 'https://support.invoke.ai/support/solutions/articles/151000159072';
 
 /** Keep prose in hints.* and non-translatable metadata here; tests enforce registry/catalog parity. */
 export const FEATURE_HINTS = {
-  cfgRescale: { href: SUPPORT_ADVANCED_SETTINGS },
+  cfgRescale: {},
   cfgScale: { href: 'https://www.youtube.com/watch?v=1OeHEJrsTpI' },
   clipEmbed: {},
-  clipSkip: { href: SUPPORT_ADVANCED_SETTINGS },
+  clipSkip: {},
   colorCompensation: {},
-  concepts: { href: SUPPORT_CONCEPTS },
+  concepts: {},
   conditioningRebalance: {},
   conditioningRebalanceGain: {},
   creativity: {},
-  denoisingStrength: {
-    href: 'https://support.invoke.ai/support/solutions/articles/151000094998-image-to-image',
-  },
+  denoisingStrength: {},
   dypePreset: { href: 'https://github.com/guyyariv/DyPE' },
   encoderQuantization: {},
+  flux3PromptUpsampler: {},
   guidance: {},
   height: {},
   hidiffusion: { href: 'https://github.com/megvii-research/HiDiffusion' },
-  hidiffusionRauNet: { href: 'https://github.com/megvii-research/HiDiffusion' },
   hidiffusionRatiosAuto: { href: 'https://github.com/megvii-research/HiDiffusion' },
+  hidiffusionRauNet: { href: 'https://github.com/megvii-research/HiDiffusion' },
   hidiffusionT1Ratio: { href: 'https://github.com/megvii-research/HiDiffusion' },
   hidiffusionT2Ratio: { href: 'https://github.com/megvii-research/HiDiffusion' },
   hidiffusionWindowAttn: { href: 'https://github.com/megvii-research/HiDiffusion' },
+  ideogram4Mu: {},
   imageInfluence: {},
   krea2ReferenceKvCache: {},
   krea2ReferenceMode: {},
@@ -47,25 +35,18 @@ export const FEATURE_HINTS = {
   layerStackRaster: {},
   layerStackRegionalGuidance: {},
   layerStackVector: {},
-  loraWeight: {
-    href: 'https://support.invoke.ai/support/solutions/articles/151000159072-concepts-low-rank-adaptations-loras-',
-  },
+  loraWeight: {},
   mistralEncoder: {},
-  model: {
-    href: 'https://support.invoke.ai/support/solutions/articles/151000096601-what-is-a-model-which-should-i-use-',
-  },
+  model: {},
+  mossImageSkipLayers: {},
   negativePrompt: {},
   pidMode: { href: 'https://github.com/nv-tlabs/PiD' },
-  positivePrompt: {
-    href: 'https://support.invoke.ai/support/solutions/articles/151000096606-tips-on-crafting-prompts',
-  },
+  positivePrompt: {},
   qwen35Encoder: {},
   qwen3Encoder: {},
   qwen3VlEncoder: {},
   qwenVlEncoder: {},
-  referenceImage: {
-    href: 'https://support.invoke.ai/support/solutions/articles/151000159340-global-and-regional-reference-images-ip-adapters-',
-  },
+  referenceImage: {},
   referenceImageStrength: {},
   referenceImageWeight: {},
   refinerAestheticScore: {},
@@ -75,26 +56,29 @@ export const FEATURE_HINTS = {
   refinerStart: {},
   refinerSteps: {},
   scheduler: { href: 'https://www.youtube.com/watch?v=1OeHEJrsTpI' },
-  seamlessTiling: { href: SUPPORT_ADVANCED_SETTINGS },
-  seed: {
-    href: 'https://support.invoke.ai/support/solutions/articles/151000096684-what-is-a-seed-how-do-i-use-it-to-recreate-the-same-image-',
-  },
+  seamlessTiling: {},
+  seed: {},
   seedVariance: {},
   seedVarianceRandomize: {},
   seedVarianceStrength: {},
-  stepRange: { href: 'https://support.invoke.ai/support/solutions/articles/151000178148' },
+  stepRange: {},
   steps: {},
   structure: {},
   styleStrength: {},
   t5Encoder: {},
-  tileControlNet: { href: 'https://support.invoke.ai/support/solutions/articles/151000105880' },
+  tileControlNet: {},
   tileOverlap: {},
   tileSize: {},
   timestepShift: {},
   upscaleModel: {},
   upscaleScale: {},
-  vae: { href: SUPPORT_ADVANCED_SETTINGS },
-  vaePrecision: { href: SUPPORT_ADVANCED_SETTINGS },
+  vae: {},
+  vaePrecision: {},
+  videoHybridStartBlock: {},
+  videoModality: {},
+  videoReferences: {},
+  videoStg: {},
+  videoTargetResolution: {},
   width: {},
 } as const satisfies Record<string, HintDefinition>;
 

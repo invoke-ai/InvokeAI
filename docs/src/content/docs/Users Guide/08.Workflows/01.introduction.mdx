@@ -65,7 +65,7 @@ Hover over a numbered circle, or tap it on a touchscreen, for a short descriptio
 
 ### The essentials
 
-* **Add a node** by pressing **Shift+A** or **Space** in the editor, or with the **+** button in its header, then search for it by name.
+* **Add a node** by pressing **Shift+A** in the editor, or with the **+** button in its header, then search for it by name.
 * **Connect nodes** by dragging from an output on the right of one node to an input on the left of another.
 * **Choose which images are kept.** Only nodes with **Save to Gallery** checked, at the bottom of image nodes, send their images to the Gallery.
 * **Switch workflows** from the workflow's name in the editor's header: its menu lists the project's workflows. **New workflow** at the bottom of that menu adds a blank one, and **Workflow library…** opens the **Workflows** library to manage them.
@@ -76,7 +76,7 @@ The [Workflow Editor Reference](/users-guide/workflows/editor-reference/) covers
 
 The Generate panel can make a picture of a fox, but it cannot then cut the fox out and place it on a photo of your choice. This walkthrough builds a workflow that does both: it generates a subject with SDXL on a plain white background, then uses the **Image Compositor** node to remove the white and composite the subject onto a background image. Finally, it gives the workflow a simple form.
 
-You need an SDXL model and an SDXL VAE, such as the *sdxl-vae-fp16-fix* starter model, installed from the Model Manager, and a background image in the Gallery.
+You need an SDXL model and an SDXL VAE, such as the *sdxl-vae-fp16-fix* starter model, installed from the Models page, and a background image in the Gallery.
 
 ### 1. Start from the SDXL text-to-image workflow
 
@@ -98,7 +98,7 @@ This workflow already contains the SDXL text-to-image chain: the model loader, p
 
 <Steps>
 
-1. Press **Space** and type *compositor*, then click **Image Compositor** to add it. Drag it to the right of **Latents to Image**.
+1. Press **Shift+A** and type *compositor*, then click **Image Compositor** to add it. Drag it to the right of **Latents to Image**.
 
 2. Connect the **Image** output of **Latents to Image** to the **Image Subject** input of **Image Compositor**.
 
@@ -151,7 +151,7 @@ To add a setting to the form, point at its row in the node (or move keyboard foc
 
 </Steps>
 
-<Image src={formEdit} alt="The Workflow panel in Edit mode, with the Form tab listing the settings added to the form as cards and the Node Inspector below." width={380} />
+<Image src={formEdit} alt="The Workflow panel in Edit mode, with the Form tab listing the settings added to the form as cards and the Node inspector below." width={380} />
 
 In **View**, the form works like any generation panel: change the prompt or the background and press **Invoke**. The form is part of the workflow, so it is saved with it, exported with it, and shown to anyone who opens your workflow.
 

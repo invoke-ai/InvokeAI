@@ -13,6 +13,8 @@ import {
   closeWidgetPlacement,
   cycleRegionWidget,
   dockFloatingPlacement,
+  isWidgetTypeShown,
+  isWorkflowEditorShown,
   openWidgetPlacement,
   revealPlacedWidget,
   revealWidgetPlacement,
@@ -381,5 +383,37 @@ describe('revealPlacedWidget', () => {
     expect(result).toEqual({ kind: 'docked', region: 'right' });
     expect(regions.right.activeInstanceId).toBe('preview');
     expect(regions.center).toBe(getActiveProject(edit).widgetRegions.center);
+  });
+});
+
+describe('isWidgetTypeShown', () => {
+  it('counts a docked widget only while nothing hides it', () => {
+    const initial = createInitialWorkbenchState();
+    const isGalleryShown = (state: WorkbenchState) => isWidgetTypeShown(getActiveProject(state), 'gallery');
+    const behindTab = workbenchReducer(initial, { region: 'right', type: 'selectRegionWidget', widgetId: 'queue' });
+    const collapsed = workbenchReducer(initial, {
+      isCollapsed: true,
+      region: 'right',
+      type: 'setRegionWidgetCollapsed',
+    });
+    const underMaximized = workbenchReducer(
+      workbenchReducer(initial, { instanceId: 'image-map', type: 'floatWidget' }),
+      {
+        instanceId: 'image-map',
+        mode: 'maximized',
+        type: 'setFloatingWidgetMode',
+      }
+    );
+
+    expect([initial, behindTab, collapsed, underMaximized].map(isGalleryShown)).toEqual([true, false, false, false]);
+  });
+
+  it('counts the workflow editor only in the center, not the form at a side', () => {
+    const [workflow, compose] = ['automate', 'compose'].map((presetId) =>
+      getActiveProject(workbenchReducer(createInitialWorkbenchState(), { presetId, type: 'applyPreset' }))
+    );
+
+    expect(isWorkflowEditorShown(workflow!)).toBe(true);
+    expect(isWorkflowEditorShown(compose!)).toBe(false);
   });
 });

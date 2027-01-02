@@ -167,11 +167,14 @@ export interface ResizeCollapse {
 export interface ResizeHandleProps {
   collapse?: ResizeCollapse;
   label: string;
+  /** A neighbour's outline is drawn over the whole divider, so its own line gives way. */
   lineHidden?: boolean;
   max: number;
   min: number;
   /** The divider line's direction: a vertical divider resizes widths. */
   orientation: 'horizontal' | 'vertical';
+  /** A neighbour's outline runs through the grip, which takes its color. */
+  outlined?: boolean;
   pane: 'after' | 'before';
   /** Receives the live size inline while dragging, so the drag renders without React. */
   paneRef: RefObject<HTMLElement | null>;
@@ -192,6 +195,7 @@ export const ResizeHandle = ({
   max,
   min,
   orientation,
+  outlined = false,
   pane,
   paneRef,
   renderedValue: renderedValueProp,
@@ -323,7 +327,7 @@ export const ResizeHandle = ({
   );
 
   return (
-    <chakra.div css={styles.root} data-line-hidden={lineHidden || undefined}>
+    <chakra.div css={styles.root} data-line-hidden={lineHidden || undefined} data-outlined={outlined || undefined}>
       <chakra.div
         ref={handleRef}
         aria-label={label}

@@ -55,7 +55,7 @@ export const DropZone = ({
       borderWidth={variant === 'overlay' ? '2px' : '1px'}
       boxShadow={isOver && variant === 'overlay' ? '0 0 0 1px {colors.accent.solid}' : undefined}
       color={isOver ? 'fg' : 'fg.muted'}
-      rounded="md"
+      rounded="sm"
       transition={DROP_ZONE_TRANSITION}
       _hover={hoverProps}
       css={zoneCss}

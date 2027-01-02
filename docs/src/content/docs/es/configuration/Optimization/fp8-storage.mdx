@@ -6,7 +6,7 @@ sidebar:
   order: 3
 ---
 
-La opción **Weight Storage** por modelo del Model Manager controla la representación instalada al cargar un modelo compatible. Es independiente de los ajustes globales de cómputo, que determinan cómo se usan los pesos instalados aptos durante el cálculo. La opción habitual, **Default**, mantiene densos los pesos densos y conserva los pesos cuantizados publicados compatibles.
+La opción **Weight Storage** por modelo de la página Models controla la representación instalada al cargar un modelo compatible. Es independiente de los ajustes globales de cómputo, que determinan cómo se usan los pesos instalados aptos durante el cálculo. La opción habitual, **Default**, mantiene densos los pesos densos y conserva los pesos cuantizados publicados compatibles.
 
 En Blackwell u otra GPU compatible con NVFP4, consulta [qué opción NVFP4 elegir](/configuration/optimization/nvfp4-compute/#for-best-results-on-blackwell-or-other-nvfp4-capable-gpus).
 
@@ -187,7 +187,7 @@ inferencia. En una RTX 4090, el transformer FP16 de Wan 2.2 TI2V-5B pasó de 9,5
 por vídeo (512², 20 pasos). El [modo de VRAM baja](/configuration/optimization/low-vram-mode/) también puede transferir
 esas capas reducidas entre la RAM y la VRAM.
 
-Selecciona el modelo en Model Manager, activa **Legacy FP8 storage** en **Default Settings** y pulsa
+Selecciona el modelo en la página Models, activa **Legacy FP8 storage** en **Default Settings** y pulsa
 **Save Defaults**. El cambio se aplica en la siguiente carga. Si el modelo está en uso, InvokeAI espera a que termine
 la generación para retirarlo de la caché.
 

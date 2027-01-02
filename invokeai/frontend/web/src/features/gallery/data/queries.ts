@@ -41,6 +41,7 @@ import {
 import {
   type GalleryItemLocation,
   type GalleryItemNames,
+  type ImageIndexAvailability,
   fetchImageIndexAvailability,
   getGalleryImageMetadata,
   getGalleryImageWorkflow,
@@ -328,10 +329,34 @@ export const fetchGalleryVideoMetadata = (
 ): Promise<GalleryMediaMetadata | null> =>
   fetchFollowingCancellation(owner, () => client.fetchQuery(galleryVideoMetadataOptions(owner, videoName)));
 
+/** Waits for the first availability answer, so a ranking restored at startup stays pending instead of being refused. */
+const assertIndexCanRank = async (client: QueryClient): Promise<void> => {
+  const options = imageIndexAvailabilityOptions();
+
+  const state = client.getQueryState(options.queryKey);
+
+  // A status that was never read settles nothing; the ranking request itself then tells.
+  if (state?.status === 'error' && state.data === undefined) {
+    return;
+  }
+
+  const availability = await client.ensureQueryData(options).catch(() => undefined);
+
+  if (isModelMissing(availability)) {
+    throw new Error('The image index model is not installed.');
+  }
+};
+
 const galleryItemNamesOptionsForOwner = (owner: AccountScope, filter: CanonicalGalleryItemsFilter) =>
   queryOptions({
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ client, signal }) => {
       const requestSignal = AbortSignal.any([signal, owner.signal]);
+
+      if (filter.semantic && filter.semantic.kind !== 'cluster') {
+        await assertIndexCanRank(client);
+        requestSignal.throwIfAborted();
+      }
+
       const result = await (filter.semantic
         ? listSemanticGalleryItemNames({
             boardId: filter.boardId,
@@ -342,6 +367,12 @@ const galleryItemNamesOptionsForOwner = (owner: AccountScope, filter: CanonicalG
             searchTerm: filter.searchTerm,
             starred: filter.starred,
             signal: requestSignal,
+          }).catch((error: unknown) => {
+            // The index cannot search now (its model is missing or being switched); availability is cached for minutes.
+            if (error instanceof ApiError && error.status === 409) {
+              void client.invalidateQueries({ queryKey: galleryKeys.imageIndexAvailability(owner) });
+            }
+            throw error;
           })
         : isDateBoardId(filter.boardId)
           ? listGalleryDateBoardItemNames({ ...filter, signal: requestSignal })
@@ -1103,6 +1134,53 @@ export const imageIndexAvailabilityOptions = () => {
         : false,
     staleTime: IMAGE_INDEX_STALE_MS,
   });
+};
+
+const isModelMissing = (availability: ImageIndexAvailability | undefined): boolean =>
+  availability?.state === 'model_missing';
+
+/** From the last read; false until one answers. */
+export const isImageIndexModelMissing = (client: QueryClient): boolean =>
+  isModelMissing(client.getQueryData(imageIndexAvailabilityOptions().queryKey));
+
+/**
+ * Whether a search by this reference must give way until the index's model arrives; a cluster is a client-held list and
+ * never does. Before the first answer the ranking is only pending (`assertIndexCanRank`), so the grid stays loading.
+ */
+export const galleryRankingHoldOptions = (reference: GallerySemanticReference | null) => {
+  const needsModel = reference !== null && reference.kind !== 'cluster';
+
+  return queryOptions({
+    ...imageIndexAvailabilityOptions(),
+    enabled: needsModel,
+    select: (availability) => needsModel && isModelMissing(availability),
+  });
+};
+
+/**
+ * Calls `onMissing` now and on each later read while the index's model is not installed, and `onArrived` once the index
+ * is ready after that; fetches and polls as a view would.
+ */
+export const subscribeImageIndexModel = (
+  client: QueryClient,
+  { onArrived, onMissing }: { onArrived: () => void; onMissing: () => void }
+): (() => void) => {
+  const observer = new QueryObserver(client, imageIndexAvailabilityOptions());
+  let wasMissing = false;
+  const check = ({ data }: { data?: ImageIndexAvailability }) => {
+    if (isModelMissing(data)) {
+      wasMissing = true;
+      onMissing();
+    } else if (wasMissing && data?.state === 'ready') {
+      wasMissing = false;
+      onArrived();
+    }
+  };
+  const unsubscribe = observer.subscribe(check);
+
+  check(observer.getCurrentResult());
+
+  return unsubscribe;
 };
 
 export const galleryBoardsOptions = (query: GalleryBoardsQuery = {}) => {

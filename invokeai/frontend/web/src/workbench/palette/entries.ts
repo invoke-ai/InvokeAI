@@ -162,6 +162,9 @@ const groupRank = (group: string): number => {
   return index === -1 ? PALETTE_GROUP_ORDER.length : index;
 };
 
+/** What a command's destination used to be called, for people who still search by it. */
+const COMMAND_KEYWORDS: Partial<Record<string, string>> = { 'app.selectModelsTab': 'model manager' };
+
 /** Omit navigation, caret nudges, and the palette toggle from searchable rows. */
 const PALETTE_HIDDEN_COMMANDS = new Set([
   'app.openCommandPalette',
@@ -317,7 +320,7 @@ export const buildCatalogCommandEntries = ({
         id: definition.commandId,
         isPersistentRecent: true,
         keys: getEntryKeys(definition, customHotkeys, formatHotkey),
-        keywords: widgetGroup?.group,
+        keywords: widgetGroup?.group ?? COMMAND_KEYWORDS[definition.commandId],
         run: () => execute(definition.commandId),
         showInEmptyState: rawGroup === 'Navigation',
         title:
@@ -387,7 +390,7 @@ export const buildOpenSettingsEntry = (t: TFunction, openSettings: () => void, k
   id: 'app.openSettings',
   isPersistentRecent: true,
   keys,
-  keywords: 'preferences options',
+  keywords: 'settings options',
   run: openSettings,
   showInEmptyState: true,
   title: t('commandPalette.appEntries.openSettings'),

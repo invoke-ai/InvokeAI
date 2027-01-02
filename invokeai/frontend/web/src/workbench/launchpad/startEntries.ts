@@ -2,7 +2,7 @@ import type { LaunchpadIntentId } from '@workbench/launchpad/intents';
 import type { LucideIcon } from 'lucide-react';
 
 import { LAUNCHPAD_INTENT_IDS } from '@workbench/launchpad/intents';
-import { BlocksIcon, BrushIcon, ClapperboardIcon, ScalingIcon, TypeIcon } from 'lucide-react';
+import { BrushIcon, ClapperboardIcon, ImageSparklesIcon, ImageUpscaleIcon, WorkflowIcon } from 'lucide-react';
 
 /** One presentation per intent so the Home tiles and the new-project menu offer the same starts. */
 export interface LaunchpadStartEntry {
@@ -15,10 +15,10 @@ export interface LaunchpadStartEntry {
 
 const START_ICONS: Record<LaunchpadIntentId, LucideIcon> = {
   canvas: BrushIcon,
-  generate: TypeIcon,
-  upscale: ScalingIcon,
+  generate: ImageSparklesIcon,
+  upscale: ImageUpscaleIcon,
   video: ClapperboardIcon,
-  workflow: BlocksIcon,
+  workflow: WorkflowIcon,
 };
 
 // Spelled out rather than interpolated, so the translation-key report can see them.

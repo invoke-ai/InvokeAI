@@ -208,6 +208,20 @@ describe('LayoutPresetStrip', () => {
     expect(store.getSnapshot().activeProject.layout.presetId).toBe('edit');
   });
 
+  it('marks the preset whose menu is open until the menu closes', async () => {
+    await renderStrip();
+    const marked = () =>
+      [...document.querySelectorAll('[data-layout-preset-id][data-menu-open]')].map((tab) =>
+        tab.getAttribute('data-layout-preset-id')
+      );
+
+    await act(() => userEvent.click(presetTab('custom-1')!, { button: 'right' }));
+    await expect.poll(marked, POLL).toEqual(['custom-1']);
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await expect.poll(marked, POLL).toEqual([]);
+  });
+
   it('keeps the edit and delete dialogs opened from a preset menu', async () => {
     await renderStrip({ withAdminDialogs: true });
 

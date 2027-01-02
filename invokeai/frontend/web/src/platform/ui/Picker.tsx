@@ -300,7 +300,7 @@ export const Picker = <T,>({
 
   return (
     <Stack gap="0" minH="0">
-      <Stack gap="1.5" p="1.5">
+      <Stack gap="1" p="1">
         <HStack gap="1">
           <InputGroup flex="1" minW="0" startElement={SEARCH_ICON}>
             <SearchInput
@@ -350,14 +350,14 @@ export const Picker = <T,>({
             fontSize="xs"
             pb={shownStatus?.onRetry ? '1.5' : '3'}
             pt="3"
-            px="2"
+            px="3"
           >
             {message}
           </Text>
         ) : null}
       </Box>
       {shownStatus?.onRetry ? (
-        <Box pb="3" px="2">
+        <Box pb="3" px="3">
           <Button size="sm" variant="outline" onClick={handleRetry}>
             {t('common.retry')}
           </Button>
@@ -574,7 +574,7 @@ const PickerGroupHeader = <T,>({
       gap="2"
       minW="0"
       pe="3"
-      ps="2"
+      ps="3"
       py="1"
       style={style}
       w="full"
@@ -656,7 +656,9 @@ const PickerOptionRow = <T,>({
       id={domId}
       minW="0"
       opacity={isDisabled ? 0.4 : undefined}
-      px="2"
+      pe="3"
+      // The rail takes its width from the padding, so text stays in one column.
+      ps={railColor ? 'calc({spacing.3} - 2px)' : '3'}
       py={isCompact ? '0.5' : '1'}
       role="option"
       style={style}

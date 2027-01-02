@@ -40,8 +40,8 @@ GPU NVIDIA o AMD (ROCm), [Async Weight Streaming](/configuration/optimization/as
 con imágenes idénticas.
 </MemoryOption>
 <MemoryOption id="fp8-storage" title="Activa FP8 Storage en los modelos de precisión completa que no caben">
-En las GPU NVIDIA, AMD e Intel (no en Apple silicon ni en la CPU), con un modelo de precisión completa: un ajuste por modelo en el
-Model Manager que reduce a la mitad la VRAM del modelo, con imágenes casi idénticas. Merece la pena con modelos
+En las GPU NVIDIA, AMD e Intel (no en Apple silicon ni en la CPU), con un modelo de precisión completa: un ajuste por modelo en la página
+Models que reduce a la mitad la VRAM del modelo, con imágenes casi idénticas. Merece la pena con modelos
 grandes como FLUX, los checkpoints SDXL grandes y ControlNet-XL; no con los modelos SD1 y SD2 pequeños.
 [FP8 Storage](/configuration/optimization/fp8-storage/).
 </MemoryOption>
@@ -59,7 +59,7 @@ modelo esté completo en la VRAM. [FP8 Compute](/configuration/optimization/fp8-
 Con un checkpoint MXFP8 en una GPU NVIDIA, AMD o Intel, cuando todos sus pesos fp8 son MXFP8 (las capas fp8 escaladas o sin
 escalar que haya junto a ellos mantienen el valor predeterminado activado): la instalación deja FP8 Storage desactivado, porque con MXFP8
 vuelve a codificar los pesos sin sus escalas y pierde calidad. Si una instalación anterior lo dejó activado, desactívalo en
-**Default Settings** en el Model Manager. [Por formato de archivo](/configuration/optimization/fp8-storage/#by-file-format).
+**Default Settings** en la página Models. [Por formato de archivo](/configuration/optimization/fp8-storage/#by-file-format).
 </MemoryOption>
 <MemoryOption id="int8-compute" title="Activa int8 Compute para ganar velocidad">
 Con una versión int8 en una GPU NVIDIA RTX serie 30 o posterior, `int8_compute: true` la ejecuta en los núcleos tensoriales int8: hasta

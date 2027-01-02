@@ -7,6 +7,7 @@ import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
 const harness = vi.hoisted(() => ({ patchValues: vi.fn(), project: null as unknown }));
 
@@ -37,14 +38,22 @@ afterEach(async () => {
   root = null;
 });
 
-const renderForUpscale = async (mode: 'refine' | 'model-only', withInvoke = false) => {
-  let state = workbenchReducer(createInitialWorkbenchState(), {
-    type: 'patchWidgetValues',
-    values: { batchCount: 3, mode },
-    widgetId: 'upscale',
-  });
-  state = workbenchReducer(state, { sourceId: 'upscale', type: 'setInvocationSource' });
+let state = createInitialWorkbenchState();
+const dispatchToHarness = (action: Parameters<typeof workbenchReducer>[1]) => {
+  state = workbenchReducer(state, action);
   harness.project = state.projects.find((project) => project.id === state.activeProjectId);
+};
+const renderField = () =>
+  root?.render(
+    <ChakraProvider value={system}>
+      <IterationsField />
+    </ChakraProvider>
+  );
+
+const renderForUpscale = async (mode: 'refine' | 'model-only', withInvoke = false) => {
+  state = createInitialWorkbenchState();
+  dispatchToHarness({ type: 'patchWidgetValues', values: { batchCount: 3, mode }, widgetId: 'upscale' });
+  dispatchToHarness({ sourceId: 'upscale', type: 'setInvocationSource' });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -86,6 +95,26 @@ describe('IterationsField for Upscale', () => {
     await stepUp(input);
 
     expect(harness.patchValues).toHaveBeenCalledWith('upscale', { batchCount: 4 });
+  });
+
+  it('caps a typed count at the queue limit, in what it stores and in what it shows', async () => {
+    const input = await renderForUpscale('refine');
+    harness.patchValues.mockImplementation((widgetId: 'upscale', values: Record<string, unknown>) => {
+      dispatchToHarness({ type: 'patchWidgetValues', values, widgetId });
+      renderField();
+    });
+
+    await act(() => userEvent.fill(input, '99999'));
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.poll(() => input.value).toBe('10000');
+
+    // Again from the limit, where the stored count no longer changes.
+    await act(() => userEvent.keyboard('{End}9'));
+    await act(() => input.blur());
+    await expect.poll(() => input.value).toBe('10000');
+
+    const stored = harness.patchValues.mock.calls.map(([, { batchCount }]) => batchCount as number);
+    expect(Math.max(...stored)).toBe(10_000);
   });
 
   it('holds Model only at one run and says why, keeping the field focusable', async () => {

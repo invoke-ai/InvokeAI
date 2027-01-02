@@ -106,7 +106,7 @@ export const ImageIndexActivityBadge = ({ counts, updatedAt }: ImageIndexProgres
       <HStack
         bg="bg.subtle"
         borderColor="border.subtle"
-        borderRadius="md"
+        borderRadius="sm"
         borderWidth="1px"
         color="fg.muted"
         fontSize="xs"

@@ -5,7 +5,7 @@ sidebar:
 lastUpdated: 2026-11-02
 ---
 
-The prompt toolbar holds tools that help you write prompts. **Expand Prompt** and **Image to Prompt** use local language models to write or rewrite a prompt for you; if no compatible model is installed, the tool's popover says so and offers an **Open Model Manager** button. **Prompt triggers** insert the trigger phrases, embeddings and wildcards your models need.
+The prompt toolbar holds tools that help you write prompts. **Expand Prompt** and **Image to Prompt** use local language models to write or rewrite a prompt for you; if no compatible model is installed, the tool's popover says so and offers an **Open Models** button. **Prompt triggers** insert the trigger phrases, embeddings and wildcards your models need.
 
 ## Expand Prompt
 
@@ -24,7 +24,7 @@ Takes your short prompt and expands it into a detailed, vivid description suitab
 
 InvokeAI ships with a **Default** system prompt and several tuned for particular model families, such as FLUX.2, Z-Image, Qwen Image, Krea-2, MOSS-Image and the FLUX.3 prompt upsampler. To add your own, click the gear button next to the System prompt selector (**Manage system prompts**) and choose **New**. A system prompt has a **Name**, the **Instructions** given to the language model, and an optional **Max output length** in tokens (300 by default).
 
-You can duplicate, edit and delete your own system prompts. Shared system prompts, including the built-in ones, are marked **Shared**. On a multi-user installation only administrators can edit them, and changes apply to every user.
+You can duplicate, edit and delete your own system prompts from the buttons on a prompt's row or its right-click menu. A deleted prompt leaves an **Undo** in its place for a few seconds. Shared system prompts, including the built-in ones, are marked **Shared**. On a multi-user installation only administrators can edit them, and changes apply to every user.
 
 **Compatible models:** Any HuggingFace model with a `ForCausalLM` architecture, plus Gemma-4 (`Gemma4ForConditionalGeneration`) and Qwen3.5 vision-language models (`Qwen3_5ForConditionalGeneration`), which can also read an image. The FLUX.3 prompt upsampler is one of these, as a folder or as ComfyUI's single file. The single-file Qwen3-VL encoders of Krea-2, FLUX.3, Ideogram 4 and Qwen-Image-2.1 serve as Text LLMs too, for text only: every 4B file, and an 8B file that carries its LM head. See [Model Format Support](/users-guide/models/model-format-support/#text-llms). Recommended options:
 
@@ -34,7 +34,7 @@ You can duplicate, edit and delete your own system prompts. Shared system prompt
 | Phi-3 Mini Instruct | ~7.5 GB | `microsoft/Phi-3-mini-4k-instruct` |
 | TinyLlama Chat | ~2 GB | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` |
 
-Install by pasting the HuggingFace ID into the Model Manager. The model is automatically detected as a **Text LLM** type.
+Install by pasting the HuggingFace ID into the Models page. The model is automatically detected as a **Text LLM** type.
 
 ### The FLUX.3 prompt upsampler
 
@@ -72,7 +72,7 @@ Upload an image and generate a descriptive prompt from it using a vision-languag
 1. Select an image in the Gallery or Preview, or drag an image from the Gallery onto the prompt box (**Describe this image**), which opens the tool for you
 2. Click **Image to prompt** in the prompt toolbar if it is not already open
 3. Select a LLaVA OneVision model from the dropdown
-4. Click **Generate Prompt**
+4. Click **Generate prompt**
 5. The generated description replaces your prompt
 
 **Compatible models:** LLaVA OneVision models (already supported by InvokeAI).
@@ -98,7 +98,7 @@ Click the **+** button in the prompt toolbar (**Add prompt trigger**). It is ava
 
 Type in **Search prompt triggers** to filter the list, then click an item. It is inserted at the cursor exactly as shown, without extra spaces or commas, so add any separators you need.
 
-If the menu is empty, none of your installed models have trigger phrases and no embeddings or wildcards are available. The **Open Model Manager** button takes you to where trigger phrases are set. The **+** button is disabled while you are previewing the merged prompt of a [template](/users-guide/image-generation/prompting-guide/#prompt-templates).
+If the menu is empty, none of your installed models have trigger phrases and no embeddings or wildcards are available. The **Open Models** button takes you to where trigger phrases are set. The **+** button is disabled while you are previewing the merged prompt of a [template](/users-guide/image-generation/prompting-guide/#prompt-templates).
 
 Two kinds of triggers can also be completed as you type:
 
@@ -109,7 +109,7 @@ Use the arrow keys to choose, **Enter** or **Tab** to insert, and **Escape** to 
 
 ### Defining trigger phrases
 
-Trigger phrases belong to a model and are set in the **Model Manager**. Select a main model or a LoRA and find the **Trigger Phrases** field in its detail view. Type a phrase and press **Enter** to add it; each phrase can be up to 200 characters, and duplicates are refused. Changes are saved as you make them.
+Trigger phrases belong to a model and are set on the **Models** page. Select a main model or a LoRA and find the **Trigger Phrases** field in its detail view. Type a phrase and press **Enter** to add it; each phrase can be up to 200 characters, and duplicates are refused. Changes are saved as you make them.
 
 Trigger phrases come from the model's creator, so check the model's download page (Civitai or HuggingFace) for the words it expects. Two things fill them in for you:
 

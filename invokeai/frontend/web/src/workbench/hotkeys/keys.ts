@@ -335,9 +335,12 @@ const OTHER_KEY_LABELS: Record<string, string> = {
   shift: 'Shift',
 };
 
+/** Keys whose canonical name is not how the key is printed. */
+export const NAMED_KEY_LABELS: Record<string, string> = { pagedown: 'Page Down', pageup: 'Page Up' };
+
 /** One formatted part's text label, for render sites that draw icons for some keys and need text for the rest. */
 export const formatHotkeyPartLabel = (part: string, isMacOs: boolean = IS_MAC_OS): string =>
-  (isMacOs ? MAC_KEY_LABELS[part] : OTHER_KEY_LABELS[part]) ?? part.toUpperCase();
+  (isMacOs ? MAC_KEY_LABELS[part] : OTHER_KEY_LABELS[part]) ?? NAMED_KEY_LABELS[part] ?? part.toUpperCase();
 
 /** A binding as one line of text, e.g. ⌘K on macOS and Ctrl+K elsewhere, for tooltips and inline copy. */
 export const formatHotkeyLabel = (hotkey: string, isMacOs: boolean = IS_MAC_OS): string =>

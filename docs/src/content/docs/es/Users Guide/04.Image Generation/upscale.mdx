@@ -35,7 +35,7 @@ Abre el panel desde la región izquierda, donde está detrás de Generate en los
   <PipelineStep title="Resultado" />
 </Pipeline>
 
-Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible o el ControlNet Tile o Union que requiere un modelo), su selector lo indica y ofrece **Install a model**, que abre Add Models en el Model Manager filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
+Cuando no hay instalado ningún modelo de un tipo que el panel necesita (un escalador de Spandrel, un modelo principal compatible o el ControlNet Tile o Union que requiere un modelo), su selector lo indica y ofrece **Install a model**, que abre Add models en la página Models, filtrado por ese tipo. A los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
 
 ## Refine o Model only
 
@@ -60,7 +60,7 @@ Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se res
 
 ## El panel Upscale
 
-<UpscalePanelSketch label="Esquema del panel Upscale en modo Refine junto a Preview: el interruptor Mode, la sección de origen y tratamiento con la imagen de origen, la vista previa del tamaño, el modelo Spandrel, Scale, los presets de tratamiento, Creativity y Structure, y las secciones contraídas Detail guidance, Generation y Advanced. Las llamadas numeradas señalan los controles descritos a continuación.">
+<UpscalePanelSketch label="Esquema del panel Upscale en modo Refine junto a Preview: el interruptor Mode, la sección de origen y tratamiento con la imagen de origen, la vista previa del tamaño, el modelo Spandrel, Scale, los presets de tratamiento, el panel cuadrado de Creativity y Structure junto a sus dos campos, y las secciones contraídas Detail guidance, Generation y Advanced. Las llamadas numeradas señalan los controles descritos a continuación.">
   <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** o **Model only**. Model only oculta todo lo que hay debajo de **Scale**.</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Imagen de origen">Elige una imagen de la galería, arrastra una o sube una.</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Vista previa del tamaño">El tamaño de entrada, **Scale**, el tamaño de salida y el área de salida. Model only añade el **Native scale** del escalador. A partir de 50 megapíxeles, la salida se marca como **Large output**: tarda mucho más y necesita más VRAM.</Callout>
@@ -72,6 +72,7 @@ Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se res
     - **Treatment preset** establece Creativity y Structure a la vez: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) o **Artistic** (8, −5).
     - **Creativity**, de −10 a 10: los valores más altos inventan más detalle y dan más influencia al prompt.
     - **Structure**, de −10 a 10: los valores más altos mantienen de forma más estricta la composición original. Solo se muestra cuando se usa un ControlNet Tile.
+    - El **panel cuadrado** junto a los dos campos, que aparece a la vez que Structure, ajusta ambos a la vez: hacia la derecha, más Creativity; hacia arriba, más Structure. Sus puntos son los presets: apunta a uno para ver su nombre o haz clic en él para usarlo.
   </Callout>
   <Callout x={46.72} y={90.26} labelSide="right" label="Más ajustes">
     Solo en Refine, contraídos hasta que los abras.
@@ -95,7 +96,7 @@ Refine funciona con modelos principales **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.
 | Z-Image | Opcional | Cuando CFG > 1 | Imagen completa |
 | Anima, Krea-2, Qwen Image, MOSS-Image | – | Cuando CFG > 1 | Imagen completa |
 
-Cuando una familia no tiene ControlNet Tile, **Structure** se oculta. Cuando ignora el prompt negativo, este se oculta y no se registra.
+Cuando una familia no tiene ControlNet Tile, **Structure** y el panel cuadrado se ocultan. Cuando ignora el prompt negativo, este se oculta y no se registra.
 
 <Tabs>
   <TabItem label="SD1.5 / SDXL">
@@ -146,7 +147,7 @@ Cuando una familia no tiene ControlNet Tile, **Structure** se oculta. Cuando ign
   </TabItem>
 </Tabs>
 
-Un valor que "se establece al elegir el modelo" es el ajuste predeterminado del modelo, que puedes cambiar en el Model Manager. Al cambiar de FLUX.2 a otra familia, **Steps** vuelve a 30.
+Un valor que "se establece al elegir el modelo" es el ajuste predeterminado del modelo, que puedes cambiar en la página Models. Al cambiar de FLUX.2 a otra familia, **Steps** vuelve a 30.
 
 :::note[Tamaño de salida]
 FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image y MOSS-Image necesitan tamaños que sean múltiplos de 16. Cuando la imagen ampliada no lo es, el panel la reduce ligeramente al tamaño válido más cercano antes de la pasada de detalle: 2040 px pasa a ser 2032 px. Las demás familias, y Model only, redondean hacia abajo a un múltiplo de 8.
@@ -205,7 +206,7 @@ Los escaladores registran su escala nativa cuando se instalan. Uno instalado con
 
 <Steps>
 
-1. Bajo el modelo Spandrel, pulsa **Open in Model Manager**, o abre tú mismo la página del escalador allí.
+1. Bajo el modelo Spandrel, pulsa **Open in Models**, o abre tú mismo la página del escalador allí.
 
 2. Pulsa **Re-identify model** y confirma. Invoke vuelve a analizar el archivo y la página muestra entonces la escala nativa. Volver a identificarlo también restablece la variante personalizada y los ajustes predeterminados del modelo.
 

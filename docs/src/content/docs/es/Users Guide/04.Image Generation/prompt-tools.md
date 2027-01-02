@@ -5,7 +5,7 @@ sidebar:
 lastUpdated: 2026-11-02
 ---
 
-La barra de herramientas del prompt contiene herramientas que te ayudan a escribir prompts. **Expand Prompt** e **Image to Prompt** usan modelos de lenguaje locales para escribir o reescribir un prompt por ti; si no hay ningún modelo compatible instalado, el popover de la herramienta lo indica y ofrece un botón **Open Model Manager**. Los **prompt triggers** insertan las frases clave, los embeddings y los wildcards que necesitan tus modelos.
+La barra de herramientas del prompt contiene herramientas que te ayudan a escribir prompts. **Expand Prompt** e **Image to Prompt** usan modelos de lenguaje locales para escribir o reescribir un prompt por ti; si no hay ningún modelo compatible instalado, el popover de la herramienta lo indica y ofrece un botón **Open Models**. Los **prompt triggers** insertan las frases clave, los embeddings y los wildcards que necesitan tus modelos.
 
 ## Expand Prompt
 
@@ -34,7 +34,7 @@ Puedes duplicar, editar y eliminar tus propios prompts de sistema. Los prompts d
 | Phi-3 Mini Instruct | ~7.5 GB | `microsoft/Phi-3-mini-4k-instruct` |
 | TinyLlama Chat | ~2 GB | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` |
 
-Instálalo pegando el ID de HuggingFace en el Model Manager. El modelo se detecta automáticamente como tipo **Text LLM**.
+Instálalo pegando el ID de HuggingFace en la página Models. El modelo se detecta automáticamente como tipo **Text LLM**.
 
 ### El prompt upsampler de FLUX.3
 
@@ -72,7 +72,7 @@ Sube una imagen y genera a partir de ella un prompt descriptivo usando un modelo
 1. Selecciona una imagen en la galería o la Preview, o arrastra una imagen de la galería al cuadro del prompt (**Describe this image**), lo que abre la herramienta por ti
 2. Haz clic en **Image to prompt** en la barra de herramientas del prompt si aún no está abierta
 3. Selecciona un modelo LLaVA OneVision en la lista desplegable
-4. Haz clic en **Generate Prompt**
+4. Haz clic en **Generate prompt**
 5. La descripción generada sustituye a tu prompt
 
 **Modelos compatibles:** modelos LLaVA OneVision (ya compatibles con InvokeAI).
@@ -98,7 +98,7 @@ Haz clic en el botón **+** de la barra de herramientas del prompt (**Add prompt
 
 Escribe en **Search prompt triggers** para filtrar la lista y después haz clic en un elemento. Se inserta en la posición del cursor exactamente como se muestra, sin espacios ni comas adicionales, así que añade los separadores que necesites.
 
-Si el menú está vacío, ninguno de tus modelos instalados tiene frases clave y no hay embeddings ni wildcards disponibles. El botón **Open Model Manager** te lleva a donde se establecen las frases clave. El botón **+** está desactivado mientras previsualizas el prompt combinado de una [plantilla](/users-guide/image-generation/prompting-guide/#prompt-templates).
+Si el menú está vacío, ninguno de tus modelos instalados tiene frases clave y no hay embeddings ni wildcards disponibles. El botón **Open Models** te lleva a donde se establecen las frases clave. El botón **+** está desactivado mientras previsualizas el prompt combinado de una [plantilla](/users-guide/image-generation/prompting-guide/#prompt-templates).
 
 Dos tipos de triggers también se pueden completar mientras escribes:
 
@@ -109,7 +109,7 @@ Usa las teclas de flecha para elegir, **Enter** o **Tab** para insertar y **Esca
 
 ### Definir frases clave
 
-Las frases clave pertenecen a un modelo y se establecen en el **Model Manager**. Selecciona un modelo principal o un LoRA y busca el campo **Trigger Phrases** en su vista de detalles. Escribe una frase y pulsa **Enter** para añadirla; cada frase puede tener hasta 200 caracteres, y los duplicados se rechazan. Los cambios se guardan a medida que los haces.
+Las frases clave pertenecen a un modelo y se establecen en la página **Models**. Selecciona un modelo principal o un LoRA y busca el campo **Trigger Phrases** en su vista de detalles. Escribe una frase y pulsa **Enter** para añadirla; cada frase puede tener hasta 200 caracteres, y los duplicados se rechazan. Los cambios se guardan a medida que los haces.
 
 Las frases clave proceden del creador del modelo, así que consulta la página de descarga del modelo (Civitai o HuggingFace) para ver qué palabras espera. Hay dos cosas que las rellenan por ti:
 

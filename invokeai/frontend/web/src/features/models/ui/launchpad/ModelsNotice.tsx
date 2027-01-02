@@ -397,7 +397,7 @@ const RecommendedBundle = ({
       gap="3"
       justify="space-between"
       p="3"
-      rounded="md"
+      rounded="sm"
       wrap="wrap"
     >
       <Stack gap="0.5" minW="0">

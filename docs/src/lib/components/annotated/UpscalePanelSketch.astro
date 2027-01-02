@@ -1,14 +1,14 @@
 ---
 /*
- * The Upscale panel in Refine mode as an annotated app sketch: the left region with the Upscale panel
+ * The Upscale panel in Add detail mode as an annotated app sketch: the left region with the Upscale panel
  * (`features/upscale/ui/UpscaleWidgetView.tsx`) beside the Preview, which shows a result. Text is drawn as skeleton
  * bars, so the sketch needs no translation; the callouts passed as children name the controls.
  *
  * Layout follows the panel top to bottom: the Mode segmented control above everything; the open Source & treatment
  * section (`GenerateCollapsibleSection`) with the source image slot, the size preview (Input, Scale, Output, Output
- * area), the Spandrel model field, the Scale, Creativity and Structure scrubbers (label left, value right, fill behind)
- * and the four treatment presets; then the collapsed Detail guidance (with its Shared badge), Generation and Advanced
- * sections. Scrubbers sit at the panel's defaults: Scale 4 of 1-16, Creativity and Structure 0 of -10-10, Balanced.
+ * area), the Upscaler field, the Scale scrubber (label left, value right, fill behind), the four treatment presets,
+ * and the Creativity and Structure pad (`XYPad`, a dot per preset) beside its two scrubbers; then the collapsed Detail
+ * guidance (with its Shared badge), Generation and Advanced sections. Scrubbers sit at the panel's defaults: Scale 4 of 1-16, Creativity and Structure 0 of -10-10, Balanced.
  *
  * Pins go in the gutter right of the panel (x 299 of 640), touching the right edge of what they name, at least 52
  * units (8% of the width) apart: rows are spaced for that, and the treatment controls and the three collapsed
@@ -43,10 +43,19 @@ const width = 268;
 const region = 316;
 
 /** A scrubber: its frame, the fill up to the value and the thumb line, with the label and value as skeletons. */
+const pad = 50;
+const beside = { x: left + pad + 6, w: width - pad - 6 };
 const scrubbers = [
-  { y: 312, label: 30, value: 12, fill: (4 - 1) / 15 },
-  { y: 380, label: 48, value: 8, fill: 0.5 },
-  { y: 408, label: 44, value: 8, fill: 0.5 },
+  { x: left, w: width, y: 312, label: 30, value: 12, fill: (4 - 1) / 15 },
+  { ...beside, y: 380, label: 48, value: 8, fill: 0.5 },
+  { ...beside, y: 408, label: 44, value: 8, fill: 0.5 },
+];
+/** The presets' Creativity and Structure, each -10 to 10: Conservative, Balanced, Creative and Artistic. */
+const padPoints = [
+  [-5, 5],
+  [0, 0],
+  [5, -2],
+  [8, -5],
 ];
 const presets = [58, 46, 40, 40];
 const collapsed = [
@@ -116,8 +125,8 @@ const preflight = [
 
       <i class="wn-abs sk" style={box(left, 340, 190, 3.5)}></i>
       {
-        scrubbers.map(({ y, label, value, fill }) => (
-          <div class="wn-abs row scrubber" style={`${box(left, y, width, 22)}; --fill: ${fill}`}>
+        scrubbers.map(({ x, y, w, label, value, fill }) => (
+          <div class="wn-abs row scrubber" style={`${box(x, y, w, 22)}; --fill: ${fill}`}>
             <i class="scrubber__fill" />
             <i class="sk sk--label" style={sk(label)} />
             <i class="spacer" />
@@ -134,6 +143,15 @@ const preflight = [
             </span>
           ))
         }
+      </div>
+
+      <div class="wn-abs pad" style={box(left, 380, pad, pad)}>
+        {
+          padPoints.map(([creativity, structure]) => (
+            <i class="pad__point" style={`--px: ${(creativity + 10) / 20}; --py: ${(10 - structure) / 20}`} />
+          ))
+        }
+        <i class="pad__point pad__handle" style="--px: 0.5; --py: 0.5"></i>
       </div>
 
       <!-- Detail guidance, Generation and Advanced, collapsed -->
@@ -343,6 +361,31 @@ const preflight = [
     width: calc(var(--fill) * 100%);
     border-right: calc(var(--u) * 2) solid var(--docs-accent);
     background-color: color-mix(in oklab, var(--docs-accent) 22%, transparent);
+  }
+
+  /* The pad: a dot per preset and a ring at the value, inset so the ring stays inside at either end. */
+  .pad {
+    border: 1px solid var(--wn-line);
+    border-radius: calc(var(--u) * 4);
+  }
+
+  .pad__point {
+    position: absolute;
+    top: calc(var(--u) * 5 + var(--py) * (100% - var(--u) * 10));
+    left: calc(var(--u) * 5 + var(--px) * (100% - var(--u) * 10));
+    width: calc(var(--u) * 3);
+    height: calc(var(--u) * 3);
+    border-radius: 50%;
+    background-color: var(--wn-faint);
+    transform: translate(-50%, -50%);
+  }
+
+  .pad__handle {
+    box-sizing: border-box;
+    width: calc(var(--u) * 8);
+    height: calc(var(--u) * 8);
+    border: calc(var(--u) * 1.5) solid var(--docs-accent);
+    background-color: transparent;
   }
 
   .badge {

@@ -28,7 +28,7 @@ export const SettingsDialogHost = () => {
   const { t } = useTranslation();
   const loading = useMemo(
     () => (
-      <Dialog.Body p="5">
+      <Dialog.Body p="4">
         <Dialog.Title>{t('settings.title')}</Dialog.Title>
         <Text role="status">{t('common.loading')}</Text>
       </Dialog.Body>

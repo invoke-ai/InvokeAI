@@ -1,7 +1,8 @@
 import type { InvocationSourceId, ResultDestination } from '@workbench/invocationContracts';
 
-import { HStack, Icon, Kbd, Popover, SegmentGroup, Separator, Stack, Text } from '@chakra-ui/react';
+import { HStack, Icon, Kbd, SegmentGroup, Separator, Stack, Text } from '@chakra-ui/react';
 import { Button, IconButton } from '@platform/ui/Button';
+import { PopoverTitle } from '@platform/ui/Popover';
 import { WidgetIcon } from '@workbench/iconResolver';
 import { isRoutingLocked, ROUTE_LABEL_KEYS } from '@workbench/invocation';
 import { getWidgetById } from '@workbench/widgetRegistry';
@@ -64,13 +65,13 @@ export const InvokePopoverBody = ({
   return (
     <Stack gap="2" maxW="22rem" minW="17rem">
       <HStack justify="space-between">
-        <Popover.Title fontSize="md" fontWeight="800" lineHeight="1rem">
+        <PopoverTitle>
           {isPreparing
             ? t('topbar.invoke.preparing')
             : isValid
               ? t('topbar.invoke.addToQueue')
               : t('topbar.invoke.unableToQueue')}
-        </Popover.Title>
+        </PopoverTitle>
         {shortcutParts ? (
           <Kbd variant="subtle">
             <TopbarShortcutKeys parts={shortcutParts} />

@@ -6,7 +6,7 @@ sidebar:
   order: 3
 ---
 
-Die per Modell festgelegte **Weight Storage**-Auswahl im Model Manager bestimmt die Darstellung, die beim Laden eines unterstützten Modells installiert wird. Sie ist unabhängig von globalen Compute-Schaltern, die bestimmen, wie geeignete installierte Gewichte bei der Berechnung verwendet werden. Mit der üblichen Option **Default** bleiben dichte Gewichte dicht, und unterstützte veröffentlichte quantisierte Gewichte bleiben erhalten.
+Die per Modell festgelegte **Weight Storage**-Auswahl auf der Seite Models bestimmt die Darstellung, die beim Laden eines unterstützten Modells installiert wird. Sie ist unabhängig von globalen Compute-Schaltern, die bestimmen, wie geeignete installierte Gewichte bei der Berechnung verwendet werden. Mit der üblichen Option **Default** bleiben dichte Gewichte dicht, und unterstützte veröffentlichte quantisierte Gewichte bleiben erhalten.
 
 Auf Blackwell oder einer anderen NVFP4-fähigen GPU erfährst du unter [die passende NVFP4-Option auswählen](/configuration/optimization/nvfp4-compute/#for-best-results-on-blackwell-or-other-nvfp4-capable-gpus), welche Einstellung passt.
 
@@ -190,7 +190,7 @@ verlangsamen. Auf einer RTX 4090 sank der VRAM-Bedarf des FP16-Transformers von 
 Der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) kann die kleineren Schichten zusätzlich zwischen RAM
 und VRAM übertragen.
 
-Wähle das Modell im Model Manager, aktiviere **Legacy FP8 storage** unter **Default Settings** und klicke auf
+Wähle das Modell auf der Seite Models, aktiviere **Legacy FP8 storage** unter **Default Settings** und klicke auf
 **Save Defaults**. Die Änderung gilt ab dem nächsten Ladevorgang. Wenn das Modell in Gebrauch ist, entlädt
 InvokeAI es erst nach Abschluss der Generierung aus dem Cache.
 

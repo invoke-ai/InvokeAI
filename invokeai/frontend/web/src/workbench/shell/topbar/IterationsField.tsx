@@ -1,16 +1,16 @@
 import { NumberInput, VisuallyHidden } from '@chakra-ui/react';
-import { MIN_BATCH_COUNT } from '@features/generation/settings';
+import { MAX_BATCH_COUNT, MIN_BATCH_COUNT, sanitizeBatchCount } from '@features/generation/settings';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
-import { useCallback, useId } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { getBatchCount, isBatchCountFixed } from './useInvocationState';
 
 /** Invoke's corners overlap this field; a zero-width edge, not a transparent one, so state colors cannot repaint it. */
 const RUN_UNDER_INVOKE_CSS = {
-  '& input': { borderInlineEndWidth: '0', width: 'calc(100% + {radii.control})' },
+  '& input': { borderInlineEndWidth: '0', width: 'calc(100% + {radii.sm})' },
 } as const;
 
 export const IterationsField = () => {
@@ -33,16 +33,24 @@ export const IterationsField = () => {
   );
   const { generation, widgets } = useWorkbenchCommands();
   const fixedReasonId = useId();
+  // Text typed out of range, shown until it commits: the input re-syncs only when its value prop changes, so a prop
+  // already at the limit would leave the draft on screen.
+  const [draft, setDraft] = useState<{ count: number; text: string } | null>(null);
+  const clearDraft = useCallback(() => setDraft(null), []);
   const handleValueChange = useCallback(
-    ({ valueAsNumber }: { valueAsNumber: number }) => {
+    ({ value, valueAsNumber }: { value: string; valueAsNumber: number }) => {
       if (!Number.isFinite(valueAsNumber)) {
         return;
       }
 
+      const next = sanitizeBatchCount(valueAsNumber);
+
+      setDraft(next === valueAsNumber ? null : { count: next, text: value });
+
       if (sourceId === 'upscale' || sourceId === 'video' || sourceId === 'workflow') {
-        widgets.patchValues(sourceId, { batchCount: valueAsNumber });
+        widgets.patchValues(sourceId, { batchCount: next });
       } else {
-        generation.setBatchCount(valueAsNumber);
+        generation.setBatchCount(next);
       }
     },
     [generation, sourceId, widgets]
@@ -62,12 +70,14 @@ export const IterationsField = () => {
         flexShrink={0}
         opacity={isFixed ? 0.55 : undefined}
         readOnly={isFixed}
+        max={MAX_BATCH_COUNT}
         min={MIN_BATCH_COUNT}
-        rounded="control"
+        rounded="sm"
         size="lg"
-        value={String(batchCount)}
+        value={draft?.count === batchCount ? draft.text : String(batchCount)}
         w="14"
         onValueChange={handleValueChange}
+        onValueCommit={clearDraft}
       >
         <NumberInput.Control />
         {/* The visible surface is the inner control, so it inherits the root's

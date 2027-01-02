@@ -289,7 +289,7 @@ describe('LTX-2 extend context control', () => {
       })
     );
 
-    expect(reasons.join(' ')).toMatch(/Context Frames is 97/);
+    expect(reasons.join(' ')).toMatch(/Context frames is 97/);
   });
 });
 
@@ -396,7 +396,7 @@ describe('component section policy', () => {
     ]);
 
     expect(getVideoValidationReasons(checkpoint, bare)).toContainEqual(
-      expect.stringContaining('select a Diffusers MiniMax H3 install under Model Components')
+      expect.stringContaining('select a Diffusers MiniMax H3 install under Model components')
     );
 
     expect(getVideoValidationReasons(checkpoint, settingsFor(checkpoint, { componentSourceModel: h3Model() }))).toEqual(

@@ -27,7 +27,7 @@ dekodiert und ist mit ein- oder ausgeschalteter Einstellung identisch.
 
    Es handelt sich um eine Servereinstellung, die standardmäßig aus ist. Siehe [Alle Einstellungen](/configuration/invokeai-yaml/#all-settings).
 
-2. Installieren Sie unter **Model Manager → Starter Models** den Tiny AutoEncoder für die Familien, mit denen Sie generieren
+2. Installieren Sie unter **Models → Starter models** den Tiny AutoEncoder für die Familien, mit denen Sie generieren
    (suchen Sie nach *preview decoder*). Jeder ist 5 bis 31 MB groß. Wenn Sie nach der Familie Ihres Modells filtern, wird auch dessen
    Decoder angezeigt, selbst wenn er unter einer anderen Familie eingeordnet ist, und ein ausgewähltes Bundle nennt seinen fehlenden Decoder
    in seiner Zusammenfassungszeile.
@@ -100,7 +100,7 @@ InvokeAI fällt von selbst auf die lineare Vorschau zurück, und die Generierung
 ## Den Decoder auf der CPU ausführen
 
 Der Schalter spielt nur eine Rolle, solange `tiny_autoencoder_previews` eingeschaltet ist. Wenn die obige Protokollzeile erscheint oder Ihre GPU so
-ausgelastet ist, dass Sie ihren Speicher lieber für das Modell freihalten möchten, öffnen Sie den TAE im **Model Manager** und schalten Sie
+ausgelastet ist, dass Sie ihren Speicher lieber für das Modell freihalten möchten, öffnen Sie den TAE auf der Seite **Models** und schalten Sie
 **Decode previews on CPU** ein. Die Einstellung wird sofort gespeichert. Der Decoder liegt dann im System-RAM, benötigt nie VRAM und
 dekodiert in float32 auf der CPU, sodass er auch funktioniert, während das Generierungsmodell die GPU ausfüllt. Die Änderung gilt ab der
 nächsten Generierung.

@@ -3,15 +3,13 @@ import type { BoxProps, StackProps } from '@chakra-ui/react';
 import { Box, Stack } from '@chakra-ui/react';
 import { forwardRef } from 'react';
 
+/** Clips at the canvas edge, with the inset as padding, so the bars' shadows are not cut off at their own edges. */
 export const BOTTOM_OVERLAY_LAYOUT = {
-  bottom: '2',
-  left: '2',
-  minH: '0',
+  inset: '0',
   overflow: 'hidden',
+  p: '2',
   pointerEvents: 'none',
   position: 'absolute',
-  right: '2',
-  top: '2',
   zIndex: '3',
 } satisfies BoxProps;
 
@@ -20,7 +18,6 @@ export const BOTTOM_OVERLAY_STACK_LAYOUT = {
   h: 'full',
   justifyContent: 'flex-end',
   minH: '0',
-  overflow: 'hidden',
 } satisfies StackProps;
 
 /** Stretch staging to canvas width so thumbnails scroll while contained bars remain centered. */

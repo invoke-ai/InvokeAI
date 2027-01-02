@@ -10,7 +10,7 @@ import { system } from '@theme/system';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 const parseDynamicPrompts = vi.hoisted(() => vi.fn());
 
@@ -185,7 +185,7 @@ describe('dynamic prompts popover controls', () => {
     expect(tabButton('preview'), 'popover should still be mounted').toBeTruthy();
   });
 
-  it('sends a click on the seed label to the switch, not the number input', async () => {
+  it('sends a click on the seed label to the switch, not the prompt limit', async () => {
     const onChange = vi.fn();
 
     await render(onChange);
@@ -194,17 +194,34 @@ describe('dynamic prompts popover controls', () => {
     const seedSwitch = switchRoot(SEED_SWITCH);
     const label = seedSwitch.querySelector<HTMLElement>('[data-part="label"]')!;
     const hiddenInput = seedSwitch.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    const numberInput = document.querySelector<HTMLInputElement>('[data-scope="number-input"][data-part="input"]')!;
 
     expect(hiddenInput.id).toBeTruthy();
-    expect(hiddenInput.id).not.toBe(numberInput.id);
 
     await act(async () => {
       await userEvent.click(label);
     });
 
     expect(onChange).toHaveBeenCalledWith({ seedBehaviour: 'per-image' });
-    expect(document.activeElement).not.toBe(numberInput);
+    expect(document.activeElement).toBe(hiddenInput);
+  });
+
+  it('commits the prompt limit once per gesture, since each commit expands again', async () => {
+    const onChange = vi.fn();
+
+    await render(onChange);
+    await openPopover();
+
+    const limit = page.getByRole('slider', { exact: true, name: 'widgets.generate.dynamicPrompts.maxPrompts' });
+
+    await act(async () => {
+      limit.element().focus();
+      await userEvent.keyboard('{ArrowRight>3}');
+    });
+    expect(limit.element().getAttribute('aria-valuenow')).toBe('103');
+    expect(onChange).not.toHaveBeenCalled();
+
+    await act(() => userEvent.keyboard('{/ArrowRight}'));
+    expect(onChange.mock.calls).toEqual([[{ maxPrompts: 103 }]]);
   });
 
   it('offers resampling only for random samples', async () => {
@@ -243,11 +260,10 @@ describe('dynamic prompts popover controls', () => {
     await openPopover();
 
     const popover = document.querySelector('[data-scope="popover"][data-part="content"]')!;
-    const numberInput = popover.querySelector<HTMLInputElement>('[data-scope="number-input"][data-part="input"]')!;
-    const numberLabel = popover.querySelector<HTMLLabelElement>(`label[for="${numberInput.id}"]`);
 
-    expect(numberLabel, 'number input should have an associated label').toBeTruthy();
-    expect(numberInput.getAttribute('aria-label')).toBeNull();
+    await expect
+      .element(page.getByRole('slider', { exact: true, name: 'widgets.generate.dynamicPrompts.maxPrompts' }))
+      .toBeVisible();
 
     const trigger = popover.querySelector<HTMLElement>('[data-scope="menu"][data-part="trigger"]')!;
     const namedBy = (trigger.getAttribute('aria-labelledby') ?? '')

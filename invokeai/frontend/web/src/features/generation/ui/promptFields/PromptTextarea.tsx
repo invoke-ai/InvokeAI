@@ -224,7 +224,7 @@ export const PromptTextarea = ({
         <Box
           aria-hidden="true"
           borderColor="transparent"
-          borderRadius="md"
+          borderRadius="sm"
           borderWidth="1px"
           color="fg"
           inset="0"

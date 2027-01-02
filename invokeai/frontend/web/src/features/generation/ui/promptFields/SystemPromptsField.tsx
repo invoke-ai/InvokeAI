@@ -1,6 +1,7 @@
+/* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-object-as-prop */
 import type { SystemPromptRecord } from '@features/generation/data/systemPrompts';
 import type { SystemPromptCatalog } from '@features/generation/ui/promptFields/useSystemPrompts';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
 
 import { createListCollection, HStack, Input, Stack, Text, Textarea } from '@chakra-ui/react';
 import {
@@ -9,24 +10,28 @@ import {
   SYSTEM_PROMPT_MAX_TOKENS_MAX,
   SYSTEM_PROMPT_MAX_TOKENS_MIN,
 } from '@features/generation/core/systemPrompts';
+import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
 import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from '@features/generation/ui/promptFields/PromptPanelHeader';
 // Use subpaths to respect the importer budget.
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton } from '@platform/ui/Button';
-import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Field } from '@platform/ui/Field';
-import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
+import { ListItem, ListItemUndo, type PendingDeleteController, usePendingDeletes } from '@platform/ui/list/ListItem';
+import { ListStack } from '@platform/ui/list/ListStack';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Select } from '@platform/ui/Select';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { CopyIcon, PencilIcon, PlusIcon, SettingsIcon, TrashIcon } from 'lucide-react';
+import { CopyIcon, PlusIcon, SettingsIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 interface SystemPromptsFieldProps {
   catalog: SystemPromptCatalog;
+  /** Owned by the popover's trigger, so a delete keeps its Undo window through Done or a close. */
+  deleteController: PendingDeleteController<SystemPromptRecord>;
   selectedId: string | null;
-  onSelect: (id: string | null) => void;
+  /** A state setter: a delete decides from the selection as it is when it commits. */
+  onSelect: Dispatch<SetStateAction<string | null>>;
 }
 
 /** `record: null` means the editor is composing a new prompt. */
@@ -41,73 +46,81 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { content: '', maxTokens: '', name: '' };
 
-const SystemPromptRow = ({
+/** The manage list; a delete waits out its Undo row whether the list stays open or not. */
+const SystemPromptList = ({
   canEdit,
-  onDelete,
+  deleteController,
+  prompts,
+  selectedId,
+  onCommitDelete,
+  onDeleteError,
   onDuplicate,
   onEdit,
-  prompt,
+  onSelect,
 }: {
-  canEdit: boolean;
-  prompt: SystemPromptRecord;
-  onDelete: (prompt: SystemPromptRecord) => void;
+  canEdit: (prompt: SystemPromptRecord) => boolean;
+  deleteController: PendingDeleteController<SystemPromptRecord>;
+  prompts: readonly SystemPromptRecord[];
+  selectedId: string | null;
+  onCommitDelete: (prompt: SystemPromptRecord) => Promise<void>;
+  onDeleteError: (error: unknown) => void;
   onDuplicate: (prompt: SystemPromptRecord) => void;
   onEdit: (prompt: SystemPromptRecord) => void;
+  onSelect: (id: string) => void;
 }) => {
   const { t } = useTranslation();
-  const handleEdit = useCallback(() => onEdit(prompt), [onEdit, prompt]);
-  const handleDelete = useCallback(() => onDelete(prompt), [onDelete, prompt]);
-  const handleDuplicate = useCallback(() => onDuplicate(prompt), [onDuplicate, prompt]);
+  const deletes = usePendingDeletes(deleteController, { commit: onCommitDelete, onError: onDeleteError });
 
   return (
-    <HStack justify="space-between" px="1" py="0.5">
-      <MiddleTruncate fontSize="md" minW="0" text={prompt.name} />
-      <HStack gap="0.5">
-        {/* Copying remains available without edit rights over the source. */}
-        <Tooltip content={t('widgets.generate.systemPrompts.duplicate')}>
-          <IconButton
-            aria-label={t('widgets.generate.systemPrompts.duplicate')}
-            size="sm"
-            variant="ghost"
-            onClick={handleDuplicate}
-          >
-            <CopyIcon />
-          </IconButton>
-        </Tooltip>
-        {canEdit ? (
-          <>
-            <Tooltip content={t('common.edit')}>
-              <IconButton aria-label={t('common.edit')} size="sm" variant="ghost" onClick={handleEdit}>
-                <PencilIcon />
-              </IconButton>
-            </Tooltip>
-            <Tooltip content={t('common.delete')}>
-              <IconButton aria-label={t('common.delete')} size="sm" variant="ghost" onClick={handleDelete}>
-                <TrashIcon />
-              </IconButton>
-            </Tooltip>
-          </>
-        ) : (
-          // Shared by someone else. Says why it has no edit controls without adding colour.
-          <Text color="fg.subtle" fontSize="xs">
-            {t('widgets.generate.systemPrompts.shared')}
-          </Text>
-        )}
-      </HStack>
-    </HStack>
+    <Scrollable maxH="12rem">
+      <ListStack label={t('widgets.generate.systemPrompts.title')}>
+        {prompts.map((prompt) => {
+          const status = deletes.status(prompt.id);
+          const isEditable = canEdit(prompt);
+
+          return status ? (
+            <ListItemUndo key={prompt.id} deletes={deletes} density="compact" itemKey={prompt.id} title={prompt.name} />
+          ) : (
+            <ListItem
+              key={prompt.id}
+              density="compact"
+              // Copying remains available without edit rights over the source.
+              extraActions={[
+                {
+                  icon: CopyIcon,
+                  inRow: true,
+                  label: t('widgets.generate.systemPrompts.duplicate'),
+                  onSelect: () => onDuplicate(prompt),
+                  value: 'duplicate',
+                },
+              ]}
+              isActive={prompt.id === selectedId}
+              itemKey={prompt.id}
+              marksActive
+              // Shared by someone else: says why it has no edit controls, without adding colour.
+              trailing={isEditable ? undefined : t('widgets.generate.systemPrompts.shared')}
+              title={prompt.name}
+              onDelete={isEditable ? (row) => deletes.remove(prompt, row) : undefined}
+              onEdit={isEditable ? () => onEdit(prompt) : undefined}
+              onPress={() => onSelect(prompt.id)}
+            />
+          );
+        })}
+      </ListStack>
+    </Scrollable>
   );
 };
 
-export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemPromptsFieldProps) => {
+export const SystemPromptsField = ({ catalog, deleteController, onSelect, selectedId }: SystemPromptsFieldProps) => {
   const { canEdit, prompts } = catalog;
   const { t } = useTranslation();
+  const { notifications } = useGenerationUi();
   const selectId = useId();
   const nameFieldId = useId();
   const maxTokensFieldId = useId();
   const [isManaging, setIsManaging] = useState(false);
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
-  const [pendingDelete, setPendingDelete] = useState<SystemPromptRecord | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -123,11 +136,13 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
   }, []);
 
   const startCreate = useCallback(() => {
+    setError(null);
     setDraft(EMPTY_DRAFT);
     setEditorTarget({ record: null });
   }, []);
 
   const startEdit = useCallback((record: SystemPromptRecord) => {
+    setError(null);
     setDraft({
       content: record.content,
       maxTokens: record.maxTokens === null ? '' : String(record.maxTokens),
@@ -166,7 +181,7 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
     try {
       saved = editorTarget.record ? await catalog.update(editorTarget.record, payload) : await catalog.create(payload);
     } catch (caught) {
-      // Unwrap errors inline; this popover has no toast surface.
+      // Inline, beside the draft it leaves open.
       setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')));
       return;
     } finally {
@@ -183,14 +198,17 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
 
   const duplicatePrompt = useCallback(
     async (prompt: SystemPromptRecord) => {
-      setError(null);
-
       let copy: SystemPromptRecord;
 
       try {
         copy = await catalog.duplicate(prompt);
       } catch (caught) {
-        setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')));
+        // A toast, since the list may have closed by the time the copy fails.
+        notifications.reportError({
+          area: 'duplicate-system-prompt',
+          message: getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotSave')),
+          namespace: 'generation',
+        });
         return;
       }
 
@@ -198,35 +216,30 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
       onSelect(copy.id);
       startEdit(copy);
     },
-    [catalog, onSelect, startEdit, t]
+    [catalog, notifications, onSelect, startEdit, t]
   );
 
-  const confirmDelete = useCallback(async () => {
-    if (!pendingDelete) {
-      return;
-    }
+  const commitDelete = useCallback(
+    async (prompt: SystemPromptRecord) => {
+      await catalog.remove(prompt);
+      // Clear selection to avoid a transient dangling ID even though reads have a fallback.
+      onSelect((current) => (current === prompt.id ? null : current));
+    },
+    [catalog, onSelect]
+  );
+  // A toast, since the popover may have closed by the time the delete fails.
+  const reportDeleteError = useCallback(
+    (caught: unknown) =>
+      notifications.reportError({
+        area: 'delete-system-prompt',
+        message: getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotDelete')),
+        namespace: 'generation',
+      }),
+    [notifications, t]
+  );
 
-    setError(null);
-
-    try {
-      await catalog.remove(pendingDelete);
-    } catch (caught) {
-      setError(getApiErrorMessage(caught, t('widgets.generate.systemPrompts.couldNotDelete')));
-      return;
-    } finally {
-      setPendingDelete(null);
-    }
-
-    // Clear selection to avoid a transient dangling ID even though reads have a fallback.
-    if (selectedId === pendingDelete.id) {
-      onSelect(null);
-    }
-  }, [catalog, onSelect, pendingDelete, selectedId, t]);
-
-  const cancelDelete = useCallback(() => setPendingDelete(null), []);
   const handleSave = useCallback(() => void saveDraft(), [saveDraft]);
   const handleDuplicate = useCallback((prompt: SystemPromptRecord) => void duplicatePrompt(prompt), [duplicatePrompt]);
-  const handleConfirmDelete = useCallback(() => void confirmDelete(), [confirmDelete]);
   const handleNameChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setDraft((current) => ({ ...current, name: event.target.value })),
     []
@@ -263,6 +276,7 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
           label={
             editorTarget.record ? t('widgets.generate.systemPrompts.edit') : t('widgets.generate.systemPrompts.new')
           }
+          onBack={closeEditor}
         />
         {editorTarget.record?.isPublic ? (
           <Text color="fg.muted" fontSize="xs">
@@ -334,37 +348,27 @@ export const SystemPromptsField = ({ catalog, onSelect, selectedId }: SystemProm
             {t('widgets.generate.systemPrompts.none')}
           </Text>
         ) : (
-          <Scrollable maxH="12rem">
-            <Stack gap="0.5">
-              {prompts.map((prompt) => (
-                <SystemPromptRow
-                  key={prompt.id}
-                  canEdit={canEdit(prompt)}
-                  prompt={prompt}
-                  onDelete={setPendingDelete}
-                  onDuplicate={handleDuplicate}
-                  onEdit={startEdit}
-                />
-              ))}
-            </Stack>
-          </Scrollable>
+          <SystemPromptList
+            canEdit={canEdit}
+            deleteController={deleteController}
+            prompts={prompts}
+            selectedId={selectedId}
+            onCommitDelete={commitDelete}
+            onDeleteError={reportDeleteError}
+            onDuplicate={handleDuplicate}
+            onEdit={startEdit}
+            onSelect={onSelect}
+          />
         )}
+        {/* A save that failed after Cancel closed its editor reports here. */}
         {error ? (
-          <Text color="fg.error" fontSize="md">
+          <Text color="fg.error" fontSize="md" role="alert">
             {error}
           </Text>
         ) : null}
         <Button variant="ghost" onClick={toggleManaging}>
           {t('common.done')}
         </Button>
-        <ConfirmDialog
-          body={t('widgets.generate.systemPrompts.deleteBody', { name: pendingDelete?.name ?? '' })}
-          confirmLabel={t('common.delete')}
-          isOpen={pendingDelete !== null}
-          title={t('widgets.generate.systemPrompts.deleteTitle')}
-          onClose={cancelDelete}
-          onConfirm={handleConfirmDelete}
-        />
       </Stack>
     );
   }

@@ -1,17 +1,10 @@
-import type { StarterModel } from '@features/models';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 import type { ReactNode } from 'react';
 
 import { Box, Button, Center, Link, Spinner, Stack, Text } from '@chakra-ui/react';
 import { getGalleryMediaFilter, toGalleryMediaKind } from '@features/gallery/contracts';
 import { useCapabilities } from '@features/identity';
-import {
-  ensureStartersLoaded,
-  getStarterModelInstallSources,
-  useActiveInstallSources,
-  useOpenAddModelsSearch,
-  useStartersSelector,
-} from '@features/models';
+import { useModelInstallStep } from '@features/models';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import {
   getImageMapClickSelectsCluster,
@@ -33,7 +26,7 @@ import {
 } from '@workbench/image-map/imageMapStore';
 import { isIndexing } from '@workbench/image-map/indexProgress';
 import { useWidgetValuesSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { ClusterSelectionChip } from './ClusterSelectionChip';
@@ -62,12 +55,6 @@ const handleRecompute = () => {
 
 // Use the configured default model name when older/empty responses cannot name the missing encoder.
 const DEFAULT_IMAGE_INDEX_MODEL = 'DFN2B-CLIP-ViT-L-14-39B';
-
-const EMPTY_STARTERS: readonly StarterModel[] = [];
-
-const selectStarterModels = (snapshot: {
-  response: { starter_models: StarterModel[] } | null;
-}): readonly StarterModel[] => snapshot.response?.starter_models ?? EMPTY_STARTERS;
 
 const plotLoadingFallback = (
   <Center h="full">
@@ -361,21 +348,8 @@ const CenteredMessage = ({
 /** Links the encoder to Add Models; plain text when uncatalogued, downloading, or unmanageable. */
 const ImageIndexModelInstallLink = ({ modelName }: { modelName: string }) => {
   const { t } = useTranslation();
-  const starterModels = useStartersSelector(selectStarterModels);
-  const activeInstallSources = useActiveInstallSources();
-  const openAddModelsSearch = useOpenAddModelsSearch();
-
-  useMountEffect(() => {
-    ensureStartersLoaded();
-  });
-
-  const sources = useMemo(() => {
-    const starter = starterModels.find((candidate) => candidate.name === modelName);
-
-    return starter ? getStarterModelInstallSources(starter) : [];
-  }, [modelName, starterModels]);
-
-  const installing = sources.some((entry) => activeInstallSources.has(entry.source));
+  const step = useModelInstallStep(modelName);
+  const installing = step.kind === 'installing';
   const wasInstalling = useRef(false);
 
   // The server picks a freshly installed encoder up on the next map request, so ask for one as soon as the download
@@ -388,9 +362,7 @@ const ImageIndexModelInstallLink = ({ modelName }: { modelName: string }) => {
     wasInstalling.current = installing;
   }, [installing]);
 
-  const handleOpen = useCallback(() => openAddModelsSearch?.(modelName), [modelName, openAddModelsSearch]);
-
-  if (sources.length === 0 || installing || !openAddModelsSearch) {
+  if (step.kind !== 'install') {
     return (
       <Text as="span" fontWeight="medium">
         {installing ? t('widgets.imageMap.modelInstalling', { name: modelName }) : modelName}
@@ -399,7 +371,7 @@ const ImageIndexModelInstallLink = ({ modelName }: { modelName: string }) => {
   }
 
   return (
-    <Link as="button" colorPalette="accent" onClick={handleOpen} type="button" variant="underline">
+    <Link as="button" colorPalette="accent" onClick={step.open} type="button" variant="underline">
       {modelName}
     </Link>
   );

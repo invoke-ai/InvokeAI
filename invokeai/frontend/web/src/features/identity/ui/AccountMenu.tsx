@@ -120,7 +120,7 @@ export const AccountMenu = ({ compact = false }: { compact?: boolean }) => {
                     {email ? <MiddleTruncate color="fg.muted" fontSize="xs" text={email} /> : null}
                   </Stack>
                   {user.is_admin ? (
-                    <Badge colorPalette="purple" flexShrink={0} fontSize="xs" variant="surface">
+                    <Badge flexShrink={0} fontSize="xs" variant="surface">
                       {t('users.admin')}
                     </Badge>
                   ) : null}

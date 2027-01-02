@@ -1,11 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
 
-import v7LogoUrl from '@assets/V7Logo.webp';
-import { Badge, Box, Flex, Grid, Image, Link, List, Portal, Stack, Text, VStack } from '@chakra-ui/react';
+import { Badge, Box, Flex, Grid, Link, List, Portal, Stack, Text, VStack } from '@chakra-ui/react';
 import { useAuthSession } from '@features/identity';
 import { DOCS_URL, getReleaseNotesUrl } from '@platform/runtime/appMetadata';
 import { Button, CloseButton } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
+import { InvokeMark } from '@platform/ui/InvokeMark';
 import { patchWorkbenchPreferences } from '@workbench/settings/store';
 import {
   BookOpenIcon,
@@ -101,9 +101,11 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
           <Dialog.Content ref={contentRef} overflow="hidden">
             <Dialog.Header justifyContent="center" pb="4" pt="8">
               <VStack gap="3">
-                <Image alt="" boxSize="24" draggable={false} src={v7LogoUrl} />
+                <InvokeMark size={72} />
                 <VStack gap="1.5">
-                  <Dialog.Title textStyle="3xl">{t('whatsNew.whatsNewInInvoke')}</Dialog.Title>
+                  <Dialog.Title fontFamily="display" textStyle="3xl">
+                    {t('whatsNew.whatsNewInInvoke')}
+                  </Dialog.Title>
                   {version ? (
                     <Badge fontFamily="mono" size="lg" variant="subtle">
                       v{version}
@@ -112,9 +114,9 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                 </VStack>
               </VStack>
             </Dialog.Header>
-            <Dialog.Body px="6">
+            <Dialog.Body>
               <Stack gap="5">
-                <Grid gap="3" templateColumns="repeat(auto-fit, minmax(15rem, 1fr))">
+                <Grid gap="2" templateColumns="repeat(auto-fit, minmax(15rem, 1fr))">
                   {highlights.map(({ descriptionKey, icon: HighlightIcon, titleKey }) => (
                     <Flex
                       key={titleKey}
@@ -123,13 +125,13 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                       borderColor="border.subtle"
                       borderRadius="lg"
                       borderWidth="1px"
-                      gap="3"
-                      p="3"
+                      gap="2.5"
+                      p="2"
                     >
                       <Flex
                         align="center"
                         bg="accent.subtle"
-                        borderRadius="md"
+                        borderRadius="xs"
                         boxSize="8"
                         color="accent.fg"
                         flexShrink="0"
@@ -138,10 +140,10 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                         <HighlightIcon aria-hidden size={16} />
                       </Flex>
                       <Box minW="0">
-                        <Text fontWeight="600" textStyle="lg">
+                        <Text fontWeight="600" lineHeight="shorter" textStyle="lg">
                           {t(titleKey)}
                         </Text>
-                        <Text color="fg.muted" textStyle="md">
+                        <Text color="fg.muted" lineHeight="shorter" textStyle="md">
                           {t(descriptionKey)}
                         </Text>
                       </Box>
@@ -163,7 +165,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                 ) : null}
               </Stack>
             </Dialog.Body>
-            <Dialog.Footer borderColor="border.subtle" borderTopWidth="1px" px="6" py="3">
+            <Dialog.Footer>
               <Button asChild variant="outline">
                 <Link href={DOCS_URL} rel="noreferrer" target="_blank">
                   <BookOpenIcon aria-hidden />

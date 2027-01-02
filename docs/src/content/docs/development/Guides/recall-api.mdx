@@ -496,7 +496,7 @@ brings the Video widget forward: its tab is selected, a floating window is raise
 and nothing moves while the user is typing. Unsupported parameters, and entries that could
 not be resolved, are left out and named in a second notification so the caller
 can tell what did not land. The editor must be open: events that arrive while
-the user is on the Launchpad are dropped even though the request returns 200.
+the user is outside the editor are dropped even though the request returns 200.
 In multi-user mode only the requesting user's own sessions apply the update;
 administrators' sessions ignore other users' recalls.
 
@@ -594,7 +594,7 @@ If you see "Could not find model":
 
 1. Verify the model name matches exactly (case-sensitive).
 2. Ensure the model is installed.
-3. Check the name via the Models Manager panel.
+3. Check the name on the Models page.
 
 ### Event not received
 

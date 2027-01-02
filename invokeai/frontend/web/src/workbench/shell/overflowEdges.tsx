@@ -24,8 +24,11 @@ const NO_HIDDEN_EDGES: HiddenEdges = { end: false, endCount: 0, start: false };
 
 /** Fade plus the cue's button and the island's inline padding beside it. */
 export const CUE_WIDTH = '2.75rem';
-/** The row's inline padding; the cue covers the end padding, the start padding stays in front of the first control. */
-export const ROW_PADDING_X = '1';
+/**
+ * The row's inline padding; the cue covers the end padding, the start padding stays in front of the first control.
+ * Matches the 3px a 24px control leaves above and below inside the 32px island, so the inset is even on all sides.
+ */
+export const ROW_PADDING_X = '3px';
 const CUE_FADE = '1rem';
 
 const fadeToward = (side: 'left' | 'right') =>
@@ -207,8 +210,8 @@ export const OverflowCue = ({
     <Flex
       align="center"
       // Inside the border, so the fade rounds with the island's inner corners.
-      borderEndRadius={edge === 'end' ? 'calc({radii.md} - 1px)' : undefined}
-      borderStartRadius={edge === 'start' ? 'calc({radii.md} - 1px)' : undefined}
+      borderEndRadius={edge === 'end' ? 'calc({radii.lg} - 1px)' : undefined}
+      borderStartRadius={edge === 'start' ? 'calc({radii.lg} - 1px)' : undefined}
       css={CUE_CSS[edge]}
       data-overflow-cue={edge}
       insetInlineEnd={edge === 'end' ? '0' : undefined}

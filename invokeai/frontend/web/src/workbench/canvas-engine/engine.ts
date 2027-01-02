@@ -154,8 +154,10 @@ import {
   getDocumentNode,
 } from '@workbench/canvas-engine/document/documentIndex';
 import {
+  type BrushOptions,
   createEngineStores,
   type EngineStores,
+  getPaintedCheckerColors,
   type LayerAdjustmentStatus,
   type ScalarStore,
   type TextStylePatch,
@@ -202,7 +204,7 @@ import { createLassoTool } from '@workbench/canvas-engine/tools/lassoTool';
 import { createMarqueeTool } from '@workbench/canvas-engine/tools/marqueeTool';
 import { layerMatrix } from '@workbench/canvas-engine/tools/moveHitTest';
 import { createMoveTool } from '@workbench/canvas-engine/tools/moveTool';
-import { stepBrushSize } from '@workbench/canvas-engine/tools/paintConstants';
+import { stepBrushSize, stepPaintFraction } from '@workbench/canvas-engine/tools/paintConstants';
 import { createSamTool } from '@workbench/canvas-engine/tools/samTool';
 import { createShapeTool } from '@workbench/canvas-engine/tools/shapeTool';
 import { createTextTool } from '@workbench/canvas-engine/tools/textTool';
@@ -235,6 +237,11 @@ import { createViewTool } from './tools/viewTool';
 export type { ExportLayerPixelsResult };
 
 export type ExportBakedLayerPixelsResult = ExportLayerPixelsResult;
+
+type PaintOptions = Pick<BrushOptions, 'hardness' | 'opacity' | 'size'>;
+
+/** How long the size readout outlives the last wheel step. */
+const SIZE_READOUT_MS = 1000;
 
 /** Runs every teardown step, then rethrows the first failure after cleanup is terminal. */
 const createCleanupAccumulator = (): { run: (step: () => void) => void; throwIfFailed: () => void } => {
@@ -397,6 +404,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     lassoOptions: stores.lassoOptions,
     layerQuickSwitch: stores.layerQuickSwitch,
     marqueeOptions: stores.marqueeOptions,
+    neutralSurround: stores.neutralSurround,
     layerPixelEpoch: stores.layerPixelEpoch,
     documentEpoch: stores.documentEpoch,
     ruleOfThirds: stores.ruleOfThirds,
@@ -487,7 +495,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
 
   let checkerboardTile: RasterSurface | null = null;
   const getCheckerboardTile = (): RasterSurface => {
-    checkerboardTile ??= createCheckerboardTile(backend, stores.checkerColors.get());
+    checkerboardTile ??= createCheckerboardTile(backend, getPaintedCheckerColors(stores));
     return checkerboardTile;
   };
 
@@ -1617,6 +1625,13 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
         ? { checker: getCheckerboardTile(), color: area.color, pixels: area.pixels, point, sampleSize }
         : null;
     },
+    getCursorLabel: () => {
+      const option = pipeline.paintHold() ?? (sizeReadoutTimer === null ? null : 'size');
+      const options = option && activePaintOptions();
+      const point = pipeline.hoverPoint();
+      const text = options && renderController.getPaintReadoutFormatter()?.(option, options[option]);
+      return text && point ? { point, ringRadius: (options.size / 2) * viewport.getZoom(), text } : null;
+    },
     getOverlayCursor: () => overlayCursor,
     getStagedRegions: () => renderController.previews.getStagedRegions(),
     selection,
@@ -1930,10 +1945,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       controlView.clear();
     }
   });
-  const unsubscribeCheckerColors = stores.checkerColors.subscribe(() => {
+  const resetCheckerboardTile = (): void => {
     checkerboardTile = null;
     scheduler.invalidate({ all: true });
-  });
+  };
+  const unsubscribeCheckerColors = stores.checkerColors.subscribe(resetCheckerboardTile);
+  const unsubscribeNeutralSurround = stores.neutralSurround.subscribe(resetCheckerboardTile);
   const unsubscribeShowGrid = stores.showGrid.subscribe(() => scheduler.invalidate({ overlay: true }));
   const unsubscribeBboxGrid = stores.bboxGrid.subscribe(() => {
     if (stores.showGrid.get()) {
@@ -1944,14 +1961,34 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const unsubscribeBboxOverlay = stores.bboxOverlay.subscribe(() => scheduler.invalidate({ overlay: true }));
   const unsubscribeRuleOfThirds = stores.ruleOfThirds.subscribe(() => scheduler.invalidate({ overlay: true }));
 
-  const stepActiveBrushSize = (direction: 1 | -1): void => {
+  const activePaintOptions = (): PaintOptions | null => {
+    const toolId = interactionController.getActiveToolId();
+    return toolId === 'brush' ? stores.brushOptions.get() : toolId === 'eraser' ? stores.eraserOptions.get() : null;
+  };
+  const patchActivePaintOptions = (patch: (options: PaintOptions) => Partial<PaintOptions>): void => {
     if (interactionController.getActiveToolId() === 'brush') {
       const opts = stores.brushOptions.get();
-      stores.brushOptions.set({ ...opts, size: stepBrushSize(opts.size, direction) });
+      stores.brushOptions.set({ ...opts, ...patch(opts) });
     } else if (interactionController.getActiveToolId() === 'eraser') {
       const opts = stores.eraserOptions.get();
-      stores.eraserOptions.set({ ...opts, size: stepBrushSize(opts.size, direction) });
+      stores.eraserOptions.set({ ...opts, ...patch(opts) });
     }
+  };
+  const stepActiveBrushSize = (direction: 1 | -1): void =>
+    patchActivePaintOptions(({ size }) => ({ size: stepBrushSize(size, direction) }));
+
+  let sizeReadoutTimer: ReturnType<typeof setTimeout> | null = null;
+  const endSizeReadout = (): void => {
+    if (sizeReadoutTimer !== null) {
+      clearTimeout(sizeReadoutTimer);
+      sizeReadoutTimer = null;
+      scheduler.invalidate({ overlay: true });
+    }
+  };
+  const showSizeReadout = (): void => {
+    endSizeReadout();
+    sizeReadoutTimer = setTimeout(endSizeReadout, SIZE_READOUT_MS);
+    scheduler.invalidate({ overlay: true });
   };
 
   const notifyToolChange = (change: CanvasToolChange): void => {
@@ -2059,6 +2096,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     isReplaying: () => history.isReplaying(),
     maybeCommitModalSession: () => commitOpenTextSession(),
     onGestureChange,
+    onPaintHoldChange: () => scheduler.invalidate({ overlay: true }),
     refusesPress: (input) =>
       refusesUnderStagedResult((shown) => {
         const write = activeTool()?.pressRasterWrite?.(toolContext, input);
@@ -2079,11 +2117,19 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     getControlKeyState: () => pipeline.controlKeyState(),
     getInputElement: () => renderController.getInputElement(),
     getInvertBrushSizeScroll: () => stores.invertBrushSizeScroll.get(),
+    getPaintHold: () => (activePaintOptions() ? pipeline.paintHold() : null),
     getScrollInput: () => stores.scrollInput.get(),
     invalidate: (payload) => scheduler.invalidate(payload),
     isGestureActive: () => pipeline.isGestureActive(),
     onWheelWithoutControl: () => pipeline.onWheelWithoutControl(),
-    stepActiveBrushSize,
+    stepActiveBrushSize: (direction) => {
+      stepActiveBrushSize(direction);
+      showSizeReadout();
+    },
+    stepPaintOption: (option, direction, fine) => {
+      patchActivePaintOptions((options) => ({ [option]: stepPaintFraction(options[option], direction, fine) }));
+      scheduler.invalidate({ overlay: true });
+    },
     trackpadDetected: stores.trackpadDetected,
     viewport,
   });
@@ -2708,6 +2754,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => psdExportController.dispose());
     cleanup.run(() => rasterExportController.dispose());
     cleanup.run(cancelAllLayerRasterizations);
+    cleanup.run(endSizeReadout);
     cleanup.run(detach);
     cleanup.run(() => compositeFrame.dispose());
     cleanup.run(() => stores.textEditSession.set(null));
@@ -2723,6 +2770,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(unsubscribeFloatReveal);
     cleanup.run(unsubscribeControlViewLock);
     cleanup.run(unsubscribeCheckerColors);
+    cleanup.run(unsubscribeNeutralSurround);
     cleanup.run(unsubscribeShowGrid);
     cleanup.run(unsubscribeBboxGrid);
     cleanup.run(unsubscribeShowBbox);

@@ -167,29 +167,23 @@ afterEach(async () => {
   root = null;
 });
 
-it.each([
-  ['layer', 'Rename layer', 'Rename layer'],
-  ['layer', 'Run workflow', 'Run workflow from layer'],
-  ['group', 'Rename layer', 'Rename layer'],
-] as const)(
-  'opens the %s menu "%s" dialog after the menu closes and animates it out on close',
-  async (id, item, title) => {
-    await act(() => openSurface({ anchor, id, kind: 'menu' }));
-    await act(() => page.getByRole('menuitem', { name: item, exact: true }).click());
+it('opens the layer menu Run workflow dialog after the menu closes and animates it out on close', async () => {
+  const title = 'Run workflow from layer';
+  await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+  await act(() => page.getByRole('menuitem', { name: 'Run workflow', exact: true }).click());
 
-    await expect.element(page.getByRole('dialog', { name: title })).toBeVisible();
-    const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog).toHaveAttribute('data-state', 'open');
+  await expect.element(page.getByRole('dialog', { name: title })).toBeVisible();
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog).toHaveAttribute('data-state', 'open');
 
-    const frames = closingFrames(await recordDialogExit(dialog, () => act(() => userEvent.keyboard('{Escape}'))));
+  const frames = closingFrames(await recordDialogExit(dialog, () => act(() => userEvent.keyboard('{Escape}'))));
 
-    expect(frames).not.toHaveLength(0);
-    for (const frame of frames) {
-      expect(frame.text).toContain(title);
-    }
-    await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+  expect(frames).not.toHaveLength(0);
+  for (const frame of frames) {
+    expect(frame.text).toContain(title);
   }
-);
+  await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+});
 
 // A closed menu stays in the DOM until its own exit animation ends.
 const openMenu = () => document.querySelector('[role="menu"][data-state="open"]');
@@ -199,10 +193,10 @@ const holdExitStyle = document.createElement('style');
 holdExitStyle.textContent = '[data-hold-exit][data-state="closed"] { animation-duration: 600s !important; }';
 document.head.append(holdExitStyle);
 
-const renameThenDismiss = async (id: string) => {
-  await act(() => openSurface({ anchor, id, kind: 'menu' }));
-  await act(() => page.getByRole('menuitem', { name: 'Rename layer', exact: true }).click());
-  await expect.element(page.getByRole('dialog', { name: 'Rename layer' })).toBeVisible();
+const runWorkflowThenDismiss = async () => {
+  await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+  await act(() => page.getByRole('menuitem', { name: 'Run workflow', exact: true }).click());
+  await expect.element(page.getByRole('dialog', { name: 'Run workflow from layer' })).toBeVisible();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
   dialog.dataset.holdExit = '';
@@ -217,8 +211,8 @@ const renameThenDismiss = async (id: string) => {
   return dialog;
 };
 
-it('drops a layer rename still animating out when another layer opens its menu', async () => {
-  const dialog = await renameThenDismiss('layer');
+it('drops a layer dialog still animating out when another layer opens its menu', async () => {
+  const dialog = await runWorkflowThenDismiss();
   await act(() => openSurface({ anchor: { ...anchor }, id: 'child', kind: 'menu' }));
   await expect.poll(openMenu).not.toBeNull();
   expect(dialog.isConnected).toBe(false);
@@ -228,21 +222,6 @@ it('drops a layer rename still animating out when another layer opens its menu',
   await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
 
   expect(mocks.layerMenuRender).not.toHaveBeenCalled();
-});
-
-it('opens a group menu requested while its rename animates out, and keeps it once that exit ends', async () => {
-  const dialog = await renameThenDismiss('group');
-
-  await act(() => openSurface({ anchor: { ...anchor }, id: 'group', kind: 'menu' }));
-  await expect.poll(openMenu).not.toBeNull();
-  expect(dialog.isConnected).toBe(true);
-  // Released, the exit falls back to its real duration and ends.
-  delete dialog.dataset.holdExit;
-  await expect.poll(() => dialog.isConnected).toBe(false);
-
-  expect(openMenu()).not.toBeNull();
-  await act(() => page.getByRole('menuitem', { name: 'Rename layer', exact: true }).click());
-  await expect.element(page.getByRole('dialog', { name: 'Rename layer' })).toBeVisible();
 });
 
 it('starts each Run workflow open from a fresh form', async () => {

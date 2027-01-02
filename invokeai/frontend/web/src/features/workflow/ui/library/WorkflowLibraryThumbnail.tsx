@@ -41,7 +41,7 @@ const WELL_CSS: SystemStyleObject = {
   bg: 'bg.muted',
   overflow: 'hidden',
   position: 'relative',
-  rounded: 'md',
+  rounded: 'sm',
   w: 'full',
 };
 

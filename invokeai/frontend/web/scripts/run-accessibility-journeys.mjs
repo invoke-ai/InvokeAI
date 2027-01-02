@@ -6,6 +6,7 @@ import { inspect } from 'node:util';
 import { chromium } from 'playwright';
 
 import { assertNoAxeViolations } from './accessibility/axe.mjs';
+import { assertConcentricCorners } from './accessibility/concentricCorners.mjs';
 import { startAssetFaultProxy } from './asset-fault-proxy.mjs';
 import {
   observeBrowserDiagnostics,
@@ -151,7 +152,7 @@ const BUILT_IN_BOTTOM_WIDGETS = [
   'Gallery',
   'Notifications',
   'Queue status',
-  'Server Status',
+  'Server status',
   'Shortcuts',
   'Workflow',
 ];
@@ -195,7 +196,7 @@ const surfaces = [
     path: '/#/projects',
     ready: async (page) => {
       await page
-        .getByRole('navigation', { exact: true, name: 'Launchpad sections' })
+        .getByRole('navigation', { exact: true, name: 'App sections' })
         .getByRole('link', { exact: true, name: 'Preferences' })
         .click();
       await page
@@ -314,6 +315,24 @@ const surfaces = [
     },
   },
   {
+    id: 'workbench-notifications',
+    path: representativeProjectPath,
+    ready: async (page) => {
+      await waitForWorkbench(page);
+      // Switching to another model family changes settings, which records a notice with an Undo.
+      await page.getByText('Fixture Model 001', { exact: true }).click();
+      await page.getByRole('combobox', { name: /^Search / }).fill('Fixture Model 006');
+      await page.getByRole('option', { name: /Fixture Model 006(?!\d)/ }).click();
+      await page.getByText('Fixture Model 006', { exact: true }).waitFor();
+      await page.getByRole('button', { name: /^Notifications/ }).click();
+      await page
+        .getByRole('list', { name: 'Notifications' })
+        .getByRole('listitem')
+        .getByRole('button', { exact: true, name: 'Undo' })
+        .waitFor();
+    },
+  },
+  {
     id: 'workbench-gallery-representative',
     path: representativeProjectPath,
     ready: async (page) => {
@@ -355,6 +374,7 @@ const runAxeSurface = async (browser, surface) => {
     await surface.ready(page);
     await waitForSettledDocument(page);
     await assertNoAxeViolations(page, surface.id);
+    await assertConcentricCorners(page, surface.id);
 
     if (pageErrors.length > 0) {
       throw new AggregateError(pageErrors, `${surface.id} raised uncaught browser errors.`);
@@ -545,7 +565,7 @@ const runKeyboardJourney = async (browser) => {
   try {
     await waitForHome(page);
 
-    const rail = page.getByRole('navigation', { exact: true, name: 'Launchpad sections' });
+    const rail = page.getByRole('navigation', { exact: true, name: 'App sections' });
     const projectsLink = rail.getByRole('link', { exact: true, name: 'Projects' });
     const nodesLink = rail.getByRole('link', { exact: true, name: 'Nodes' });
     const modelsLink = rail.getByRole('link', { exact: true, name: 'Models' });
@@ -686,6 +706,23 @@ const runResponsiveTopbarJourney = async (browser) => {
       );
     }
 
+    await page.setViewportSize({ height: 844, width: 390 });
+    await waitForSettledDocument(page);
+    const phone = await page.locator('header').evaluate((header) => {
+      header.scrollTo({ behavior: 'instant', left: header.scrollWidth });
+      const zones = [...header.children].map((element) => element.getBoundingClientRect());
+
+      return {
+        endReachable: zones.at(-1).right <= header.getBoundingClientRect().right,
+        zonesDoNotOverlap: zones.every((zone, index) => index === 0 || zones[index - 1].right <= zone.left),
+      };
+    });
+    assert.deepEqual(
+      phone,
+      { endReachable: true, zonesDoNotOverlap: true },
+      'On a phone the topbar must scroll to its last control without overlap.'
+    );
+
     if (pageErrors.length > 0) {
       throw new AggregateError(pageErrors, `${id} raised uncaught browser errors.`);
     }
@@ -797,8 +834,8 @@ const runTopbarMenuJourney = async (browser) => {
     const appMenuButton = page.getByRole('button', { exact: true, name: 'Open menu' });
     await appMenuButton.click();
     const appMenu = page.getByRole('menu', { exact: true, name: 'Open menu' });
-    const launchpadItem = appMenu.getByRole('menuitem', { exact: true, name: 'Launchpad' });
-    const settingsItem = appMenu.getByRole('menuitem', { exact: true, name: 'Settings' });
+    const launchpadItem = appMenu.getByRole('menuitem', { exact: true, name: 'Home' });
+    const settingsItem = appMenu.getByRole('menuitem', { exact: true, name: 'Preferences' });
     const commandPaletteItem = appMenu.getByRole('menuitem', { exact: true, name: 'Command palette' });
     const whatsNewItem = page.getByRole('menuitem', { exact: true, name: "What's New in Invoke" });
     const documentationItem = page.getByRole('menuitem', { exact: true, name: 'Documentation' });
@@ -906,7 +943,7 @@ const runTopbarMenuJourney = async (browser) => {
     await appMenu.press('ArrowDown');
     assert.equal(await appMenu.getAttribute('aria-activedescendant'), await settingsItem.getAttribute('id'));
     await appMenu.press('Enter');
-    const settingsDialog = page.getByRole('dialog', { name: /^Settings:/ });
+    const settingsDialog = page.getByRole('dialog', { name: /^Preferences:/ });
     await settingsDialog.waitFor();
     await waitForSettledDocument(page);
     await page.keyboard.press('Escape');
@@ -1309,7 +1346,7 @@ const runFloatingWindowJourney = async (browser) => {
       await rail.getByRole('button', { exact: true, name: 'Right panel widgets' }).click();
       await page.getByRole('menuitemcheckbox', { exact: true, name: 'Preview' }).click();
       await page.keyboard.press('Escape');
-      await page.getByRole('button', { exact: true, name: 'Float Window' }).click();
+      await page.getByRole('button', { exact: true, name: 'Float window' }).click();
       await floatingWindow.waitFor();
       await marker.waitFor();
     };
@@ -1386,14 +1423,14 @@ const runFloatingWindowJourney = async (browser) => {
     await waitForFocusedRegion('center');
     assert.equal(await focusedRegion(), 'center');
 
-    await page.getByRole('button', { exact: true, name: 'Float Window' }).click();
+    await page.getByRole('button', { exact: true, name: 'Float window' }).click();
     await floatingWindow.waitFor();
     await waitForActiveWindow();
     await floatingWindow.getByRole('button', { exact: true, name: 'Dock to right panel' }).click();
     await floatingWindow.waitFor({ state: 'detached' });
     await waitForFocusedRegion('right');
 
-    await page.getByRole('button', { exact: true, name: 'Float Window' }).click();
+    await page.getByRole('button', { exact: true, name: 'Float window' }).click();
     await floatingWindow.waitFor();
     await waitForActiveWindow();
     await marker.focus();
@@ -1408,7 +1445,7 @@ const runFloatingWindowJourney = async (browser) => {
       await widgetRail.getByRole('button', { exact: true, name: menuName }).click();
       await page.getByRole('menuitemcheckbox', { exact: true, name: 'Image Map' }).click();
       await page.keyboard.press('Escape');
-      await page.getByRole('button', { exact: true, name: 'Float Window' }).click();
+      await page.getByRole('button', { exact: true, name: 'Float window' }).click();
       await floatingWindow.waitFor();
       await waitForActiveWindow();
     };
@@ -1481,9 +1518,9 @@ const runSettingsJourney = async (browser) => {
     await page.getByRole('slider', { exact: true, name: 'Image size' }).waitFor();
     await waitForSettledDocument(page);
     await page.getByRole('button', { exact: true, name: 'All Gallery settings…' }).click();
-    const dialog = page.getByRole('dialog', { name: /^Settings:/ });
+    const dialog = page.getByRole('dialog', { name: /^Preferences:/ });
     await dialog.waitFor();
-    const navigation = dialog.getByRole('navigation', { exact: true, name: 'Settings' });
+    const navigation = dialog.getByRole('navigation', { exact: true, name: 'Preferences' });
     const sectionNames = await navigation.getByRole('button').allTextContents();
     assert.equal(
       sectionNames.length,
@@ -1493,7 +1530,7 @@ const runSettingsJourney = async (browser) => {
     assert(sectionNames.includes('Intermediates'), 'Intermediates settings must be discoverable.');
     for (const name of sectionNames) {
       await navigation.getByRole('button', { exact: true, name }).click();
-      await page.getByRole('dialog', { exact: true, name: `Settings: ${name}` }).waitFor();
+      await page.getByRole('dialog', { exact: true, name: `Preferences: ${name}` }).waitFor();
       await page.waitForLoadState('networkidle');
       await waitForSettledDocument(page);
       await assertNoAxeViolations(page, `${id}:${name}`, SETTINGS_DIALOG_SCOPE);

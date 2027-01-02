@@ -89,7 +89,6 @@ const collect = (panel: ControlPanelModel): ControlPanelModel => {
     ...panel.detection.options.flatMap((option) => [option.label, option.hint]),
     panel.model.valueText,
     panel.model.caption,
-    panel.adapter.stepsReadout,
   ];
   seen.push(...texts.filter((text): text is PanelText => text !== null));
   return panel;
@@ -252,14 +251,15 @@ describe('control panel adapter rows', () => {
   it('keeps a stored legacy unbalanced mode as the value, so the panel can show it', () => {
     const legacy = panelOf(
       detected('depth', 'depth_anything_depth_estimation', {
-        adapter: { ...controlLayer().adapter, beginEndStepPct: [0.1, 0.75], controlMode: 'unbalanced' },
+        adapter: { ...controlLayer().adapter, controlMode: 'unbalanced' },
       })
     );
 
     expect(legacy.adapter).toEqual({
+      defaultSteps: [0, 0.75],
+      defaultWeight: 0.75,
       kind: 'controlnet',
       priority: { unavailable: null, value: 'unbalanced' },
-      stepsReadout: { key: 'stepsReadout', values: { begin: 10, end: 75 } },
     });
   });
 });

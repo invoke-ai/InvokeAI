@@ -30,15 +30,15 @@ Video generation is a prototype feature. Panel behavior, workflows, and starter-
 
 Open the **Video** entry in the editor's left rail (next to Generate and Upscale). The panel is a complete video pipeline: type a prompt, pick a model, press **Invoke**, and the finished MP4 appears in the gallery.
 
-<Image src={videoOverview} alt="The Video panel with a Wan 2.2 image-to-video model selected, a prompt, first and last frame images, and the Initial Video and Dimensions sections." width={380} />
+<Image src={videoOverview} alt="The Video panel with a Wan 2.2 image-to-video model selected, a prompt, first and last frame images, and the Initial video and Dimensions sections." width={380} />
 
 ### Quick start
 
 <Steps>
 
-1. **Install a video model.** Open the **Model Manager** and install a starter bundle: **Wan 2.2**, **MiniMax H3**, or **LTX 2.5**. See [the models](#the-models) below for what each contains and what fits your hardware.
+1. **Install a video model.** Open **Models** and install a starter bundle: **Wan 2.2**, **MiniMax H3**, or **LTX 2.5**. See [the models](#the-models) below for what each contains and what fits your hardware.
 
-   With no video model installed, the panel's model picker offers **Install a model**, which opens Add Models filtered to main models; users who cannot manage models are asked to contact an administrator.
+   With no video model installed, the panel's model picker offers **Install a model**, which opens Add models filtered to main models; users who cannot manage models are asked to contact an administrator.
 
 2. **Open the Video panel** and pick your model in the **Model** section. The panel reshapes itself around the selection — sections and fields appear, disappear, and re-range to match what the model can actually do.
 
@@ -59,14 +59,14 @@ There is no mode switch. The panel infers what to generate from **which inputs y
 | Inputs you set | What runs | Wan T2V‑A14B | Wan I2V‑A14B | Wan TI2V‑5B | MiniMax H3 | LTX-2 |
 |---|---|---|---|---|---|---|
 | Prompt only | Text to video | ✓ | — | ✓ | ✓ | ✓ |
-| First Frame | Video starts on your image | — | ✓ | ✓ | ✓ | ✓ |
-| Last Frame only | Video ends on your image | — | — | — | ✓ | ✓ |
-| First + Last Frame | Interpolates between the two | — | ✓ | — | ✓ | ✓ |
-| Initial Video | Extends the clip | — | ✓ | ✓ | ✓ | ✓ |
-| Initial Video + Last Frame | Extends toward a destination image | — | ✓ | — | ✓ | ✓ |
-| Conditioning Clip, *its soundtrack* | Generates a picture for the audio (audio-to-video) | — | — | — | — | ✓ |
-| Conditioning Clip, *its soundtrack* + First and/or Last Frame | Generates a picture for the audio that starts and/or ends on your images | — | — | — | — | ✓ |
-| Conditioning Clip, *its picture* | Generates a soundtrack for the video (video-to-audio) | — | — | — | — | ✓ |
+| First frame | Video starts on your image | — | ✓ | ✓ | ✓ | ✓ |
+| Last frame only | Video ends on your image | — | — | — | ✓ | ✓ |
+| First + last frame | Interpolates between the two | — | ✓ | — | ✓ | ✓ |
+| Initial video | Extends the clip | — | ✓ | ✓ | ✓ | ✓ |
+| Initial video + Last frame | Extends toward a destination image | — | ✓ | — | ✓ | ✓ |
+| Conditioning clip, *its soundtrack* | Generates a picture for the audio (audio-to-video) | — | — | — | — | ✓ |
+| Conditioning clip, *its soundtrack* + First and/or last frame | Generates a picture for the audio that starts and/or ends on your images | — | — | — | — | ✓ |
+| Conditioning clip, *its picture* | Generates a soundtrack for the video (video-to-audio) | — | — | — | — | ✓ |
 
 MiniMax H3's **Ref2VA** transformer has a mode of its own — reference-conditioned generation — covered [with the model](/users-guide/video-generation/minimax-h3/).
 
@@ -82,29 +82,29 @@ The prompt toolbar carries most of the helpers from the image Generate panel —
 
 ### Start & end images
 
-Two drop targets: **First Frame** and **Last Frame**. Drag an image from the gallery (thumbnail or the preview's frame), or upload one.
+Two drop targets: **First frame** and **Last frame**. Drag an image from the gallery (thumbnail or the preview's frame), or upload one.
 
 * A **first frame** anchors the video's opening image (image-to-video).
 * A **last frame** anchors where it ends. Combined with a first frame, the model interpolates between the two. On MiniMax H3 and LTX-2 a last frame also works **alone** — the video builds toward your image.
-* Setting a first frame **disables the Initial Video section**, and vice-versa: a clip can start from a still or continue a video, not both. The disabled section says which input to clear.
+* Setting a first frame **disables the Initial video section**, and vice-versa: a clip can start from a still or continue a video, not both. The disabled section says which input to clear.
 
 <Image src={videoStartEnd} alt="The Start & End Images section with a first frame and a last frame set, each with Remove image." width={420} />
 
-### Initial Video
+### Initial video
 
 Drop or upload an existing video to **extend** it. The section shows the clip with a live preview, plus:
 
-* **Start Frame / End Frame sliders** to trim the kept range — small thumbnails show the exact frames at both bounds while you drag.
+* **Trim** sets the kept range. Drag either end to resize it, or the middle to slide the whole window; click a number to type a frame. Thumbnails show the exact frames at both bounds, with the kept length in seconds and frames between them.
 * The new segment continues from the trimmed clip's end frame and is joined on with a smooth cross-fade.
-* Add a **Last Frame** image alongside the initial video to steer where the continuation lands (not available on TI2V‑5B).
+* Add a **Last frame** image alongside the initial video to steer where the continuation lands (not available on TI2V‑5B).
 * On Wan and LTX-2, the extension **inherits the source clip's frame rate** and the FPS field locks accordingly. MiniMax H3 always generates at its fixed 24 fps.
-* On LTX-2 a **Context Frames** control appears under the clip: how many of the source's closing frames — picture *and* sound — the continuation is given, and how long the cross-fade is. Its help text shows how much new material the run will add. See [extending with LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2).
+* On LTX-2 a **Context frames** control appears under the clip: how many of the source's closing frames — picture *and* sound — the continuation is given, and how long the cross-fade is. Its help text shows how much new material the run will add. See [extending with LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2).
 
 Run extend repeatedly — each output can be the next run's initial video — to grow a clip well past a single generation's length. See [making longer videos](#making-longer-videos).
 
-![The Initial Video section with a clip loaded: its thumbnail and name, Remove video, and the Trim controls with Start Frame and End Frame thumbnails and values.](../assets/video-panel-initial-video.png)
+![The Initial video section with a clip loaded: its thumbnail and name, Remove video, and the Trim controls with Start frame and End frame thumbnails and values.](../assets/video-panel-initial-video.png)
 
-### Conditioning Clip (LTX-2 only)
+### Conditioning clip (LTX-2 only)
 
 LTX-2 offers the ability to add a soundtrack to a video, or add a
 video to a soundtrack. Please see [LTX-2](../ltx-2#conditioning-clip)
@@ -112,8 +112,8 @@ for more details.
 
 ### Dimensions
 
-* **Aspect Ratio** presets (21:9 through 9:21) drive text-to-video output. As soon as conditioning media is set, **its aspect ratio takes over** and the preset locks — the readout names the source ("from the first frame").
-* **Target Resolution** picks the size tier within that ratio:
+* **Aspect ratio** presets (21:9 through 9:21) drive text-to-video output. As soon as conditioning media is set, **its aspect ratio takes over** and the preset locks — the readout names the source ("from the first frame").
+* **Target resolution** picks the size tier within that ratio:
   * Wan — **480p** and **720p** (native), **1080p** (extrapolated beyond the training distribution; expect softer results).
   * MiniMax H3 — **768 highres** (native: short edge 768) and **768 lowres** (fast preview: long edge 768), plus **480p** and **544p** draft presets (target short edge, under the native area cap).
   * LTX-2 — **512p**, **704p** (default) and **768p** in one pass; **1024p** and **1536p** are [two-stage](/users-guide/video-generation/ltx-2/#two-stage-presets), and much slower.
@@ -162,7 +162,7 @@ mode is variously called "Lightning," "Turbo,"  and "Distilled."
 
 Add your own style/subject LoRAs, just like the image panel — on all three families, including LTX-2. Compatibility is enforced per family — an A14B LoRA can't run on TI2V‑5B (the tensor shapes differ), and the panel says so rather than silently dropping it.
 
-### Model Components
+### Model components
 
 What appears here depends on the model:
 
@@ -173,7 +173,7 @@ What appears here depends on the model:
 
 If a Wan A14B pairing looks mis-wired — for example a low-noise-tagged file in the main slot — the panel shows a **non-blocking advisory** beneath the slots with a one-click **Swap experts** action. The tags come from a filename heuristic and your explicit wiring always wins, so deliberate cross-wiring still runs (the backend logs the same warning at generation time).
 
-![The Model Components section with a high-noise expert in the Transformer (Low Noise) slot, and the advisory "The filename tags suggest these two experts are swapped" with a Swap experts button.](../assets/video-panel-expert-advisory.png)
+![The Model components section with a high-noise expert in the Transformer (Low Noise) slot, and the advisory "The filename tags suggest these two experts are swapped" with a Swap experts button.](../assets/video-panel-expert-advisory.png)
 
 ### Recalling parameters
 
@@ -187,7 +187,7 @@ The record travels **inside the MP4**, the way an image's does inside its PNG. D
 
 Every family is trained on short clips — Wan on 81 frames (~5 s), H3 on up to 345 (~14 s), LTX-2 on 121 (~5 s at 24 fps). Asking for more frames in one generation pushes the temporal positional encoding out of distribution and coherence degrades. The way to go longer is to **extend**: generate a clip, then continue it, repeatedly.
 
-Extension is available on all three families. LTX-2's continues the soundtrack as well as the picture; see [extending with LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) for its Context Frames control.
+Extension is available on all three families. LTX-2's continues the soundtrack as well as the picture; see [extending with LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) for its Context frames control.
 
 ### From the Video panel
 
@@ -195,9 +195,9 @@ Extension is available on all three families. LTX-2's continues the soundtrack a
 
 1. **Generate your opening clip** (any mode).
 
-2. **Drag it from the gallery into the Initial Video field.** Trim off any weak tail with the End Frame slider — the last frames of a generation are occasionally its worst.
+2. **Drag it from the gallery into the Initial video field.** Trim off any weak tail by dragging the right end of the **Trim** range — the last frames of a generation are occasionally its worst.
 
-3. Optionally set a **Last Frame** image to steer where the continuation lands.
+3. Optionally set a **Last frame** image to steer where the continuation lands.
 
 4. **Invoke.** The panel renders the continuation and joins it to your source with a cross-fade, delivering one combined MP4. On MiniMax H3 and LTX-2 the soundtrack is carried across the join too.
 
@@ -254,7 +254,7 @@ Video denoise is memory-intensive — attention scales roughly as `(T_lat × H/1
 
 For Wan, add `wan_memory_optimization: true` to `invokeai.yaml` and restart to target about 2 GiB of resident transformer weights when `enable_partial_loading` is enabled, lower denoise activation memory, and stream untiled VAE decode directly to MP4. This can make generation substantially slower and requires enough system RAM for offloaded weights.
 
-* **Drop resolution before frame count.** 1280×720 → 832×480 is a ~2.4× memory drop; on H3, switch Target Resolution to **768 lowres**.
+* **Drop resolution before frame count.** 1280×720 → 832×480 is a ~2.4× memory drop; on H3, switch Target resolution to **768 lowres**.
 * **TI2V-5B before A14B.** TI2V-5B Q4_K_M peaks around ~6–8 GB at 832×480, versus ~12–14 GB for A14B Q4_K_M.
 * **OOM at the *reference image encoder* step** is usually allocator fragmentation from a previous run. Restart the server and try again; if it recurs reproducibly, file an issue.
 
@@ -268,11 +268,11 @@ If a video looks great for most of its duration but the last ~20% develops text,
 
 ### The Invoke button is disabled
 
-The panel validates before enqueueing, and the button's tooltip lists every reason: an unsupported input combination for the selected model, a missing required component (Wan single-file mains need a VAE and encoder or a component source), a LoRA targeting the wrong Wan family, conditioning media whose aspect ratio H3 can't reach (outside 1:4–4:1), an LTX-2 conditioning clip paired with a two-stage resolution, or an LTX-2 extension whose Context Frames is at least Frames, exceeds the trimmed source's length, or is too large for the source's resolution. Fix what it names and the button re-arms.
+The panel validates before enqueueing, and the button's tooltip lists every reason: an unsupported input combination for the selected model, a missing required component (Wan single-file mains need a VAE and encoder or a component source), a LoRA targeting the wrong Wan family, conditioning media whose aspect ratio H3 can't reach (outside 1:4–4:1), an LTX-2 conditioning clip paired with a two-stage resolution, or an LTX-2 extension whose Context frames is at least Frames, exceeds the trimmed source's length, or is too large for the source's resolution. Fix what it names and the button re-arms.
 
 ### TI2V-5B VAE state-dict load error
 
-If decode fails with `size mismatch for ... AutoencoderKLWan`, the **wrong VAE** is wired for the transformer: TI2V-5B needs the 48-channel Wan 2.2 VAE, the A14B variants the 16-channel Wan 2.1 VAE. In the panel, pick the matching VAE in Model Components (the selector already filters to compatible channel counts when the model reports them).
+If decode fails with `size mismatch for ... AutoencoderKLWan`, the **wrong VAE** is wired for the transformer: TI2V-5B needs the 48-channel Wan 2.2 VAE, the A14B variants the 16-channel Wan 2.1 VAE. In the panel, pick the matching VAE in Model components (the selector already filters to compatible channel counts when the model reports them).
 
 ### Preview images don't appear
 

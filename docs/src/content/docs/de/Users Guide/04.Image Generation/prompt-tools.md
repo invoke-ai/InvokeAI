@@ -5,7 +5,7 @@ sidebar:
 lastUpdated: 2026-11-02
 ---
 
-Die Prompt-Werkzeugleiste enthält Werkzeuge, die Ihnen beim Schreiben von Prompts helfen. **Expand Prompt** und **Image to Prompt** verwenden lokale Sprachmodelle, um einen Prompt für Sie zu schreiben oder umzuschreiben; wenn kein kompatibles Modell installiert ist, weist das Popover des Werkzeugs darauf hin und bietet eine Schaltfläche **Open Model Manager** an. **Prompt-Trigger** fügen die Trigger-Phrasen, Embeddings und Wildcards ein, die Ihre Modelle benötigen.
+Die Prompt-Werkzeugleiste enthält Werkzeuge, die Ihnen beim Schreiben von Prompts helfen. **Expand Prompt** und **Image to Prompt** verwenden lokale Sprachmodelle, um einen Prompt für Sie zu schreiben oder umzuschreiben; wenn kein kompatibles Modell installiert ist, weist das Popover des Werkzeugs darauf hin und bietet eine Schaltfläche **Open Models** an. **Prompt-Trigger** fügen die Trigger-Phrasen, Embeddings und Wildcards ein, die Ihre Modelle benötigen.
 
 ## Expand Prompt
 
@@ -34,7 +34,7 @@ Sie können Ihre eigenen System-Prompts duplizieren, bearbeiten und löschen. Ge
 | Phi-3 Mini Instruct | ~7,5 GB | `microsoft/Phi-3-mini-4k-instruct` |
 | TinyLlama Chat | ~2 GB | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` |
 
-Installieren Sie ein Modell, indem Sie die HuggingFace-ID in den Model Manager einfügen. Das Modell wird automatisch als Typ **Text LLM** erkannt.
+Installieren Sie ein Modell, indem Sie die HuggingFace-ID auf der Seite Models einfügen. Das Modell wird automatisch als Typ **Text LLM** erkannt.
 
 ### Der FLUX.3-Prompt-Upsampler
 
@@ -72,7 +72,7 @@ Laden Sie ein Bild hoch und generieren Sie daraus mithilfe eines Vision-Language
 1. Wählen Sie ein Bild in der Galerie oder Preview aus oder ziehen Sie ein Bild aus der Galerie auf das Prompt-Feld (**Describe this image**), wodurch das Werkzeug für Sie geöffnet wird
 2. Klicken Sie in der Prompt-Werkzeugleiste auf **Image to prompt**, falls es noch nicht geöffnet ist
 3. Wählen Sie im Dropdown-Menü ein LLaVA-OneVision-Modell aus
-4. Klicken Sie auf **Generate Prompt**
+4. Klicken Sie auf **Generate prompt**
 5. Die generierte Beschreibung ersetzt Ihren Prompt
 
 **Kompatible Modelle:** LLaVA-OneVision-Modelle (bereits von InvokeAI unterstützt).
@@ -98,7 +98,7 @@ Klicken Sie in der Prompt-Werkzeugleiste auf die Schaltfläche **+** (**Add prom
 
 Tippen Sie in **Search prompt triggers**, um die Liste zu filtern, und klicken Sie dann auf einen Eintrag. Er wird genau wie angezeigt an der Cursorposition eingefügt, ohne zusätzliche Leerzeichen oder Kommas, fügen Sie also alle benötigten Trennzeichen selbst hinzu.
 
-Wenn das Menü leer ist, hat keines Ihrer installierten Modelle Trigger-Phrasen, und es sind keine Embeddings oder Wildcards verfügbar. Die Schaltfläche **Open Model Manager** bringt Sie dorthin, wo Trigger-Phrasen festgelegt werden. Die Schaltfläche **+** ist deaktiviert, während Sie die Vorschau des zusammengeführten Prompts einer [Vorlage](/users-guide/image-generation/prompting-guide/#prompt-templates) ansehen.
+Wenn das Menü leer ist, hat keines Ihrer installierten Modelle Trigger-Phrasen, und es sind keine Embeddings oder Wildcards verfügbar. Die Schaltfläche **Open Models** bringt Sie dorthin, wo Trigger-Phrasen festgelegt werden. Die Schaltfläche **+** ist deaktiviert, während Sie die Vorschau des zusammengeführten Prompts einer [Vorlage](/users-guide/image-generation/prompting-guide/#prompt-templates) ansehen.
 
 Zwei Arten von Triggern lassen sich auch während der Eingabe vervollständigen:
 
@@ -109,7 +109,7 @@ Wählen Sie mit den Pfeiltasten aus, fügen Sie mit **Enter** oder **Tab** ein u
 
 ### Trigger-Phrasen festlegen
 
-Trigger-Phrasen gehören zu einem Modell und werden im **Model Manager** festgelegt. Wählen Sie ein Hauptmodell oder eine LoRA aus und suchen Sie in der Detailansicht das Feld **Trigger Phrases**. Geben Sie eine Phrase ein und drücken Sie **Enter**, um sie hinzuzufügen; jede Phrase darf bis zu 200 Zeichen lang sein, und Duplikate werden abgelehnt. Änderungen werden sofort gespeichert.
+Trigger-Phrasen gehören zu einem Modell und werden auf der Seite **Models** festgelegt. Wählen Sie ein Hauptmodell oder eine LoRA aus und suchen Sie in der Detailansicht das Feld **Trigger Phrases**. Geben Sie eine Phrase ein und drücken Sie **Enter**, um sie hinzuzufügen; jede Phrase darf bis zu 200 Zeichen lang sein, und Duplikate werden abgelehnt. Änderungen werden sofort gespeichert.
 
 Trigger-Phrasen stammen vom Ersteller des Modells, prüfen Sie also auf der Download-Seite des Modells (Civitai oder HuggingFace), welche Wörter es erwartet. Zwei Dinge füllen sie für Sie aus:
 

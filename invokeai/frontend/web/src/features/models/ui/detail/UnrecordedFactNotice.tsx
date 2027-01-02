@@ -2,7 +2,7 @@ import type { UnrecordedModelFact } from '@features/models/core/taxonomy';
 
 import { HStack, Icon, Stack, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
-import { RefreshCcwIcon, TriangleAlertIcon } from 'lucide-react';
+import { TriangleAlertIcon, FileSearchIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 const MESSAGE_KEYS: Record<UnrecordedModelFact, string> = {
@@ -28,7 +28,7 @@ export const UnrecordedFactNotice = ({
       align="start"
       bg="bg.subtle"
       borderColor="border.subtle"
-      borderRadius="md"
+      borderRadius="sm"
       borderWidth="1px"
       gap="2"
       p="2.5"
@@ -47,7 +47,7 @@ export const UnrecordedFactNotice = ({
       </Stack>
       {onReidentify ? (
         <Button flexShrink={0} ms="auto" variant="outline" onClick={onReidentify}>
-          <Icon as={RefreshCcwIcon} boxSize="3" />
+          <Icon as={FileSearchIcon} boxSize="3" />
           {t('models.reidentify')}
         </Button>
       ) : null}

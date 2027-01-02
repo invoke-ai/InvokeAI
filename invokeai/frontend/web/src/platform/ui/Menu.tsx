@@ -189,7 +189,7 @@ export const MenuActionItem = ({
   const labelId = useId();
   const hintId = useId();
   const content = (
-    <HStack alignItems={hint ? 'flex-start' : 'center'} gap={hint ? '2.5' : '2'} minW="0" w="full">
+    <HStack alignItems={hint ? 'flex-start' : 'center'} gap="2" minW="0" w="full">
       {icon ? (
         <Icon
           as={icon}
@@ -311,12 +311,6 @@ export const MenuIconItem = ({
   unavailableReason,
   value,
 }: MenuIconItemProps) => {
-  const glyph = (
-    <Box alignItems="center" display="flex" h="full" justifyContent="center" w="full">
-      <Icon as={icon} boxSize="4" color={tone === 'danger' ? undefined : 'fg'} fill={iconFill ?? 'none'} />
-    </Box>
-  );
-
   return (
     <MenuItem
       aria-label={label}
@@ -324,14 +318,14 @@ export const MenuIconItem = ({
       disabled={disabled}
       flex="1"
       justifyContent="center"
+      position="relative"
       unavailableReason={unavailableReason}
       value={value}
       onSelect={onSelect}
     >
+      <Icon as={icon} boxSize="4" color={tone === 'danger' ? undefined : 'fg'} fill={iconFill ?? 'none'} />
       {/* The reason's tooltip names an unavailable item, so the hover label would only repeat it. */}
-      {unavailableReason ? (
-        glyph
-      ) : (
+      {unavailableReason ? null : (
         <Tooltip
           showArrow
           content={label}
@@ -339,7 +333,8 @@ export const MenuIconItem = ({
           openDelay={300}
           positioning={ICON_ITEM_TOOLTIP_POSITIONING_PROPS}
         >
-          {glyph}
+          {/* Covers the padding too, so the label shows wherever the item highlights. */}
+          <Box inset="0" position="absolute" />
         </Tooltip>
       )}
     </MenuItem>
@@ -408,7 +403,7 @@ export const IconRadioMenu = <Value extends string>({
             data-active={isActive ? '' : undefined}
             flexShrink={0}
             size={size}
-            variant={isActive ? 'solid' : 'ghost'}
+            variant={isActive ? 'subtle' : 'ghost'}
             {...triggerAttributes}
           >
             {current ? <Icon as={current.icon} boxSize="3.5" /> : null}

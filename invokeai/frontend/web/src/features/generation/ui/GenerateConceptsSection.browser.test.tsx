@@ -180,7 +180,6 @@ describe('GenerateConceptsContent', () => {
     const { row } = await render(MAIN_MODEL, { ...SETTINGS, loras: [] });
 
     expect(row.querySelector('[data-testid="concept-picker"]')).not.toBeNull();
-    expect(row.textContent).toContain('widgets.generate.addConceptsHelp');
     expect(row.textContent).not.toContain('widgets.generate.conceptsUnsupported');
   });
 
@@ -189,7 +188,6 @@ describe('GenerateConceptsContent', () => {
 
     expect(row.querySelector('[data-testid="concept-picker"]')).toBeNull();
     expect(row.textContent).toContain('widgets.generate.conceptsUnsupported');
-    expect(row.textContent).not.toContain('widgets.generate.addConceptsHelp');
   });
 
   it('keeps concepts from another model removable when the model cannot use concepts', async () => {

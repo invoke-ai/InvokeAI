@@ -376,6 +376,23 @@ afterEach(async () => {
   harness.engine = null;
 });
 
+/** Fires on the dial at `degrees` clockwise from 12 o'clock, outside its rim. */
+const turnDial = (name: string, type: 'pointerdown' | 'pointermove' | 'pointerup', degrees: number) => {
+  const dial = page.getByRole('slider', { exact: true, name }).element().parentElement!;
+  const rect = dial.getBoundingClientRect();
+  const radians = (degrees * Math.PI) / 180;
+  return act(() =>
+    (type === 'pointerdown' ? dial : window).dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: rect.left + rect.width / 2 + Math.sin(radians) * 40,
+        clientY: rect.top + rect.height / 2 - Math.cos(radians) * 40,
+      })
+    )
+  );
+};
+
 let paneHarnessLayout: LayerEditorPaneLayout = { ...LAYER_EDITOR_PANE_DEFAULTS };
 const LayerEditorPanesHarness = () => {
   const [layout, setLayout] = useState(paneHarnessLayout);
@@ -666,6 +683,43 @@ describe('Tool property scrubbers', () => {
   });
 });
 
+describe('Gradient angle', () => {
+  it('previews a dial drag, records one step, and leaves an equivalent stored angle alone', async () => {
+    await mount(ToolPane, 'gradient');
+    harness.appliesMutations = true;
+    const source = () => {
+      const layer = getDocumentLayer(engine!.document.getDocument()!, 'l0');
+      return layer?.type === 'raster' && layer.source.type === 'gradient' ? layer.source : null;
+    };
+    await act(() => {
+      harness.project = applyCanvasProjectMutation(harness.project!, {
+        id: 'l0',
+        source: { ...GRADIENT_SOURCE, angle: -90 },
+        type: 'updateCanvasLayerSource',
+      });
+      harness.listeners.forEach((listener) => listener());
+      engine!.tools.setTool('gradient');
+    });
+    await settle();
+    const field = page.getByRole('spinbutton', { exact: true, name: 'Angle' });
+    await expect.element(field).toHaveValue('270');
+    await act(async () => {
+      await userEvent.fill(field, '270');
+      await userEvent.keyboard('{Enter}');
+    });
+    expect(source()?.angle).toBe(-90);
+
+    await turnDial('Angle', 'pointerdown', 0);
+    await turnDial('Angle', 'pointermove', 120);
+    await expect.element(field).toHaveValue('30');
+    expect(engine!.interaction.get('gradientOptions').angle).toBe(30);
+    expect(source()?.angle).toBe(-90);
+    await turnDial('Angle', 'pointerup', 120);
+    expect(source()?.angle).toBe(30);
+    expect(engine!.history.getEntries().past).toHaveLength(1);
+  });
+});
+
 describe('Transform tool options', () => {
   const selectPixelLayer = async (width = 450) => {
     await mount(ToolPane, 'layer', { width });
@@ -692,7 +746,7 @@ describe('Transform tool options', () => {
       return labels[0]!;
     };
     const rows = ['Position', 'Size', 'Rotation'].map(visibleLabel);
-    const resample = visibleLabel('Resample Mode');
+    const resample = visibleLabel('Resample mode');
     const fields = ['X', 'W', 'Rotation'].map((name) =>
       page.getByRole('spinbutton', { exact: true, name }).element().getBoundingClientRect()
     );
@@ -717,6 +771,17 @@ describe('Transform tool options', () => {
     }
   });
 
+  it('turns the open session live from the dial, recording nothing until Apply', async () => {
+    await selectPixelLayer();
+    const start = engine!.interaction.get('transformSession')!.transform;
+    await turnDial('Rotation', 'pointerdown', 0);
+    await turnDial('Rotation', 'pointermove', 31);
+    expect(engine!.interaction.get('transformSession')!.transform.rotation).toBeCloseTo((60 * Math.PI) / 180);
+    await act(() => userEvent.keyboard('{Escape}'));
+    expect(engine!.interaction.get('transformSession')!.transform).toEqual(start);
+    expect(engine!.history.getEntries().past).toEqual([]);
+  });
+
   it('places resampling above Position in the actual tool form and edits the active session', async () => {
     await selectPixelLayer();
     const tool = page.getByRole('group', { name: 'Tool', exact: true });
@@ -724,7 +789,7 @@ describe('Transform tool options', () => {
       tool.element().textContent!.indexOf('Position')
     );
     const smoothing = tool.getByRole('checkbox', { name: 'Smoothing' });
-    const resample = tool.getByRole('combobox', { name: 'Resample Mode' });
+    const resample = tool.getByRole('combobox', { name: 'Resample mode' });
     await expect.element(smoothing).toBeEnabled();
     await expect.element(resample).toBeDisabled();
     await act(() => userEvent.click(tool.getByText('Smoothing', { exact: true })));
@@ -741,7 +806,7 @@ describe('Transform tool options', () => {
     });
     expect(engine!.interaction.get('transformSession')).toMatchObject({ layerId: 'l0', transform: { x: 8, y: 0 } });
     expect(direct).not.toHaveBeenCalled();
-    await act(() => userEvent.click(tool.getByRole('button', { name: 'Fit to Frame', exact: true })));
+    await act(() => userEvent.click(tool.getByRole('button', { name: 'Fit to frame', exact: true })));
     expect(engine!.interaction.get('transformSession')).toMatchObject({
       layerId: 'l0',
       transform: { rotation: 0, scaleX: 10.24, scaleY: 10.24, x: 0, y: 256 },
@@ -760,7 +825,7 @@ describe('Transform tool options', () => {
     });
     await settle();
     await expect.element(page.getByRole('spinbutton', { exact: true, name: 'X' })).toBeDisabled();
-    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to Frame' })).toBeDisabled();
+    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to frame' })).toBeDisabled();
     await expect.element(page.getByRole('checkbox', { name: 'Smoothing' })).toBeDisabled();
     await expect.element(page.getByRole('button', { exact: true, name: 'Apply' })).toBeDisabled();
     await expect.element(page.getByRole('status')).toHaveTextContent('Waiting for the stroke to save…');
@@ -774,7 +839,7 @@ describe('Transform tool options', () => {
     );
     await expect.element(page.getByRole('spinbutton', { exact: true, name: 'X' })).toBeDisabled();
     await expect.element(page.getByRole('spinbutton', { exact: true, name: 'W' })).toBeDisabled();
-    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to Frame' })).toBeDisabled();
+    await expect.element(page.getByRole('button', { exact: true, name: 'Fit to frame' })).toBeDisabled();
     await expect.element(page.getByRole('button', { exact: true, name: 'Apply' })).toBeDisabled();
     await expect.element(page.getByRole('button', { exact: true, name: 'Cancel' })).toBeEnabled();
     await act(() => userEvent.click(page.getByRole('button', { exact: true, name: 'Cancel' })));
@@ -788,9 +853,9 @@ describe('Transform tool options', () => {
     await settle();
     await expect.element(page.getByRole('checkbox', { name: 'Smoothing' })).toBeDisabled();
     await act(async () => {
-      await userEvent.click(page.getByRole('combobox', { name: 'Fit Mode' }));
+      await userEvent.click(page.getByRole('combobox', { name: 'Fit mode' }));
       await userEvent.click(page.getByRole('option', { name: 'Fill', exact: true }));
-      await userEvent.click(page.getByRole('button', { name: 'Fit to Frame', exact: true }));
+      await userEvent.click(page.getByRole('button', { name: 'Fit to frame', exact: true }));
     });
     expect(engine!.history.getEntries().past).toEqual([]);
     expect(engine!.interaction.get('transformSession')?.transform.rotation).toBe(0);
@@ -866,10 +931,48 @@ describe('Transform pane', () => {
     await expect.element(width).toHaveValue('100');
   });
 
+  it('turns the layer live from the dial about its centre, as one undo step or none', async () => {
+    await mount(TransformPane, 'layer');
+    harness.appliesMutations = true;
+    await act(() => {
+      harness.project = applyCanvasProjectMutation(harness.project!, {
+        type: 'updateCanvasLayerSource',
+        id: 'l0',
+        source: { type: 'paint', bitmap: { imageName: 'test.png', width: 100, height: 50 } },
+      });
+      harness.listeners.forEach((listener) => listener());
+    });
+    const transform = () => getDocumentLayer(harness.project!.canvas.document, 'l0')!.transform;
+    const start = transform();
+    const x = page.getByRole('spinbutton', { exact: true, name: 'X' });
+    await turnDial('Rotation', 'pointerdown', 0);
+    await turnDial('Rotation', 'pointermove', 31);
+    await settle();
+    expect(transform().rotation).toBeCloseTo((60 * Math.PI) / 180);
+    await expect.element(page.getByRole('spinbutton', { exact: true, name: 'Rotation' })).toHaveValue('60');
+    await expect.element(x).toHaveValue('42.29');
+    expect(engine!.history.getEntries().past).toEqual([]);
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await settle();
+    expect(transform()).toEqual(start);
+    expect(engine!.history.getEntries().past).toEqual([]);
+
+    await turnDial('Rotation', 'pointerdown', 0);
+    await turnDial('Rotation', 'pointermove', 20);
+    await turnDial('Rotation', 'pointermove', 31);
+    await turnDial('Rotation', 'pointerup', 31);
+    await settle();
+    expect(transform().rotation).toBeCloseTo((60 * Math.PI) / 180);
+    expect(engine!.history.getEntries().past).toEqual(['Transform layer']);
+    await act(() => engine!.history.undo());
+    expect(transform()).toEqual(start);
+  });
+
   it('keeps resampling controls in the tool options rather than layer properties', async () => {
     await mount(TransformPane, 'layer');
     expect(page.getByRole('checkbox', { name: 'Smoothing' }).query()).toBeNull();
-    expect(page.getByRole('button', { name: 'Fit to Frame', exact: true }).query()).toBeNull();
+    expect(page.getByRole('button', { name: 'Fit to frame', exact: true }).query()).toBeNull();
   });
 
   it('disables its fields with nothing selected and commits one patch per field for a selected layer', async () => {

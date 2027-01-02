@@ -29,7 +29,11 @@ import {
   useResolvedTextFontFamily,
 } from '@workbench/widgets/canvas/textFontStyle';
 import { useSliderGesture } from '@workbench/widgets/canvas/tool-presentation/FormControls';
-import { EditTargetChip, PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
+import {
+  COLOR_PREVIEW_SURFACE,
+  EditTargetChip,
+  PropertyControlRow,
+} from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
 import { useColorSampler } from '@workbench/widgets/canvas/useColorSampler';
 import { usePreparedCommit } from '@workbench/widgets/canvas/useStructuralCommit';
 import { useActiveProjectSelector } from '@workbench/WorkbenchContext';
@@ -69,9 +73,6 @@ const SIZE_TRACK_MIN_PX = 4;
 const SIZE_TRACK_MAX_PX = 600;
 const SPECIMEN_MAX_CHARS = 40;
 const SPECIMEN_FALLBACK = 'Aa';
-/** The canvas surround's checker, so any text color reads the way it does over a transparent document. */
-const SPECIMEN_CHECKER =
-  'conic-gradient({colors.bg.subtle} 25%, transparent 0 50%, {colors.bg.subtle} 0 75%, transparent 0)';
 
 const formatLineHeight = (value: number): string => value.toFixed(1);
 
@@ -191,7 +192,7 @@ const AlignButton = ({
       <IconButton
         aria-label={t(ALIGN_LABEL_KEYS[value])}
         aria-pressed={active}
-        variant={active ? 'solid' : 'ghost'}
+        variant={active ? 'subtle' : 'ghost'}
         onClick={onClick}
       >
         <Icon />
@@ -318,7 +319,7 @@ export const TextPreview = ({ engine }: ToolFormProps) => {
     [active, fontFamily]
   );
   return (
-    <Stack bg="bg.inset" bgImage={SPECIMEN_CHECKER} bgSize="1rem 1rem" gap="1" px="3" py="2" rounded="sm">
+    <Stack {...COLOR_PREVIEW_SURFACE} gap="1" px="3" py="2" rounded="sm">
       <TextFontReadiness key={textFontKey(face)} fonts={engine.fonts} source={face} />
       <EditTargetChip layerName={targetName} />
       <Text aria-hidden fontSize="2rem" lineHeight="1.25" minW="0" style={style} truncate>

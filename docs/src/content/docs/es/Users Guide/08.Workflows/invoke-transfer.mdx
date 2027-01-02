@@ -44,7 +44,7 @@ Los nodos **Call Saved Workflow** se vinculan a las copias importadas por ID, in
 
 Si repites una importación idéntica, se reutilizan las mismas copias de los workflows. Si alguna copia ha cambiado, la importación se detiene para conservar tus cambios.
 
-Si se interrumpe la transferencia, los elementos ya importados permanecen en Invoke. Revisa el Model Manager y la biblioteca de workflows antes de volver a intentarlo. Si la herramienta no puede confirmar que una instalación haya finalizado y muestra la ruta de una carpeta temporal, conserva esa carpeta hasta que Invoke termine de usarla.
+Si se interrumpe la transferencia, los elementos ya importados permanecen en Invoke. Revisa la página Models y la biblioteca de workflows antes de volver a intentarlo. Si la herramienta no puede confirmar que una instalación haya finalizado y muestra la ruta de una carpeta temporal, conserva esa carpeta hasta que Invoke termine de usarla.
 
 ### Si el modelo ya está instalado
 
@@ -57,7 +57,7 @@ Si los hashes son aleatorios o se calculan con algoritmos diferentes, no se pued
 
 ## Contenido y límites del ZIP
 
-- **Modelos.** El ZIP incluye nombres, pesos en formato `.safetensors` o `.gguf` y archivos de configuración y tokenización compatibles, incluidas las plantillas de chat. Los cambios que hayas hecho en el Model Manager en las descripciones, frases de activación, ajustes predeterminados y vistas previas se quedan en el equipo de origen. Invoke puede recuperar algunos metadatos de los pesos.
+- **Modelos.** El ZIP incluye nombres, pesos en formato `.safetensors` o `.gguf` y archivos de configuración y tokenización compatibles, incluidas las plantillas de chat. Los cambios que hayas hecho en la página Models en las descripciones, frases de activación, ajustes predeterminados y vistas previas se quedan en el equipo de origen. Invoke puede recuperar algunos metadatos de los pesos.
 - **Archivos excluidos.** La herramienta omite los proveedores externos y los modelos enlazados mediante enlaces simbólicos. Los enlaces simbólicos visibles, el código fuente de Python y los pesos serializados con Pickle dentro de una carpeta de modelo generan un aviso y hacen que se omita ese modelo. Los archivos auxiliares no relacionados se ignoran sin aviso.
 - **Archivos multimedia y nodos personalizados.** El ZIP no incluye ninguno de los dos. Instala los nodos personalizados por separado y vuelve a conectar las entradas que falten antes de ejecutar un workflow. Para transferir un proyecto completo con sus archivos multimedia, usa la [exportación e importación de proyectos](/users-guide/projects/introduction/#exporting-and-importing) con un archivo `.invk`.
 

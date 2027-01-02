@@ -15,7 +15,7 @@ import nodePicker from './assets/workflow-node-picker.webp';
 
 ### Nodes जोड़ना और कनेक्ट करना
 
-Node जोड़ने के लिए, editor में **Shift+A** या **Space** दबाएँ, या editor के हेडर में **+** (**Add node**) पर क्लिक करें। सर्च करने के लिए टाइप करें: आपका टाइप किया हर शब्द node के नाम, type, tags या category में होना चाहिए। Nodes, category के अनुसार समूहित होते हैं, हर एक के साथ एक छोटा विवरण और वह node pack जिससे वह आता है; जो nodes अभी development में हैं, वे हथौड़े के आइकन (*Beta*) से चिह्नित होते हैं। किसी node को view के बीच के पास जोड़ने के लिए उस पर क्लिक करें।
+Node जोड़ने के लिए, editor में **Shift+A** दबाएँ, या editor के हेडर में **+** (**Add node**) पर क्लिक करें। सर्च करने के लिए टाइप करें: आपका टाइप किया हर शब्द node के नाम, type, tags या category में होना चाहिए। Nodes, category के अनुसार समूहित होते हैं, हर एक के साथ एक छोटा विवरण और वह node pack जिससे वह आता है; जो nodes अभी development में हैं, वे हथौड़े के आइकन (*Beta*) से चिह्नित होते हैं। किसी node को view के बीच के पास जोड़ने के लिए उस पर क्लिक करें।
 
 <Image src={nodePicker} alt="Node picker में &quot;compositor&quot; की सर्च, जो Image category में Image Compositor node दिखा रहा है।" width={420} />
 
@@ -53,7 +53,7 @@ Node अपनी स्थिति अपने टाइटल बार म�
 
 किसी node को चुनने से उसके अपने कनेक्शन हाइलाइट होते हैं और बाकी धुंधले हो जाते हैं; कुछ भी न चुना होने पर, हर कनेक्शन एक जैसा दिखता है। Minimap चालू होने पर, जो nodes नहीं चल सकते या जो विफल हुए, वे उस पर लाल दिखते हैं और चल रहा node accent रंग में दिखता है।
 
-Run के बाद, इमेज node पर **Latest output** उसका नतीजा दिखाता है। ऐसा node जिसका type इस इंस्टॉलेशन में नहीं है, आमतौर पर किसी ऐसे node pack से जो इंस्टॉल नहीं है, यह बताता है; **Open Nodes Manager** के लिए उसे चुनें, जहाँ आप pack इंस्टॉल कर सकते हैं (multi-user इंस्टॉलेशन पर केवल administrators; बाकी लोगों से किसी administrator से संपर्क करने को कहा जाता है)।
+Run के बाद, इमेज node पर **Latest output** उसका नतीजा दिखाता है। ऐसा node जिसका type इस इंस्टॉलेशन में नहीं है, आमतौर पर किसी ऐसे node pack से जो इंस्टॉल नहीं है, यह बताता है; **Open Nodes** के लिए उसे चुनें, जहाँ आप pack इंस्टॉल कर सकते हैं (multi-user इंस्टॉलेशन पर केवल administrators; बाकी लोगों से किसी administrator से संपर्क करने को कहा जाता है)।
 
 जब workflow नहीं चल सकता, तो **Invoke** पर hover या क्लिक करने से उसके कारण सूचीबद्ध होते हैं। किसी node की समस्याएँ, जैसे कोई ज़रूरी इनपुट गायब होना, node और इनपुट का नाम बताती हैं, और किसी एक को चुनने से वह node चुना जाता है और editor उस पर zoom करता है।
 
@@ -120,13 +120,14 @@ Community ने इमेज effects से लेकर prompt tools तक, �
 
 ## कीबोर्ड शॉर्टकट
 
-Workflow graph editor या बाएँ Workflow पैनल में focus होने पर, focus को दूसरे view पर ले जाने के लिए **Shift+Z** दबाएँ। Shortcut बदलने के लिए, **Settings → Hotkeys** में **Switch workflow view** ढूँढें।
+Workflow graph editor या बाएँ Workflow पैनल में focus होने पर, focus को दूसरे view पर ले जाने के लिए **Shift+Z** दबाएँ। Shortcut बदलने के लिए, **Preferences → Keyboard shortcuts** में **Switch workflow view** ढूँढें।
 
 नीचे दिए गए shortcuts तब काम करते हैं जब workflow editor पर focus हो। macOS पर, **Ctrl** की जगह **Cmd** का उपयोग करें।
 
 | Shortcut | Action |
 |---|---|
-| **Shift+A** या **Space** | एक node जोड़ें |
+| **Shift+A** | एक node जोड़ें |
+| **H** / **M** / **L** / **E** | Pan, box select, lasso या eraser टूल पर जाएँ |
 | **Ctrl+C** / **Ctrl+V** | Nodes को उनके बीच के कनेक्शनों के साथ कॉपी / पेस्ट करें |
 | **Ctrl+Shift+V** | Nodes पेस्ट करें, graph के बाकी हिस्से से उन्हें फ़ीड करने वाले कनेक्शन बनाए रखते हुए |
 | **Ctrl+D** | चुने गए nodes को duplicate करें |
@@ -134,8 +135,9 @@ Workflow graph editor या बाएँ Workflow पैनल में focus 
 | **Delete** / **Backspace** | चुने गए nodes डिलीट करें |
 | **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo |
 | **Ctrl+0** | पूरे workflow को view में फ़िट करें, जैसा **Fit view** करता है |
-| **M** | Minimap दिखाएँ या छिपाएँ |
+| **Shift+M** | Minimap दिखाएँ या छिपाएँ |
 | **Shift**-drag | Nodes को box से चुनें |
+| **Space** दबाए रखकर खींचें | किसी भी टूल के साथ, nodes के ऊपर भी, view को pan करें |
 | Middle- या right-drag | Box select, lasso या eraser टूल सक्रिय होने पर view को pan करें (pan टूल के साथ, खाली जगह को खींचें) |
 | खींचते समय **Ctrl** दबाए रखें | Grid पर snap करें |
 | **Ctrl+Enter** | Invoke |

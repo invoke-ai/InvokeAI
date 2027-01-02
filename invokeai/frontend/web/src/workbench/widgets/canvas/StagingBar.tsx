@@ -594,7 +594,7 @@ const StagingThumbnail = ({
       h="full"
       overflow="hidden"
       position="relative"
-      rounded="md"
+      rounded="sm"
       shadow={isSelected ? '0 0 0 1px {colors.accent.solid}' : 'md'}
       style={{ aspectRatio: '1 / 1' }}
       // One stop for the strip: the selected thumbnail; the arrows move between them.
@@ -653,7 +653,7 @@ const StagingPlaceholderThumbnail = ({
         shouldAntialiasLiveImage={antialiasProgressImages}
         w="full"
       >
-        <Skeleton h="full" w="full" />
+        <Skeleton h="full" rounded="none" w="full" />
       </StreamingImageFrame>
       {progress ? <StagingPlaceholderProgress percentage={percentage} /> : null}
     </>

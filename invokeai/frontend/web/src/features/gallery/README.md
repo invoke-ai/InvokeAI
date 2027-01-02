@@ -8,6 +8,8 @@ Gallery ordinary listings are Query-owned sparse pages shared by grid, picker, P
 
 The Gallery search field accepts `semantic:dog` and `semantic:"red fox"` alongside metadata and date terms. The complete input lives in `semanticSearchText` while it contains a semantic token. A pause or Enter commits both the description (`semanticImageQuery`) and remaining metadata and date terms (`searchTerm`) together. A saved description without token syntax is shown quoted. The date grammar runs on the remaining terms so a description can include literal date syntax. The field flags a space between `semantic:` and its value and explains when indexing is disabled.
 
+A ranking waits for the first answer about the index and stays loading until then; if that answer fails, it is requested anyway. While the index's model is missing, no ranking is requested: a commit applies only `searchTerm`, a saved text ranking goes back to being a draft, and the draft is committed again when the model arrives. An image, URL or file reference is cleared; a cluster needs no model and stays.
+
 An empty semantic token alone leaves the search inactive. A draft with a description, metadata or date terms enables the search scope control and blocks external generation reveals even before it commits.
 
 Text rankings share the Gallery's board, date, metadata, media type and starred-only filters with Preview. The server applies those restrictions before limiting results. Relevance replaces chronological order and keeps stars in place, so a ranking has no separate starred strip. Image references and map clusters have their own chips and retain their own scopes.

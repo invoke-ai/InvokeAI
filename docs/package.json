@@ -20,9 +20,10 @@
   "dependencies": {
     "@astrojs/markdown-remark": "^7.3.4",
     "@astrojs/starlight": "^0.42.7",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/roboto-mono": "^5.3.0",
-    "@lucide/astro": "^1.61.0",
+    "@fontsource/special-gothic-expanded-one": "^5.3.1",
+    "@lucide/astro": "^1.89.0",
     "astro": "^7.4.2",
     "github-slugger": "^2.0.0",
     "mermaid": "^12.2.0",

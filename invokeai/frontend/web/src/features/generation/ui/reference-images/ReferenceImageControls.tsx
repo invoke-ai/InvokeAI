@@ -1,4 +1,4 @@
-import type { SelectValueChangeDetails, SliderValueChangeDetails } from '@chakra-ui/react';
+import type { SelectValueChangeDetails } from '@chakra-ui/react';
 import type {
   ClipVisionModel,
   FluxReduxImageInfluence,
@@ -8,13 +8,13 @@ import type {
 import type { FeatureHintId } from '@platform/ui/hints';
 import type { ReactNode } from 'react';
 
-import { Box, chakra, createListCollection, HStack, SegmentGroup, Stack, Text } from '@chakra-ui/react';
+import { Box, createListCollection, HStack, SegmentGroup, Stack, Text } from '@chakra-ui/react';
 import { DEFAULT_KREA2_STYLE_STRENGTH, MAX_KREA2_STYLE_STRENGTH } from '@features/generation/core/settings';
-import { Field, FieldLabel, INSIDE_LABEL_INSET } from '@platform/ui/Field';
-import { FeatureHint } from '@platform/ui/hints';
+import { Field } from '@platform/ui/Field';
+import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
+import { RangeScrubberField, type ScrubberRange } from '@platform/ui/RangeScrubberField';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Select } from '@platform/ui/Select';
-import { Slider } from '@platform/ui/Slider';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -75,7 +75,7 @@ const renderStyleVariantItem = (option: StyleVariantOption) => (
 const WEIGHT_MARKS = [0, 1, 2];
 export const DEFAULT_REFERENCE_WEIGHT = 1;
 
-const STEPS_FIELD_DISABLED_CSS = { opacity: 0.5 } as const;
+const ALL_STEPS = [0, 1] as const;
 
 /**
  * Controls on a list row are backed with the widget's surface, as a concept row backs its weight: the row's hover tint
@@ -87,27 +87,21 @@ export const ControlSurface = ({ children, ...props }: { children: ReactNode } &
     data-control-surface=""
     flex="1"
     minW="0"
-    rounded="control"
+    rounded="sm"
     {...props}
   >
     {children}
   </Box>
 );
 
-const FieldHeader = ({ children, hint, label }: { children?: ReactNode; hint?: FeatureHintId; label: string }) => {
-  const labelText = (
+const FieldHeader = ({ children, hint, label }: { children?: ReactNode; hint?: FeatureHintId; label: string }) => (
+  <HStack justify="space-between" minH="4">
     <Text color="fg.muted" fontSize="xs" fontWeight="medium">
-      {label}
+      {hint ? <FeatureHint hint={hint}>{label}</FeatureHint> : label}
     </Text>
-  );
-
-  return (
-    <HStack justify="space-between" minH="4">
-      {hint ? <FeatureHint hint={hint}>{labelText}</FeatureHint> : labelText}
-      {children}
-    </HStack>
-  );
-};
+    {children}
+  </HStack>
+);
 
 /** The adapter's weight, its one control on the row; `strengthOnly` adapters (Anima) take a non-negative strength. */
 export const IPAdapterWeightField = ({
@@ -206,11 +200,7 @@ export const IPAdapterSettings = ({
   );
 
   const handleStepsChange = useCallback(
-    (beginEndStepPct: [number, number]) => {
-      if (beginEndStepPct[0] !== config.beginEndStepPct[0] || beginEndStepPct[1] !== config.beginEndStepPct[1]) {
-        onChange({ ...config, beginEndStepPct });
-      }
-    },
+    (beginEndStepPct: ScrubberRange) => onChange({ ...config, beginEndStepPct }),
     [config, onChange]
   );
 
@@ -255,73 +245,36 @@ export const IPAdapterSettings = ({
   );
 };
 
-/**
- * The step window as one control: its label, a range slider and the window it covers on a single line, the same height
- * and frame as the weight scrubber above it. Every step of a drag commits, so the row's summary follows it.
- */
+/** The step window the reference is active in. */
 const ActiveStepsField = ({
   disabled,
   onChange,
   value,
 }: {
   disabled: boolean;
-  onChange: (value: [number, number]) => void;
-  value: [number, number];
+  onChange: (value: ScrubberRange) => void;
+  value: ScrubberRange;
 }) => {
   const { t } = useTranslation();
-  const ariaLabel = useMemo(() => [t('widgets.generate.activeSteps'), t('widgets.generate.activeSteps')], [t]);
-  const handleChange = useCallback(
-    ({ value: next }: SliderValueChangeDetails) => {
-      const begin = next[0];
-      const end = next[1];
-
-      if (begin !== undefined && end !== undefined && Number.isFinite(begin) && Number.isFinite(end)) {
-        onChange([begin, end]);
-      }
-    },
-    [onChange]
-  );
 
   return (
-    <HStack
-      aria-disabled={disabled || undefined}
-      bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))"
-      borderColor="border"
-      data-control-surface=""
-      borderWidth="1px"
-      css={disabled ? STEPS_FIELD_DISABLED_CSS : undefined}
-      gap="3"
-      h="control.md"
-      minW="0"
-      pe="3"
-      ps={INSIDE_LABEL_INSET}
-      role="group"
-      rounded="control"
-    >
-      <FeatureHint hint="stepRange">
-        <chakra.span flexShrink={0}>
-          <FieldLabel>{t('widgets.generate.activeStepsShort')}</FieldLabel>
-        </chakra.span>
-      </FeatureHint>
-      <Slider
-        aria-label={ariaLabel}
+    <ControlSurface>
+      <RangeScrubberField
+        defaultValue={ALL_STEPS}
         disabled={disabled}
-        flex="1"
+        endLabel={t('widgets.generate.activeStepsEnd')}
         formatValue={formatPct}
+        hint="stepRange"
+        inputScale={100}
+        label={t('widgets.generate.activeStepsShort')}
         max={1}
         min={0}
-        minW="0"
+        startLabel={t('widgets.generate.activeStepsStart')}
         step={0.05}
         value={value}
-        onValueChange={handleChange}
+        onChange={onChange}
       />
-      <Text flexShrink={0} fontSize="md" fontVariantNumeric="tabular-nums">
-        {t('widgets.generate.stepRangeValue', {
-          begin: Math.round(value[0] * 100),
-          end: Math.round(value[1] * 100),
-        })}
-      </Text>
-    </HStack>
+    </ControlSurface>
   );
 };
 
@@ -464,7 +417,7 @@ export const Krea2ReferenceModeControl = ({
   );
 
   return (
-    <Stack gap="1">
+    <Stack gap="1" {...FEATURE_HINT_FIELD_PROPS}>
       <FieldHeader hint="krea2ReferenceMode" label={t('widgets.generate.mode')} />
       <ControlSurface>
         <SegmentGroup.Root

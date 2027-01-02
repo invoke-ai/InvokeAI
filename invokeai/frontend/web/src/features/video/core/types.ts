@@ -60,8 +60,6 @@ export type VideoReferenceItem =
       fromSourceVideo?: boolean;
       /** Panel-only: stops trim re-derivation after manual edits; meaningful only with fromSourceVideo. */
       trimOverridden?: boolean;
-      /** Panel-only requested length, kept apart from clamped bounds; read through referenceSampleFrames. */
-      sampleFrames?: number;
     }
   | { kind: 'image'; image: ImageWithDims; detail: VideoReferenceImageDetail };
 

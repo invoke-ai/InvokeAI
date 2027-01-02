@@ -1,16 +1,17 @@
 import type { GalleryBoardOrderBy, GalleryOrderDir } from '@features/gallery/core/types';
 
-import { HStack, Icon, Input, InputGroup, Menu } from '@chakra-ui/react';
+import { chakra, HStack, Icon, Input, Menu, useSlotRecipe } from '@chakra-ui/react';
 import { DEFAULT_GALLERY_SETTINGS } from '@features/gallery/core/settings';
-import { CloseButton } from '@platform/ui/Button';
-import { ArchiveIcon, CalendarIcon, CheckIcon, FolderIcon, SearchIcon, type LucideIcon } from 'lucide-react';
+import { CloseButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
+import { InputShell } from '@platform/ui/InputShell';
+import { CheckIcon, SearchIcon } from 'lucide-react';
 import { useCallback, useMemo, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { GalleryFilterMenu } from './GalleryFilterMenu';
 import { useGalleryWidget } from './GalleryWidgetContext';
 
-const SEARCH_START_ELEMENT = <Icon as={SearchIcon} size="md" />;
+const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />;
 
 export const GalleryBoardFilters = ({
   searchTerm,
@@ -77,41 +78,44 @@ export const GalleryBoardFilters = ({
   const clearSearchButton = useMemo(
     () =>
       searchTerm ? (
-        <CloseButton aria-label={t('common.clearSearch')} me="-2" size="sm" onClick={handleClearSearch} />
+        <CloseButton {...INSET_BUTTON_PROPS} aria-label={t('common.clearSearch')} onClick={handleClearSearch} />
       ) : null,
     [searchTerm, handleClearSearch, t]
   );
 
   return (
     <HStack gap="1">
-      <InputGroup endElement={clearSearchButton} flex="1" minW="0" startElement={SEARCH_START_ELEMENT}>
+      <InputShell endElement={clearSearchButton} flex="1" startElement={SEARCH_START_ELEMENT}>
         <Input
           aria-label={t('widgets.gallery.searchOrCreateBoards')}
+          bg="transparent"
+          border="0"
+          borderRadius="0"
+          h="control.md"
+          minW="0"
+          px="0"
           placeholder={t('widgets.gallery.searchOrCreateBoards')}
           value={searchTerm}
           onChange={handleSearchChange}
           onKeyDown={handleSearchKeyDown}
         />
-      </InputGroup>
+      </InputShell>
       <GalleryFilterMenu isFiltered={isVisibilityFiltered} label={t('widgets.gallery.filterAndSortBoards')}>
         <Menu.ItemGroup>
           <Menu.ItemGroupLabel>{t('widgets.gallery.boardVisibility')}</Menu.ItemGroupLabel>
           <BoardVisibilityItem
-            icon={CalendarIcon}
             isChecked={showDateBoards}
             label={t('widgets.gallery.dateBoards')}
             value="date-boards"
             onSelect={handleToggleDateBoards}
           />
           <BoardVisibilityItem
-            icon={ArchiveIcon}
             isChecked={showArchivedBoards}
             label={t('widgets.gallery.archivedBoards')}
             value="archived-boards"
             onSelect={handleToggleArchivedBoards}
           />
           <BoardVisibilityItem
-            icon={FolderIcon}
             isChecked={showOtherProjectBoards}
             label={t('widgets.gallery.otherProjectBoards')}
             value="other-project-boards"
@@ -150,23 +154,42 @@ export const GalleryBoardFilters = ({
   );
 };
 
-/** Independent toggles use a reserved check gutter rather than mutually exclusive radio items. */
+/**
+ * Independent toggles, drawn as checkboxes so an off toggle does not read as a plain label beside the sort choices,
+ * which show a mark only on the chosen one. The box is decoration: the item itself is the menuitemcheckbox.
+ */
 const BoardVisibilityItem = ({
-  icon,
   isChecked,
   label,
   onSelect,
   value,
 }: {
-  icon: LucideIcon;
   isChecked: boolean;
   label: string;
   onSelect: () => void;
   value: string;
-}) => (
-  <Menu.Item aria-checked={isChecked} closeOnSelect={false} role="menuitemcheckbox" value={value} onClick={onSelect}>
-    <Icon as={CheckIcon} boxSize="3" color="fg" opacity={isChecked ? 1 : 0} />
-    <Icon as={icon} boxSize="3.5" color="fg.subtle" />
-    <Menu.ItemText>{label}</Menu.ItemText>
-  </Menu.Item>
-);
+}) => {
+  const styles = useSlotRecipe({ key: 'checkbox' })({ size: 'sm' });
+
+  return (
+    <Menu.CheckboxItem checked={isChecked} closeOnSelect={false} value={value} onCheckedChange={onSelect}>
+      {/* In the gutter the sort choices' indicator uses, so every label lines up. */}
+      <chakra.span
+        alignItems="center"
+        aria-hidden="true"
+        boxSize="4"
+        display="flex"
+        insetStart="2"
+        justifyContent="center"
+        position="absolute"
+        top="50%"
+        transform="translateY(-50%)"
+      >
+        <chakra.span colorPalette="accent" css={styles.control} data-state={isChecked ? 'checked' : 'unchecked'}>
+          {isChecked ? <Icon as={CheckIcon} boxSize="full" strokeWidth="3" /> : null}
+        </chakra.span>
+      </chakra.span>
+      <Menu.ItemText>{label}</Menu.ItemText>
+    </Menu.CheckboxItem>
+  );
+};

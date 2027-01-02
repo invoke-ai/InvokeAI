@@ -15,7 +15,7 @@ Esta página describe en detalle el trabajo en el editor de workflows. Para una 
 
 ### Añadir y conectar nodos
 
-Para añadir un nodo, pulsa **Shift+A** o **Space** en el editor, o haz clic en **+** (**Add node**) en la cabecera del editor. Escribe para buscar: cada palabra que escribas debe aparecer en el nombre, el tipo, las etiquetas o la categoría del nodo. Los nodos se agrupan por categoría, cada uno con una breve descripción y el paquete de nodos del que procede; los nodos que todavía están en desarrollo se marcan con un icono de martillo (*Beta*). Haz clic en un nodo para añadirlo cerca del centro de la vista.
+Para añadir un nodo, pulsa **Shift+A** en el editor, o haz clic en **+** (**Add node**) en la cabecera del editor. Escribe para buscar: cada palabra que escribas debe aparecer en el nombre, el tipo, las etiquetas o la categoría del nodo. Los nodos se agrupan por categoría, cada uno con una breve descripción y el paquete de nodos del que procede; los nodos que todavía están en desarrollo se marcan con un icono de martillo (*Beta*). Haz clic en un nodo para añadirlo cerca del centro de la vista.
 
 <Image src={nodePicker} alt="El selector de nodos buscando &quot;compositor&quot;, que muestra el nodo Image Compositor en la categoría Image." width={420} />
 
@@ -53,7 +53,7 @@ Cada fila de campo muestra sus acciones cuando la señalas o mueves el foco del 
 
 Al seleccionar un nodo se resaltan sus propias conexiones y se atenúan las demás; sin nada seleccionado, todas las conexiones se ven igual. Con el minimapa activado, los nodos que no pueden ejecutarse o que han fallado aparecen en rojo en él y el nodo en ejecución aparece en el color de acento.
 
-Después de una ejecución, **Latest output** en un nodo de imagen muestra su resultado. Un nodo cuyo tipo no tiene esta instalación, normalmente de un paquete de nodos no instalado, lo indica; selecciónalo para ver **Open Nodes Manager**, donde puedes instalar el paquete (solo los administradores en una instalación multiusuario; a los demás se les pide que contacten con uno).
+Después de una ejecución, **Latest output** en un nodo de imagen muestra su resultado. Un nodo cuyo tipo no tiene esta instalación, normalmente de un paquete de nodos no instalado, lo indica; selecciónalo para ver **Open Nodes**, donde puedes instalar el paquete (solo los administradores en una instalación multiusuario; a los demás se les pide que contacten con uno).
 
 Cuando el workflow no puede ejecutarse, al pasar el cursor por **Invoke** o hacer clic en él se muestran los motivos. Los problemas de un nodo, como una entrada obligatoria que falta, indican el nodo y la entrada, y al elegir uno se selecciona ese nodo y el editor hace zoom sobre él.
 
@@ -120,13 +120,14 @@ La comunidad ha escrito muchos más nodos, desde efectos de imagen hasta herrami
 
 ## Atajos de teclado
 
-Con el foco en el editor de grafos del workflow o en el panel Workflow de la izquierda, pulsa **Shift+Z** para mover el foco a la otra vista. Para cambiar el atajo, busca **Switch workflow view** en **Settings → Hotkeys**.
+Con el foco en el editor de grafos del workflow o en el panel Workflow de la izquierda, pulsa **Shift+Z** para mover el foco a la otra vista. Para cambiar el atajo, busca **Switch workflow view** en **Preferences → Keyboard shortcuts**.
 
 Los atajos siguientes funcionan mientras el editor de workflows tiene el foco. En macOS, usa **Cmd** en lugar de **Ctrl**.
 
 | Atajo | Acción |
 |---|---|
-| **Shift+A** o **Space** | Añadir un nodo |
+| **Shift+A** | Añadir un nodo |
+| **H** / **M** / **L** / **E** | Cambiar a la herramienta de desplazamiento, selección con recuadro, lazo o borrador |
 | **Ctrl+C** / **Ctrl+V** | Copiar / pegar nodos, con las conexiones entre ellos |
 | **Ctrl+Shift+V** | Pegar nodos, conservando las conexiones que los alimentaban desde el resto del grafo |
 | **Ctrl+D** | Duplicar los nodos seleccionados |
@@ -134,8 +135,9 @@ Los atajos siguientes funcionan mientras el editor de workflows tiene el foco. E
 | **Delete** / **Backspace** | Eliminar los nodos seleccionados |
 | **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Deshacer / rehacer |
 | **Ctrl+0** | Encajar todo el workflow en la vista, como hace **Fit view** |
-| **M** | Mostrar u ocultar el minimapa |
+| **Shift+M** | Mostrar u ocultar el minimapa |
 | Arrastrar con **Shift** | Seleccionar nodos con un recuadro |
+| Mantener **Space** y arrastrar | Desplazar la vista con cualquier herramienta, también sobre los nodos |
 | Arrastrar con el botón central o derecho | Desplazar la vista mientras está activa la herramienta de selección con recuadro, lazo o borrador (con la herramienta de desplazamiento, arrastra en un espacio vacío) |
 | Mantener **Ctrl** mientras arrastras | Ajustar a la cuadrícula |
 | **Ctrl+Enter** | Invoke |

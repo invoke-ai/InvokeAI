@@ -1,4 +1,4 @@
-import { createListCollection, Field, HStack, Input, Slider, Stack, Switch, Text } from '@chakra-ui/react';
+import { createListCollection, Field, HStack, Input, Stack, Switch, Text } from '@chakra-ui/react';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { Select } from '@platform/ui/Select';
 import { useCallback, useId, useMemo, type ChangeEvent } from 'react';
@@ -40,19 +40,9 @@ export const SettingControl = ({ field, surface, value, onChange, disabled, laye
   );
   const collection = useMemo(() => createListCollection({ items }), [items]);
   const selectValue = useMemo(() => [String(value)], [value]);
-  const sliderValue = useMemo(() => [Number(value)], [value]);
-  const sliderLabel = useMemo(() => [label], [label]);
   const handleCheckedChange = useCallback(({ checked }: { checked: boolean }) => onChange(checked), [onChange]);
   const handleSelectChange = useCallback(
     ({ value: next }: { value: string[] }) => {
-      if (next[0] !== undefined) {
-        onChange(next[0]);
-      }
-    },
-    [onChange]
-  );
-  const handleSliderChange = useCallback(
-    ({ value: next }: { value: number[] }) => {
       if (next[0] !== undefined) {
         onChange(next[0]);
       }
@@ -189,28 +179,18 @@ export const SettingControl = ({ field, surface, value, onChange, disabled, laye
           onValueChange={handleSelectChange}
         />
       ) : field.kind === 'slider' ? (
-        <HStack w={surface === 'quick' ? 'full' : DIALOG_CONTROL_WIDTH} gap="3" flexShrink={0}>
-          <Slider.Root
-            aria-label={sliderLabel}
-            disabled={disabled}
-            value={sliderValue}
-            min={field.min}
-            max={field.max}
-            step={field.step ?? 1}
-            flex="1"
-            onValueChange={handleSliderChange}
-          >
-            <Slider.Control>
-              <Slider.Track>
-                <Slider.Range />
-              </Slider.Track>
-              <Slider.Thumbs />
-            </Slider.Control>
-          </Slider.Root>
-          <Text color="fg.muted" fontSize="md" fontVariantNumeric="tabular-nums" minW="6" textAlign="end">
-            {value}
-          </Text>
-        </HStack>
+        <ScrubberField
+          disabled={disabled}
+          flexShrink={0}
+          label={label}
+          labelHidden
+          max={field.max}
+          min={field.min}
+          step={field.step ?? 1}
+          value={Number(value)}
+          w={DIALOG_CONTROL_WIDTH}
+          onChange={onChange}
+        />
       ) : field.kind === 'number' ? (
         <Input
           aria-label={label}

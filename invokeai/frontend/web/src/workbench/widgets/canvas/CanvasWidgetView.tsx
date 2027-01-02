@@ -13,7 +13,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { useNativeFileDrag } from '@platform/react/useNativeFileDrag';
 import { useQueryClient } from '@tanstack/react-query';
 import { preloadCanvasInvocation } from '@workbench/activeInvocationSubmission';
-import { getDocumentNode } from '@workbench/canvas-engine/api';
+import { getDocumentNode, NEUTRAL_SURROUND_CHECKER_COLORS } from '@workbench/canvas-engine/api';
 import { useCanvasEngine, type CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import { getCanvasStagingSlotRect, getCanvasStagingSlots } from '@workbench/canvasStagingView';
 import { useRegisterShortcutHintSource } from '@workbench/hotkeys/hintSources';
@@ -57,6 +57,7 @@ import { CanvasImageDropOverlay } from './CanvasImageDropOverlay';
 import { CanvasSaveToGallerySubmenu } from './CanvasSaveToGallerySubmenu';
 import { CanvasScrollInputFeed } from './CanvasScrollInputFeed';
 import {
+  CANVAS_NEUTRAL_SURROUND_KEY,
   CANVAS_SETTINGS,
   CANVAS_SHOW_PROGRESS_KEY,
   canvasSettingsEqual,
@@ -505,7 +506,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   return (
     <Box
       aria-label={t('widgets.canvas.surface')}
-      bg="bg.inset"
+      bg={settings[CANVAS_NEUTRAL_SURROUND_KEY] ? NEUTRAL_SURROUND_CHECKER_COLORS.a : 'bg.inset'}
       h="full"
       overflow="hidden"
       position="relative"
@@ -544,7 +545,14 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         onKeyDown={handleSurfaceMenuKeyDown}
       >
         {!engine ? (
-          <Box role="status" position="absolute" inset="0" display="grid" placeItems="center" color="fg.muted">
+          <Box
+            role="status"
+            position="absolute"
+            inset="0"
+            display="grid"
+            placeItems="center"
+            color={settings[CANVAS_NEUTRAL_SURROUND_KEY] ? 'white' : 'fg.muted'}
+          >
             {t('common.loading')}
           </Box>
         ) : null}

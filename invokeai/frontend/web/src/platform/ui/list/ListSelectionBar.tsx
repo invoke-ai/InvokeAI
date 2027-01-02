@@ -3,13 +3,7 @@ import type { ReactNode } from 'react';
 import { Checkbox, HStack, Separator, Text, type StackProps } from '@chakra-ui/react';
 import { Children, useId, useMemo } from 'react';
 
-import {
-  LIST_ACTIONS_PADDING,
-  LIST_CHECK_INSET,
-  LIST_CHECK_PADDING,
-  LIST_ROW_INSET,
-  type ListInset,
-} from './listLayout';
+import { LIST_ACTIONS_PADDING, LIST_CHECK_PADDING, LIST_INSETS, type ListInset } from './listLayout';
 
 export interface ListSelectionBarProps extends Omit<StackProps, 'children'> {
   /** `'indeterminate'` when some, but not every, matching row is selected. */
@@ -58,8 +52,8 @@ export const ListSelectionBar = ({
       flexShrink={0}
       gap="2"
       h={BAR_HEIGHT}
-      pe={inset === 'none' ? LIST_ACTIONS_PADDING : `calc(${LIST_ROW_INSET} + ${LIST_ACTIONS_PADDING})`}
-      ps={inset === 'none' ? LIST_CHECK_PADDING : LIST_CHECK_INSET}
+      pe={`calc(${LIST_INSETS[inset]} + ${LIST_ACTIONS_PADDING})`}
+      ps={`calc(${LIST_INSETS[inset]} + ${LIST_CHECK_PADDING})`}
       py="1"
       {...stackProps}
     >

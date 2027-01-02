@@ -1,6 +1,6 @@
 ---
 title: Gestor de nodos personalizados
-description: Instala, explora y desinstala paquetes de nodos de la comunidad desde el gestor de nodos, o añádelos tú mismo a la carpeta de nodos.
+description: Instala, explora y desinstala paquetes de nodos de la comunidad desde la página Nodes, o añádelos tú mismo a la carpeta de nodos.
 lastUpdated: 2026-10-26
 sidebar:
   order: 5
@@ -8,8 +8,8 @@ sidebar:
 
 import { Steps } from '@astrojs/starlight/components';
 
-El gestor de nodos instala paquetes de nodos desde una URL de Git, enumera los paquetes que tienes y los nodos que añade cada uno, y
-los desinstala. Abre **Nodes** en el Launchpad, o **Manage › Nodes** en el menú de la aplicación. Cuando el modo multiusuario está activado,
+La página Nodes instala paquetes de nodos desde una URL de Git, enumera los paquetes que tienes y los nodos que añade cada uno, y
+los desinstala. Abre **Nodes** en la barra lateral de Home, o **Manage › Nodes** en el menú de la aplicación. Cuando el modo multiusuario está activado,
 solo los administradores lo ven. [Nodos de la comunidad](/users-guide/workflows/community-nodes/) enumera paquetes para instalar.
 
 :::caution[Instala solo paquetes de confianza]
@@ -20,7 +20,7 @@ Un paquete de nodos ejecuta código Python en tu equipo con los permisos de Invo
 
 <Steps>
 
-1. Haz clic en **Add Nodes**.
+1. Haz clic en **Add nodes**.
 
 2. Pega la URL del repositorio del paquete en **Git URL**, como `https://github.com/JPPhoto/curves-node.git`, y haz clic en
    **Install** o pulsa Enter. El campo rechaza un paquete que ya tienes.
@@ -45,7 +45,7 @@ entorno de InvokeAI como describe el README del paquete y luego reinicia InvokeA
 
 ## Instalar manualmente
 
-La sección **Install manually** de **Add Nodes** muestra el **Nodes Directory** con un botón que copia su ruta. Es
+La sección **Install manually** de **Add nodes** muestra el **Nodes directory** con un botón que copia su ruta. Es
 la carpeta `nodes` de tu raíz de InvokeAI, salvo que el ajuste `custom_nodes_dir` la cambie.
 
 <Steps>
@@ -62,7 +62,7 @@ Para actualizar un paquete que clonaste, ejecuta `git pull` en su carpeta y rein
 
 | Dónde | Qué hace |
 | --- | --- |
-| Lista **Node Packs** | El nombre de cada paquete y su número de nodos. Busca por nombre o ruta; filtra por **Packs with no nodes**; ordena por nombre, número de nodos o ruta. |
+| Lista **Node packs** | El nombre de cada paquete y su número de nodos. Busca por nombre o ruta; filtra por **Packs with no nodes**; ordena por nombre, número de nodos o ruta. |
 | La página de un paquete | Su número de nodos, su ruta, **Uninstall** y una vista previa de cada nodo que añade, con los campos de cada nodo. |
 | Clic derecho en un paquete | **Copy path** y **Uninstall**. |
 | **Reload** | Vuelve a analizar el directorio de nodos y carga los paquetes añadidos desde el inicio. |

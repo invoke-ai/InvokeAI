@@ -5,7 +5,6 @@ import type { VideoReferenceItem, VideoSettings, VideoWidgetValues } from './typ
 import { MINIMAX_H3_NUM_FRAMES_CHOICES } from './dimensions';
 import {
   DEFAULT_REFERENCE_SAMPLE_FRAMES,
-  resizeReferenceSampleWindow,
   slideReferenceSampleWindow,
   anchorReferenceConditioning,
   applyReferenceExtendSourceVideo,
@@ -801,18 +800,6 @@ describe('reference sample window', () => {
       expect(inverted.endFrame).toBeLessThanOrEqual(19);
       const oversized = slideReferenceSampleWindow(clip(0, 999, 20), 5);
       expect([oversized.startFrame, oversized.endFrame]).toEqual([5, 19]);
-    });
-  });
-
-  describe('resizeReferenceSampleWindow', () => {
-    it('grows a window forward from its start', () => {
-      const next = resizeReferenceSampleWindow(clip(50, 60), 100);
-      expect([next.startFrame, next.endFrame]).toEqual([50, 149]);
-    });
-
-    it('clamps the length to the clip end', () => {
-      const next = resizeReferenceSampleWindow(clip(250, 260), 100);
-      expect([next.startFrame, next.endFrame]).toEqual([250, 299]);
     });
   });
 });

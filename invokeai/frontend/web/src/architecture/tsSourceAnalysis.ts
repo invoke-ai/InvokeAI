@@ -66,10 +66,10 @@ export interface SourceAnalysis {
   typeOnly: boolean;
 }
 
-export interface SourceTypographyLiteral {
+export interface SourceStyleLiteral {
   column: number;
   line: number;
-  property: 'fontSize' | 'textStyle';
+  property: string;
   value: string;
 }
 
@@ -317,16 +317,17 @@ export const analyzeSource = (fileName: string, text: string, options: SourceAna
   };
 };
 
-/** Collects literal typography values without interpreting identifiers, calls, or condition tests as CSS values. */
-export const collectTypographyLiterals = (
+/** Collects literal style values without interpreting identifiers, calls, or condition tests as CSS values. */
+export const collectStyleLiterals = (
   fileName: string,
   text: string,
+  isStyleProperty: (property: string) => boolean,
   options: SourceAnalysisOptions = {}
-): SourceTypographyLiteral[] => {
+): SourceStyleLiteral[] => {
   const sourceFile = parseSource(fileName, text, options);
-  const literals: SourceTypographyLiteral[] = [];
+  const literals: SourceStyleLiteral[] = [];
 
-  const collectValue = (node: Node, property: SourceTypographyLiteral['property']): void => {
+  const collectValue = (node: Node, property: string): void => {
     if (isStringLiteralLikeNode(node)) {
       const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
       literals.push({ column: character + 1, line: line + 1, property, value: node.text });
@@ -377,7 +378,7 @@ export const collectTypographyLiterals = (
           : isIdentifier(name) || isStringLiteralLikeNode(name)
             ? name.text
             : undefined;
-      if (property === 'fontSize' || property === 'textStyle') {
+      if (property !== undefined && isStyleProperty(property)) {
         collectValue(node.initializer, property);
         return;
       }

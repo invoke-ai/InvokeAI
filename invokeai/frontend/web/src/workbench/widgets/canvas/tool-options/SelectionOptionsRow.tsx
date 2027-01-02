@@ -52,7 +52,7 @@ const OpModeButton = ({
   const Icon = OP_MODE_ICONS[mode];
   return (
     <Tooltip content={label}>
-      <IconButton aria-label={label} aria-pressed={active} variant={active ? 'solid' : 'ghost'} onClick={onClick}>
+      <IconButton aria-label={label} aria-pressed={active} variant={active ? 'subtle' : 'ghost'} onClick={onClick}>
         <Icon />
       </IconButton>
     </Tooltip>

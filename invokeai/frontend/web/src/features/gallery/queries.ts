@@ -18,6 +18,7 @@ export {
   galleryItemsTotalOptions,
   galleryItemsInfiniteOptions,
   galleryKeys,
+  galleryRankingHoldOptions,
   galleryStarredStripOptions,
   galleryVideoMetadataOptions,
   isDateBoardId,

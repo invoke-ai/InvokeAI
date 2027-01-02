@@ -227,7 +227,7 @@ describe('contextual status-bar guide', () => {
     const parts = [...guide.element().querySelectorAll('[data-shortcut-guide] > :last-child kbd')].map(
       (element) => element.textContent
     );
-    expect(parts).toEqual(['ctrl', 'shift', 'j']);
+    expect(parts).toEqual(['Ctrl', 'Shift', 'J']);
     await act(() => (guide.element() as HTMLElement).focus());
     await userEvent.keyboard('{Control>}{Shift>}j{/Shift}{/Control}');
     await expect.poll(() => executed).toEqual(['app.invoke']);
@@ -415,7 +415,7 @@ describe('contextual status-bar guide', () => {
   it('shows custom global bindings and omits background tool hints outside their owning surface', async () => {
     await leaveCanvas();
     await expect.poll(() => host!.textContent).toContain('Invoke');
-    await expect.poll(() => host!.querySelector('kbd')?.textContent).toBe('ctrl');
+    await expect.poll(() => host!.querySelector('kbd')?.textContent).toBe('Ctrl');
     expect(host!.textContent).toContain('Cancel generation');
     expect(host!.textContent).not.toContain('Apply transform');
   });

@@ -1,6 +1,6 @@
 ---
 title: Keyboard shortcuts
-description: Every default keyboard shortcut in Invoke, where each one works, and how to change, add, disable or reset shortcuts in Settings.
+description: Every default keyboard shortcut in Invoke, where each one works, and how to change, add, disable or reset shortcuts in Preferences.
 lastUpdated: 2026-12-20
 ---
 
@@ -15,33 +15,33 @@ In the tables, <kbd>Mod</kbd> means <kbd>Ctrl</kbd> on Windows and Linux and <kb
 - **App** shortcuts work anywhere in the workbench.
 - **Panel** shortcuts (Canvas, Workflows, Viewer, Gallery, Queue) work only while that panel has keyboard focus. Click in a panel, or move focus to it, to give its keys priority. The center panel has focus when a project opens, and gets it back when a focused window docks or closes. The Viewer shortcuts belong to the **Preview** panel.
 - When a panel shortcut uses the same key as an App shortcut, the panel's shortcut wins while that panel has focus, and the App shortcut works everywhere else. For example, <kbd>T</kbd> selects the Text tool on the Canvas and collapses the left panel elsewhere.
-- While you type in a text field, single-key shortcuts do nothing so your typing is never interrupted. Shortcuts that make sense while writing a prompt still work there: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, the prompt history and prompt weight keys, Open Project Switcher, Open Settings, the command palette, and the region and widget focus keys.
+- While you type in a text field, single-key shortcuts do nothing so your typing is never interrupted. Shortcuts that make sense while writing a prompt still work there: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, the prompt history and prompt weight keys, Open Project Switcher, Open Preferences, the command palette, and the region and widget focus keys.
 - While a dialog is open, only the command palette shortcut works.
 - An open menu or list keeps its own arrow keys, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> and letter keys.
 - A bare <kbd>Space</kbd> or <kbd>Enter</kbd> on a focused button or tile always presses it, whatever the shortcut. A focused slider or radio group likewise keeps its arrow keys, <kbd>Home</kbd> and <kbd>End</kbd>.
 - Some shortcuts, such as the Canvas's <kbd>Mod</kbd>+<kbd>1</kbd> zoom, are also browser shortcuts. They work only when the browser passes the keys to the page.
 
-The **Shortcuts** chip in the status bar lists the keys for whatever has focus, including Canvas pointer gestures and hold keys that are not customizable, such as holding <kbd>C</kbd> for the frame tool.
+The **Shortcuts** chip in the status bar lists the keys for whatever has focus, including Canvas pointer gestures and hold keys that are not customizable, such as holding <kbd>C</kbd> for the frame tool, or <kbd>A</kbd> or <kbd>R</kbd> while scrolling for the brush's opacity or hardness.
 
 ## Changing shortcuts
 
-Open **Settings** (<kbd>Mod</kbd>+<kbd>,</kbd>, or the app menu) and choose **Keyboard shortcuts**. You can also choose **Keyboard Shortcuts** in the [command palette](#app), or **Keyboard shortcut settings** in the status bar's **Shortcuts** chip.
+Open **Preferences** (<kbd>Mod</kbd>+<kbd>,</kbd>, or the app menu) and choose **Keyboard shortcuts**. You can also choose **Keyboard shortcuts** in the [command palette](#app), or **Keyboard shortcut settings** in the status bar's **Shortcuts** chip.
 
-The **Hotkeys** list groups every shortcut under App, Canvas, Workflows, Viewer, Gallery and Queue, whether or not that panel is in your layout. **Search hotkeys** filters the list by command name or default key. Your shortcuts are saved with your account and apply in every project.
+The **Keyboard shortcuts** list groups every shortcut under App, Canvas, Workflows, Viewer, Gallery and Queue, whether or not that panel is in your layout. **Search shortcuts** filters the list by command name or default key. Your shortcuts are saved with your account and apply in every project.
 
 <Steps>
 1. Click a key chip on a row to change it. The chip reads **Press keys**: press the new combination. Press <kbd>Esc</kbd> to stop recording without changing the chip, or click the trash button to remove that key.
-2. Click **+** (**Add hotkey**) to give the command another key. A command can have several.
-3. Click the check mark (**Save hotkey edit**) to keep the change, or **×** (**Cancel hotkey edit**) to discard it.
+2. Click **+** (**Add shortcut**) to give the command another key. A command can have several.
+3. Click the check mark (**Save shortcut edit**) to keep the change, or **×** (**Cancel shortcut edit**) to discard it.
 </Steps>
 
 - **Disable** removes every key from a command. The row then reads **Disabled**.
-- A dot next to a command's name marks a shortcut that differs from its default. The **Reset hotkey** button on the row returns it to the default; **Reset all**, at the top of the list, resets every shortcut.
+- A dot next to a command's name marks a shortcut that differs from its default. The **Reset shortcut** button on the row returns it to the default; **Reset all**, at the top of the list, resets every shortcut.
 
 Invoke checks each change before you save it:
 
 - **Conflicts with …** (in red) means another command already uses that key where this one works, so the key would do two things at once. The check mark stays disabled until you choose another key or change the other command first.
-- **Duplicate binding in this hotkey** means the same key is listed twice on one row.
+- **Duplicate binding in this shortcut** means the same key is listed twice on one row.
 - **Takes this key from … while … has focus** and **… takes this key while … has focus** (in yellow) mean a panel shortcut and an App shortcut share the key. This is allowed: each still works in its own place, as described in [Where shortcuts work](#where-shortcuts-work).
 
 ## App
@@ -60,12 +60,12 @@ These work anywhere in the workbench.
 | <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Prompt History Prev / Prompt History Next | Steps through your prompt history |
 | <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Prompt Weight Up / Prompt Weight Down | Raises or lowers the attention weight at the cursor in a prompt field. Works only when the selected model reads attention syntax; <kbd>Ctrl</kbd> is Control on macOS too. |
 | <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Opens the project switcher |
-| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Opens Settings |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Preferences | Opens Preferences |
 | <kbd>1</kbd> | Open Generate | Shows the Generate panel |
 | <kbd>2</kbd> | Open Canvas | Shows the Canvas in the center |
 | <kbd>3</kbd> | Open Upscale | Shows the Upscale panel |
 | <kbd>4</kbd> | Open Workflow editor | Shows the Workflow editor in the center |
-| <kbd>5</kbd> | Open Model Manager | Opens the Model Manager |
+| <kbd>5</kbd> | Open Models | Opens the Models page |
 | <kbd>6</kbd> | Open Queue | Shows the Queue panel |
 
 ### Layout and focus
@@ -82,7 +82,7 @@ These work anywhere in the workbench.
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+arrow keys (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+arrow keys on macOS) | Focus Region Left, Right, Up, Down | Moves keyboard focus to the neighbouring region of the workbench |
 | <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | Shows the previous or next panel in the focused region |
 
-**Revert layout to saved preset**, **Save Layout Preset** and **Show widgets** have no default keys; assign them in Settings if you use them often. See [Guided tour](/users-guide/workbench/introduction/) for layouts and presets.
+**Revert layout to saved preset**, **Save Layout Preset** and **Show widgets** have no default keys; assign them in Preferences if you use them often. See [Guided tour](/users-guide/workbench/introduction/) for layouts and presets.
 
 ## Canvas
 
@@ -164,7 +164,11 @@ These work while the Workflow editor has focus.
 
 | Keys | Command | What it does |
 | --- | --- | --- |
-| <kbd>Shift</kbd>+<kbd>A</kbd> or <kbd>Space</kbd> | Add workflow node | Opens the node picker |
+| <kbd>Shift</kbd>+<kbd>A</kbd> | Add workflow node | Opens the node picker |
+| <kbd>H</kbd> | Select workflow pan tool | Pan tool |
+| <kbd>M</kbd> | Select workflow box select tool | Box select tool |
+| <kbd>L</kbd> | Select workflow lasso tool | Lasso tool |
+| <kbd>E</kbd> | Select workflow eraser tool | Eraser tool |
 | <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection | Copies the current selection |
 | <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection | Pastes the copied nodes and their internal connections |
 | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections | Also restores incoming connections from outside nodes still in the workflow |
@@ -174,7 +178,9 @@ These work while the Workflow editor has focus.
 | <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit | Undoes the last workflow edit |
 | <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit | Redoes the last workflow edit |
 | <kbd>Mod</kbd>+<kbd>0</kbd> | Fit workflow to view | Frames the whole workflow |
-| <kbd>M</kbd> | Toggle workflow minimap | Shows or hides the minimap |
+| <kbd>Shift</kbd>+<kbd>M</kbd> | Toggle workflow minimap | Shows or hides the minimap |
+
+Holding <kbd>Space</kbd> and dragging pans the view with any tool, over nodes too.
 
 ## Viewer
 
@@ -221,4 +227,4 @@ While a row in the Queue panel has focus, <kbd>A</kbd> runs **Recall All**: it r
 
 ## Image Map
 
-While the Image Map has focus, <kbd>Esc</kbd> runs **Clear cluster selection**. It is listed under App in Settings while an Image Map is open.
+While the Image Map has focus, <kbd>Esc</kbd> runs **Clear cluster selection**. It is listed under App in Preferences while an Image Map is open.

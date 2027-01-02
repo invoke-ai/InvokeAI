@@ -35,7 +35,7 @@ import refine from '../assets/upscale-refine.webp';
   <PipelineStep title="परिणाम" />
 </Pipeline>
 
-जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, या किसी model को ज़रूरी Tile या Union ControlNet), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Model Manager में उस प्रकार के लिए filter किया गया Add Models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
+जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, या किसी model को ज़रूरी Tile या Union ControlNet), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Models पेज पर उस प्रकार के लिए filter किया गया Add models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
 
 ## Refine या Model only
 
@@ -60,7 +60,7 @@ Modes बदलने पर आपकी Refine सेटिंग्स बन
 
 ## Upscale पैनल
 
-<UpscalePanelSketch label="Preview के बगल में Refine mode में Upscale पैनल का sketch: Mode switch, source इमेज के साथ Source and treatment सेक्शन, size preview, Spandrel model, Scale, treatment presets, Creativity और Structure, और collapsed Detail guidance, Generation और Advanced सेक्शन। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
+<UpscalePanelSketch label="Preview के बगल में Refine mode में Upscale पैनल का sketch: Mode switch, source इमेज के साथ Source and treatment सेक्शन, size preview, Spandrel model, Scale, treatment presets, अपने दो फ़ील्ड के बगल में Creativity और Structure का pad, और collapsed Detail guidance, Generation और Advanced सेक्शन। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
   <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** या **Model only**। Model only, **Scale** के नीचे सब कुछ छिपा देता है।</Callout>
   <Callout x={46.72} y={29.23} labelSide="right" label="Source image">Gallery से इमेज चुनें, उसे drag करके लाएँ, या अपलोड करें।</Callout>
   <Callout x={46.72} y={40.07} labelSide="right" label="Size preview">Input size, **Scale**, output size और output area। Model only, upscaler का **Native scale** भी जोड़ता है। 50 megapixels से output को **Large output** के रूप में चिह्नित किया जाता है: इसमें काफ़ी अधिक समय लगता है और अधिक VRAM चाहिए।</Callout>
@@ -72,6 +72,7 @@ Modes बदलने पर आपकी Refine सेटिंग्स बन
     - **Treatment preset** Creativity और Structure को एक साथ सेट करता है: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) या **Artistic** (8, −5)।
     - **Creativity**, −10 से 10: ऊँची values अधिक detail गढ़ती हैं और prompt को अधिक प्रभाव देती हैं।
     - **Structure**, −10 से 10: ऊँची values source composition को अधिक सख्ती से बनाए रखती हैं। केवल तब दिखता है जब Tile ControlNet उपयोग में हो।
+    - दोनों फ़ील्ड के बगल का **pad**, जो Structure के साथ ही दिखता है, दोनों को एक साथ सेट करता है: अधिक Creativity के लिए दाईं ओर, अधिक Structure के लिए ऊपर। इसके बिंदु presets हैं: नाम देखने के लिए किसी पर pointer लाएँ, या उसे उपयोग करने के लिए उस पर क्लिक करें।
   </Callout>
   <Callout x={46.72} y={90.26} labelSide="right" label="अधिक सेटिंग्स">
     केवल Refine, जब तक आप इन्हें नहीं खोलते तब तक collapsed।
@@ -95,7 +96,7 @@ Refine **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Kr
 | Z-Image | वैकल्पिक | जब CFG > 1 | पूरी इमेज |
 | Anima, Krea-2, Qwen Image, MOSS-Image | – | जब CFG > 1 | पूरी इमेज |
 
-जहाँ किसी परिवार के पास Tile ControlNet नहीं है, वहाँ **Structure** छिपा रहता है। जहाँ वह negative prompt को अनदेखा करता है, वहाँ prompt छिपा रहता है और दर्ज नहीं होता।
+जहाँ किसी परिवार के पास Tile ControlNet नहीं है, वहाँ **Structure** और pad छिपे रहते हैं। जहाँ वह negative prompt को अनदेखा करता है, वहाँ prompt छिपा रहता है और दर्ज नहीं होता।
 
 <Tabs>
   <TabItem label="SD1.5 / SDXL">
@@ -146,7 +147,7 @@ Refine **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Kr
   </TabItem>
 </Tabs>
 
-"Model चुनने पर सेट होने" वाली value model की default सेटिंग है, जिसे आप Model Manager में बदल सकते हैं। FLUX.2 से किसी दूसरे परिवार पर स्विच करने पर **Steps** वापस 30 पर सेट हो जाते हैं।
+"Model चुनने पर सेट होने" वाली value model की default सेटिंग है, जिसे आप Models पेज पर बदल सकते हैं। FLUX.2 से किसी दूसरे परिवार पर स्विच करने पर **Steps** वापस 30 पर सेट हो जाते हैं।
 
 :::note[Output size]
 FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image और MOSS-Image को ऐसे sizes चाहिए जो 16 के गुणज हों। जब बड़ी की गई इमेज ऐसी न हो, तो पैनल detail pass से पहले उसे थोड़ा छोटा करके निकटतम फ़िट होने वाले size पर लाता है: 2040 px, 2032 px बन जाता है। अन्य परिवार, और Model only, 8 के गुणज तक नीचे round करते हैं।
@@ -205,7 +206,7 @@ Upscalers इंस्टॉल होने पर अपना native scale �
 
 <Steps>
 
-1. Spandrel model के नीचे, **Open in Model Manager** दबाएँ, या वहाँ upscaler का पेज खुद खोलें।
+1. Spandrel model के नीचे, **Open in Models** दबाएँ, या वहाँ upscaler का पेज खुद खोलें।
 
 2. **Re-identify model** दबाएँ और पुष्टि करें। Invoke फ़ाइल को फिर से probe करता है, और तब पेज native scale दिखाता है। Re-identify करने से model का custom variant और default सेटिंग्स भी रीसेट हो जाती हैं।
 

@@ -1,6 +1,6 @@
 ---
 title: Community Nodes
-description: InvokeAI community द्वारा लिखे गए node packs, और उन्हें Nodes manager या Git से इंस्टॉल करने का तरीका।
+description: InvokeAI community द्वारा लिखे गए node packs, और उन्हें Nodes पेज या Git से इंस्टॉल करने का तरीका।
 lastUpdated: 2026-10-26
 ---
 
@@ -18,14 +18,14 @@ Node pack आपकी machine पर InvokeAI की permissions के सा�
 ## Node pack इंस्टॉल करें
 
 <Tabs syncKey="node-install">
-<TabItem label="Nodes manager">
+<TabItem label="Nodes पेज">
 
 <Steps>
 
-1. Launchpad में **Nodes** खोलें, या app मेनू में **Manage › Nodes** खोलें। जब multi-user mode चालू हो, तो केवल
+1. Home के sidebar में **Nodes** खोलें, या app मेनू में **Manage › Nodes** खोलें। जब multi-user mode चालू हो, तो केवल
    administrators इसे देखते हैं।
 
-2. **Add Nodes** पर क्लिक करें।
+2. **Add nodes** पर क्लिक करें।
 
 3. Pack का Git URL पेस्ट करें, जिसे नीचे किसी card पर **Copy Git URL** आपके clipboard पर रखता है, और **Install** पर क्लिक करें।
 
@@ -42,8 +42,8 @@ Node pack आपकी machine पर InvokeAI की permissions के सा�
 
 <Steps>
 
-1. अपनी InvokeAI root डायरेक्टरी के `nodes` फ़ोल्डर में terminal खोलें। Nodes manager का **Add Nodes** view
-   **Nodes Directory** के अंतर्गत इसका path दिखाता है; `custom_nodes_dir` सेटिंग इसे बदलती है।
+1. अपनी InvokeAI root डायरेक्टरी के `nodes` फ़ोल्डर में terminal खोलें। Nodes पेज का **Add nodes** view
+   **Nodes directory** के अंतर्गत इसका path दिखाता है; `custom_nodes_dir` सेटिंग इसे बदलती है।
 
 2. Pack को clone करें:
 
@@ -53,7 +53,7 @@ Node pack आपकी machine पर InvokeAI की permissions के सा�
 
    इसे अपडेट करने के लिए, pack के फ़ोल्डर में `git pull` चलाएँ और InvokeAI को रीस्टार्ट करें।
 
-3. Nodes manager में **Reload** पर क्लिक करें, या InvokeAI को रीस्टार्ट करें।
+3. Nodes पेज पर **Reload** पर क्लिक करें, या InvokeAI को रीस्टार्ट करें।
 
 </Steps>
 

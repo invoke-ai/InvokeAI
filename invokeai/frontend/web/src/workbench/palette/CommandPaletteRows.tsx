@@ -157,8 +157,8 @@ const VirtualPaletteRow = ({
             {row.kind === 'scope' ? (
               <>
                 <Spacer />
-                <Kbd textTransform="lowercase">
-                  <ShortcutKeyGlyph fallback="tab" part="tab" />
+                <Kbd>
+                  <ShortcutKeyGlyph part="tab" />
                 </Kbd>
               </>
             ) : null}

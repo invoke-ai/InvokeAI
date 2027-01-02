@@ -13,6 +13,7 @@ import {
   exportPromptTemplates,
   importPromptTemplates,
   invalidatePromptTemplates,
+  promptTemplateKeys,
   promptTemplatesQueryOptions,
   updatePromptTemplate,
 } from '@features/generation/data/promptTemplates';
@@ -78,11 +79,15 @@ export const usePromptTemplates = ({ isEnabled = true }: { isEnabled?: boolean }
   );
 
   const remove = useCallback(
-    (template: PromptTemplateRecord) => {
+    async (template: PromptTemplateRecord) => {
       requireOwnedPromptTemplate(template, account);
-      return runAndInvalidate(() => deletePromptTemplate(template.id), template.id);
+      await runAndInvalidate(() => deletePromptTemplate(template.id), template.id);
+      // A closed panel's list refetches only on reopening, so a delete it outlived would show until then.
+      queryClient.setQueryData<PromptTemplateRecord[]>(promptTemplateKeys.list(), (templates) =>
+        templates?.filter((candidate) => candidate.id !== template.id)
+      );
     },
-    [account, runAndInvalidate]
+    [account, queryClient, runAndInvalidate]
   );
 
   const importFile = useCallback(

@@ -64,6 +64,7 @@ import {
   LAYER_HEADER_HEIGHT_PX,
   LAYER_TREE_INDENT_PX,
   navigateTree,
+  panelRowGap,
   panelRowHeight,
   stackOfHeaderKey,
   type PanelChildRowsSource,
@@ -160,9 +161,19 @@ const anchorOfItem = (host: HTMLElement | null, key: string): LayerSurfaceAnchor
 };
 
 /** One absolutely positioned slot of the virtual list; the style object is built once per offset. */
-const VirtualSlot = ({ children, size, start }: { children: ReactNode; size: number; start: number }) => {
+const VirtualSlot = ({
+  children,
+  gap,
+  size,
+  start,
+}: {
+  children: ReactNode;
+  gap: number;
+  size: number;
+  start: number;
+}) => {
   // A translate moves the slot on the compositor; `top` would relayout every row the window shifts.
-  const style = useMemo(() => ({ height: size, transform: `translateY(${start}px)` }), [size, start]);
+  const style = useMemo(() => ({ height: size - gap, transform: `translateY(${start + gap}px)` }), [gap, size, start]);
   return (
     // Absolute children ignore the container's padding; the slot carries the panel-edge inset itself, and the indicator
     // and pinned header match it.
@@ -181,12 +192,13 @@ const pinnedHeaderAt = (
   headerIndexes: readonly number[],
   panelRows: readonly PanelRow[]
 ): { index: number; row: HeaderRow; shift: number } | null => {
+  const headerTop = (index: number): number => offsets[index]! + panelRowGap(panelRows[index]!);
   let low = 0;
   let high = headerIndexes.length - 1;
   let pinned = -1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    if (offsets[headerIndexes[middle]!]! < scrollTop) {
+    if (headerTop(headerIndexes[middle]!) < scrollTop) {
       pinned = middle;
       low = middle + 1;
     } else {
@@ -197,7 +209,7 @@ const pinnedHeaderAt = (
     return null;
   }
   const next = headerIndexes[pinned + 1];
-  const nextTop = next === undefined ? Number.POSITIVE_INFINITY : offsets[next]! - scrollTop;
+  const nextTop = next === undefined ? Number.POSITIVE_INFINITY : headerTop(next) - scrollTop;
   return {
     index: pinned,
     row: panelRows[headerIndexes[pinned]!] as HeaderRow,
@@ -1265,7 +1277,7 @@ export const LayersTree = ({
                 return null;
               }
               return (
-                <VirtualSlot key={item.key} size={item.size} start={item.start}>
+                <VirtualSlot key={item.key} gap={panelRowGap(panelRow)} size={item.size} start={item.start}>
                   {panelRow.kind !== 'header' && panelRow.guides ? <LayerTreeGuides guides={panelRow.guides} /> : null}
                   {panelRow.kind === 'node' ? (
                     <LayerRow

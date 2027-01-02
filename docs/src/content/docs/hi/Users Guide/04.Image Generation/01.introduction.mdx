@@ -31,7 +31,7 @@ Generate पैनल **Compose** layout (**Alt+1**) की बाईं rail �
 
 कई नए models एक single file के रूप में इंस्टॉल होते हैं जिसमें सिर्फ़ main network होता है, और जनरेट करने के लिए उन्हें साथी models चाहिए, जैसे text encoder और VAE। इन models के लिए पैनल एक **Components** सेक्शन दिखाता है जिसमें हर साथी model के लिए एक slot होता है। उसी model का Diffusers इंस्टॉल अपने components साथ रखता है और slots को **Model default** पर छोड़ देता है। [Submodels](/users-guide/models/model-families/#submodels) बताता है कि हर component क्या करता है, और [Local Models](/users-guide/models/model-families/#model-families) के तहत हर model family का पेज बताता है कि उसे कौन-से चाहिए।
 
-अगर कोई ज़रूरी component गायब है, तो **Invoke** disable हो जाता है और उसका tooltip भरने वाले slot का नाम बताता है, उदाहरण के लिए *"Generate needs a VAE for FLUX models."* Slot में कोई इंस्टॉल किया गया model चुनें, या Model Manager से family का starter bundle इंस्टॉल करें, जिसमें वह सब कुछ है जो family को चाहिए।
+अगर कोई ज़रूरी component गायब है, तो **Invoke** disable हो जाता है और उसका tooltip भरने वाले slot का नाम बताता है, उदाहरण के लिए *"Generate needs a VAE for FLUX models."* Slot में कोई इंस्टॉल किया गया model चुनें, या Models पेज से family का starter bundle इंस्टॉल करें, जिसमें वह सब कुछ है जो family को चाहिए।
 
 ## आपकी पहली इमेज
 
@@ -43,7 +43,7 @@ Generate पैनल **Compose** layout (**Alt+1**) की बाईं rail �
 
 3. Top bar में **Invoke दबाएँ**, या **Ctrl+Enter** (macOS पर **Cmd+Enter**) दबाएँ। Job queue में जुड़ जाता है, और top bar उसकी प्रगति दिखाता है। किसी model के साथ पहला run ज़्यादा समय लेता है, जब तक model लोड होता है।
 
-4. **नतीजा देखें।** तैयार इमेज Preview में दिखती है और Gallery में सहेजी जाती है। Generate हो रही इमेज को रोकने के लिए, top bar के queue क्षेत्र में cancel बटन क्लिक करें, या **Shift+X** दबाएँ; दो इमेज के बीच यह अगली इमेज को रोकता है, और बटन का नाम बताता है कि यह किसे रोकेगा। सभी अधूरे items cancel करने के लिए बटन को Shift-click करें, पुष्टि करने के बाद: सक्रिय project के, या सभी projects के, जैसा Settings में **Show jobs from** सेट है।
+4. **नतीजा देखें।** तैयार इमेज Preview में दिखती है और Gallery में सहेजी जाती है। Generate हो रही इमेज को रोकने के लिए, top bar के queue क्षेत्र में cancel बटन क्लिक करें, या **Shift+X** दबाएँ; दो इमेज के बीच यह अगली इमेज को रोकता है, और बटन का नाम बताता है कि यह किसे रोकेगा। सभी अधूरे items cancel करने के लिए बटन को Shift-click करें, पुष्टि करने के बाद: सक्रिय project के, या सभी projects के, जैसा Preferences में **Show jobs from** सेट है।
 
 </Steps>
 

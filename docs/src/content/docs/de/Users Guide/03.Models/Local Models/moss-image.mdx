@@ -48,7 +48,7 @@ von OpenMOSS bei gleichem Seed und gleichen Einstellungen (51–53 dB PSNR).
 
 ## Installation
 
-Am einfachsten ist das Bundle **MOSS-Image** im Model Manager. Es installiert **MOSS-Image Base** als
+Am einfachsten ist das Bundle **MOSS-Image** auf der Seite Models. Es installiert **MOSS-Image Base** als
 Diffusers-Pipeline. **MOSS-Image SFT** ist nicht im Bundle enthalten und kann einzeln aus den
 Starter-Modellen installiert werden.
 
@@ -130,7 +130,7 @@ torchao-Exporte außer dem oben genannten fp8-Layout (INT8-Builds, fp8 pro Tenso
 mit von ComfyUI quantisierten Schichten mischen, nvfp4- und w4a8-Builds sowie die ComfyUI-GGUF-Dateien `Q8_CR` und `Q4_CR`. Installieren Sie stattdessen die bf16-Datei,
 den oben genannten fp8- oder int8-Build oder ein GGUF. Um mit einer bf16-Datei VRAM zu sparen, aktivieren Sie **FP8 Storage** in den
 **Default Settings** des Modells. FP8 Storage bewirkt nichts bei einem GGUF oder dem int8-Build; der int8-Build behält die Schichten, die er
-nicht quantisiert hat, in bf16. Der Model Manager kann den Schalter für den int8-Build trotzdem anzeigen, weil es sich um dieselbe Art
+nicht quantisiert hat, in bf16. Die Seite Models kann den Schalter für den int8-Build trotzdem anzeigen, weil es sich um dieselbe Art
 von Datei wie die bf16-Datei handelt. Er hat dort keine Wirkung. Beim fp8-Build hält er nur die fp8-Schichten der Datei gepackt.
 
 Der int8-Build und die GGUFs sparen Speicher; sie sind nicht schneller. In den Messungen von InvokeAI auf einer RTX 4090 benötigten sie
@@ -328,8 +328,8 @@ Gewichten, statt mit ihnen verschmolzen zu werden.
 - Verwenden Sie für Turbo- und Distillation-LoRAs die Steps und die CFG Scale aus ihrer Model Card. DMD-Repositories, die zusätzlich
   `time_embedding.safetensors` und `dataspace.safetensors` ausliefern, benötigen diese Dateien und ihren eigenen Sampler, die InvokeAI
   nicht lädt; die LoRA allein bringt daher nur eine teilweise Beschleunigung.
-- Eine ältere Version von InvokeAI hat MOSS-Image-LoRAs als Z-Image-LoRAs oder als unbekannte Modelle registriert. Wählen Sie eine im
-  Model Manager aus und verwenden Sie **Re-identify model**.
+- Eine ältere Version von InvokeAI hat MOSS-Image-LoRAs als Z-Image-LoRAs oder als unbekannte Modelle registriert. Wählen Sie eine auf der Seite
+  Models aus und verwenden Sie **Re-identify model**.
 
 ## Upscaling
 

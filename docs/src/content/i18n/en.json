@@ -85,7 +85,7 @@
   "sidebar.group.process": "Process",
   "sidebar.group.setup": "Setup",
 
-  "search.placeholder": "Search docs, settings, hotkeys, models…",
+  "search.placeholder": "Search docs, settings, shortcuts, models…",
   "search.scope": "Search scope",
   "search.scopeChipsIntro": "In",
   "search.allDocs": "All docs",
@@ -228,6 +228,7 @@
   "modelFamilies.ideogram4.tagline": "Structured prompts with placed regions",
   "modelFamilies.minimax-h3-image.tagline": "Six-step editing with up to 16 references",
   "modelFamilies.ernie-image.tagline": "Text-to-image with a prompt enhancer",
+  "modelFamilies.moss-image.tagline": "Layout prompts in English and Chinese",
   "modelFamilies.cogview4.tagline": "Plain text-to-image from THUDM",
   "modelFamilies.anima.tagline": "Anime, with regional prompting",
   "modelFamilies.sd-3.tagline": "Stability AI's diffusion transformer",

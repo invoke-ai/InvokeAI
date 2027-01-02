@@ -8,7 +8,7 @@ import {
   matchAspectRatio,
 } from '@features/generation/core/aspectRatioPresets';
 import { getDefaultGenerateSettings, getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
-import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
+import { getDimensionSliderMax, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
 import {
   ASPECT_RATIO_MAP,
   calculateNewSize,
@@ -65,26 +65,18 @@ const SIZE_HANDLE_CSS = {
     content: '""',
     inset: '4px',
     position: 'absolute',
-    rounded: '1px',
+    rounded: 'xs',
     transitionDuration: 'var(--wb-motion-duration-fast)',
     transitionProperty: 'background-color',
   },
   '&:hover::after': { bg: 'fg' },
   '&:focus-visible': { outline: '2px solid', outlineColor: 'accent.solid', outlineOffset: '-2px' },
 } as const;
-/** The scrub range covers everyday sizes; typing still reaches the architecture's maximum. */
-const DIMENSION_SLIDER_MAX = 2048;
-
-/** An architecture that renders past the default cap gets a track reaching twice its native side, so its range stays usable. */
-const getSliderMax = ({ grid, max, optimal }: { grid: number; max: number; optimal: number }): number =>
-  max > DEFAULT_MAX_DIMENSION
-    ? Math.min(max, Math.max(DIMENSION_SLIDER_MAX, Math.floor((optimal * 2) / grid) * grid))
-    : DIMENSION_SLIDER_MAX;
 /** Vertical gap between the width and height rows; the lock bracket's geometry assumes it. */
 const DIMENSION_ROW_GAP = '2';
 
-/** Geometry assumes 28px rows, an 8px row gap, a 4px column gap, and a 24px lock button. */
-const LOCK_BRACKET_PATH = 'M0 14H12a4 4 0 0 1 4 4v28a4 4 0 0 1-4 4H0';
+/** Geometry assumes 28px rows, an 8px row gap, a 4px column gap, and a 24px lock button, which the line stops at. */
+const LOCK_BRACKET_PATH = 'M0 14H12a4 4 0 0 1 4 4v2M16 44v2a4 4 0 0 1-4 4H0';
 const LOCK_BRACKET_CSS = {
   alignItems: 'center',
   alignSelf: 'stretch',
@@ -299,7 +291,7 @@ const SizePreview = ({
         borderWidth="1.5px"
         left="50%"
         position="absolute"
-        rounded="2px"
+        rounded="xs"
         style={toStageSize(current)}
         top="50%"
         transform="translate(-50%, -50%)"
@@ -313,7 +305,7 @@ const SizePreview = ({
           h="16px"
           position="absolute"
           right="-8px"
-          rounded="2px"
+          rounded="xs"
           touchAction="none"
           w="16px"
           onKeyDown={(event) => {
@@ -664,7 +656,7 @@ export const GenerateDimensionFields = ({
       inputMax={dimensionMax}
       label={key === 'width' ? t('widgets.generate.width') : t('widgets.generate.height')}
       marks={[dimensions.optimal, recommendedDimensions[key]]}
-      max={getSliderMax(dimensions)}
+      max={getDimensionSliderMax(dimensions)}
       min={MIN_DIMENSION}
       step={dimensionGrid}
       value={displayDimensions[key]}
@@ -735,7 +727,12 @@ export const GenerateDimensionFields = ({
                     <svg aria-hidden="true" data-part="bracket" viewBox="0 0 28 64">
                       <path d={LOCK_BRACKET_PATH} />
                     </svg>
-                    <AspectRatioLockButton isLocked={isRatioConstrained} size="sm" onToggle={toggleLock} />
+                    <AspectRatioLockButton
+                      isLocked={isRatioConstrained}
+                      lockedVariant="solid"
+                      size="sm"
+                      onToggle={toggleLock}
+                    />
                   </Box>
                 </HStack>
               </GenerateFieldContextMenu>
@@ -744,7 +741,7 @@ export const GenerateDimensionFields = ({
                 // One frame-size model: the canvas frame is this size, so editing either edits both.
                 <Tooltip content={t('widgets.generate.linkedToCanvasFrameHelp')}>
                   {/* Focusable so the help tooltip opens from the keyboard too; screen readers get it inline. */}
-                  <HStack color="fg.muted" focusVisibleRing="outside" gap="1" rounded="l1" tabIndex={0} w="fit-content">
+                  <HStack color="fg.muted" focusVisibleRing="outside" gap="1" rounded="xs" tabIndex={0} w="fit-content">
                     <Icon as={Link2Icon} aria-hidden boxSize="3" />
                     <Text fontSize="xs">{t('widgets.generate.linkedToCanvasFrame')}</Text>
                     <Text srOnly>{t('widgets.generate.linkedToCanvasFrameHelp')}</Text>

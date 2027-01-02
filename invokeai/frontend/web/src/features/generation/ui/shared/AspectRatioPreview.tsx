@@ -26,7 +26,7 @@ export const AspectRatioPreview = ({ boxSize = '8', ratio }: Props) => {
         h={isWide ? `${100 / normalizedRatio}%` : 'full'}
         minH="1px"
         minW="1px"
-        rounded="2px"
+        rounded="xs"
         w={isWide ? 'full' : `${normalizedRatio * 100}%`}
       />
     </Flex>

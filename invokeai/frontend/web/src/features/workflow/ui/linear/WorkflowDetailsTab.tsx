@@ -1,11 +1,14 @@
 import type { WorkflowMetadata } from '@features/workflow/contracts';
 import type { ChangeEvent } from 'react';
 
-import { HStack, Input, Stack, Textarea } from '@chakra-ui/react';
+import { HStack, Input, Stack } from '@chakra-ui/react';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { Field } from '@platform/ui';
+import { ResizableTextarea } from '@platform/ui/ResizableTextarea';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+
+const DETAILS_TEXTAREA_HEIGHT_PX = 56;
 
 /** Workflow metadata editing — the legacy "Details" tab. */
 export const WorkflowDetailsTab = ({ metadata }: { metadata: WorkflowMetadata }) => {
@@ -59,7 +62,14 @@ export const WorkflowDetailsTab = ({ metadata }: { metadata: WorkflowMetadata })
     <Stack gap="3" p="3">
       {textField(t('common.name'), 'name', onNameChange)}
       <Field label={t('widgets.workflow.description')}>
-        <Textarea minH="3.5rem" resize="vertical" value={metadata.description} onChange={onDescriptionChange} />
+        <ResizableTextarea
+          aria-label={t('widgets.workflow.description')}
+          defaultHeightPx={DETAILS_TEXTAREA_HEIGHT_PX}
+          minHeightPx={DETAILS_TEXTAREA_HEIGHT_PX}
+          resizeHandleAriaLabel={t('widgets.workflow.resizeDescription')}
+          value={metadata.description}
+          onChange={onDescriptionChange}
+        />
       </Field>
       <HStack align="start" gap="2">
         {textField(t('widgets.workflow.author'), 'author', onAuthorChange)}
@@ -70,7 +80,14 @@ export const WorkflowDetailsTab = ({ metadata }: { metadata: WorkflowMetadata })
         {textField(t('widgets.workflow.contact'), 'contact', onContactChange)}
       </HStack>
       <Field label={t('widgets.workflow.notes')}>
-        <Textarea minH="3.5rem" resize="vertical" value={metadata.notes} onChange={onNotesChange} />
+        <ResizableTextarea
+          aria-label={t('widgets.workflow.notes')}
+          defaultHeightPx={DETAILS_TEXTAREA_HEIGHT_PX}
+          minHeightPx={DETAILS_TEXTAREA_HEIGHT_PX}
+          resizeHandleAriaLabel={t('widgets.workflow.resizeNotes')}
+          value={metadata.notes}
+          onChange={onNotesChange}
+        />
       </Field>
     </Stack>
   );

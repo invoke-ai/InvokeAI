@@ -30,15 +30,15 @@ La generación de video es una función prototipo. El comportamiento del panel, 
 
 Abre la entrada **Video** en la barra lateral izquierda del editor (junto a Generate y Upscale). El panel es un pipeline de video completo: escribe un prompt, elige un modelo, pulsa **Invoke** y el MP4 terminado aparece en la galería.
 
-<Image src={videoOverview} alt="El panel Video con un modelo de imagen a video Wan 2.2 seleccionado, un prompt, imágenes de primer y último fotograma, y las secciones Initial Video y Dimensions." width={380} />
+<Image src={videoOverview} alt="El panel Video con un modelo de imagen a video Wan 2.2 seleccionado, un prompt, imágenes de primer y último fotograma, y las secciones Initial video y Dimensions." width={380} />
 
 ### Inicio rápido
 
 <Steps>
 
-1. **Instala un modelo de video.** Abre el **Model Manager** e instala un paquete inicial: **Wan 2.2**, **MiniMax H3** o **LTX 2.5**. Consulta [los modelos](#the-models) más abajo para ver qué contiene cada uno y qué cabe en tu hardware.
+1. **Instala un modelo de video.** Abre **Models** e instala un paquete inicial: **Wan 2.2**, **MiniMax H3** o **LTX 2.5**. Consulta [los modelos](#the-models) más abajo para ver qué contiene cada uno y qué cabe en tu hardware.
 
-   Si no hay ningún modelo de video instalado, el selector de modelos del panel ofrece **Install a model**, que abre Add Models filtrado a modelos principales; a los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
+   Si no hay ningún modelo de video instalado, el selector de modelos del panel ofrece **Install a model**, que abre Add models filtrado a modelos principales; a los usuarios que no pueden gestionar modelos se les pide que contacten con un administrador.
 
 2. **Abre el panel Video** y elige tu modelo en la sección **Model**. El panel se reorganiza en función de la selección: las secciones y los campos aparecen, desaparecen y ajustan sus rangos según lo que el modelo puede hacer realmente.
 
@@ -57,14 +57,14 @@ No hay un selector de modo. El panel deduce qué generar a partir de **las entra
 | Entradas que estableces | Qué se ejecuta | Wan T2V‑A14B | Wan I2V‑A14B | Wan TI2V‑5B | MiniMax H3 | LTX-2 |
 |---|---|---|---|---|---|---|
 | Solo prompt | Texto a video | ✓ | — | ✓ | ✓ | ✓ |
-| First Frame | El video empieza en tu imagen | — | ✓ | ✓ | ✓ | ✓ |
-| Solo Last Frame | El video termina en tu imagen | — | — | — | ✓ | ✓ |
-| First + Last Frame | Interpola entre los dos | — | ✓ | — | ✓ | ✓ |
-| Initial Video | Extiende el clip | — | ✓ | ✓ | ✓ | ✓ |
-| Initial Video + Last Frame | Extiende hacia una imagen de destino | — | ✓ | — | ✓ | ✓ |
-| Conditioning Clip, *su banda sonora* | Genera una imagen para el audio (audio a video) | — | — | — | — | ✓ |
-| Conditioning Clip, *su banda sonora* + First y/o Last Frame | Genera una imagen para el audio que empieza y/o termina en tus imágenes | — | — | — | — | ✓ |
-| Conditioning Clip, *su imagen* | Genera una banda sonora para el video (video a audio) | — | — | — | — | ✓ |
+| First frame | El video empieza en tu imagen | — | ✓ | ✓ | ✓ | ✓ |
+| Solo Last frame | El video termina en tu imagen | — | — | — | ✓ | ✓ |
+| First + last frame | Interpola entre los dos | — | ✓ | — | ✓ | ✓ |
+| Initial video | Extiende el clip | — | ✓ | ✓ | ✓ | ✓ |
+| Initial video + Last frame | Extiende hacia una imagen de destino | — | ✓ | — | ✓ | ✓ |
+| Conditioning clip, *su banda sonora* | Genera una imagen para el audio (audio a video) | — | — | — | — | ✓ |
+| Conditioning clip, *su banda sonora* + First y/o last frame | Genera una imagen para el audio que empieza y/o termina en tus imágenes | — | — | — | — | ✓ |
+| Conditioning clip, *su imagen* | Genera una banda sonora para el video (video a audio) | — | — | — | — | ✓ |
 
 El transformer **Ref2VA** de MiniMax H3 tiene un modo propio, la generación condicionada por referencias, que se trata [con el modelo](/users-guide/video-generation/minimax-h3/).
 
@@ -80,29 +80,29 @@ La barra de herramientas del prompt incluye la mayoría de las ayudas del panel 
 
 ### Imágenes inicial y final
 
-Dos zonas para soltar: **First Frame** y **Last Frame**. Arrastra una imagen desde la galería (una miniatura o el fotograma de la vista previa), o sube una.
+Dos zonas para soltar: **First frame** y **Last frame**. Arrastra una imagen desde la galería (una miniatura o el fotograma de la vista previa), o sube una.
 
 * Un **primer fotograma** fija la imagen inicial del video (imagen a video).
 * Un **último fotograma** fija dónde termina. Combinado con un primer fotograma, el modelo interpola entre los dos. En MiniMax H3 y LTX-2 un último fotograma también funciona **solo**: el video avanza hacia tu imagen.
-* Establecer un primer fotograma **desactiva la sección Initial Video**, y viceversa: un clip puede empezar desde una imagen fija o continuar un video, no ambas cosas. La sección desactivada indica qué entrada hay que vaciar.
+* Establecer un primer fotograma **desactiva la sección Initial video**, y viceversa: un clip puede empezar desde una imagen fija o continuar un video, no ambas cosas. La sección desactivada indica qué entrada hay que vaciar.
 
 <Image src={videoStartEnd} alt="La sección Start & End Images con un primer fotograma y un último fotograma establecidos, cada uno con Remove image." width={420} />
 
-### Initial Video
+### Initial video
 
 Suelta o sube un video existente para **extenderlo**. La sección muestra el clip con una vista previa en vivo, además de:
 
-* **Controles deslizantes Start Frame / End Frame** para recortar el rango que se conserva: unas pequeñas miniaturas muestran los fotogramas exactos en ambos límites mientras arrastras.
+* **Trim** establece el rango que se conserva. Arrastra un extremo para cambiar su duración, o el centro para deslizar toda la ventana; haz clic en un número para escribir un fotograma. Unas miniaturas muestran los fotogramas exactos en ambos límites y, entre ellas, la duración conservada en segundos y fotogramas.
 * El nuevo segmento continúa desde el fotograma final del clip recortado y se une con un fundido cruzado suave.
-* Añade una imagen **Last Frame** junto al video inicial para dirigir hacia dónde llega la continuación (no disponible en TI2V‑5B).
+* Añade una imagen **Last frame** junto al video inicial para dirigir hacia dónde llega la continuación (no disponible en TI2V‑5B).
 * En Wan y LTX-2, la extensión **hereda la frecuencia de fotogramas del clip de origen** y el campo FPS se bloquea en consecuencia. MiniMax H3 siempre genera a sus 24 fps fijos.
-* En LTX-2 aparece un control **Context Frames** bajo el clip: cuántos de los fotogramas finales del origen (imagen *y* sonido) recibe la continuación, y cuánto dura el fundido cruzado. Su texto de ayuda muestra cuánto material nuevo añadirá la ejecución. Consulta [extender con LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2).
+* En LTX-2 aparece un control **Context frames** bajo el clip: cuántos de los fotogramas finales del origen (imagen *y* sonido) recibe la continuación, y cuánto dura el fundido cruzado. Su texto de ayuda muestra cuánto material nuevo añadirá la ejecución. Consulta [extender con LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2).
 
 Ejecuta la extensión repetidamente (cada salida puede ser el video inicial de la siguiente ejecución) para hacer crecer un clip mucho más allá de la duración de una sola generación. Consulta [crear videos más largos](#making-longer-videos).
 
-![La sección Initial Video con un clip cargado: su miniatura y su nombre, Remove video, y los controles Trim con las miniaturas y valores de Start Frame y End Frame.](../assets/video-panel-initial-video.png)
+![La sección Initial video con un clip cargado: su miniatura y su nombre, Remove video, y los controles Trim con las miniaturas y valores de Start frame y End frame.](../assets/video-panel-initial-video.png)
 
-### Conditioning Clip (solo LTX-2)
+### Conditioning clip (solo LTX-2)
 
 LTX-2 ofrece la posibilidad de añadir una banda sonora a un video, o de añadir un
 video a una banda sonora. Consulta [LTX-2](../ltx-2#conditioning-clip)
@@ -110,8 +110,8 @@ para obtener más detalles.
 
 ### Dimensiones
 
-* Los presets de **Aspect Ratio** (de 21:9 a 9:21) determinan la salida de texto a video. En cuanto se establecen medios de condicionamiento, **su relación de aspecto toma el control** y el preset se bloquea; la indicación nombra el origen ("from the first frame").
-* **Target Resolution** elige el nivel de tamaño dentro de esa relación:
+* Los presets de **Aspect ratio** (de 21:9 a 9:21) determinan la salida de texto a video. En cuanto se establecen medios de condicionamiento, **su relación de aspecto toma el control** y el preset se bloquea; la indicación nombra el origen ("from the first frame").
+* **Target resolution** elige el nivel de tamaño dentro de esa relación:
   * Wan: **480p** y **720p** (nativas), **1080p** (extrapolada más allá de la distribución de entrenamiento; cuenta con resultados más suaves).
   * MiniMax H3: **768 highres** (nativa: lado corto de 768) y **768 lowres** (vista previa rápida: lado largo de 768), además de los presets de borrador **480p** y **544p** (lado corto objetivo, por debajo del límite de área nativo).
   * LTX-2: **512p**, **704p** (predeterminada) y **768p** en una pasada; **1024p** y **1536p** son de [dos etapas](/users-guide/video-generation/ltx-2/#two-stage-presets), y mucho más lentas.
@@ -171,7 +171,7 @@ Lo que aparece aquí depende del modelo:
 
 Si una combinación Wan A14B parece mal conectada (por ejemplo, un archivo etiquetado como de ruido bajo en la ranura principal), el panel muestra un **aviso no bloqueante** bajo las ranuras con una acción **Swap experts** de un clic. Las etiquetas proceden de una heurística basada en el nombre de archivo y tu conexión explícita siempre prevalece, así que una conexión cruzada deliberada se sigue ejecutando (el backend registra la misma advertencia al generar).
 
-![La sección Model Components con un experto de ruido alto en la ranura Transformer (Low Noise), y el aviso "The filename tags suggest these two experts are swapped" con un botón Swap experts.](../assets/video-panel-expert-advisory.png)
+![La sección Model components con un experto de ruido alto en la ranura Transformer (Low Noise), y el aviso "The filename tags suggest these two experts are swapped" con un botón Swap experts.](../assets/video-panel-expert-advisory.png)
 
 ### Recuperar parámetros
 
@@ -185,7 +185,7 @@ El registro viaja **dentro del MP4**, igual que el de una imagen dentro de su PN
 
 Todas las familias se entrenan con clips cortos: Wan con 81 fotogramas (~5 s), H3 con hasta 345 (~14 s), LTX-2 con 121 (~5 s a 24 fps). Pedir más fotogramas en una sola generación saca la codificación posicional temporal fuera de distribución y la coherencia se degrada. La forma de alargar es **extender**: genera un clip y después continúalo, repetidamente.
 
-La extensión está disponible en las tres familias. La de LTX-2 continúa tanto la banda sonora como la imagen; consulta [extender con LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) para conocer su control Context Frames.
+La extensión está disponible en las tres familias. La de LTX-2 continúa tanto la banda sonora como la imagen; consulta [extender con LTX-2](/users-guide/video-generation/ltx-2/#extending-with-ltx-2) para conocer su control Context frames.
 
 ### Desde el panel Video
 
@@ -193,9 +193,9 @@ La extensión está disponible en las tres familias. La de LTX-2 continúa tanto
 
 1. **Genera tu clip inicial** (en cualquier modo).
 
-2. **Arrástralo desde la galería al campo Initial Video.** Recorta cualquier final flojo con el control deslizante End Frame: los últimos fotogramas de una generación son a veces los peores.
+2. **Arrástralo desde la galería al campo Initial video.** Recorta cualquier final flojo arrastrando el extremo derecho del rango **Trim**: los últimos fotogramas de una generación son a veces los peores.
 
-3. Opcionalmente, establece una imagen **Last Frame** para dirigir hacia dónde llega la continuación.
+3. Opcionalmente, establece una imagen **Last frame** para dirigir hacia dónde llega la continuación.
 
 4. **Pulsa Invoke.** El panel renderiza la continuación y la une a tu origen con un fundido cruzado, entregando un único MP4 combinado. En MiniMax H3 y LTX-2 la banda sonora también se transmite a través de la unión.
 
@@ -252,7 +252,7 @@ La eliminación de ruido de video consume mucha memoria: la atención escala apr
 
 Para Wan, añade `wan_memory_optimization: true` a `invokeai.yaml` y reinicia para apuntar a unos 2 GiB de pesos del transformer residentes cuando `enable_partial_loading` está habilitado, reducir la memoria de activaciones de la eliminación de ruido y transmitir la decodificación VAE sin mosaicos directamente a MP4. Esto puede hacer la generación bastante más lenta y requiere suficiente RAM del sistema para los pesos descargados.
 
-* **Baja la resolución antes que el número de fotogramas.** Pasar de 1280×720 a 832×480 reduce la memoria unas 2.4×; en H3, cambia Target Resolution a **768 lowres**.
+* **Baja la resolución antes que el número de fotogramas.** Pasar de 1280×720 a 832×480 reduce la memoria unas 2.4×; en H3, cambia Target resolution a **768 lowres**.
 * **TI2V-5B antes que A14B.** TI2V-5B Q4_K_M alcanza un pico de unos ~6–8 GB a 832×480, frente a ~12–14 GB de A14B Q4_K_M.
 * **Un OOM en el paso del *codificador de imágenes de referencia*** suele deberse a la fragmentación del asignador de una ejecución anterior. Reinicia el servidor y vuelve a intentarlo; si se repite de forma reproducible, abre una incidencia.
 
@@ -266,11 +266,11 @@ Si un video se ve muy bien durante la mayor parte de su duración, pero en el ú
 
 ### El botón Invoke está desactivado
 
-El panel valida antes de poner en cola, y la información emergente del botón enumera todos los motivos: una combinación de entradas no admitida para el modelo seleccionado, un componente obligatorio que falta (los modelos principales Wan de un solo archivo necesitan un VAE y un codificador o una fuente de componentes), un LoRA dirigido a la familia Wan equivocada, medios de condicionamiento cuya relación de aspecto H3 no puede alcanzar (fuera de 1:4–4:1), un clip de condicionamiento de LTX-2 combinado con una resolución de dos etapas, o una extensión de LTX-2 cuyo Context Frames es al menos igual a Frames, supera la longitud del origen recortado o es demasiado grande para la resolución del origen. Corrige lo que indica y el botón vuelve a activarse.
+El panel valida antes de poner en cola, y la información emergente del botón enumera todos los motivos: una combinación de entradas no admitida para el modelo seleccionado, un componente obligatorio que falta (los modelos principales Wan de un solo archivo necesitan un VAE y un codificador o una fuente de componentes), un LoRA dirigido a la familia Wan equivocada, medios de condicionamiento cuya relación de aspecto H3 no puede alcanzar (fuera de 1:4–4:1), un clip de condicionamiento de LTX-2 combinado con una resolución de dos etapas, o una extensión de LTX-2 cuyo Context frames es al menos igual a Frames, supera la longitud del origen recortado o es demasiado grande para la resolución del origen. Corrige lo que indica y el botón vuelve a activarse.
 
 ### Error al cargar el state dict del VAE de TI2V-5B
 
-Si la decodificación falla con `size mismatch for ... AutoencoderKLWan`, el transformer tiene conectado el **VAE equivocado**: TI2V-5B necesita el VAE de Wan 2.2 de 48 canales, y las variantes A14B el VAE de Wan 2.1 de 16 canales. En el panel, elige el VAE correspondiente en Model Components (el selector ya filtra por números de canales compatibles cuando el modelo los indica).
+Si la decodificación falla con `size mismatch for ... AutoencoderKLWan`, el transformer tiene conectado el **VAE equivocado**: TI2V-5B necesita el VAE de Wan 2.2 de 48 canales, y las variantes A14B el VAE de Wan 2.1 de 16 canales. En el panel, elige el VAE correspondiente en Model components (el selector ya filtra por números de canales compatibles cuando el modelo los indica).
 
 ### No aparecen las imágenes de vista previa
 

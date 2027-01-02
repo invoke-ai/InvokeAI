@@ -20,7 +20,7 @@ Hover over a numbered circle, or tap it on a touchscreen, for a short descriptio
 
 | | Part | What it does |
 | --- | --- | --- |
-| 1 | **App menu** | Links to the Launchpad, **Settings** and the command palette, then the **Manage** group (Projects, Models, Nodes, Fonts, Users, Queue and **Widgets…**) and help. Models, Nodes and Users appear only to accounts that can manage them. The search button beside the project switcher also opens the command palette. |
+| 1 | **App menu** | Links to **Home**, **Preferences** and the command palette, then the **Manage** group (Projects, Models, Nodes, Fonts, Users, Queue and **Widgets…**) and help. Models, Nodes and Users appear only to accounts that can manage them. The search button beside the project switcher also opens the command palette. |
 | 2 | **Project switcher** | Shows the active project and switches between projects. See [Working with Projects](/users-guide/projects/introduction/). |
 | 3 | **Layout preset tabs** | One tab per saved layout. A dot on a tab's icon means that layout has unsaved changes in this project; the active tab's arrow opens the preset menu. When there are more tabs than fit, the row fades at its edge and an arrow scrolls to the rest. |
 | 4 | **Save as new preset** | Saves the current arrangement as a new preset. |
@@ -73,11 +73,11 @@ To step through the Gallery's items in the Preview, press the arrow keys, or hov
 
 ### The status bar and bottom panel
 
-The status bar along the bottom holds small chips. Hover over **Server Status**, the queue chip or **Autosave** for details; click **Notifications** to see recent messages. Some chips, such as **Gallery**, open a **bottom panel** above the status bar. Drag the top edge of the bottom panel to resize it.
+The status bar along the bottom holds small chips. Hover over **Server status**, the queue chip or **Autosave** for details; click **Notifications** to see recent messages. Some chips, such as **Gallery**, open a **bottom panel** above the status bar. Drag the top edge of the bottom panel to resize it.
 
 ### Floating windows
 
-**Preview** and **Image Map** can float in their own windows above the rest of the workbench. Click **Float Window** in the panel's header to detach it. Then:
+**Preview** and **Image Map** can float in their own windows above the rest of the workbench. Click **Float window** in the panel's header to detach it. Then:
 
 - Drag the title bar to move the window, and drag any edge or corner to resize it.
 - From the keyboard, focus the title bar and press the arrow keys to move the window, or focus the grip in the bottom-right corner and press the arrow keys to resize it. Hold <kbd>Shift</kbd> for larger steps; <kbd>Home</kbd> on the grip shrinks the window to its smallest size.
@@ -99,7 +99,7 @@ A floating Preview is handy on the **Edit** layout: keep the canvas in the cente
 When something stands in the way, **Invoke** turns grey and says how many issues there are, for example *Invoke · 2 issues*. Hover over it to see them; click it, or press <kbd>Enter</kbd> on it, to open the list and move into it. The list shows:
 
 - **Source** and **Destination**: the panel Invoke takes its settings from (Generate, Canvas, Workflow, Upscale or Video) and where results go. If that panel isn't in the layout, or isn't the one you meant, choose another source right there among the panels the layout holds.
-- Each issue, with a way to fix it: **Show** opens the panel and section that needs attention (a Generate setting, the prompt, a widget), **Show node** selects the workflow node and zooms to it, **Show layer** selects the canvas layer, **Open Model Manager** when no usable model is installed, **Add** for a missing source panel, and a one-click fix where Generate has one (for example a size that fits the model). A lost server connection is listed without a button; it clears when the connection returns.
+- Each issue, with a way to fix it: **Show** opens the panel and section that needs attention (a Generate setting, the prompt, a widget), **Show node** selects the workflow node and zooms to it, **Show layer** selects the canvas layer, **Open Models** when no usable model is installed, **Add** for a missing source panel, and a one-click fix where Generate has one (for example a size that fits the model). A lost server connection is listed without a button; it clears when the connection returns.
 
 <kbd>Ctrl</kbd>+<kbd>Enter</kbd> still queues whenever nothing is in the way.
 
@@ -152,7 +152,7 @@ On a touchscreen, press and hold an icon briefly before dragging.
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo the layout change you undid |
 | <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> | Switch to the Compose, Edit, Video or Workflow preset |
 
-On macOS, use <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. These shortcuts don't fire while you are typing in a text field. You can change any of them; see [Hotkeys](/users-guide/workbench/hotkeys/).
+On macOS, use <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. These shortcuts don't fire while you are typing in a text field. You can change any of them; see [Keyboard shortcuts](/users-guide/workbench/hotkeys/).
 
 Layout undo only moves panels, windows and routing back. What you typed or set inside a panel since then, such as a prompt, stays as it is, and a panel the undo takes out of the layout keeps its settings for when you add it again. The **Undo** in a layout notice works while that change is still your latest; after another layout change, or once you have undone it with the shortcut, the notice goes away.
 
@@ -224,7 +224,7 @@ Deleting a preset only removes the saved preset. Projects that were using it kee
 - **The current arrangement belongs to the project.** Each project remembers its own panels, sizes, center view and floating windows, so switching projects also switches layouts. See [Working with Projects](/users-guide/projects/introduction/).
 - **Presets belong to your account.** Custom presets, changes to built-in presets and the order of the tabs are available in all of your projects. With [multiple users](/configuration/multi-user-mode/user-guide/), each person has their own presets.
 
-To start over, choose **Revert layout to saved preset** in the command palette, or **Reset layout** under **Data & workspace** in Settings. Both put the current project's panels back as the active preset saved them, and the notice that follows offers **Undo**. This is different from **Restore built-in** in **Manage presets**, which resets a built-in *preset itself* to the version Invoke ships with.
+To start over, choose **Revert layout to saved preset** in the command palette, or **Reset layout** under **Data & workspace** in Preferences. Both put the current project's panels back as the active preset saved them, and the notice that follows offers **Undo**. This is different from **Restore built-in** in **Manage presets**, which resets a built-in *preset itself* to the version Invoke ships with.
 
 ## Tips
 
@@ -232,4 +232,4 @@ To start over, choose **Revert layout to saved preset** in the command palette, 
 - **Keep the center for the work itself.** Use <kbd>F</kbd> to hide all side panels when you need the whole window for the canvas, and press it again to bring them back.
 - **Use the Gallery in the center for triage.** Add the Gallery to the center to review a large batch at full width, then press <kbd>Z</kbd> to jump between it and the Preview.
 - **Save built-in changes you like.** If you always move the Queue to the left, save that change into the preset rather than repeating it in each project.
-- **Highlight the focused area.** **Highlight focused regions** in Settings (on by default) outlines the part of the workbench that keyboard shortcuts will act on. The center is focused when a project opens, until you click or move focus elsewhere, and takes focus back when a focused window docks or closes.
+- **Highlight the focused area.** **Highlight focused regions** in Preferences (on by default) outlines the part of the workbench that keyboard shortcuts will act on. The center is focused when a project opens, until you click or move focus elsewhere, and takes focus back when a focused window docks or closes.

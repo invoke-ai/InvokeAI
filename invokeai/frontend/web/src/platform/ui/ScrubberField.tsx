@@ -1,51 +1,52 @@
 import type { StackProps } from '@chakra-ui/react';
 import type { FeatureHintId } from '@platform/ui/hints';
-import type {
-  ChangeEvent,
-  FocusEvent,
-  KeyboardEvent,
-  PointerEvent as ReactPointerEvent,
-  MouseEvent as ReactMouseEvent,
-} from 'react';
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent, MouseEvent as ReactMouseEvent } from 'react';
 
-import { Box, chakra, Stack, Text } from '@chakra-ui/react';
-import { useMountEffect } from '@platform/react/useMountEffect';
-import { INSIDE_LABEL_INSET } from '@platform/ui/Field';
+import { Box, Stack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
-import { fieldLabelRecipe, scrubberInteraction } from '@theme/recipes';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/** The label and value sit 12px in, so an end thumb lands a text clearance outside them. */
-const TRACK_INSET_PX = 6;
-/** Just enough for the fill's rounded end to frame the 2px thumb. */
-const FILL_OVERHANG_PX = 4;
-const FILL_INSET_PX = 1.5;
-const FINE_DRAG_RATIO = 0.1;
-const COARSE_STEP_MULTIPLIER = 10;
+import {
+  capturePointer,
+  clamp,
+  COARSE_STEP_MULTIPLIER,
+  countDecimals,
+  FILL_INSET_PX,
+  FILL_OVERHANG_PX,
+  FINE_DRAG_RATIO,
+  followPointer,
+  getTicksBackground,
+  getTickValues,
+  isValueTarget,
+  nearestStop,
+  type PointerSample,
+  roundTo,
+  SCRUBBER_FRAME_CSS,
+  type ScrubberGesture,
+  TOUCH_INTENT_PX,
+  TRACK_INSET_PX,
+  trackPosition,
+  useScrubberGesture,
+  useScrubberText,
+} from './scrubberCore';
+import { ScrubberValueEditor } from './ScrubberValueEditor';
+
 const MARK_EPSILON_RATIO = 1e-6;
-const TEXT_CLEARANCE_PX = 6;
-const SCRUBBER_TEXT_SHADOW = '0 1px 2px {colors.bg.panel}, 0 0 4px {colors.bg.panel}';
-/** A touch must travel this far horizontally before it scrubs; until then the panel may pan. */
-const TOUCH_INTENT_PX = 8;
+/** A tick closer to a mark than this share of the track gives way to it. */
+const MARK_TICK_CLEARANCE = 0.03;
 
 type ScrubberMarkState = 'at-value' | 'over-value' | 'under-value';
 
-/** A drag or held-key run of `onChange` calls; settling ends it and reports its final value once. */
-type Gesture = { readonly kind: 'drag' | 'keys'; latest: number; settle: () => void };
-
-const STEP_KEYS = new Set(['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp']);
-
-/** Where the label ends and the value begins, in px from the frame's left edge. */
-type TextExtents = { labelEnd: number; valueStart: number; width: number };
-
 type OwnProps = {
   label: string;
+  /** For a row that already shows the label beside the field; it stays the accessible name. */
+  labelHidden?: boolean;
   value: number;
   min: number;
   max: number;
   step: number;
-  /** Alt-drag snaps to these; `defaultValue` is always a stop, and stops at `min`/`max` are not drawn. */
+  /** Drawn as dots; Alt-drag snaps to them, `defaultValue`, the ticks and both ends of the track. */
   marks?: number[];
   /** Looser clamps for typed and keyboard values (the track bounds apply to scrubbing). */
   inputMin?: number;
@@ -68,137 +69,14 @@ type OwnProps = {
 
 export type ScrubberFieldProps = OwnProps & Omit<StackProps, keyof OwnProps | 'children' | 'defaultValue' | 'onChange'>;
 
-const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
-
-const countDecimals = (value: number): number => {
-  const text = String(value);
-  const dot = text.indexOf('.');
-
-  return dot === -1 ? 0 : text.length - dot - 1;
-};
-
-const roundTo = (value: number, decimals: number): number => Number(value.toFixed(decimals));
-
-const nearestMark = (rawTrack: number, marks: readonly number[], toTrack: (value: number) => number): number =>
-  marks.reduce((best, mark) => (Math.abs(toTrack(mark) - rawTrack) < Math.abs(toTrack(best) - rawTrack) ? mark : best));
-
-const isValueTarget = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest('[data-part="value"]') !== null;
+const isSameValue = (a: number, b: number): boolean => a === b;
 
 const ROOT_CSS = {
-  ...scrubberInteraction,
-  alignItems: 'center',
-  borderColor: 'border',
-  borderRadius: 'control',
-  borderWidth: '1px',
-  cursor: 'ew-resize',
-  display: 'flex',
-  h: 'control.md',
-  minW: '0',
-  overflow: 'hidden',
-  position: 'relative',
-  textStyle: 'md',
-  touchAction: 'pan-y',
-  userSelect: 'none',
-  w: 'full',
-  _disabled: { cursor: 'not-allowed', opacity: 0.5 },
-  '&[data-dragging]': { borderColor: 'border.emphasized' },
-  '& [data-part="fill"]': {
-    bg: 'bg.hover',
-    borderRadius: `calc({radii.control} - ${1 + FILL_INSET_PX}px)`,
-    insetBlock: `${FILL_INSET_PX}px`,
-    insetInlineStart: `${FILL_INSET_PX}px`,
-    pointerEvents: 'none',
-    position: 'absolute',
-    transitionDuration: 'var(--wb-motion-duration-fast)',
-    transitionProperty: 'width',
-  },
-  '& [data-part="mark"]': {
-    borderRadius: 'full',
-    boxSize: '5px',
-    pointerEvents: 'none',
-    position: 'absolute',
-    top: '50%',
-    transform: 'translate(-50%, -50%)',
-    transitionDuration: 'var(--wb-motion-duration-fast)',
-    transitionProperty: 'opacity',
-    '&[data-hidden]': { opacity: 0 },
-    '&[data-state="under-value"]': { borderColor: 'border.emphasized', borderWidth: '1px' },
-    '&[data-state="over-value"]': { bg: 'border.emphasized' },
-    '&[data-state="at-value"]': { bg: 'accent.solid' },
-  },
-  '& [data-part="thumb"]': {
-    bg: 'fg.muted',
-    borderRadius: 'full',
-    h: '3.5',
-    pointerEvents: 'none',
-    position: 'absolute',
-    top: '50%',
-    transform: 'translate(-50%, -50%)',
-    transitionDuration: 'var(--wb-motion-duration-fast)',
-    transitionProperty: 'left, background',
-    w: '2px',
-  },
-  '&:hover [data-part="thumb"]': { bg: 'fg' },
+  ...SCRUBBER_FRAME_CSS,
   '&[data-dragging] [data-part="thumb"], &:has([data-part="slider"]:focus-visible) [data-part="thumb"]': {
     bg: 'accent.solid',
   },
-  '&[data-dragging] [data-part="fill"], &[data-dragging] [data-part="thumb"]': { transitionProperty: 'none' },
-  '& [data-part="slider"]': { inset: 0, outline: 'none', position: 'absolute' },
-  '& [data-part="label"]': {
-    ...fieldLabelRecipe.base,
-    flexShrink: 1,
-    minW: '0',
-    overflow: 'hidden',
-    ps: INSIDE_LABEL_INSET,
-    position: 'relative',
-    textOverflow: 'ellipsis',
-    textShadow: SCRUBBER_TEXT_SHADOW,
-    whiteSpace: 'nowrap',
-  },
-  '& [data-part="value"]': {
-    alignSelf: 'stretch',
-    appearance: 'none',
-    bg: 'transparent',
-    border: 0,
-    color: 'fg',
-    cursor: 'text',
-    flexShrink: 0,
-    font: 'inherit',
-    fontVariantNumeric: 'tabular-nums',
-    marginInlineStart: 'auto',
-    minW: '0',
-    outline: 'none',
-    p: 0,
-    pe: '3',
-    position: 'relative',
-    ps: '2',
-    textAlign: 'end',
-    textShadow: SCRUBBER_TEXT_SHADOW,
-    whiteSpace: 'nowrap',
-  },
-  '& input[data-part="value"]': { flex: 1, userSelect: 'text', w: 'full' },
 };
-
-const readTextExtents = (root: HTMLElement): TextExtents | null => {
-  const label = root.querySelector('[data-part="label"]');
-  const value = root.querySelector('[data-part="value"]');
-
-  if (!label || !value) {
-    return null;
-  }
-
-  const rootRect = root.getBoundingClientRect();
-
-  return {
-    labelEnd: label.getBoundingClientRect().right - rootRect.left,
-    valueStart: value.getBoundingClientRect().left - rootRect.left,
-    width: rootRect.width,
-  };
-};
-
-const isSameExtents = (a: TextExtents | null, b: TextExtents): boolean =>
-  a !== null && a.labelEnd === b.labelEnd && a.valueStart === b.valueStart && a.width === b.width;
 
 export const ScrubberField = ({
   defaultValue,
@@ -210,6 +88,7 @@ export const ScrubberField = ({
   inputMax,
   inputMin,
   label,
+  labelHidden = false,
   marks,
   max,
   min,
@@ -226,22 +105,14 @@ export const ScrubberField = ({
   const labelId = `${id}-label`;
   const messageId = `${id}-message`;
   const sliderRef = useRef<HTMLDivElement>(null);
-  const gestureRef = useRef<Gesture | null>(null);
-  // `finished` guards the editor's blur, which fires while focus returns to the slider.
-  const editSessionRef = useRef<{ finished: boolean } | null>(null);
+  const { commitValue, gestureRef, settleKeys, settleKeyUp, stepTo } = useScrubberGesture({
+    isSame: isSameValue,
+    onChange,
+    onChangeEnd,
+    value,
+  });
   const [edit, setEdit] = useState<{ draft: string; selectAll: boolean } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [textExtents, setTextExtents] = useState<TextExtents | null>(null);
-
-  useMountEffect(() => () => gestureRef.current?.settle());
-
-  const measureText = useCallback((root: HTMLElement) => {
-    const next = readTextExtents(root);
-
-    if (next) {
-      setTextExtents((current) => (isSameExtents(current, next) ? current : next));
-    }
-  }, []);
 
   // A log track needs a positive minimum; without one it falls back to linear rather than produce NaN.
   const isLog = scale === 'log' && min > 0;
@@ -274,17 +145,6 @@ export const ScrubberField = ({
     [isLog, min, span]
   );
   const fractionOf = useCallback((target: number): number => clamp(toTrack(target), 0, 1), [toTrack]);
-  const trackPosition = (fraction: number): string =>
-    `calc(${TRACK_INSET_PX}px + ${fraction} * (100% - ${TRACK_INSET_PX * 2}px))`;
-  const isUnderText = (fraction: number): boolean => {
-    if (!textExtents) {
-      return true;
-    }
-
-    const x = TRACK_INSET_PX + fraction * (textExtents.width - TRACK_INSET_PX * 2);
-
-    return x < textExtents.labelEnd + TEXT_CLEARANCE_PX || x > textExtents.valueStart - TEXT_CLEARANCE_PX;
-  };
   const valueFraction = fractionOf(value);
   const thumbPosition = trackPosition(valueFraction);
   const fillOverhang =
@@ -308,103 +168,31 @@ export const ScrubberField = ({
         }),
     [markEpsilon, markValues, max, min, value]
   );
-  const hasMarks = (markEntries?.length ?? 0) > 0;
-  const textObserverRef = useRef<ResizeObserver | null>(null);
-  // Text extents only hide marks under the label and value, so a field without marks observes nothing. The root, label
-  // and value share one observer.
-  const observeText = useCallback(
-    (element: HTMLElement | null) => {
-      const root = element?.closest<HTMLElement>('[data-scope="scrubber"]');
-
-      if (!hasMarks || !element || !root) {
-        return undefined;
-      }
-
-      textObserverRef.current ??= new ResizeObserver(() => measureText(root));
-      const observer = textObserverRef.current;
-
-      observer.observe(element);
-
-      return () => observer.unobserve(element);
-    },
-    [hasMarks, measureText]
+  const ticks = useMemo(
+    () =>
+      getTickValues(min, max, step, isLog).filter(
+        (tick) => !markValues?.some((mark) => Math.abs(fractionOf(mark) - fractionOf(tick)) < MARK_TICK_CLEARANCE)
+      ),
+    [fractionOf, isLog, markValues, max, min, step]
   );
+  const stops = useMemo(() => [min, ...ticks, ...(markValues ?? []), max], [markValues, max, min, ticks]);
+  const { isMarkHidden, isUnderText, observe, ticksClipPath } = useScrubberText();
+  const ticksStyle = { background: getTicksBackground(ticks.map(fractionOf)), clipPath: ticksClipPath };
 
-  const commitValue = useCallback(
-    (next: number) => {
-      if (next === value) {
-        return;
-      }
-      gestureRef.current?.settle();
-      onChange(next);
-      onChangeEnd?.(next);
-    },
-    [onChange, onChangeEnd, value]
-  );
-
-  const stepTo = useCallback(
-    (next: number) => {
-      if (next === value) {
-        return;
-      }
-
-      const current = gestureRef.current;
-
-      if (current?.kind === 'keys') {
-        current.latest = next;
-        onChange(next);
-        return;
-      }
-
-      current?.settle();
-      onChange(next);
-
-      const keys: Gesture = {
-        kind: 'keys',
-        latest: next,
-        settle: () => {
-          if (gestureRef.current === keys) {
-            gestureRef.current = null;
-          }
-          onChangeEnd?.(keys.latest);
-        },
-      };
-
-      gestureRef.current = keys;
-    },
-    [onChange, onChangeEnd, value]
-  );
-
-  const startEditing = useCallback((draft: string, selectAll: boolean) => {
-    editSessionRef.current = { finished: false };
-    setEdit({ draft, selectAll });
-  }, []);
-
-  // Restore slider focus on Enter/Escape, never blur: Tab and clicks already chose a destination.
   const finishEditing = useCallback(
-    (commit: boolean, restoreFocus: boolean) => {
-      const session = editSessionRef.current;
-
-      if (!session || session.finished) {
-        return;
-      }
-
-      session.finished = true;
+    (typed: number | null, restoreFocus: boolean) => {
       setEdit(null);
 
       if (restoreFocus) {
         sliderRef.current?.focus({ preventScroll: true });
       }
 
-      if (commit && edit) {
-        const parsed = Number(edit.draft.trim());
-
-        if (edit.draft.trim() !== '' && Number.isFinite(parsed)) {
-          commitValue(clamp(parsed, typedMin, typedMax));
-        }
+      // An untouched draft must not clamp a stored value that lies beyond the typed bounds.
+      if (typed !== null && typed !== value) {
+        commitValue(clamp(typed, typedMin, typedMax));
       }
     },
-    [commitValue, edit, typedMax, typedMin]
+    [commitValue, typedMax, typedMin, value]
   );
 
   const handlePointerDown = useCallback(
@@ -423,14 +211,13 @@ export const ScrubberField = ({
       const trackWidth = Math.max(1, rect.width - TRACK_INSET_PX * 2);
       const trackAt = (clientX: number): number => (clientX - trackLeft) / trackWidth;
       const session = new AbortController();
-      let isPendingTouch = event.pointerType === 'touch';
       let moved = false;
       // Re-anchor on sensitivity changes so toggling Shift mid-drag does not jump.
       let anchor = { clientX: event.clientX, ratio: event.shiftKey ? FINE_DRAG_RATIO : 1, track: toTrack(value) };
       // A value beyond the track stays reachable: dragging away holds it rather than snapping to the track's end.
       const lower = Math.min(min, value);
       const upper = Math.max(max, value);
-      const drag: Gesture = {
+      const drag: ScrubberGesture<number> = {
         kind: 'drag',
         latest: value,
         settle: () => {
@@ -448,14 +235,8 @@ export const ScrubberField = ({
       gestureRef.current = drag;
       setIsDragging(true);
 
-      // Pointer capture preserves drag cursor/hover isolation; window listeners cover capture failure.
-      try {
-        root.setPointerCapture(event.pointerId);
-      } catch {
-        // No capture available — fall through to the window listeners.
-      }
+      capturePointer(root, event.pointerId);
 
-      type PointerSample = { altKey: boolean; clientX: number; pointerId: number; shiftKey: boolean };
       const resolve = (pointer: PointerSample): number => {
         const ratio = pointer.shiftKey ? FINE_DRAG_RATIO : 1;
 
@@ -465,42 +246,25 @@ export const ScrubberField = ({
 
         const rawTrack = anchor.track + (trackAt(pointer.clientX) - trackAt(anchor.clientX)) * ratio;
 
-        return pointer.altKey && markValues?.length
-          ? nearestMark(rawTrack, markValues, toTrack)
-          : snapToStep(fromTrack(rawTrack), lower, upper);
+        return pointer.altKey ? nearestStop(rawTrack, stops, toTrack) : snapToStep(fromTrack(rawTrack), lower, upper);
       };
-      const apply = (pointer: PointerSample) => {
-        if (pointer.pointerId !== event.pointerId) {
-          return;
-        }
 
-        if (isPendingTouch) {
-          if (Math.abs(pointer.clientX - event.clientX) < TOUCH_INTENT_PX) {
-            return;
+      followPointer(event, {
+        intentPx: event.pointerType === 'touch' ? TOUCH_INTENT_PX : 0,
+        onEnd: drag.settle,
+        onMove: (pointer) => {
+          const next = resolve(pointer);
+
+          if (next !== drag.latest) {
+            drag.latest = next;
+            moved = true;
+            onChange(next);
           }
-
-          isPendingTouch = false;
-        }
-
-        const next = resolve(pointer);
-
-        if (next !== drag.latest) {
-          drag.latest = next;
-          moved = true;
-          onChange(next);
-        }
-      };
-      const end = (pointer: PointerEvent) => {
-        if (pointer.pointerId === event.pointerId) {
-          drag.settle();
-        }
-      };
-
-      window.addEventListener('pointermove', apply, { signal: session.signal });
-      window.addEventListener('pointerup', end, { signal: session.signal });
-      window.addEventListener('pointercancel', end, { signal: session.signal });
+        },
+        signal: session.signal,
+      });
     },
-    [disabled, edit, fromTrack, markValues, max, min, onChange, onChangeEnd, snapToStep, toTrack, value]
+    [disabled, edit, fromTrack, gestureRef, max, min, onChange, onChangeEnd, snapToStep, stops, toTrack, value]
   );
 
   const handleDoubleClick = useCallback(
@@ -547,7 +311,7 @@ export const ScrubberField = ({
         case 'F2':
           event.preventDefault();
           event.stopPropagation();
-          startEditing(String(value), true);
+          setEdit({ draft: String(value), selectAll: true });
           return;
         case 'Backspace':
         case 'Delete':
@@ -563,103 +327,37 @@ export const ScrubberField = ({
           if (!event.altKey && /^[\d.-]$/.test(event.key)) {
             event.preventDefault();
             event.stopPropagation();
-            startEditing(event.key, false);
+            setEdit({ draft: event.key, selectAll: false });
           }
           return;
       }
 
       event.preventDefault();
       event.stopPropagation();
-      stepTo(clamp(roundTo(next, precision), typedMin, typedMax));
+      stepTo(clamp(roundTo(next, precision), Math.min(typedMin, value), Math.max(typedMax, value)));
     },
-    [
-      commitValue,
-      decimals,
-      defaultValue,
-      disabled,
-      max,
-      min,
-      startEditing,
-      step,
-      stepFor,
-      stepTo,
-      typedMax,
-      typedMin,
-      value,
-    ]
-  );
-
-  const settleKeys = useCallback(() => {
-    if (gestureRef.current?.kind === 'keys') {
-      gestureRef.current.settle();
-    }
-  }, []);
-  const handleSliderKeyUp = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      if (STEP_KEYS.has(event.key)) {
-        settleKeys();
-      }
-    },
-    [settleKeys]
+    [commitValue, decimals, defaultValue, disabled, max, min, step, stepFor, stepTo, typedMax, typedMin, value]
   );
 
   const handleValueClick = useCallback(() => {
     if (!disabled) {
-      startEditing(String(value), true);
+      setEdit({ draft: String(value), selectAll: true });
     }
-  }, [disabled, startEditing, value]);
-
-  const handleInputChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const draft = event.target.value;
-
-    setEdit((current) => (current ? { ...current, draft } : current));
-  }, []);
-  // Focus on attach: the editor mounts in response to the user's own click or keypress.
-  const selectAll = edit?.selectAll ?? false;
-  const attachEditor = useCallback(
-    (input: HTMLInputElement | null) => {
-      if (input) {
-        input.focus();
-
-        if (selectAll) {
-          input.select();
-        }
-      }
-
-      return observeText(input);
-    },
-    [observeText, selectAll]
-  );
-  const handleInputBlur = useCallback(
-    (event: FocusEvent<HTMLInputElement>) => finishEditing(true, event.relatedTarget === null),
-    [finishEditing]
-  );
-  const handleInputKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        finishEditing(true, true);
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        finishEditing(false, true);
-      }
-    },
-    [finishEditing]
-  );
+  }, [disabled, value]);
 
   const message = error ?? helpText;
-  const labelContent = hint ? (
-    <FeatureHint hint={hint}>
-      <chakra.span>{label}</chakra.span>
-    </FeatureHint>
+  const labelElement = labelHidden ? (
+    <VisuallyHidden id={labelId}>{label}</VisuallyHidden>
   ) : (
-    label
+    <span ref={observe} data-part="label" id={labelId}>
+      {label}
+    </span>
   );
 
   return (
     <Stack gap="1.5" minW="0" w="full" {...(hint ? FEATURE_HINT_FIELD_PROPS : undefined)} {...stackProps}>
       <Box
-        ref={observeText}
+        ref={observe}
         css={ROOT_CSS}
         data-disabled={disabled ? '' : undefined}
         data-dragging={isDragging ? '' : undefined}
@@ -670,16 +368,21 @@ export const ScrubberField = ({
         onPointerDown={handlePointerDown}
       >
         <div data-part="fill" style={{ width: `calc(${thumbPosition} + ${fillOverhang}px)` }} />
+        <div data-part="ticks" style={ticksStyle} />
         {markEntries?.map(({ mark, state }) => (
           <div
             key={mark}
-            data-hidden={isUnderText(fractionOf(mark)) ? '' : undefined}
+            data-hidden={isMarkHidden(fractionOf(mark)) ? '' : undefined}
             data-part="mark"
             data-state={state}
             style={{ left: trackPosition(fractionOf(mark)) }}
           />
         ))}
-        <div data-part="thumb" style={{ left: thumbPosition }} />
+        <div
+          data-part="thumb"
+          data-under-text={isUnderText(valueFraction) ? '' : undefined}
+          style={{ left: thumbPosition }}
+        />
         <div
           ref={sliderRef}
           aria-describedby={message ? messageId : undefined}
@@ -696,26 +399,21 @@ export const ScrubberField = ({
           tabIndex={disabled ? -1 : 0}
           onBlur={settleKeys}
           onKeyDown={handleSliderKeyDown}
-          onKeyUp={handleSliderKeyUp}
+          onKeyUp={settleKeyUp}
         />
-        <span ref={observeText} data-part="label" id={labelId}>
-          {labelContent}
-        </span>
+        {/* The hint follows the label, which clips its own content. */}
+        {hint ? <FeatureHint hint={hint}>{labelElement}</FeatureHint> : labelElement}
         {edit ? (
-          <input
-            ref={attachEditor}
-            aria-label={label}
-            data-part="value"
-            inputMode="decimal"
-            type="text"
-            value={edit.draft}
-            onBlur={handleInputBlur}
-            onChange={handleInputChange}
-            onKeyDown={handleInputKeyDown}
+          <ScrubberValueEditor
+            initialDraft={edit.draft}
+            inputRef={observe}
+            label={label}
+            selectAll={edit.selectAll}
+            onFinish={finishEditing}
           />
         ) : (
           <button
-            ref={observeText}
+            ref={observe}
             aria-label={t('common.scrubber.editValue', { label, value: formatted })}
             data-part="value"
             disabled={disabled}

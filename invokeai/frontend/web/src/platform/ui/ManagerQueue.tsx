@@ -28,7 +28,7 @@ import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop */
-import { Button, IconButton } from './Button';
+import { Button, IconButton, INSET_BUTTON_PROPS } from './Button';
 import { EmptyState } from './EmptyState';
 import { MiddleTruncate } from './MiddleTruncate';
 import { Scrollable } from './Scrollable';
@@ -298,10 +298,10 @@ export const ManagerQueueRowAction = ({
   unavailableReason?: string;
 }) => (
   <IconButton
+    {...INSET_BUTTON_PROPS}
     aria-label={label}
     colorPalette={tone === 'danger' ? 'danger' : undefined}
     disabled={disabled}
-    size="sm"
     tooltip={label}
     unavailableReason={unavailableReason}
     variant="ghost"

@@ -21,7 +21,12 @@ import {
 } from '@features/generation/core/settings';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Field, Select } from '@platform/ui';
-import { FEATURE_HINT_FIELD_PROPS, FeatureHint, type FeatureHintId } from '@platform/ui/hints';
+import {
+  FEATURE_HINT_FIELD_BODY_PROPS,
+  FEATURE_HINT_FIELD_PROPS,
+  FeatureHint,
+  type FeatureHintId,
+} from '@platform/ui/hints';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { fieldLabelRecipe } from '@theme/recipes';
 import { useId, useMemo } from 'react';
@@ -111,12 +116,6 @@ export const GenerateAdvancedFields = ({
   const modelBase = selectedModel?.base;
   const modelDefaults = selectedModel ? getDefaultGenerateSettings(selectedModel) : null;
   const policy = getGenerationUiPolicy(selectedModel);
-  const pidHelpText =
-    settings.pidMode === 'fit'
-      ? t('widgets.generate.pidFitHelp')
-      : settings.pidMode === 'native'
-        ? t('widgets.generate.pidNativeHelp')
-        : t('widgets.generate.pidHelp');
   const pidModeCollection = useMemo(
     () =>
       createListCollection({
@@ -463,7 +462,7 @@ export const GenerateAdvancedFields = ({
             // Immediately, as a pick does: native mode changes the valid dimension grid.
             onReset={modelDefaults ? () => onCommitImmediate({ pidMode: modelDefaults.pidMode }) : undefined}
           >
-            <Field hint="pidMode" label={t('widgets.generate.pid')} labelPlacement="inside" helpText={pidHelpText}>
+            <Field hint="pidMode" label={t('widgets.generate.pid')} labelPlacement="inside">
               <Select
                 aria-label={t('widgets.generate.pid')}
                 collection={pidModeCollection}
@@ -516,12 +515,7 @@ export const GenerateAdvancedFields = ({
               : undefined
           }
         >
-          <Field
-            hint="encoderQuantization"
-            label={t('widgets.generate.encoderQuantization')}
-            labelPlacement="inside"
-            helpText={t('widgets.generate.encoderQuantizationHelp')}
-          >
+          <Field hint="encoderQuantization" label={t('widgets.generate.encoderQuantization')} labelPlacement="inside">
             <Select
               aria-label={t('widgets.generate.encoderQuantization')}
               collection={encoderQuantizationCollection}
@@ -553,13 +547,10 @@ export const GenerateAdvancedFields = ({
       {policy.seamlessVisible ? (
         // A heading over its rows: more room below it than between the rows, so it does not read as a third row.
         <Stack aria-labelledby={seamlessLabelId} gap="3" role="group" {...FEATURE_HINT_FIELD_PROPS}>
-          {/* The hint trigger takes over its child's id, so it wraps the text inside the named heading. */}
           <chakra.span css={fieldLabel()} id={seamlessLabelId}>
-            <FeatureHint hint="seamlessTiling">
-              <chakra.span>{t('widgets.generate.seamlessTiling')}</chakra.span>
-            </FeatureHint>
+            <FeatureHint hint="seamlessTiling">{t('widgets.generate.seamlessTiling')}</FeatureHint>
           </chakra.span>
-          <Stack gap="2.5">
+          <Stack gap="2.5" {...FEATURE_HINT_FIELD_BODY_PROPS}>
             {defaultedSwitch({ key: 'seamlessXAxis', label: t('widgets.generate.xAxis') })}
             {defaultedSwitch({ key: 'seamlessYAxis', label: t('widgets.generate.yAxis') })}
           </Stack>

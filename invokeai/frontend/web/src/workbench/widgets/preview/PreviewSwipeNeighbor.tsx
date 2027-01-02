@@ -66,18 +66,13 @@ const PreviewSwipeNeighbor = ({
   </Flex>
 );
 
-/** The thumbnail underlays the full image until it loads; no shadow, which would bleed past the stage. */
+/** The thumbnail underlays the full image until it loads. */
 const NeighborMedia = ({ item }: { item: GalleryItem }) => {
   const [isLoaded, setIsLoaded] = useState(false);
   const handleSettled = useCallback(() => setIsLoaded(true), []);
 
   return (
-    <FittedFrame
-      bg={item.kind === 'video' ? 'black' : 'transparent'}
-      boxShadow="none"
-      frameHeight={item.height}
-      frameWidth={item.width}
-    >
+    <FittedFrame bg={item.kind === 'video' ? 'black' : 'transparent'} frameHeight={item.height} frameWidth={item.width}>
       {item.kind === 'image' && !isLoaded ? (
         <img alt="" draggable={false} src={item.thumbnailUrl} style={THUMBNAIL_UNDERLAY_STYLE} />
       ) : null}

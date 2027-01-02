@@ -1,15 +1,29 @@
-import type { ChangeEvent, FocusEvent, ReactNode } from 'react';
+import type { ChangeEvent, ElementType, FocusEvent, ReactNode } from 'react';
 
-import { Box, Flex, HStack, Icon, Input, InputGroup, Kbd, Menu, Text, type SystemStyleObject } from '@chakra-ui/react';
+import {
+  Box,
+  chakra,
+  Flex,
+  HStack,
+  Icon,
+  Input,
+  InputGroup,
+  Kbd,
+  Menu,
+  Text,
+  type SystemStyleObject,
+} from '@chakra-ui/react';
 import { focusSearchOnSlash } from '@platform/browser/searchShortcut';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { ArrowLeftIcon, PlusIcon, RotateCcwIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from 'lucide-react';
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Button, IconButton } from './Button';
+import { Button, INSET_BUTTON_PROPS, IconButton } from './Button';
 import { MenuActionItem } from './Menu';
+import { MiddleTruncate } from './MiddleTruncate';
 import { isModalPresent } from './modalPresence';
+import { SegmentTabs, segmentTabsPanelId, segmentTabsTabId } from './SegmentTabs';
 import { Tooltip, useTooltipTriggerIds } from './Tooltip';
 
 /** List/detail shell for the Launchpad managers: side by side when both panes fit, else one pane with Back. */
@@ -355,11 +369,18 @@ export const ManagerSearchField = ({
     }
 
     return clearLabel ? (
-      <IconButton aria-label={clearLabel} me="-2" size="sm" tooltip={clearLabel} variant="ghost" onClick={clear}>
+      <IconButton
+        {...INSET_BUTTON_PROPS}
+        aria-label={clearLabel}
+        me={size === 'lg' ? '-2' : '-2.5'}
+        tooltip={clearLabel}
+        variant="ghost"
+        onClick={clear}
+      >
         <XIcon />
       </IconButton>
     ) : undefined;
-  }, [clear, clearLabel, value]);
+  }, [clear, clearLabel, size, value]);
 
   return (
     <InputGroup endElement={endElement} startElement={SEARCH_ICON}>
@@ -509,32 +530,14 @@ export const ManagerColumn = ({
   </Flex>
 );
 
-/** The tabs never wrap a label: the item tab shrinks (it carries a MiddleTruncate), the rest keep their width. */
-const DETAIL_HEADER_CSS: SystemStyleObject = {
-  '& [role="tablist"]': { flexWrap: 'nowrap', minW: '0' },
-  '& [role="tab"]': { flexShrink: 0, whiteSpace: 'nowrap' },
-  '& [role="tab"][data-manager-item-tab]': { flexShrink: 1, minW: '0' },
-};
-
-/** Mark the item tab `data-manager-item-tab` so it is the one that shrinks. */
 export const ManagerDetailHeader = ({ children }: { children: ReactNode }) => {
   const back = useContext(ManagerBackContext);
 
   return (
-    <Flex
-      align="flex-end"
-      borderBottomWidth="1px"
-      css={DETAIL_HEADER_CSS}
-      flexShrink={0}
-      gap="1"
-      minH={HEADER_MIN_HEIGHT}
-      minW="0"
-      px="2"
-    >
+    <Flex align="center" borderBottomWidth="1px" flexShrink={0} gap="1" minH={HEADER_MIN_HEIGHT} minW="0" px="2">
       {back ? (
         <Tooltip content={back.label}>
           <IconButton
-            alignSelf="center"
             aria-label={back.label}
             data-manager-back=""
             data-manager-single-pane-only=""
@@ -548,6 +551,74 @@ export const ManagerDetailHeader = ({ children }: { children: ReactNode }) => {
         </Tooltip>
       ) : null}
       {children}
+    </Flex>
+  );
+};
+
+export interface ManagerDetailTab<T extends string> {
+  id: T;
+  icon: ElementType;
+  label: string;
+}
+
+// Only the item tab shrinks, middle-truncating its name; the others keep their full labels.
+const DETAIL_TABS_CSS: SystemStyleObject = {
+  '& [role="tab"]': { flexShrink: 0 },
+  '& [role="tab"]:first-of-type': { flexShrink: 1 },
+};
+
+/** The detail pane's header tabs and their panel. The first tab names the selected item. */
+export const ManagerDetailTabs = <T extends string>({
+  activeId,
+  ariaLabel,
+  children,
+  onSelect,
+  tabs,
+}: {
+  activeId: T;
+  ariaLabel: string;
+  children: ReactNode;
+  onSelect: (id: T) => void;
+  tabs: readonly ManagerDetailTab<T>[];
+}) => {
+  const idBase = useId();
+  const segmentTabs = useMemo(
+    () =>
+      tabs.map(({ icon, id, label }, index) => ({
+        id,
+        label: (
+          <chakra.span alignItems="center" display="inline-flex" gap="1.5" maxW="full" verticalAlign="top">
+            <Icon as={icon} boxSize="3" flexShrink={0} />
+            {index === 0 ? <MiddleTruncate maxW="14rem" minW="0" text={label} /> : label}
+          </chakra.span>
+        ),
+      })),
+    [tabs]
+  );
+
+  return (
+    <Flex direction="column" flex="1" minH="0" minW="0">
+      <ManagerDetailHeader>
+        <Box css={DETAIL_TABS_CSS} flex="1" minW="0">
+          <SegmentTabs
+            activeId={activeId}
+            ariaLabel={ariaLabel}
+            idBase={idBase}
+            isCompact
+            tabs={segmentTabs}
+            onSelect={onSelect}
+          />
+        </Box>
+      </ManagerDetailHeader>
+      <Box
+        aria-labelledby={segmentTabsTabId(idBase, activeId)}
+        flex="1"
+        id={segmentTabsPanelId(idBase)}
+        minH="0"
+        role="tabpanel"
+      >
+        {children}
+      </Box>
     </Flex>
   );
 };

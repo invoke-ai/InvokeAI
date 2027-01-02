@@ -15,3 +15,11 @@ export const clampBrushSize = (value: number): number =>
 
 export const stepBrushSize = (size: number, direction: 1 | -1): number =>
   clampBrushSize(size * (1 + direction * SIZE_STEP_FACTOR));
+
+/** Steps a 0–1 paint option to the next multiple of 5%, or by 1% when `fine`. */
+export const stepPaintFraction = (value: number, direction: 1 | -1, fine: boolean): number => {
+  const step = fine ? 1 : 5;
+  const percent = Math.round(value * 100);
+  const next = direction > 0 ? Math.floor(percent / step) + 1 : Math.ceil(percent / step) - 1;
+  return Math.max(0, Math.min(100, next * step)) / 100;
+};

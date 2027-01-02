@@ -8,6 +8,7 @@ import type { ControlLayerIssueCode, ControlMapState } from '@workbench/controlL
 import type { ControlModelResolution, ControlTypeAvailability } from '@workbench/controlModelResolution';
 
 import { CONTROL_TYPES } from '@workbench/canvas-engine/api';
+import { CONTROL_ADAPTER_DEFAULTS, getDefaultControlWeight } from '@workbench/controlAdapters';
 import { CONTROL_TYPE_SPECS, classifyControlModel, getDetectorFamily } from '@workbench/controlTypes';
 
 /** A text the view translates: `key` and `refs` values are keys relative to `widgets.layers.control.`. */
@@ -74,10 +75,11 @@ export interface ControlPanelModel {
     action: ControlModelAction | null;
   };
   adapter: {
+    defaultSteps: Readonly<CanvasControlLayerContract['adapter']['beginEndStepPct']>;
+    defaultWeight: number;
     kind: ControlAdapterKind;
     /** Only for a layer that stored it; new picks cannot choose it. */
     priority: { unavailable: ControlPriorityUnavailable | null; value: ControlPriority | 'unbalanced' | null };
-    stepsReadout: PanelText;
   };
 }
 
@@ -336,23 +338,19 @@ const deriveModel = (input: ControlPanelInput): ControlPanelModel['model'] => {
   }
 };
 
-const percent = (value: number): number => Math.round(value * 100);
-
 const deriveAdapter = (input: ControlPanelInput): ControlPanelModel['adapter'] => {
   const { base, layer, resolution } = input;
-  const { beginEndStepPct, controlMode } = layer.adapter;
+  const { controlMode } = layer.adapter;
   const isControlNet = resolution.kind === 'controlnet';
   return {
+    defaultSteps: CONTROL_ADAPTER_DEFAULTS[resolution.kind].beginEndStepPct,
+    defaultWeight: getDefaultControlWeight(resolution.kind, base?.id),
     kind: resolution.kind,
     priority: {
       // The FLUX ControlNet graph sends no control mode, so a FLUX layer has nothing for Priority to set.
       unavailable: !isControlNet ? 'kind' : base?.id === 'flux' ? 'flux' : null,
       // A ControlNet without a stored mode runs balanced.
       value: controlMode ?? (isControlNet ? 'balanced' : null),
-    },
-    stepsReadout: {
-      key: 'stepsReadout',
-      values: { begin: percent(beginEndStepPct[0]), end: percent(beginEndStepPct[1]) },
     },
   };
 };

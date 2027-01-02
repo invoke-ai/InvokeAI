@@ -3,7 +3,7 @@ import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { QueryClient } from '@tanstack/react-query';
 
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
-import { apiFetch, apiFetchJson } from '@platform/transport/http';
+import { apiDeleteIfPresent, apiFetch, apiFetchJson } from '@platform/transport/http';
 import { queryOptions } from '@tanstack/react-query';
 
 const PROMPT_TEMPLATES_BASE = '/api/v1/style_presets';
@@ -155,7 +155,7 @@ export const promptTemplateImageQueryOptions = (id: string) =>
   })();
 
 export const deletePromptTemplate = async (id: string): Promise<void> => {
-  await apiFetch(`${PROMPT_TEMPLATES_BASE}/i/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await apiDeleteIfPresent(`${PROMPT_TEMPLATES_BASE}/i/${encodeURIComponent(id)}`);
 };
 
 export const importPromptTemplates = async (file: File, owner: AccountScope): Promise<void> => {

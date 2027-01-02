@@ -1397,7 +1397,7 @@ export const getVideoComponentSectionPolicy = (
               helpTextKey: 'widgets.video.componentSlots.ltx2ComponentSourceHelp',
               key: 'componentSourceModel',
               label: 'Model components',
-              missingMessage: `${model.name} is a single-file transformer — select an LTX-2 components install under Model Components.`,
+              missingMessage: `${model.name} is a single-file transformer — select an LTX-2 components install under Model components.`,
               modelTypes: ['main'],
               required: () => true,
               valueKind: 'main',
@@ -1455,7 +1455,7 @@ export const getVideoComponentSectionPolicy = (
       helpTextKey: 'widgets.video.componentSlots.h3ComponentSourceHelp',
       key: 'componentSourceModel',
       label: 'Model components',
-      missingMessage: `${model.name} is a single-file transformer — select a Diffusers MiniMax H3 install under Model Components.`,
+      missingMessage: `${model.name} is a single-file transformer — select a Diffusers MiniMax H3 install under Model components.`,
       modelTypes: ['main'],
       required: () => true,
       valueKind: 'main',
@@ -1466,7 +1466,7 @@ export const getVideoComponentSectionPolicy = (
       key: 'h3TextEncoderModel',
       label: 'Text encoder (single file)',
       missingMessage:
-        'The selected Model Components install has no text-encoder weights — select a single-file Text encoder.',
+        'The selected Model components install has no text-encoder weights — select a single-file Text encoder.',
       modelTypes: ['qwen3_vl_encoder'],
       required: (ctx) => !isH3TextEncoderSatisfied(ctx),
       valueKind: 'component',
@@ -2192,7 +2192,7 @@ export const getVideoValidationIssues = (model: MainModelConfig, settings: Video
   if (model.base === 'minimax-h3' && model.format === 'diffusers' && model.variant === 'ref2va') {
     return [
       {
-        message: `${model.name} is a Ref2VA folder install, whose transformer weights cannot be folder-loaded. Select a single-file Ref2VA transformer as the model; this install can serve as its Model Components.`,
+        message: `${model.name} is a Ref2VA folder install, whose transformer weights cannot be folder-loaded. Select a single-file Ref2VA transformer as the model; this install can serve as its Model components.`,
         fields: [],
       },
     ];
@@ -2412,7 +2412,7 @@ export const getVideoValidationIssues = (model: MainModelConfig, settings: Video
       issues.push({
         fields: ['extendContext'],
         message:
-          `Context Frames is ${context}, but blending that many frames of a ` +
+          `Context frames is ${context}, but blending that many frames of a ` +
           `${settings.sourceVideo.width}x${settings.sourceVideo.height} source needs more memory than the join ` +
           `is allowed. Lower it to ${affordable} or less.`,
       });
@@ -2425,7 +2425,7 @@ export const getVideoValidationIssues = (model: MainModelConfig, settings: Video
         fields: ['initialVideo', 'extendContext'],
         message:
           `The join blends ${context} frames out of each half, but the initial video's trim ` +
-          `keeps only ${kept}. Keep at least ${context} frames of it, or lower Context Frames.`,
+          `keeps only ${kept}. Keep at least ${context} frames of it, or lower Context frames.`,
       });
     }
   }

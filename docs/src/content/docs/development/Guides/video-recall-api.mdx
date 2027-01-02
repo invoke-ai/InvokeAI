@@ -13,7 +13,7 @@ browser, a script, another application — drive a user's open **Video** panel:
   components, frames, steps, guidance, LoRAs, first/last frames, initial video,
   Ref2VA references). Remix applies everything except the seed, and switches the
   seed mode to random.
-- **Send Video** — place a video in the panel's **Initial Video** slot, the same
+- **Send Video** — place a video in the panel's **Initial video** slot, the same
   outcome as the gallery's *Extend in Video* action.
 - **Use as Ref Video** — append a video to the reference list of models that take
   reference videos (today, MiniMax H3 Ref2VA).
@@ -170,9 +170,9 @@ in a text field; the notification still reports the change.
   video). A `minimax_h3_references` list replaces the panel's references. Media the panel's
   model cannot use is ignored rather than displacing anything. On a Ref2VA panel that
   extends from its references, the initial video keeps its continuity reference
-  through either change, as the *Initial Video* field keeps it, or is removed when a
+  through either change, as the *Initial video* field keeps it, or is removed when a
   sent reference list leaves no video slot for it.
-- **Send Video** does what dropping the clip on the panel's *Initial Video* field
+- **Send Video** does what dropping the clip on the panel's *Initial video* field
   does. On a MiniMax H3 Ref2VA panel that extends from its references, the clip's
   continuity reference is linked into the references, and the request is declined
   when all three video reference slots are taken. On a model that cannot extend a
@@ -181,7 +181,7 @@ in a text field; the notification still reports the change.
   gives a new video: soundtrack-only conditioning for an uploaded audio file,
   otherwise video and audio from a short sample of the clip. It is declined when
   the panel's model takes no reference videos or all its video slots are taken.
-- **Use as Conditioning Clip** sets the panel's *Conditioning Clip* in the requested
+- **Use as Conditioning Clip** sets the panel's *Conditioning clip* in the requested
   role; the whole clip is used. A conditioning clip excludes the initial video and
   the references, and in the `video` role the first and last frames as well, so
   where the panel's own field waits for you to clear them, this action clears them
@@ -214,8 +214,8 @@ in a text field; the notification still reports the change.
   placing the image clears a conditioning clip or an initial video, the
   notification says so.
 
-The gallery's context menu offers the same *Extend in Video*, *Use as Reference
-Video* and *Use as Conditioning Clip* actions for any video in the gallery.
+The gallery's context menu offers the same *Extend in Video*, *Use as reference
+video* and *Use as conditioning clip* actions for any video in the gallery.
 
 ## Request schema
 
@@ -302,7 +302,7 @@ curl -X POST "http://localhost:9090/api/v1/recall/video/default?mode=remix" \
   -H "Content-Type: application/json" \
   -d '{"positive_prompt": "a heron lands on a misty lake", "model": "Wan 2.2 I2V A14B"}'
 
-# Send a gallery video to Initial Video
+# Send a gallery video to Initial video
 curl -X POST "http://localhost:9090/api/v1/recall/video/default/initial-video?video_name=4c1e….mp4"
 
 # Upload a clip onto a board and use it as a Ref2VA reference

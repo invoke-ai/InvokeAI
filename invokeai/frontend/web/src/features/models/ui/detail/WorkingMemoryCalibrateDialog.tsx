@@ -67,7 +67,7 @@ export const WorkingMemoryCalibrateDialog = ({
         <Dialog.Backdrop />
         <Dialog.Positioner>
           <Dialog.Content>
-            <Dialog.Header borderBottomWidth="1px" borderColor="border.subtle">
+            <Dialog.Header>
               <Stack gap="0.5">
                 <Dialog.Title>{t('models.workingMemory.dialogTitle')}</Dialog.Title>
                 {deviceName ? (

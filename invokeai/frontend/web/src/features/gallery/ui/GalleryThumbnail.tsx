@@ -30,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 
 import { getGalleryItemDragData, getGalleryItemDragId } from './galleryDnd';
 import {
+  GALLERY_OVERLAY_CSS,
   GALLERY_TILE_MEDIA_SELECTOR,
   GalleryTileFrame,
   GalleryTileMedia,
@@ -50,7 +51,7 @@ const isModified = (event: KeyboardEvent | MouseEvent) =>
 const stopPropagation = (event: MouseEvent) => event.stopPropagation();
 
 const PREVIEW_IMAGE_STYLE = {
-  borderRadius: '0.375rem',
+  borderRadius: 'var(--chakra-radii-sm)',
   boxShadow: '0 8px 24px rgb(0 0 0 / 45%)',
   filter: 'saturate(0)',
   height: '100%',
@@ -60,7 +61,9 @@ const PREVIEW_IMAGE_STYLE = {
 
 const LABEL_MAX_WIDTH = 'calc(100% - 2.25rem)';
 /** `!important` because the tile's hover reveal outranks a single-class rule. */
-const LABEL_CSS = { '@starting-style': { opacity: '0 !important' } } as const;
+const LABEL_CSS = [GALLERY_OVERLAY_CSS, { '@starting-style': { opacity: '0 !important' } }];
+/** A starred tile keeps the star on the scrim, in yellow; a filled yellow square on every starred tile is too loud. */
+const STARRED_CSS = [GALLERY_OVERLAY_CSS, { color: 'yellow.300' }];
 
 const THUMBNAIL_BUTTON_STYLE = {
   background: 'transparent',
@@ -162,6 +165,7 @@ const GalleryMissingTileActions = ({ name, onOpenMaintenance, onRemove }: Missin
         <IconButton
           aria-label={t('widgets.gallery.missingFile.maintenanceNamed', { name })}
           colorPalette="gray"
+          css={GALLERY_OVERLAY_CSS}
           size="xs"
           tabIndex={-1}
           tooltip={t('widgets.gallery.missingFile.maintenance')}
@@ -176,6 +180,7 @@ const GalleryMissingTileActions = ({ name, onOpenMaintenance, onRemove }: Missin
       <IconButton
         aria-label={t('widgets.gallery.missingFile.removeNamed', { name })}
         colorPalette="gray"
+        css={GALLERY_OVERLAY_CSS}
         size="xs"
         tabIndex={-1}
         tooltip={t('widgets.gallery.missingFile.remove')}
@@ -532,7 +537,15 @@ const GalleryThumbnail = ({
         </Badge>
       ) : null}
       {compareRole && (
-        <Badge insetInlineStart="1" pointerEvents="none" position="absolute" top="1" variant="solid" zIndex="1">
+        <Badge
+          css={GALLERY_OVERLAY_CSS}
+          insetInlineStart="1"
+          pointerEvents="none"
+          position="absolute"
+          top="1"
+          variant="solid"
+          zIndex="1"
+        >
           {compareRole}
         </Badge>
       )}
@@ -543,7 +556,8 @@ const GalleryThumbnail = ({
             : t('widgets.gallery.starImage', { name: item.name })
         }
         className="gallery-thumb-overlay"
-        colorPalette={item.starred ? 'yellow' : 'gray'}
+        colorPalette="gray"
+        css={item.starred ? STARRED_CSS : GALLERY_OVERLAY_CSS}
         insetInlineEnd="1"
         opacity={item.starred ? 1 : 0}
         position="absolute"

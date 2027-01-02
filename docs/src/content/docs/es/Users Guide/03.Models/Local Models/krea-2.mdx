@@ -27,7 +27,7 @@ Para muestrear con otro calendario, establece **Shift** en el nodo **Denoise - K
 
 ## Licencia
 
-Krea-2 Turbo y Raw se publican bajo la **Krea 2 Community License**. El uso comercial del modelo y de sus imágenes solo está permitido a empresas con menos de 1 millón de dólares de ingresos anuales; por encima de esa cifra, se necesita una licencia Enterprise. Las copias redistribuidas deben añadir "Krea" al nombre del modelo. Los repositorios completos de Diffusers tienen acceso restringido: acepta la licencia en la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en el Model Manager. Las copias cuantizadas GGUF, NVFP4, fp8 e int8 no tienen acceso restringido, pero se aplica la misma licencia.
+Krea-2 Turbo y Raw se publican bajo la **Krea 2 Community License**. El uso comercial del modelo y de sus imágenes solo está permitido a empresas con menos de 1 millón de dólares de ingresos anuales; por encima de esa cifra, se necesita una licencia Enterprise. Las copias redistribuidas deben añadir "Krea" al nombre del modelo. Los repositorios completos de Diffusers tienen acceso restringido: acepta la licencia en la página del modelo en HuggingFace y añade tu token de HuggingFace en **API Keys** en la página Models. Las copias cuantizadas GGUF, NVFP4, fp8 e int8 no tienen acceso restringido, pero se aplica la misma licencia.
 
 Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo con fines comerciales.
 
@@ -55,7 +55,7 @@ El codificador Qwen3-VL y el pequeño VAE se suman a estos tamaños. El codifica
 
 ## Instalación
 
-La forma más sencilla es el paquete **Krea 2** del Model Manager. Instala Krea-2 Turbo y Raw como
+La forma más sencilla es el paquete **Krea 2** de la página Models. Instala Krea-2 Turbo y Raw como
 pipelines de Diffusers, los transformers de Turbo GGUF Q4_K_M, GGUF Q8_0 y NVFP4, y el VAE Qwen-Image
 y el codificador Qwen3-VL 4B independientes que necesitan esos transformers. Las versiones de archivo único de Raw son modelos iniciales individuales.
 
@@ -105,7 +105,7 @@ bf16; la diferencia restante se debe a la cuantización del codificador.
   [LoRA de edición](#edit-loras-and-reference-images). La casilla **Vision Tower** solo aparece mientras hay un codificador GGUF 4B
   seleccionado, y una torre junto a cualquier otro codificador se rechaza: esos llevan la suya propia. Sin una torre, un codificador
   GGUF se rechaza cuando hay imágenes de referencia conectadas. Una torre del codificador 8B no sirve para Krea-2. La torre se ejecuta en el dispositivo del codificador, así que cuando el
-  codificador está configurado como CPU Only en el Model Manager, configura también la torre como CPU Only.
+  codificador está configurado como CPU Only en la página Models, configura también la torre como CPU Only.
   [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/#reference-images) lee sus referencias a través
   de la del 8B.
 - Los archivos de codificador `Q8_CR` y `Q4_CR` de ComfyUI-GGUF se rechazan al instalarlos; de ellos solo se carga el transformer.
@@ -315,7 +315,7 @@ Un Control LoRA de Krea-2 guía la composición con una imagen de control, como 
 ControlNet. Es un único archivo `.safetensors` entrenado con
 [Krea-2-controlnet](https://github.com/Tanmaypatil123/Krea-2-controlnet); el público es
 [Patil/Krea-2-depth-controlnet](https://huggingface.co/Patil/Krea-2-depth-controlnet)
-(`depth-control-lora.safetensors`). No es un modelo inicial: instálalo desde el Model Manager pegando la
+(`depth-control-lora.safetensors`). No es un modelo inicial: instálalo desde la página Models pegando la
 URL del archivo,
 `https://huggingface.co/Patil/Krea-2-depth-controlnet/resolve/main/depth-control-lora.safetensors`. Se instala como
 **Control LoRA** para Krea-2, y un nombre de archivo que indica su tipo de control (`depth`, ...) establece el preprocesador

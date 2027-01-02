@@ -8,7 +8,7 @@ import { createProjectGraph, projectGraphReducer } from '@features/workflow/util
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
-import { act } from 'react';
+import { act, Activity } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -221,23 +221,28 @@ const renderEditor = async (
 ) => {
   const adapter = createAdapter(project, options);
 
-  await act(() =>
+  await renderEditorWith(root, adapter);
+
+  return adapter;
+};
+
+const renderEditorWith = (root: Root, adapter: WorkflowUiAdapter, mode: 'hidden' | 'visible' = 'visible') =>
+  act(() =>
     root.render(
       <I18nextProvider i18n={i18n}>
         <ChakraProvider value={system}>
           <QueryClientProvider client={new QueryClient()}>
             <WorkflowUiProvider adapter={adapter}>
               <PngExportAvailability />
-              <WorkflowEditorView runtime={runtime} />
+              <Activity mode={mode}>
+                <WorkflowEditorView runtime={runtime} />
+              </Activity>
             </WorkflowUiProvider>
           </QueryClientProvider>
         </ChakraProvider>
       </I18nextProvider>
     )
   );
-
-  return adapter;
-};
 
 const boxSelectNodes = async (host: HTMLElement, firstId: string, lastId: string) => {
   await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.boxSelect"]')!);
@@ -727,6 +732,80 @@ describe('WorkflowEditorView fit selection', () => {
 
     await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.fitView"]')!);
     await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
+  });
+
+  it('pans on a Space-held drag that starts on a node, instead of box-selecting or moving it', async () => {
+    const adapter = await renderEditor(root, createProjectStore(graph));
+    await expect
+      .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, graph.id, INSTANCE_ID)))
+      .not.toBeNull();
+    await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.boxSelect"]')!);
+    const node = getNode('node-a');
+    const before = getWorkflowFlowInstance()!.getViewport();
+
+    await userEvent.hover(node);
+    await userEvent.keyboard('[Space>]');
+    // From a point on the node: while Space is held the node lets the drag through to the pane.
+    const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
+    const paneRect = pane.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    await userEvent.dragAndDrop(pane, pane, {
+      sourcePosition: { x: nodeRect.left - paneRect.left + 8, y: nodeRect.top - paneRect.top + 8 },
+      targetPosition: { x: 40, y: 400 },
+    });
+    await userEvent.keyboard('[/Space]');
+
+    await expect.poll(() => getWorkflowFlowInstance()!.getViewport().y).not.toBe(before.y);
+    expect(getSelectedNodes()).toEqual([]);
+    expect(adapter.commands.editGraph).not.toHaveBeenCalled();
+  });
+
+  it('lets a node be dragged again when the editor was hidden while Space was held', async () => {
+    const adapter = await renderEditor(root, createProjectStore(graph));
+    await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
+    await userEvent.hover(getNode('node-a'));
+    await userEvent.keyboard('[Space>]');
+
+    await renderEditorWith(root, adapter, 'hidden');
+    await userEvent.keyboard('[/Space]');
+    await renderEditorWith(root, adapter);
+
+    const start = getNode('node-a').getBoundingClientRect();
+    const from = { x: start.x + start.width / 2, y: start.top + 4 };
+    await commands.mouseDragPath(
+      [from, { x: from.x, y: from.y + 12 }, { x: from.x, y: from.y + 80 }],
+      window.innerWidth
+    );
+
+    await expect
+      .poll(() => vi.mocked(adapter.commands.editGraph).mock.calls.map(([action]) => action.type))
+      .toContain('setNodePositions');
+  });
+
+  it.each(['lasso', 'eraser'])('drops a %s drag the editor was hidden in the middle of', async (tool) => {
+    const adapter = await renderEditor(root, createProjectStore(graph));
+    await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
+    await userEvent.click(host.querySelector<HTMLElement>(`button[aria-label="widgets.workflow.toolbar.${tool}"]`)!);
+    const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
+    const { left, top } = pane.getBoundingClientRect();
+    const firePointer = (type: string, x: number, y: number) =>
+      act(() => {
+        pane.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: left + x, clientY: top + y }));
+      });
+    const overlays = () =>
+      [...host.querySelectorAll<SVGSVGElement>('svg[aria-hidden][style*="z-index: 4"]')].map(
+        ({ style }) => style.display
+      );
+
+    await firePointer('pointerdown', 20, 400);
+    await firePointer('pointermove', 60, 440);
+    expect(overlays()).toContain('block');
+
+    await renderEditorWith(root, adapter, 'hidden');
+    await firePointer('pointerup', 60, 440);
+    await renderEditorWith(root, adapter);
+
+    expect(overlays()).not.toContain('block');
   });
 
   it('fits the whole graph from the Fit view command', async () => {

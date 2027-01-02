@@ -286,7 +286,7 @@ export const HotkeysSettingsSection = () => {
         density="comfortable"
         dividers
         emptyState={emptyState}
-        estimatedRowHeight={64}
+        estimatedRowHeight={44}
         label={t('hotkeys.bindings')}
         renderItem={renderItem}
         rowHeight="measured"
@@ -381,16 +381,18 @@ const HotkeyListRow = ({
       py="2"
       role="listitem"
     >
-      <Stack flex="1" gap="1" minW="0">
+      <Stack flex="1" gap="1" justify="center" minH="control.md" minW="0">
         <HStack gap="2">
           <Text color="fg" fontSize="lg" fontWeight="600" truncate>
             {getHotkeyTitle(hotkey)}
           </Text>
           {isModified ? <SettingLayerIndicator label={getHotkeyTitle(hotkey)} layer={CHANGED_LAYER} /> : null}
         </HStack>
-        <Text color="fg.muted" fontSize="xs" truncate>
-          {hotkey.description ?? hotkey.id}
-        </Text>
+        {hotkey.description ? (
+          <Text color="fg.muted" fontSize="xs" truncate>
+            {hotkey.description}
+          </Text>
+        ) : null}
         {conflict ? (
           <Text color="fg.error" fontSize="xs">
             {t('hotkeys.conflictsWith', { title: conflict.title })}
@@ -412,53 +414,49 @@ const HotkeyListRow = ({
           </Text>
         ) : null}
       </Stack>
-      <Stack align="end" gap="1.5" maxW="58%">
-        <HStack gap="1.5" justify="end" wrap="wrap">
-          {draftKeys.length > 0 ? (
-            draftKeys.map((key, index) => (
-              <HotkeyChipItem
-                key={`${index}:${key}`}
-                cancelChipEdit={cancelChipEdit}
-                deleteDraftKey={deleteDraftKey}
-                editingIndex={editingIndex}
-                hotkey={key}
-                index={index}
-                setEditingIndex={setEditingIndex}
-                updateDraftKey={updateDraftKey}
-              />
-            ))
-          ) : (
-            <Text color="fg.muted" fontSize="xs">
-              {t('hotkeys.disabled')}
-            </Text>
-          )}
-          <IconButton aria-label={t('hotkeys.addHotkey')} variant="ghost" onClick={addDraftKey}>
-            <PlusIcon />
-          </IconButton>
-        </HStack>
-        <HStack gap="1">
-          {isEditing || isDirty ? (
-            <>
-              <IconButton aria-label={t('hotkeys.cancelEdit')} variant="ghost" onClick={cancelEdit}>
-                <XIcon />
-              </IconButton>
-              <IconButton aria-label={t('hotkeys.saveEdit')} disabled={!canSave} variant="ghost" onClick={saveEdit}>
-                <CheckIcon />
-              </IconButton>
-            </>
-          ) : null}
-          {effectiveKeys.length > 0 ? (
-            <Button variant="ghost" onClick={disableHotkey}>
-              {t('hotkeys.disable')}
-            </Button>
-          ) : null}
-          {isCustomized ? (
-            <IconButton aria-label={t('hotkeys.resetHotkey')} variant="ghost" onClick={resetThisHotkey}>
-              <RotateCcwIcon />
+      <HStack gap="1" justify="end" maxW="65%" wrap="wrap">
+        {draftKeys.length > 0 ? (
+          draftKeys.map((key, index) => (
+            <HotkeyChipItem
+              key={`${index}:${key}`}
+              cancelChipEdit={cancelChipEdit}
+              deleteDraftKey={deleteDraftKey}
+              editingIndex={editingIndex}
+              hotkey={key}
+              index={index}
+              setEditingIndex={setEditingIndex}
+              updateDraftKey={updateDraftKey}
+            />
+          ))
+        ) : (
+          <Text color="fg.muted" fontSize="xs">
+            {t('hotkeys.disabled')}
+          </Text>
+        )}
+        <IconButton aria-label={t('hotkeys.addHotkey')} variant="ghost" onClick={addDraftKey}>
+          <PlusIcon />
+        </IconButton>
+        {isEditing || isDirty ? (
+          <>
+            <IconButton aria-label={t('hotkeys.cancelEdit')} variant="ghost" onClick={cancelEdit}>
+              <XIcon />
             </IconButton>
-          ) : null}
-        </HStack>
-      </Stack>
+            <IconButton aria-label={t('hotkeys.saveEdit')} disabled={!canSave} variant="ghost" onClick={saveEdit}>
+              <CheckIcon />
+            </IconButton>
+          </>
+        ) : null}
+        {effectiveKeys.length > 0 ? (
+          <Button variant="ghost" onClick={disableHotkey}>
+            {t('hotkeys.disable')}
+          </Button>
+        ) : null}
+        {isCustomized ? (
+          <IconButton aria-label={t('hotkeys.resetHotkey')} variant="ghost" onClick={resetThisHotkey}>
+            <RotateCcwIcon />
+          </IconButton>
+        ) : null}
+      </HStack>
     </HStack>
   );
 };
@@ -516,7 +514,7 @@ const HotkeyChip = ({
 
   if (editing) {
     return (
-      <HStack borderColor="accent.solid" borderWidth="1px" gap="1" px="2" py="1" rounded="md">
+      <HStack borderColor="accent.solid" borderWidth="1px" gap="1" px="2" py="1" rounded="sm">
         <Text color="accent.solid" fontSize="xs" fontStyle="italic">
           {t('hotkeys.pressKeys')}
         </Text>
@@ -537,8 +535,8 @@ const HotkeyChip = ({
     <Button type="button" onClick={onEdit} variant="outline">
       {formatHotkeyForPlatform(hotkey).map((part, index, parts) => (
         <Fragment key={`${part}:${index}`}>
-          <Kbd textTransform="lowercase">
-            <ShortcutKeyGlyph fallback={part} part={part} />
+          <Kbd>
+            <ShortcutKeyGlyph part={part} />
           </Kbd>
           {index < parts.length - 1 ? (
             <Text color="fg.muted" fontSize="xs">

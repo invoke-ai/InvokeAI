@@ -31,7 +31,7 @@ Wenn Sie das Modell wechseln, behält das Panel Ihren Prompt und Ihre Einstellun
 
 Viele neuere Modelle werden als einzelne Datei installiert, die nur das Hauptnetz enthält, und benötigen zum Generieren Begleitmodelle wie einen Text-Encoder und ein VAE. Für diese Modelle zeigt das Panel einen Abschnitt **Components** mit einem Slot für jedes Begleitmodell. Eine Diffusers-Installation desselben Modells bringt ihre eigenen Komponenten mit und belässt die Slots auf **Model default**. [Submodelle](/users-guide/models/model-families/#submodels) erklärt, was jede Komponente tut, und die Seite jeder Modellfamilie unter [Lokale Modelle](/users-guide/models/model-families/#model-families) listet die benötigten auf.
 
-Fehlt eine erforderliche Komponente, ist **Invoke** deaktiviert, und sein Tooltip nennt den zu füllenden Slot, zum Beispiel *„Generate needs a VAE for FLUX models.“* Wählen Sie ein installiertes Modell im Slot aus oder installieren Sie das Starter-Bundle der Familie aus dem Model Manager, das alles enthält, was die Familie benötigt.
+Fehlt eine erforderliche Komponente, ist **Invoke** deaktiviert, und sein Tooltip nennt den zu füllenden Slot, zum Beispiel *„Generate needs a VAE for FLUX models.“* Wählen Sie ein installiertes Modell im Slot aus oder installieren Sie das Starter-Bundle der Familie über die Seite Models, das alles enthält, was die Familie benötigt.
 
 ## Ihr erstes Bild
 
@@ -43,7 +43,7 @@ Fehlt eine erforderliche Komponente, ist **Invoke** deaktiviert, und sein Toolti
 
 3. **Klicken Sie auf Invoke** in der oberen Leiste oder drücken Sie **Ctrl+Enter** (**Cmd+Enter** unter macOS). Der Job wird in die Warteschlange eingereiht, und die obere Leiste zeigt seinen Fortschritt. Der erste Durchlauf mit einem Modell dauert länger, während das Modell geladen wird.
 
-4. **Sehen Sie sich das Ergebnis an.** Das fertige Bild erscheint in der Vorschau und wird in der Galerie gespeichert. Um das Bild, das gerade generiert wird, abzubrechen, klicken Sie auf die Abbrechen-Schaltfläche im Warteschlangenbereich der oberen Leiste oder drücken Sie **Shift+X**; zwischen zwei Bildern bricht sie das nächste ab, und der Name der Schaltfläche gibt an, was sie abbrechen wird. Klicken Sie mit gedrückter Shift-Taste auf die Schaltfläche, um nach Bestätigung alle unfertigen Einträge abzubrechen: die des aktiven Projekts oder die aller Projekte, je nachdem, wie **Show jobs from** in den Einstellungen gesetzt ist.
+4. **Sehen Sie sich das Ergebnis an.** Das fertige Bild erscheint in der Vorschau und wird in der Galerie gespeichert. Um das Bild, das gerade generiert wird, abzubrechen, klicken Sie auf die Abbrechen-Schaltfläche im Warteschlangenbereich der oberen Leiste oder drücken Sie **Shift+X**; zwischen zwei Bildern bricht sie das nächste ab, und der Name der Schaltfläche gibt an, was sie abbrechen wird. Klicken Sie mit gedrückter Shift-Taste auf die Schaltfläche, um nach Bestätigung alle unfertigen Einträge abzubrechen: die des aktiven Projekts oder die aller Projekte, je nachdem, wie **Show jobs from** in den Preferences gesetzt ist.
 
 </Steps>
 

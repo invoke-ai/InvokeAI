@@ -104,7 +104,7 @@ const ROUTE_SHARED_MODULES = [
   '/platform/ui/useScrollAreaPhantomHeal.ts',
   '/platform/ui/theme/applyTheme.ts',
   '/workbench/components/WorkbenchSplashScreen.tsx',
-  '/assets/SplashImage.webp',
+  '/assets/SplashImage.avif',
   '/workbench/hotkeys/catalog.ts',
   '/workbench/hotkeys/modalLayer.ts',
   '/workbench/launchpad/formatRelativeTime.ts',
@@ -144,6 +144,7 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/workbench/widget-frame/compactWidgetCapacity.tsx',
   '/platform/react/isEventFromOwnDom.ts',
   '/features/gallery/ui/GalleryItemSearch.tsx',
+  '/features/gallery/ui/GallerySemanticSearchButton.tsx',
   '/workbench/image-actions/GalleryBoardDestinationGroups.tsx',
   '/workbench/widgets/layers/layerTypeIcon.ts',
   '/platform/ui/ScrollableMenuContent.tsx',
@@ -162,7 +163,6 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/ui/shared/modelDefaultSettings.ts',
   '/platform/ui/ResizeHandle.tsx',
   '/platform/ui/SeedInput.tsx',
-  '/platform/ui/ScrubberField.tsx',
   '/workbench/shell/topbar/LayoutPresetAdminDialogs.tsx',
   '/workbench/shell/topbar/LayoutPresetStrip.tsx',
   '/workbench/shell/topbar/ProjectSwitcher.tsx',
@@ -226,6 +226,10 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/models/data/architectureCapabilitiesApi.ts',
   '/features/models/data/architectureCapabilitiesStore.ts',
   '/features/queue/core/activeSessions.ts',
+  // The Model Manager's default settings use it too.
+  '/platform/ui/ScrubberField.tsx',
+  '/platform/ui/scrubberCore.ts',
+  '/platform/ui/ScrubberValueEditor.tsx',
   '/features/queue/core/deviceLabels.ts',
   '/features/queue/devices.ts',
   '/features/queue/core/graphInputMedia.ts',
@@ -522,6 +526,11 @@ const getLegacyChunkName = (id: string): string | null => {
       '/platform/search/dateTokens.ts',
       '/platform/performance/semanticReady.ts',
       '/platform/core/seed.ts',
+      // Import-free and on every route; ungrouped, each is its own boot request of 3 KB or less.
+      '/platform/browser/randomUuid.ts',
+      '/platform/browser/sha256.ts',
+      '/workbench/canvasSchemaVersion.ts',
+      '/features/models/core/baseIdentity.ts',
     ])
   ) {
     return 'shared';

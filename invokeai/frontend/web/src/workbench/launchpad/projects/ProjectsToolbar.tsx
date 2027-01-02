@@ -1,5 +1,5 @@
 import { Flex, Icon, Input, InputGroup, Menu, Portal, SegmentGroup } from '@chakra-ui/react';
-import { Button, IconButton } from '@platform/ui/Button';
+import { Button, INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ArrowUpDownIcon, CheckIcon, LayoutGridIcon, ListIcon, SearchIcon, XIcon } from 'lucide-react';
@@ -95,7 +95,13 @@ export const ProjectsToolbar = ({
       <InputGroup
         endElement={
           searchTerm ? (
-            <IconButton aria-label={t('common.clearSearch')} size="sm" variant="ghost" onClick={handleClearSearch}>
+            <IconButton
+              {...INSET_BUTTON_PROPS}
+              aria-label={t('common.clearSearch')}
+              me="-2.5"
+              variant="ghost"
+              onClick={handleClearSearch}
+            >
               <Icon as={XIcon} boxSize="3" />
             </IconButton>
           ) : undefined

@@ -15,7 +15,7 @@ export type GalleryPickerSelection =
 
 export type GalleryPickerTileState = 'added' | 'full' | 'pickable' | 'unsupported';
 
-export const GALLERY_PICKER_CELL_PX = 72;
+export const GALLERY_PICKER_CELL_PX = 64;
 export const GALLERY_PICKER_MIN_COLUMNS = 3;
 export const GALLERY_PICKER_MAX_COLUMNS = 8;
 

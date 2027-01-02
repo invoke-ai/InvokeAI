@@ -1,6 +1,6 @@
 import type { WidgetManifest } from '@workbench/widgetContracts';
 
-import { WandSparklesIcon } from 'lucide-react';
+import { BrushIcon } from 'lucide-react';
 
 import { canvasSettingsContribution } from './settingsContribution';
 
@@ -9,7 +9,7 @@ export const canvasWidgetManifest: WidgetManifest = {
   allowedRegions: ['center'],
   failurePolicy: { isolateRenderFailure: true, onRegistrationFailure: 'disable' },
   graphBearing: { defaultGraphId: 'canvas-graph', sourceId: 'canvas', surfaces: ['center'] },
-  icon: WandSparklesIcon,
+  icon: BrushIcon,
   id: 'canvas',
   label: (t) => t('widgets.labels.canvas'),
   load: () => import('./implementation').then((module) => module.widgetImplementation),

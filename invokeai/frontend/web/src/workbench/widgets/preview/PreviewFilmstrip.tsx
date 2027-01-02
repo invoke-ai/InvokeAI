@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { PreviewDensity } from './previewDensity';
 
-import { getPreviewDockBarHeight, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
+import { getPreviewDockBarSize, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
 
 /** Thumbnails in the gallery's order: starred, live GPU slots, then the listing. */
 
@@ -59,7 +59,7 @@ export const PreviewFilmstrip = ({
   onContextMenu?: (item: GalleryItem, x: number, y: number) => void;
   onSelect: (item: GalleryItem) => void;
 }) => {
-  const thumbSize = density === 'full' ? '12' : '8';
+  const thumbSize = getPreviewDockBarSize(density);
   const renderItem = (item: GalleryItem) => {
     const itemKey = toGalleryItemKey(item);
 
@@ -89,7 +89,7 @@ export const PreviewFilmstrip = ({
       contentProps={FILMSTRIP_CONTENT_PROPS}
       css={FILMSTRIP_CONTAIN_CSS}
       data-preview-filmstrip
-      h={getPreviewDockBarHeight(density)}
+      h={thumbSize}
       minW="0"
       orientation="horizontal"
     >
@@ -210,7 +210,11 @@ const FilmstripLiveThumb = ({
         shouldAntialiasLiveImage={shouldAntialiasLiveImage}
         w="full"
       >
-        {session.state === 'queued' ? <Box bg="bg.subtle" h="full" w="full" /> : <Skeleton h="full" w="full" />}
+        {session.state === 'queued' ? (
+          <Box bg="bg.subtle" h="full" w="full" />
+        ) : (
+          <Skeleton h="full" rounded="none" w="full" />
+        )}
       </StreamingImageFrame>
       <ProgressBadge
         icon={isPinned ? PinIcon : undefined}

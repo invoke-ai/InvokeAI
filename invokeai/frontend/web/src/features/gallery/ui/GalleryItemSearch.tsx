@@ -6,11 +6,10 @@ import { imageIndexAvailabilityOptions } from '@features/gallery/data/queries';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { describeDateRange, findInvalidDateToken, formatIsoDate, parseDateTokens } from '@platform/search/dateTokens';
-import { CloseButton, IconButton, ToggleIconButton } from '@platform/ui/Button';
+import { CloseButton, INSET_BUTTON_PROPS, ToggleIconButton } from '@platform/ui/Button';
 import { InputShell } from '@platform/ui/InputShell';
-import { Tooltip } from '@platform/ui/Tooltip';
 import { useQuery } from '@tanstack/react-query';
-import { ImageIcon, LibraryBigIcon, MapIcon, SparklesIcon } from 'lucide-react';
+import { ImageIcon, LibraryBigIcon, MapIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { GALLERY_SEMANTIC_SEARCH_DROP_ID, useGalleryImageDroppable } from './galleryDnd';
 import { GallerySearchField } from './GallerySearchField';
 import { GallerySearchHelp } from './GallerySearchHelp';
-import { useGalleryUi } from './GalleryUiContext';
+import { GallerySemanticSearchButton } from './GallerySemanticSearchButton';
 import { useGalleryWidget, type GalleryWidgetContextValue } from './GalleryWidgetContext';
 
 const SEARCH_HINT_ID = 'gallery-search-hint';
@@ -68,11 +67,11 @@ export const GalleryItemSearch = () => {
 
 const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextValue, 'actions' | 'gallery'>) => {
   const { i18n, t } = useTranslation();
-  const { notifications } = useGalleryUi();
   const { data: indexAvailability } = useQuery(imageIndexAvailabilityOptions());
   const { searchTerm, semanticImageQuery, semanticSearchText } = gallery;
   const reference = semanticImageQuery?.kind === 'text' ? null : semanticImageQuery;
   const isIndexConfigured = indexAvailability !== undefined && indexAvailability.state !== 'disabled';
+  const missingModelName = indexAvailability?.state === 'model_missing' ? (indexAvailability.modelName ?? '') : null;
   const semanticText = semanticSearchText ?? (semanticImageQuery?.kind === 'text' ? semanticImageQuery.query : null);
   const { input, parsed } = useMemo(() => {
     if (!semanticText?.trim()) {
@@ -166,15 +165,7 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
       semanticToken?.valueStart ?? next.length - 1,
       semanticToken?.valueEnd ?? next.length - 1
     );
-
-    if (indexAvailability?.state === 'model_missing') {
-      notifications.add({
-        kind: 'info',
-        message: t('widgets.gallery.semanticSearchInstallModel', { model: indexAvailability.modelName ?? '' }),
-        title: t('widgets.gallery.semanticSearchModelMissingTitle'),
-      });
-    }
-  }, [actions, handleChange, indexAvailability, input, notifications, reference, semanticToken, t]);
+  }, [actions, handleChange, input, reference, semanticToken]);
 
   const handleClearSearch = useCallback(() => {
     cancelPendingCommit();
@@ -191,6 +182,7 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
     () =>
       gallery.isSearchActive ? (
         <ToggleIconButton
+          {...INSET_BUTTON_PROPS}
           checked={isSearchingAllBoards}
           color={isSearchingAllBoards ? 'accent.fg' : 'fg.muted'}
           data-gallery-search-scope=""
@@ -206,22 +198,36 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
     [gallery.isSearchActive, handleSearchScopeChange, isSearchingAllBoards, t]
   );
 
+  // Similarity search needs the model too, so neither kind of drop is taken without it.
+  const acceptsSemanticDrop = missingModelName === null;
   // In-app drags resolve through GalleryBoardDragMonitor; this only registers the target and reports hover.
   const { isOver: isItemDragOver, setNodeRef: setSemanticDropRef } = useGalleryImageDroppable({
+    disabled: !acceptsSemanticDrop,
     id: GALLERY_SEMANTIC_SEARCH_DROP_ID,
   });
 
   // Native drops handle OS files and external image URLs outside dnd-kit.
   const [isNativeDropOver, setIsNativeDropOver] = useState(false);
 
-  const handleNativeDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
-    const types = event.dataTransfer.types;
+  const handleNativeDragOver = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      const types = event.dataTransfer.types;
 
-    if (types.includes('Files') || types.includes('text/uri-list')) {
+      if (!types.includes('Files') && !types.includes('text/uri-list')) {
+        return;
+      }
+
       event.preventDefault();
-      setIsNativeDropOver(true);
-    }
-  }, []);
+
+      if (acceptsSemanticDrop) {
+        setIsNativeDropOver(true);
+      } else {
+        // Refused, not left to the browser, which would open a dropped file in place of the app.
+        event.dataTransfer.dropEffect = 'none';
+      }
+    },
+    [acceptsSemanticDrop]
+  );
 
   const handleNativeDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -242,13 +248,13 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
       event.preventDefault();
       setIsNativeDropOver(false);
 
-      const reference = semanticReferenceFromDataTransfer(event.dataTransfer);
+      const reference = acceptsSemanticDrop ? semanticReferenceFromDataTransfer(event.dataTransfer) : null;
 
       if (reference) {
         actions.setSemanticImageQuery(reference);
       }
     },
-    [actions]
+    [acceptsSemanticDrop, actions]
   );
 
   const isDropTargetActive = isItemDragOver || isNativeDropOver;
@@ -267,8 +273,8 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
     gallery.searchScope === 'board' &&
     gallery.boards.some((board) => board.id === gallery.selectedBoardId && board.archived);
   const semanticHint =
-    semanticToken && indexAvailability?.state === 'model_missing'
-      ? t('widgets.gallery.semanticSearchModelMissing', { model: indexAvailability.modelName ?? '' })
+    semanticToken && missingModelName !== null
+      ? t('widgets.gallery.semanticSearchModelMissing', { model: missingModelName })
       : parsed.query && indexAvailability?.state === 'disabled'
         ? t('widgets.gallery.semanticSearchDisabled')
         : isRankedSearch && isArchivedBoard
@@ -307,27 +313,20 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
       <>
         {scopeToggle}
         {isIndexConfigured ? (
-          <Tooltip content={t('widgets.gallery.searchSemantically')}>
-            <IconButton
-              aria-label={t('widgets.gallery.semanticSearchAriaLabel')}
-              color="fg.muted"
-              variant="ghost"
-              onClick={handleSemanticFilter}
-            >
-              <Icon as={SparklesIcon} />
-            </IconButton>
-          </Tooltip>
+          <GallerySemanticSearchButton missingModelName={missingModelName} onClick={handleSemanticFilter} />
         ) : null}
       </>
     ),
-    [handleSemanticFilter, isIndexConfigured, scopeToggle, t]
+    [handleSemanticFilter, isIndexConfigured, missingModelName, scopeToggle]
   );
 
   const endElement = useMemo(
     () => (
       <HStack flexShrink={0} gap="0">
         {searchControls}
-        {input ? <CloseButton aria-label={t('common.clearSearch')} size="sm" onClick={handleClearSearch} /> : null}
+        {input ? (
+          <CloseButton {...INSET_BUTTON_PROPS} aria-label={t('common.clearSearch')} onClick={handleClearSearch} />
+        ) : null}
         <GallerySearchHelp semantic />
       </HStack>
     ),
@@ -341,7 +340,7 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
       outline={isDropTargetActive ? '2px solid' : undefined}
       outlineColor={isDropTargetActive ? 'accent.solid' : undefined}
       position="relative"
-      rounded="control"
+      rounded="sm"
       w="full"
       onDragLeave={handleNativeDragLeave}
       onDragOver={handleNativeDragOver}
@@ -364,20 +363,26 @@ const GalleryProjectSearch = ({ actions, gallery }: Pick<GalleryWidgetContextVal
             onKeyDown={handleKeyDown}
           />
         )}
+        {/* A lasting state, so it takes its own wrapped lines; it would run under the grid if overlaid. */}
+        {hint && !invalidHint ? (
+          <Text color="fg.warning" fontSize="xs" id={SEARCH_HINT_ID} role="status">
+            {hint}
+          </Text>
+        ) : null}
       </Stack>
-      {hint ? (
+      {invalidHint ? (
         <Text
-          color={invalidHint ? 'fg.error' : 'fg.warning'}
+          color="fg.error"
           fontSize="xs"
           id={SEARCH_HINT_ID}
           insetInlineStart="0"
-          // Inert: never shift the header row or swallow clicks meant for the grid.
+          // Inert, and overlaid while it is typed: never shift the header row or swallow clicks meant for the grid.
           pointerEvents="none"
           position="absolute"
           role="status"
           top="100%"
         >
-          {hint}
+          {invalidHint}
         </Text>
       ) : null}
       {appliedRange ? (
@@ -406,8 +411,8 @@ const GallerySemanticChip = ({
       <HStack flexShrink={0} gap="0">
         {toggle}
         <CloseButton
+          {...INSET_BUTTON_PROPS}
           aria-label={isCluster ? t('widgets.gallery.clearClusterSearch') : t('widgets.gallery.clearImageSearch')}
-          size="sm"
           onClick={onClear}
         />
       </HStack>

@@ -5,7 +5,7 @@ import { UsersPage } from '@features/identity/launchpad';
 import { INTERMEDIATES_SETTING_ID, requestIntermediatesFocus } from '@features/intermediates';
 import { ModelsPage } from '@features/models';
 import { NodesPage } from '@features/nodes';
-import { useLocation, useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { LaunchpadCommandPalette } from '@workbench/palette/LaunchpadCommandPalette';
 import { PreferencesPage } from '@workbench/settings/launchpad';
 import {
@@ -89,6 +89,7 @@ export const Launchpad = () => {
   const { canManageModels, canManageNodes, canManageUsers } = useCapabilities();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const router = useRouter();
   const manageIntermediatesOf = useCallback(
     (userId: string, label: string) => {
       requestIntermediatesFocus({ ownerId: userId, ownerLabel: label });
@@ -100,6 +101,13 @@ export const Launchpad = () => {
     },
     [navigate]
   );
+
+  const openPreferences = useCallback(() => {
+    // Already there, the open section stays put.
+    if (normalizeSectionId(router.state.location.pathname) !== 'preferences') {
+      void navigate({ to: '/preferences' });
+    }
+  }, [navigate, router]);
 
   const filtered = useMemo<LaunchpadSection[]>(() => {
     const sections = [
@@ -165,7 +173,7 @@ export const Launchpad = () => {
       <Flex bg="bg" color="fg" direction="column" h="100dvh" overflow="hidden">
         <LaunchpadTopBar />
         <LaunchpadSections sections={filtered} />
-        <LaunchpadCommandPalette />
+        <LaunchpadCommandPalette onOpenPreferences={openPreferences} />
       </Flex>
     </ProjectActionsMenuProvider>
   );

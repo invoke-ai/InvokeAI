@@ -33,7 +33,11 @@ import {
   toGalleryMediaKind,
   toGalleryItemRef,
 } from '@features/gallery/contracts';
-import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
+import {
+  galleryBoardsOptions,
+  galleryRankingHoldOptions,
+  getGalleryListingBoardsQuery,
+} from '@features/gallery/queries';
 import { useGalleryImageRecovery, useHostGalleryBoards, useIsGalleryImageMissing } from '@features/gallery/react';
 import { createGenerateFormValuesSelector } from '@features/generation/react';
 import { useCapabilities } from '@features/identity';
@@ -67,7 +71,7 @@ import { QueueProgressRail } from '@workbench/queue-integration/QueueProgressRai
 import { openGalleryMaintenanceSettings } from '@workbench/settings/settingsDialogStore';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
-import { revealPlacedWidget } from '@workbench/widgetPlacementCommands';
+import { isWidgetTypeShown, revealPlacedWidget } from '@workbench/widgetPlacementCommands';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 import {
   useActiveProjectId,
@@ -237,10 +241,12 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   const hasSelectedItem = selectedItem !== null;
   const selectedImageQuery = getGallerySelectedImageQuery(galleryValues);
   // Memoize parsed ranking by raw value so unrelated Gallery updates do not rebuild navigation.
-  const gallerySemanticQuery = useMemo(
+  const storedSemanticQuery = useMemo(
     () => getGallerySemanticImageQuery({ semanticImageQuery: galleryValues.semanticImageQuery }),
     [galleryValues.semanticImageQuery]
   );
+  const { data: isRankingHeld } = useQuery(galleryRankingHoldOptions(storedSemanticQuery));
+  const gallerySemanticQuery = isRankingHeld ? null : storedSemanticQuery;
   const selectedItemKey = selectedItem ? toGalleryItemKey(selectedItem) : null;
   // With nothing selected to keep showing, a session that has not produced a frame yet is still the thing to show.
   const activeGalleryPlaceholder =
@@ -347,6 +353,7 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   const [contextMenuTarget, setContextMenuTarget] = useState<ImageContextMenuTarget | null>(null);
   // The header's ⋮ beside its Edit and Use menus opens without their groups; every other opening shows them all.
   const [contextMenuVariant, setContextMenuVariant] = useState<ImageContextMenuVariant>('full');
+  const [isHeaderMenu, setIsHeaderMenu] = useState(false);
   const getItemActionContext = useCallback(
     () => ({
       filterIdentity: navigationQueryKey,
@@ -513,6 +520,7 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   const showContextMenu = useCallback((target: ImageContextMenuTarget, variant: ImageContextMenuVariant) => {
     contextMenuOpenerRef.current = getFocusedElement();
     setContextMenuVariant(variant);
+    setIsHeaderMenu(false);
     setContextMenuTarget(target);
   }, []);
   const getNavigationBoundary = useCallback(() => navigationBoundaryRef.current, []);
@@ -547,6 +555,14 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     },
     [contextMenuItem, showContextMenu]
   );
+  const openHeaderItemMenu = useCallback(
+    (x: number, y: number, variant: ImageContextMenuVariant) => {
+      openItemContextMenu(x, y, variant);
+      setIsHeaderMenu(true);
+    },
+    [openItemContextMenu]
+  );
+  const isHeaderItemMenuOpen = isHeaderMenu && contextMenuTarget !== null;
   const closeContextMenu = useCallback(() => {
     // Only while the closing menu still holds focus: an action that moved it on (into a dialog it opened, say) keeps it
     // there.
@@ -601,9 +617,10 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
       cancelCompare: isCompareArmed ? exitCompare : null,
       copyCurrentVideoFrame: !shouldFollowLive && contextMenuItem?.kind === 'video' ? copyCurrentVideoFrame : null,
       getRegion: getNavigationBoundary,
+      isItemMenuOpen: isHeaderItemMenuOpen,
       isVideoFrameCopyAvailable: !shouldFollowLive && isVideoFrameCopyAvailable,
       itemName: headerItemName,
-      openItemMenu: shouldFollowLive ? null : openItemContextMenu,
+      openItemMenu: shouldFollowLive ? null : openHeaderItemMenu,
       position: hasHeaderItem
         ? { boardItemCount: position.total, isLoadingBoard, selectedIndex: position.index }
         : null,
@@ -621,9 +638,10 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     imageActions,
     isCompareArmed,
     isComparing,
+    isHeaderItemMenuOpen,
     isLoadingBoard,
     isVideoFrameCopyAvailable,
-    openItemContextMenu,
+    openHeaderItemMenu,
     position,
     shouldFollowLive,
     zoomCommands,
@@ -1223,6 +1241,7 @@ const EmptyPreview = () => {
   const { widgets } = useWorkbenchCommands();
   const queries = useWorkbenchQueries();
   const { focusFloating, focusRegion } = useWorkbenchFocus();
+  const isGalleryShown = useActiveProjectSelector((project) => isWidgetTypeShown(project, 'gallery'));
   // Where the layout already has the Gallery, bring that one forward and focus it; opening it would move it.
   const showGallery = useCallback(() => {
     const revealed = revealPlacedWidget({ project: queries.getSnapshot().activeProject, typeId: 'gallery', widgets });
@@ -1242,12 +1261,14 @@ const EmptyPreview = () => {
         <Text fontSize="lg" fontWeight="800">
           {t('widgets.preview.noGallerySelection')}
         </Text>
-        <Text color="fg.muted" fontSize="md">
+        <Text color="fg.muted" fontSize="md" textWrap="balance">
           {t('widgets.preview.emptyDescription')}
         </Text>
-        <Button size="sm" variant="outline" onClick={showGallery}>
-          {t('widgets.preview.showGallery')}
-        </Button>
+        {isGalleryShown ? null : (
+          <Button size="sm" variant="outline" onClick={showGallery}>
+            {t('widgets.preview.showGallery')}
+          </Button>
+        )}
       </Stack>
     </PreviewFrame>
   );

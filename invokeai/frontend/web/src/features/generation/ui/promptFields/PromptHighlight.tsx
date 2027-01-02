@@ -56,7 +56,7 @@ const PromptHighlightSpan = memo(function PromptHighlightSpan({
     <Box
       as="span"
       bg={style.bg}
-      borderRadius={style.bg ? '2px' : undefined}
+      borderRadius={style.bg ? 'xs' : undefined}
       color={style.color}
       textDecoration={style.textDecoration}
       textDecorationColor={style.textDecorationColor}

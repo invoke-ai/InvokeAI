@@ -25,7 +25,7 @@ export interface AspectRatioPresetsPort {
   save(draft: AspectRatioPresetDraft): AspectRatioPreset | null;
   /** Rewrites a saved ratio; does nothing once it is gone. */
   update(presetId: string, draft: AspectRatioPresetDraft): void;
-  /** Removes a ratio and reports it with Undo, which puts it back where it was, or says why it cannot (a full list). */
+  /** Removes a saved ratio; does nothing once it is gone. The picker holds it back for an Undo before calling this. */
   remove(presetId: string): void;
 }
 

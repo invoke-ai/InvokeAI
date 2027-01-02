@@ -29,7 +29,6 @@ await i18n.use(initReactI18next).init({
             moveReferenceUp: 'Move reference up',
             referenceDetailMatch: 'Match generation size',
             referenceDetailMax: 'Max detail',
-            referencesHelp: 'help',
             removeReference: 'Remove reference',
             uploadImageReference: 'Upload image',
             uploadVideoReference: 'Upload video',

@@ -20,7 +20,7 @@ Invoke की मुख्य विंडो, यानी **workbench**, प�
 
 | | हिस्सा | यह क्या करता है |
 | --- | --- | --- |
-| 1 | **App menu** | Launchpad, **Settings** और command palette के लिंक, फिर **Manage** group (Projects, Models, Nodes, Fonts, Users, Queue और **Widgets…**) और मदद। Models, Nodes और Users केवल उन accounts को दिखते हैं जो उन्हें manage कर सकते हैं। Project switcher के बगल का सर्च बटन भी command palette खोलता है। |
+| 1 | **App menu** | **Home**, **Preferences** और command palette के लिंक, फिर **Manage** group (Projects, Models, Nodes, Fonts, Users, Queue और **Widgets…**) और मदद। Models, Nodes और Users केवल उन accounts को दिखते हैं जो उन्हें manage कर सकते हैं। Project switcher के बगल का सर्च बटन भी command palette खोलता है। |
 | 2 | **Project switcher** | सक्रिय project दिखाता है और projects के बीच स्विच करता है। [Projects के साथ काम करना](/users-guide/projects/introduction/) देखें। |
 | 3 | **Layout preset tabs** | हर सहेजे गए layout के लिए एक टैब। किसी टैब के आइकन पर बिंदु का मतलब है कि उस layout में इस project में बिना सहेजे बदलाव हैं; सक्रिय टैब का तीर preset मेनू खोलता है। जब टैब जगह से ज़्यादा हों, तो पंक्ति अपने किनारे पर धुंधली हो जाती है और एक तीर बाकी टैब तक scroll करता है। |
 | 4 | **Save as new preset** | मौजूदा व्यवस्था को एक नए preset के रूप में सहेजता है। |
@@ -73,11 +73,11 @@ Preview में Gallery के आइटम एक-एक करके दे�
 
 ### Status bar और bottom पैनल
 
-नीचे की ओर status bar में छोटे chips होते हैं। विवरण के लिए **Server Status**, queue chip या **Autosave** पर hover करें; हाल के संदेश देखने के लिए **Notifications** पर क्लिक करें। कुछ chips, जैसे **Gallery**, status bar के ऊपर एक **bottom panel** खोलते हैं। Bottom पैनल का आकार बदलने के लिए उसके ऊपरी किनारे को खींचें।
+नीचे की ओर status bar में छोटे chips होते हैं। विवरण के लिए **Server status**, queue chip या **Autosave** पर hover करें; हाल के संदेश देखने के लिए **Notifications** पर क्लिक करें। कुछ chips, जैसे **Gallery**, status bar के ऊपर एक **bottom panel** खोलते हैं। Bottom पैनल का आकार बदलने के लिए उसके ऊपरी किनारे को खींचें।
 
 ### Floating विंडो
 
-**Preview** और **Image Map** बाकी workbench के ऊपर अपनी विंडो में फ़्लोट कर सकते हैं। पैनल को अलग करने के लिए उसके हेडर में **Float Window** पर क्लिक करें। फिर:
+**Preview** और **Image Map** बाकी workbench के ऊपर अपनी विंडो में फ़्लोट कर सकते हैं। पैनल को अलग करने के लिए उसके हेडर में **Float window** पर क्लिक करें। फिर:
 
 - विंडो को ले जाने के लिए टाइटल बार को खींचें, और उसका आकार बदलने के लिए किसी भी किनारे या कोने को खींचें।
 - कीबोर्ड से, टाइटल बार पर focus करें और विंडो को ले जाने के लिए तीर कुंजियाँ दबाएँ, या आकार बदलने के लिए नीचे-दाएँ कोने के grip पर focus करें और तीर कुंजियाँ दबाएँ। बड़े कदमों के लिए <kbd>Shift</kbd> दबाए रखें; grip पर <kbd>Home</kbd> विंडो को उसके सबसे छोटे आकार तक सिकोड़ देता है।
@@ -99,7 +99,7 @@ Preview में Gallery के आइटम एक-एक करके दे�
 जब कोई चीज़ रास्ते में आती है, तो **Invoke** ग्रे हो जाता है और बताता है कि कितनी समस्याएँ हैं, उदाहरण के लिए *Invoke · 2 issues*। उन्हें देखने के लिए उस पर hover करें; सूची खोलने और उसमें जाने के लिए उस पर क्लिक करें, या उस पर <kbd>Enter</kbd> दबाएँ। सूची दिखाती है:
 
 - **Source** और **Destination**: वह पैनल जिससे Invoke अपनी सेटिंग्स लेता है (Generate, Canvas, Workflow, Upscale या Video) और नतीजे कहाँ जाते हैं। अगर वह पैनल layout में नहीं है, या वह नहीं है जो आप चाहते थे, तो वहीं layout में मौजूद पैनलों में से कोई दूसरा source चुनें।
-- हर समस्या, उसे ठीक करने के तरीके के साथ: **Show** उस पैनल और सेक्शन को खोलता है जिस पर ध्यान देने की ज़रूरत है (कोई Generate सेटिंग, prompt, कोई widget), **Show node** workflow node को चुनता है और उस पर zoom करता है, **Show layer** canvas layer को चुनता है, कोई उपयोग योग्य model इंस्टॉल न होने पर **Open Model Manager**, गायब source पैनल के लिए **Add**, और जहाँ Generate में एक-क्लिक सुधार हो वहाँ वह सुधार (उदाहरण के लिए model में फ़िट होने वाला साइज़)। टूटा हुआ server कनेक्शन बिना बटन के सूचीबद्ध होता है; कनेक्शन वापस आने पर यह हट जाता है।
+- हर समस्या, उसे ठीक करने के तरीके के साथ: **Show** उस पैनल और सेक्शन को खोलता है जिस पर ध्यान देने की ज़रूरत है (कोई Generate सेटिंग, prompt, कोई widget), **Show node** workflow node को चुनता है और उस पर zoom करता है, **Show layer** canvas layer को चुनता है, कोई उपयोग योग्य model इंस्टॉल न होने पर **Open Models**, गायब source पैनल के लिए **Add**, और जहाँ Generate में एक-क्लिक सुधार हो वहाँ वह सुधार (उदाहरण के लिए model में फ़िट होने वाला साइज़)। टूटा हुआ server कनेक्शन बिना बटन के सूचीबद्ध होता है; कनेक्शन वापस आने पर यह हट जाता है।
 
 जब कुछ भी रास्ते में न हो, तब भी <kbd>Ctrl</kbd>+<kbd>Enter</kbd> queue में डालता है।
 
@@ -152,7 +152,7 @@ Center views को [center view मेनू](#the-center-panel) से जो�
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo किया गया layout बदलाव redo करें |
 | <kbd>Alt</kbd>+<kbd>1</kbd> से <kbd>Alt</kbd>+<kbd>4</kbd> | Compose, Edit, Video या Workflow preset पर स्विच करें |
 
-macOS पर, <kbd>Ctrl</kbd> की जगह <kbd>Cmd</kbd> का उपयोग करें। जब आप किसी text field में टाइप कर रहे होते हैं, तब ये shortcuts काम नहीं करते। आप इनमें से किसी को भी बदल सकते हैं; [Hotkeys](/users-guide/workbench/hotkeys/) देखें।
+macOS पर, <kbd>Ctrl</kbd> की जगह <kbd>Cmd</kbd> का उपयोग करें। जब आप किसी text field में टाइप कर रहे होते हैं, तब ये shortcuts काम नहीं करते। आप इनमें से किसी को भी बदल सकते हैं; [Keyboard shortcuts](/users-guide/workbench/hotkeys/) देखें।
 
 Layout undo केवल पैनल, windows और routing को वापस ले जाता है। तब से आपने किसी पैनल के अंदर जो टाइप या सेट किया, जैसे कोई prompt, वह जैसा है वैसा रहता है, और undo जिस पैनल को layout से बाहर करता है वह फिर से जोड़े जाने के लिए अपनी सेटिंग्स बनाए रखता है। किसी layout सूचना में **Undo** तब तक काम करता है जब तक वह बदलाव आपका सबसे नया बदलाव है; किसी दूसरे layout बदलाव के बाद, या shortcut से उसे undo कर देने के बाद, सूचना हट जाती है।
 
@@ -224,7 +224,7 @@ Preset मेनू खोलने के लिए सक्रिय टै�
 - **मौजूदा व्यवस्था project की होती है।** हर project अपने पैनल, आकार, center view और floating windows याद रखता है, इसलिए projects बदलने से layouts भी बदल जाते हैं। [Projects के साथ काम करना](/users-guide/projects/introduction/) देखें।
 - **Presets आपके अकाउंट के होते हैं।** कस्टम presets, built-in presets में बदलाव और टैब का क्रम आपके सभी projects में उपलब्ध होते हैं। [कई users](/configuration/multi-user-mode/user-guide/) के साथ, हर व्यक्ति के अपने presets होते हैं।
 
-फिर से शुरू करने के लिए, command palette में **Revert layout to saved preset** चुनें, या Settings में **Data & workspace** के तहत **Reset layout** चुनें। दोनों मौजूदा project के पैनलों को वैसे वापस रखते हैं जैसे सक्रिय preset ने उन्हें सहेजा था, और इसके बाद आने वाली सूचना **Undo** देती है। यह **Manage presets** में **Restore built-in** से अलग है, जो किसी built-in *preset को ही* उस वर्ज़न पर रीसेट करता है जिसके साथ Invoke आता है।
+फिर से शुरू करने के लिए, command palette में **Revert layout to saved preset** चुनें, या Preferences में **Data & workspace** के तहत **Reset layout** चुनें। दोनों मौजूदा project के पैनलों को वैसे वापस रखते हैं जैसे सक्रिय preset ने उन्हें सहेजा था, और इसके बाद आने वाली सूचना **Undo** देती है। यह **Manage presets** में **Restore built-in** से अलग है, जो किसी built-in *preset को ही* उस वर्ज़न पर रीसेट करता है जिसके साथ Invoke आता है।
 
 ## सुझाव
 
@@ -232,4 +232,4 @@ Preset मेनू खोलने के लिए सक्रिय टै�
 - **Center को असली काम के लिए रखें।** जब आपको canvas के लिए पूरी विंडो चाहिए, तो सभी side पैनल छिपाने के लिए <kbd>F</kbd> का उपयोग करें, और उन्हें वापस लाने के लिए इसे फिर से दबाएँ।
 - **छँटाई के लिए center में Gallery का उपयोग करें।** किसी बड़े batch को पूरी चौड़ाई पर देखने के लिए Gallery को center में जोड़ें, फिर उसके और Preview के बीच जाने के लिए <kbd>Z</kbd> दबाएँ।
 - **पसंद आने वाले built-in बदलाव सहेजें।** अगर आप हमेशा Queue को बाईं ओर ले जाते हैं, तो उस बदलाव को हर project में दोहराने के बजाय preset में सहेज लें।
-- **Focus किए गए क्षेत्र को हाइलाइट करें।** Settings में **Highlight focused regions** (डिफ़ॉल्ट रूप से चालू) workbench के उस हिस्से को रेखांकित करता है जिस पर keyboard shortcuts काम करेंगे। Project खुलने पर center focus में रहता है, जब तक आप कहीं और क्लिक न करें या focus न ले जाएँ, और जब कोई focus की गई विंडो dock या बंद होती है, तो center फिर से focus ले लेता है।
+- **Focus किए गए क्षेत्र को हाइलाइट करें।** Preferences में **Highlight focused regions** (डिफ़ॉल्ट रूप से चालू) workbench के उस हिस्से को रेखांकित करता है जिस पर keyboard shortcuts काम करेंगे। Project खुलने पर center focus में रहता है, जब तक आप कहीं और क्लिक न करें या focus न ले जाएँ, और जब कोई focus की गई विंडो dock या बंद होती है, तो center फिर से focus ले लेता है।

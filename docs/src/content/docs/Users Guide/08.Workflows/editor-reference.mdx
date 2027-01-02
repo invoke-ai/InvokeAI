@@ -15,7 +15,7 @@ This page describes working in the workflow editor in detail. For an introductio
 
 ### Adding and connecting nodes
 
-To add a node, press **Shift+A** or **Space** in the editor, or click **+** (**Add node**) in the editor's header. Type to search: every word you type must appear in the node's name, type, tags or category. Nodes are grouped by category, each with a short description and the node pack it comes from; nodes still in development are marked with a hammer icon (*Beta*). Click a node to add it near the middle of the view.
+To add a node, press **Shift+A** in the editor, or click **+** (**Add node**) in the editor's header. Type to search: every word you type must appear in the node's name, type, tags or category. Nodes are grouped by category, each with a short description and the node pack it comes from; nodes still in development are marked with a hammer icon (*Beta*). Click a node to add it near the middle of the view.
 
 <Image src={nodePicker} alt="The node picker searching for &quot;compositor&quot;, showing the Image Compositor node in the Image category." width={420} />
 
@@ -51,7 +51,7 @@ Each field row shows its actions when you point at it or move keyboard focus int
 
 Selecting a node highlights its own connections and dims the others; with nothing selected, every connection looks the same. With the minimap on, nodes that cannot run or that failed show red on it and the running node shows in the accent colour.
 
-After a run, **Latest output** on an image node shows its result. A node whose type this installation does not have, usually from a node pack that is not installed, says so; select it for **Open Nodes Manager**, where you can install the pack (administrators only on a multi-user installation; others are asked to contact one).
+After a run, **Latest output** on an image node shows its result. A node whose type this installation does not have, usually from a node pack that is not installed, says so; select it for **Open Nodes**, where you can install the pack (administrators only on a multi-user installation; others are asked to contact one).
 
 When the workflow cannot run, hovering or clicking **Invoke** lists why. Problems with a node, such as a missing required input, name the node and input, and choosing one selects that node and zooms the editor to it.
 
@@ -118,13 +118,14 @@ The community has written many more nodes, from image effects to prompt tools. T
 
 ## Keyboard shortcuts
 
-With focus in the workflow graph editor or the left Workflow panel, press **Shift+Z** to move focus to the other view. To change the shortcut, find **Switch workflow view** in **Settings → Hotkeys**.
+With focus in the workflow graph editor or the left Workflow panel, press **Shift+Z** to move focus to the other view. To change the shortcut, find **Switch workflow view** in **Preferences → Keyboard shortcuts**.
 
 The shortcuts below work while the workflow editor has focus. On macOS, use **Cmd** in place of **Ctrl**.
 
 | Shortcut | Action |
 |---|---|
-| **Shift+A** or **Space** | Add a node |
+| **Shift+A** | Add a node |
+| **H** / **M** / **L** / **E** | Switch to the pan, box select, lasso or eraser tool |
 | **Ctrl+C** / **Ctrl+V** | Copy / paste nodes, with the connections between them |
 | **Ctrl+Shift+V** | Paste nodes, keeping the connections that fed them from the rest of the graph |
 | **Ctrl+D** | Duplicate the selected nodes |
@@ -132,8 +133,9 @@ The shortcuts below work while the workflow editor has focus. On macOS, use **Cm
 | **Delete** / **Backspace** | Delete the selected nodes |
 | **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo |
 | **Ctrl+0** | Fit the whole workflow into view, as **Fit view** does |
-| **M** | Show or hide the minimap |
+| **Shift+M** | Show or hide the minimap |
 | **Shift**-drag | Box-select nodes |
+| Hold **Space** and drag | Pan the view with any tool, over nodes too |
 | Middle- or right-drag | Pan the view while the box select, lasso or eraser tool is active (with the pan tool, drag empty space) |
 | Hold **Ctrl** while dragging | Snap to the grid |
 | **Ctrl+Enter** | Invoke |

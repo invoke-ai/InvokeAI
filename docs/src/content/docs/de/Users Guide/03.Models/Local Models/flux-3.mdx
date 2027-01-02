@@ -22,7 +22,7 @@ Die Variante wird bei der Installation erkannt. Ein neues FLUX.3-Modell startet 
 
 Beide Checkpoints werden unter der **FLUX Kommunity License v1.0** veröffentlicht: nicht kommerzielle Nutzung oder kommerzielle Nutzung
 für Unternehmen mit weniger als 5 Mio. US$ Jahresumsatz. Die Repositorys von Black Forest Labs sind zugangsbeschränkt: Akzeptieren Sie die Lizenz auf
-der HuggingFace-Seite des Modells. Repository-Installationen verwenden ein HuggingFace-Token unter **API Keys** im Model Manager. Für die zugangsbeschränkten
+der HuggingFace-Seite des Modells. Repository-Installationen verwenden ein HuggingFace-Token unter **API Keys** auf der Seite Models. Für die zugangsbeschränkten
 NVFP4-Starterdateien von Comfy-Org ist die unten gezeigte passende `remote_api_tokens`-Regel erforderlich. Die GGUF-Kopien sind nicht zugangsbeschränkt,
 aber es gilt dieselbe Lizenz.
 
@@ -77,7 +77,7 @@ mit aktivierten Schaltern mit bf16-Bildern verglichen, die mit demselben Encoder
 
 ## Installation
 
-Das Bundle **FLUX.3** im Model Manager installiert den GGUF-Q4_K_M-Transformer, den Qwen3-VL-4B-Encoder
+Das Bundle **FLUX.3** auf der Seite Models installiert den GGUF-Q4_K_M-Transformer, den Qwen3-VL-4B-Encoder
 und das FLUX.2-VAE. Keines davon ist zugangsbeschränkt.
 
 FLUX.3 benötigt drei Komponenten:
@@ -108,7 +108,7 @@ Die Klein-Datei wurde vollständig geladen, die Klein-Base-Datei anhand ihres He
 - Klein: `https://huggingface.co/black-forest-labs/flux-3-image-klein/resolve/337337621b8526e120f2275d250242f4a6bedd75/variants/fp8r/model.safetensors`
 - Klein Base: `https://huggingface.co/black-forest-labs/flux-3-image-klein-base/resolve/3f7fa5ee22ca1d5a5cc095ac7cc96e6a173b4c86/variants/fp8r/model.safetensors`
 
-Beide Dateien sind zugangsbeschränkt. Melden Sie sich bei Hugging Face an, laden Sie die gewünschte Datei herunter und installieren Sie sie anschließend im Model Manager von der Festplatte.
+Beide Dateien sind zugangsbeschränkt. Melden Sie sich bei Hugging Face an, laden Sie die gewünschte Datei herunter und installieren Sie sie anschließend auf der Seite Models von der Festplatte.
 
 Die Comfy-Org-NVFP4-Startermodelle verwenden eine zugangsbeschränkte Datei-URL. Fügen Sie eine passende `remote_api_tokens`-Regel in `invokeai.yaml` ein
 und starten Sie InvokeAI anschließend neu. Das Token unter **API Keys** wird für Repository-Installationen verwendet. Diese Regel beschränkt den Zugriff auf
@@ -168,7 +168,7 @@ braucht. Das Kacheln hält den Speicherbedarf begrenzt, verändert die Bearbeitu
 ## LoRAs
 
 FLUX.3-LoRAs werden wie alle anderen installiert und erscheinen unter **Concepts** im Panel Generate. Installieren Sie die
-`.safetensors`-Datei der LoRA, zum Beispiel indem Sie ihre Download-URL in den Model Manager einfügen, oder einen
+`.safetensors`-Datei der LoRA, zum Beispiel indem Sie ihre Download-URL auf der Seite Models einfügen, oder einen
 [Diffusers-LoRA-Ordner](/users-guide/models/model-format-support/#loras-and-adapters). Eine LoRA kann die Schichten des Transformers auf zwei Arten benennen:
 
 - mit den Modulnamen von diffusers: unter `transformer.`, wie die Trainer von diffusers und SimpleTuner die LoRA einer Pipeline speichern;
@@ -212,7 +212,7 @@ sind auf Klein Base trainiert. Wie gut eine LoRA bei der Schrittzahl von Klein s
   Sprung verrechnet. InvokeAI lädt eine solche LoRA ohne sie und weist im Log darauf hin. Verwenden Sie sie auf Klein Base mit CFG Scale `1.0` und
   4 bis 8 Schritten; die Ergebnisse weichen von denen des eigenen Samplers von PDD ab.
 - LoRAs, die mit einer früheren Version von InvokeAI installiert wurden, wurden als FLUX.1-LoRAs oder als unbekannte Modelle registriert. Wählen Sie eine
-  im Model Manager aus und verwenden Sie **Re-identify model**, um sie als FLUX.3-LoRA zu registrieren.
+  auf der Seite Models aus und verwenden Sie **Re-identify model**, um sie als FLUX.3-LoRA zu registrieren.
 
 ## Canvas
 
@@ -317,7 +317,7 @@ geladen wird.
 
 Die beiden Einzeldateien von ComfyUI dienen auch als Qwen3.5-9B-Encoder, daher listet die Encoder-Auswahl von MOSS-Image sie auf. MOSS-Image
 wurde mit dem Standard-Encoder trainiert, verwenden Sie dafür also die MOSS-Image-Encoder-Datei von Comfy-Org. Eine Upsampler-Datei, die als
-Qwen3.5 Encoder installiert ist, dient auch als Text LLM, sobald sie erneut identifiziert wurde (**Re-identify** im Model Manager).
+Qwen3.5 Encoder installiert ist, dient auch als Text LLM, sobald sie erneut identifiziert wurde (**Re-identify** auf der Seite Models).
 
 ## Prompt-Upsampler bei der Generierung
 

@@ -10,17 +10,17 @@ import { Steps } from '@astrojs/starlight/components';
 import Callout from '@components/annotated/Callout.astro';
 import IntermediatesSettingsSketch from '@components/annotated/IntermediatesSettingsSketch.astro';
 
-La generación deja atrás imágenes y videos temporales: composiciones del lienzo, vistas previas de filtros, candidatos en preparación y otros archivos que nunca llegaron a la galería. Estos **intermedios** ocupan espacio en disco. **Settings › Intermediates** muestra cuánto espacio podría recuperar cada proyecto y elimina solo lo que ya nada necesita.
+La generación deja atrás imágenes y videos temporales: composiciones del lienzo, vistas previas de filtros, candidatos en preparación y otros archivos que nunca llegaron a la galería. Estos **intermedios** ocupan espacio en disco. **Preferences › Intermediates** muestra cuánto espacio podría recuperar cada proyecto y elimina solo lo que ya nada necesita.
 
-Ábrelo desde Settings, o desde:
+Ábrelo desde Preferences, o desde:
 
 - el menú de acciones de un proyecto: **Delete intermediates…** abre la sección filtrada por ese proyecto. Quita la etiqueta del proyecto (**Show all projects**) para ver los demás;
-- **Data & workspace** en Settings: **Manage intermediates…**;
+- **Data & workspace** en Preferences: **Manage intermediates…**;
 - la página Users (administradores): el botón del pincel en la fila de una cuenta abre la sección en esa cuenta.
 
 ## La sección Intermediates
 
-<IntermediatesSettingsSketch label="Boceto de Settings, sección Intermediates: un encabezado con un botón Refresh, un campo de búsqueda y un filtro de cuenta, una barra de selección total con un botón Delete, y una fila por proyecto con los recuentos Used y Unused. Las anotaciones numeradas marcan los controles descritos a continuación.">
+<IntermediatesSettingsSketch label="Boceto de Preferences, sección Intermediates: un encabezado con un botón Refresh, un campo de búsqueda y un filtro de cuenta, una barra de selección total con un botón Delete, y una fila por proyecto con los recuentos Used y Unused. Las anotaciones numeradas marcan los controles descritos a continuación.">
   <Callout x={91.25} y={15.25} labelSide="left" label="Refresh">Vuelve a cargar los recuentos y detecta una eliminación que está en curso pero no se muestra, por ejemplo una iniciada en otra pestaña.</Callout>
   <Callout x={68.75} y={20} labelSide="left" label="Búsqueda">Filtra las filas por nombre de proyecto. Los administradores también pueden buscar nombres y correos electrónicos de cuentas.</Callout>
   <Callout x={82.8} y={19} labelSide="top" label="Filtro de cuenta">Solo para administradores. La sección empieza en tu propia cuenta; quita el filtro (**Show everyone**) para ver todas las cuentas, y **My account** vuelve a la tuya.</Callout>
@@ -38,7 +38,7 @@ Las filas se ordenan por tamaño recuperable, 50 por página. Los tamaños se mi
 
 <Steps>
 
-1. Abre **Settings › Intermediates**.
+1. Abre **Preferences › Intermediates**.
 
 2. Marca los proyectos que quieras limpiar, o **Select all**.
 

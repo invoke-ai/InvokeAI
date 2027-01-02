@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#16181d" />
+    <meta name="theme-color" content="#191919" />
     <title>Invoke Workbench</title>
     <link rel="icon" href="./invoke-icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -12,13 +12,13 @@
       (function () {
         try {
           var themeColorSchemes = {
+            studio: 'dark',
             classic: 'dark',
             forest: 'dark',
             light: 'light',
             mono: 'dark',
             osakaJade: 'dark',
             ultradark: 'dark',
-            catppuccinMocha: 'dark',
           };
           var id = localStorage.getItem('invokeai:v7:webv2:theme');
           if (!id) {

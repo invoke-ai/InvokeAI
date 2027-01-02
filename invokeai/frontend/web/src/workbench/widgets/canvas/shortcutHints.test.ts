@@ -129,6 +129,7 @@ describe('Canvas gesture guidance', () => {
   it('teaches the brush line, the frame and move gestures, and the C hold and tap', () => {
     const brush = hintLabels(state);
     expect(brush).toContain('workbench.shortcuts.actions.straightLine');
+    expect(brush).toContain('workbench.shortcuts.actions.paintOpacity');
     const bbox = hintLabels({ ...state, activeTool: 'bbox' });
     expect(bbox.slice(0, 2)).toEqual([
       'workbench.shortcuts.actions.moveFrame',

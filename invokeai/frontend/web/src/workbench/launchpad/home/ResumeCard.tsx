@@ -72,7 +72,7 @@ export const ResumeCard = ({
         />
       ) : null}
       <Flex align="center" flexShrink={0} p="1.5" pointerEvents="none" w={COVER_WIDTH}>
-        <Box overflow="hidden" rounded="md" w="full">
+        <Box overflow="hidden" rounded="sm" w="full">
           <ProjectCover coverUrl={summary.coverUrl} />
         </Box>
       </Flex>

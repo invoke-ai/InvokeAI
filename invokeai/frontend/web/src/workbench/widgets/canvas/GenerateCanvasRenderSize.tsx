@@ -1,19 +1,25 @@
 /** Canvas render size: frame, model-optimal or custom, with the result resized back to the frame. */
 
-import type { NumberInput as ChakraNumberInput, SelectValueChangeDetails } from '@chakra-ui/react';
+import type { SelectValueChangeDetails } from '@chakra-ui/react';
 import type { CanvasScaleMethod, CanvasScalingSettings, PidMode } from '@features/generation/contracts';
 import type { CanvasRenderSizeProps } from '@features/generation/react';
 import type { Project } from '@workbench/projectContracts';
 
-import { Box, createListCollection, HStack, NumberInput, Stack, Text } from '@chakra-ui/react';
+import { Box, createListCollection, Stack, Text } from '@chakra-ui/react';
 import { resolveCanvasProcessingSize } from '@features/generation/canvasProcessingSize';
-import { clampDimension, getGenerationDimensions, isGenerateModelConfig } from '@features/generation/settings';
+import {
+  clampDimension,
+  getDimensionSliderMax,
+  getGenerationDimensions,
+  isGenerateModelConfig,
+} from '@features/generation/settings';
 import {
   getArchitectureCapabilitiesSnapshot,
   subscribeArchitectureCapabilities,
 } from '@features/models/architecturesStore';
 import { useExternalStoreSelector } from '@platform/state/selectors';
 import { Field, Select, Tooltip } from '@platform/ui';
+import { ScrubberField } from '@platform/ui/ScrubberField';
 import {
   CANVAS_SCALE_METHODS,
   CANVAS_SCALING_KEYS,
@@ -26,7 +32,6 @@ import { useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const SELECT_POSITIONING = { placement: 'bottom-start', sameWidth: true } as const;
-const SIDE_INPUT_CSS = { flex: '1', minW: '0' } as const;
 
 const selectScaling = (project: Project): CanvasScalingSettings =>
   readCanvasScaling(getProjectWidgetValues(project, 'canvas'));
@@ -131,50 +136,38 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
     [dimensions.grid, dimensions.max]
   );
   const { lockedRatio } = context;
-  // Typing needs the raw digits to land; the size snaps to the grid on commit (Enter / blur), and the compiler clamps
-  // whatever is persisted meanwhile. A locked ratio derives the other side as the frame's own width and height do:
-  // unsnapped while typing, both sides snapped on commit.
-  const sideHandlers = useCallback(
-    (key: typeof CANVAS_SCALING_KEYS.height | typeof CANVAS_SCALING_KEYS.width) => {
-      const sidePatch = (value: number, shouldSnap: boolean): Record<string, number> => {
-        const side = shouldSnap ? snap(value) : value;
-        if (lockedRatio === null) {
-          return { [key]: side };
-        }
-        const other = key === CANVAS_SCALING_KEYS.width ? side / lockedRatio : side * lockedRatio;
-        const otherKey = key === CANVAS_SCALING_KEYS.width ? CANVAS_SCALING_KEYS.height : CANVAS_SCALING_KEYS.width;
-        return { [key]: side, [otherKey]: shouldSnap ? snap(other) : Math.round(other) };
-      };
-      return {
-        onValueChange: ({ valueAsNumber }: ChakraNumberInput.ValueChangeDetails) => {
-          if (Number.isFinite(valueAsNumber)) {
-            patch(sidePatch(valueAsNumber, false));
-          }
-        },
-        onValueCommit: ({ valueAsNumber }: ChakraNumberInput.ValueChangeDetails) => {
-          if (Number.isFinite(valueAsNumber)) {
-            patch(sidePatch(valueAsNumber, true));
-          }
-        },
-      };
+  // A locked ratio derives the other side from the snapped one, as the frame's own width and height do.
+  const handleWidthChange = useCallback(
+    (value: number) => {
+      const width = snap(value);
+      patch({
+        [CANVAS_SCALING_KEYS.width]: width,
+        ...(lockedRatio === null ? {} : { [CANVAS_SCALING_KEYS.height]: snap(width / lockedRatio) }),
+      });
     },
     [lockedRatio, patch, snap]
   );
-  const widthHandlers = useMemo(() => sideHandlers(CANVAS_SCALING_KEYS.width), [sideHandlers]);
-  const heightHandlers = useMemo(() => sideHandlers(CANVAS_SCALING_KEYS.height), [sideHandlers]);
+  const handleHeightChange = useCallback(
+    (value: number) => {
+      const height = snap(value);
+      patch({
+        [CANVAS_SCALING_KEYS.height]: height,
+        ...(lockedRatio === null ? {} : { [CANVAS_SCALING_KEYS.width]: snap(height * lockedRatio) }),
+      });
+    },
+    [lockedRatio, patch, snap]
+  );
 
-  const sideInput = (label: string, value: number, handlers: ReturnType<typeof sideHandlers>) => (
-    <NumberInput.Root
-      css={SIDE_INPUT_CSS}
-      max={dimensions.max}
+  const sideField = (label: string, value: number, onChange: (value: number) => void) => (
+    <ScrubberField
+      inputMax={dimensions.max}
+      label={label}
+      max={getDimensionSliderMax(dimensions)}
       min={dimensions.min}
       step={dimensions.grid}
-      value={String(value)}
-      {...handlers}
-    >
-      <NumberInput.Control />
-      <NumberInput.Input aria-label={label} />
-    </NumberInput.Root>
+      value={value}
+      onChange={onChange}
+    />
   );
 
   const label = t('widgets.generate.renderSize.label');
@@ -183,7 +176,7 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
   const triggerProps = useMemo(() => ({ 'aria-describedby': descriptionId }), [descriptionId]);
   const description = t('widgets.generate.renderSize.description');
   const controls = (
-    <Stack gap="1.5" minW="0">
+    <Stack gap="2" minW="0">
       {/* The legacy name for this setting lives in the tooltip, so people who knew it can still find it. */}
       <Tooltip content={description} placement="top">
         <Box minW="0">
@@ -203,13 +196,14 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
         </Box>
       </Tooltip>
       {scaling.method === 'manual' ? (
-        <HStack gap="1" minW="0">
-          {sideInput(t('widgets.generate.renderSize.width'), scaling.width ?? context.bbox.width, widthHandlers)}
-          <Text aria-hidden color="fg.muted" flexShrink="0" fontSize="xs">
-            ×
-          </Text>
-          {sideInput(t('widgets.generate.renderSize.height'), scaling.height ?? context.bbox.height, heightHandlers)}
-        </HStack>
+        <>
+          {sideField(t('widgets.generate.renderSize.width'), scaling.width ?? context.bbox.width, handleWidthChange)}
+          {sideField(
+            t('widgets.generate.renderSize.height'),
+            scaling.height ?? context.bbox.height,
+            handleHeightChange
+          )}
+        </>
       ) : null}
     </Stack>
   );

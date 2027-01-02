@@ -27,7 +27,7 @@ megapixels) के क्षेत्रफल तक। बड़ी इमे�
 
 ## लाइसेंस
 
-Krea-2 Turbo और Raw, **Krea 2 Community License** के तहत जारी किए गए हैं। Model और उसकी इमेज का व्यावसायिक उपयोग केवल उन कंपनियों के लिए अनुमत है जिनकी सालाना आय $1M से कम है; उससे ऊपर, Enterprise लाइसेंस चाहिए। दोबारा वितरित की गई कॉपियों को model के नाम में "Krea" जोड़ना होगा। पूरी Diffusers repositories gated हैं: model के HuggingFace पेज पर लाइसेंस स्वीकार करें और Model Manager में **API Keys** के तहत अपना HuggingFace token जोड़ें। Quantized GGUF, NVFP4, fp8 और int8 कॉपियाँ gated नहीं हैं, लेकिन उन पर भी यही लाइसेंस लागू होता है।
+Krea-2 Turbo और Raw, **Krea 2 Community License** के तहत जारी किए गए हैं। Model और उसकी इमेज का व्यावसायिक उपयोग केवल उन कंपनियों के लिए अनुमत है जिनकी सालाना आय $1M से कम है; उससे ऊपर, Enterprise लाइसेंस चाहिए। दोबारा वितरित की गई कॉपियों को model के नाम में "Krea" जोड़ना होगा। पूरी Diffusers repositories gated हैं: model के HuggingFace पेज पर लाइसेंस स्वीकार करें और Models पेज पर **API Keys** के तहत अपना HuggingFace token जोड़ें। Quantized GGUF, NVFP4, fp8 और int8 कॉपियाँ gated नहीं हैं, लेकिन उन पर भी यही लाइसेंस लागू होता है।
 
 यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले उसके HuggingFace पेज पर पूरा लाइसेंस पढ़ें।
 
@@ -55,7 +55,7 @@ Qwen3-VL encoder और छोटा VAE इन साइज़ के ऊपर
 
 ## इंस्टॉल करना
 
-सबसे आसान तरीका Model Manager में **Krea 2** bundle है। यह Krea-2 Turbo और Raw को
+सबसे आसान तरीका Models पेज पर **Krea 2** bundle है। यह Krea-2 Turbo और Raw को
 Diffusers pipelines के रूप में, Turbo GGUF Q4_K_M, GGUF Q8_0 और NVFP4 transformers, और उन transformers को चाहिए standalone Qwen-Image
 VAE और Qwen3-VL 4B encoder इंस्टॉल करता है। Raw single-file builds अलग-अलग starter models हैं।
 
@@ -105,7 +105,7 @@ encoder से काफ़ी मिलती हैं; बचा हुआ �
   [edit LoRAs](#edit-loras-and-reference-images) की reference इमेज पढ़ता है। **Vision Tower** slot केवल तब दिखता है जब GGUF 4B encoder
   चुना हो, और किसी दूसरे encoder के बगल में tower अस्वीकार कर दिया जाता है: उनके पास अपना होता है। Tower के बिना, GGUF
   encoder को reference इमेज जुड़ी होने पर अस्वीकार कर दिया जाता है। 8B encoder का tower, Krea-2 में फ़िट नहीं होता। Tower, encoder के device पर चलता है, इसलिए जब
-  Model Manager में encoder को CPU Only पर सेट किया गया हो, तो tower को भी CPU Only पर सेट करें।
+  Models पेज पर encoder को CPU Only पर सेट किया गया हो, तो tower को भी CPU Only पर सेट करें।
   [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/#reference-images) अपने references
   8B वाले tower से पढ़ता है।
 - ComfyUI-GGUF की `Q8_CR` और `Q4_CR` encoder फ़ाइलें इंस्टॉल के समय अस्वीकार कर दी जाती हैं; उनसे केवल transformer लोड होता है।
@@ -315,7 +315,7 @@ Krea-2 Control LoRA किसी control इमेज, जैसे depth map, �
 करता है। यह एक single `.safetensors` फ़ाइल है जिसे
 [Krea-2-controlnet](https://github.com/Tanmaypatil123/Krea-2-controlnet) से train किया गया है; public वाला
 [Patil/Krea-2-depth-controlnet](https://huggingface.co/Patil/Krea-2-depth-controlnet)
-(`depth-control-lora.safetensors`) है। यह starter model नहीं है: इसे Model Manager से फ़ाइल का URL
+(`depth-control-lora.safetensors`) है। यह starter model नहीं है: इसे Models पेज से फ़ाइल का URL
 पेस्ट करके इंस्टॉल करें,
 `https://huggingface.co/Patil/Krea-2-depth-controlnet/resolve/main/depth-control-lora.safetensors`। यह Krea-2 के लिए एक
 **Control LoRA** के रूप में इंस्टॉल होता है, और ऐसा फ़ाइल नाम जो उसका control type (`depth`, ...) बताता है, उसकी डिफ़ॉल्ट सेटिंग्स में

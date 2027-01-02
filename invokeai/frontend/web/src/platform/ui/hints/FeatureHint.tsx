@@ -1,42 +1,82 @@
-import type { HTMLAttributes, PointerEvent, ReactElement, ReactNode, SyntheticEvent } from 'react';
+import type { FocusEvent, HTMLAttributes, MouseEvent, ReactNode, SyntheticEvent } from 'react';
 
-import {
-  HoverCard,
-  HStack,
-  Icon,
-  Link,
-  mergeProps,
-  Portal,
-  Separator,
-  Spacer,
-  Stack,
-  Text,
-  useHoverCardContext,
-} from '@chakra-ui/react';
+import { chakra, HStack, Icon, Link, Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button } from '@platform/ui/Button';
-import { ExternalLinkIcon } from 'lucide-react';
-import { cloneElement, createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { PopoverContent, PopoverTitle } from '@platform/ui/Popover';
+import { CircleHelpIcon, ExternalLinkIcon } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import {
-  createGraceCorridor,
-  findScrollingPanel,
-  getHintAnchorRect,
-  HINT_GUTTER_PX,
-  HINT_VIEWPORT_PADDING_PX,
-} from './hintGeometry';
-import { DEFAULT_HINT_PLACEMENT, getFeatureHint, type FeatureHintId } from './hintRegistry';
+import { getFeatureHint, type FeatureHintId } from './hintRegistry';
 import { useFeatureHints } from './hintsContext';
 
-type HintPositioning = NonNullable<HoverCard.RootProps['positioning']>;
+/**
+ * Marks the field a hint explains: hovering it reveals the hint's button, and its keyboard trigger mounts at its end,
+ * positioned in it so that it scrolls with the field.
+ */
+export const FEATURE_HINT_FIELD_PROPS = { 'data-feature-hint-field': '', position: 'relative' } as const;
 
-/** Long enough that hints stay out of the way while a user works a panel. */
-const OPEN_DELAY = 600;
-const CLOSE_DELAY = 300;
-/** How long the corridor waits for progress toward the card; resting on the way, or on the field's control, ends it. */
-const CORRIDOR_GRACE_MS = 1000;
-const HINT_TRIGGER_SELECTOR = '[data-scope="hover-card"][data-part="trigger"]';
+/** Marks a child of the field whose own controls come after the keyboard trigger. */
+export const FEATURE_HINT_FIELD_BODY_PROPS = { 'data-feature-hint-body': '' } as const;
+
+const HINT_GUTTER_PX = 8;
+const HINT_VIEWPORT_PADDING_PX = 8;
+// Starts the card this far before the button, so the arrow, kept clear of the card's corner, points at its centre.
+const ARROW_ALIGNMENT_PX = 12;
+
+const HINT_POSITIONING = {
+  flip: ['bottom-start'],
+  gutter: HINT_GUTTER_PX,
+  hideWhenDetached: true,
+  overflowPadding: HINT_VIEWPORT_PADDING_PX,
+  placement: 'top-start',
+  shift: -ARROW_ALIGNMENT_PX,
+} satisfies Popover.RootProps['positioning'];
+
+/** The hint's line in a flex row: give it the label's font there, so the button centres on the label's capitals. */
+export const FEATURE_HINT_ANCHOR_SELECTOR = '[data-feature-hint-anchor]';
+
+// Zero-size and positioned, so the button hangs off the end of the text without taking space or being clipped by it.
+const ANCHOR_CSS = {
+  display: 'inline-block',
+  h: '0',
+  position: 'relative',
+  // Half the capital height above the baseline: the middle of the label's letters, not of its line box.
+  verticalAlign: '0.5cap',
+  w: '0',
+} as const;
+
+const HINT_CARD_CSS = { '--popover-size': '18rem' } as const;
+
+const REVEALED = { opacity: 1, pointerEvents: 'auto' } as const;
+
+const BUTTON_CSS = {
+  alignItems: 'center',
+  boxSize: '4',
+  color: 'fg.subtle',
+  cursor: 'default',
+  display: 'flex',
+  justifyContent: 'center',
+  ms: '0.5',
+  opacity: 0,
+  pointerEvents: 'none',
+  position: 'absolute',
+  rounded: 'full',
+  transform: 'translateY(-50%)',
+  transitionDuration: 'faster',
+  transitionProperty: 'opacity',
+  _hover: { color: 'fg' },
+  '&[data-state="open"]': { ...REVEALED, color: 'fg' },
+  // Set while the keyboard trigger has visible focus, which this button shows for it.
+  '&[data-focus-visible]': { ...REVEALED, color: 'fg' },
+  focusRingOffset: '0px',
+  focusVisibleRing: 'outside',
+  // Only while the nearest marked field is hovered: an enclosing field's hover does not reveal a nested field's hint.
+  '[data-feature-hint-field]:hover &:not([data-feature-hint-field]:not(:hover) *)': REVEALED,
+  '@media (hover: none)': REVEALED,
+} as const;
 
 const readParagraphs = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
@@ -44,41 +84,36 @@ const readParagraphs = (value: unknown): string[] =>
 const HintCard = ({ hint, onDisable }: { hint: FeatureHintId; onDisable: (() => void) | null }) => {
   const { t } = useTranslation();
   const { href } = getFeatureHint(hint);
-  const heading = t(`hints.${hint}.heading`);
   const paragraphs = readParagraphs(t(`hints.${hint}.paragraphs`, { returnObjects: true }));
 
   return (
-    <Stack gap="1.5">
+    <Stack gap="2">
       <Stack gap="1">
-        <Text fontSize="md" fontWeight="800" lineHeight="1rem">
-          {heading}
-        </Text>
-        <Stack gap="1.5">
-          {paragraphs.map((paragraph) => (
-            <Text key={paragraph} color="fg.muted" fontSize="md" lineHeight="1.45">
-              {paragraph}
-            </Text>
-          ))}
-        </Stack>
+        <PopoverTitle>{t(`hints.${hint}.heading`)}</PopoverTitle>
+        <Popover.Description asChild>
+          <Stack gap="1.5">
+            {paragraphs.map((paragraph) => (
+              <Text key={paragraph} color="fg.muted" fontSize="md" lineHeight="1.45" textWrap="pretty">
+                {paragraph}
+              </Text>
+            ))}
+          </Stack>
+        </Popover.Description>
       </Stack>
       {(onDisable || href) && (
-        <>
-          <Separator />
-          <HStack gap="2" minH="4">
-            {onDisable && (
-              <Button size="xs" variant="outline" onClick={onDisable}>
-                {t('common.dontShowMeThese')}
-              </Button>
-            )}
-            <Spacer />
-            {href && (
-              <Link fontSize="xs" gap="1" href={href} rel="noreferrer" target="_blank">
-                {t('common.learnMore')}
-                <Icon as={ExternalLinkIcon} boxSize="3" />
-              </Link>
-            )}
-          </HStack>
-        </>
+        <HStack gap="2" minH="4">
+          {href && (
+            <Link fontSize="xs" gap="1" href={href} rel="noreferrer" target="_blank">
+              {t('common.learnMore')}
+              <Icon as={ExternalLinkIcon} boxSize="3" />
+            </Link>
+          )}
+          {onDisable && (
+            <Button color="fg.muted" ms="auto" size="xs" variant="ghost" onClick={onDisable}>
+              {t('common.dontShowMeThese')}
+            </Button>
+          )}
+        </HStack>
       )}
     </Stack>
   );
@@ -86,230 +121,220 @@ const HintCard = ({ hint, onDisable }: { hint: FeatureHintId; onDisable: (() => 
 
 const stopPropagation = (event: SyntheticEvent) => event.stopPropagation();
 
+/** Ends React's bubbling only: `stopPropagation` would also end the native event, which app hotkeys wait for on window. */
+const hideFromReactAncestors = (event: SyntheticEvent) => {
+  event.isPropagationStopped = () => true;
+};
+
 /**
- * The card portals out but stays inside its label in the React tree; stop its events bubbling into the label's
- * ancestors (Select, ScrubberField, app hotkeys). Release events pass so document-tracked drags still end.
+ * The card and the keyboard trigger portal out but stay inside the label in the React tree; keep their events from the
+ * label's ancestors (Select, ScrubberField). Release events pass so document-tracked drags still end.
  */
-const CARD_EVENT_BOUNDARY = {
-  onBlur: stopPropagation,
-  onClick: stopPropagation,
-  onContextMenu: stopPropagation,
+const PORTAL_EVENT_BOUNDARY = {
+  onBlur: hideFromReactAncestors,
+  onClick: hideFromReactAncestors,
+  onContextMenu: hideFromReactAncestors,
+  onDoubleClick: hideFromReactAncestors,
+  onFocus: hideFromReactAncestors,
+  onKeyDown: hideFromReactAncestors,
+  onMouseDown: hideFromReactAncestors,
+  onPointerDown: hideFromReactAncestors,
+} satisfies HTMLAttributes<HTMLElement>;
+
+/** The Escape that closes the card is spent on it: no hotkey or canvas gesture on window sees it. */
+const claimEscape = (event: KeyboardEvent) => event.stopPropagation();
+
+/** Keeps focus where it is and stops the press reaching the label, track, trigger or row the button sits in. */
+const keepPress = (event: MouseEvent) => {
+  event.preventDefault();
+  event.stopPropagation();
+};
+
+const BUTTON_EVENT_BOUNDARY = {
   onDoubleClick: stopPropagation,
-  onFocus: stopPropagation,
-  onKeyDown: stopPropagation,
-  onMouseDown: stopPropagation,
+  onMouseDown: keepPress,
   onPointerDown: stopPropagation,
 } satisfies HTMLAttributes<HTMLElement>;
 
-type ExclusionHandlers = Pick<HTMLAttributes<HTMLElement>, 'onPointerEnter' | 'onPointerLeave'>;
+/** A card opened by its trigger takes focus and gives it back; one opened by the pointer leaves focus where it is. */
+const MOVES_FOCUS = { autoFocus: true, restoreFocus: true } as const;
+const KEEPS_FOCUS = { autoFocus: false, restoreFocus: false } as const;
 
-const ExclusionContext = createContext<ExclusionHandlers | null>(null);
+const TRIGGER_HOST_CSS =
+  'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0';
 
-const ExclusionProvider = ({ children }: { children: ReactNode }) => {
-  const { onPointerEnter, onPointerLeave } = useHoverCardContext().getTriggerProps();
-  const handlers = useMemo<ExclusionHandlers | null>(
-    () =>
-      onPointerEnter && onPointerLeave ? { onPointerEnter: onPointerLeave, onPointerLeave: onPointerEnter } : null,
-    [onPointerEnter, onPointerLeave]
+/** The trigger's portal target; built detached, so the trigger renders in the label's own commit. */
+const createTriggerHost = (): HTMLSpanElement => {
+  const host = document.createElement('span');
+
+  host.style.cssText = TRIGGER_HOST_CSS;
+
+  return host;
+};
+
+let openHintCloser: (() => void) | null = null;
+
+interface HintButtonProps {
+  hint: FeatureHintId;
+  onDisable: (() => void) | null;
+  triggerTabIndex: 0 | -1;
+}
+
+/**
+ * The visible button takes the pointer only and is hidden from assistive technology: it sits inside labels, whose text
+ * names their controls, and inside trigger buttons, where no focusable content may nest. Keyboards and assistive
+ * technology use the visually hidden trigger, which mounts in the field, outside both.
+ */
+const HintButton = ({ hint, onDisable, triggerTabIndex }: HintButtonProps) => {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [openedByTrigger, setOpenedByTrigger] = useState(false);
+  const [isTriggerFocusVisible, setIsTriggerFocusVisible] = useState(false);
+  const [triggerHost] = useState(createTriggerHost);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [close] = useState(() => () => setOpen(false));
+  const button = useRef<HTMLSpanElement>(null);
+  // A press on the button is its own toggle, not an outside press that closes the card first.
+  const [persistentElements] = useState(() => [() => button.current]);
+  const setOpenHint = useCallback(
+    (next: boolean) => {
+      if (next && openHintCloser !== close) {
+        // Synchronously: a card still open would take the new one down with it when its own outside press lands.
+        openHintCloser?.();
+        openHintCloser = close;
+      } else if (!next && openHintCloser === close) {
+        openHintCloser = null;
+      }
+      setOpen(next);
+    },
+    [close]
   );
-  return <ExclusionContext.Provider value={handlers}>{children}</ExclusionContext.Provider>;
-};
-
-/** Pointer only: entering counts as a trigger leave; keyboard focus is unaffected. */
-export const FeatureHintExclusion = ({ children }: { children: ReactElement<HTMLAttributes<HTMLElement>> }) => {
-  const handlers = useContext(ExclusionContext);
-  return handlers ? cloneElement(children, mergeProps(handlers, children.props)) : children;
-};
-
-type Point = { x: number; y: number };
-
-const createHintSession = () => {
-  let card: HTMLElement | null = null;
-  let panel: { panel: HTMLElement | null; trigger: Element } | null = null;
-  let corridor: AbortController | null = null;
-
-  const cancelCorridor = () => corridor?.abort();
-
-  return {
-    cancelCorridor,
-    getAnchorRect: (anchor: unknown) => {
-      if (!(anchor instanceof HTMLElement)) {
-        return null;
+  // Only the trigger opens through the popover; closing keeps how it opened, which decides where focus goes.
+  const handleOpenChange = useCallback(
+    ({ open: next }: { open: boolean }) => {
+      if (next) {
+        setOpenedByTrigger(true);
       }
-
-      if (panel?.trigger !== anchor) {
-        panel = { panel: findScrollingPanel(anchor), trigger: anchor };
+      setOpenHint(next);
+    },
+    [setOpenHint]
+  );
+  const toggle = useCallback(
+    (event: MouseEvent) => {
+      keepPress(event);
+      if (!open) {
+        setOpenedByTrigger(false);
       }
-
-      return getHintAnchorRect(anchor, panel.panel, card);
+      setOpenHint(!open);
     },
-    resetPanel: () => {
-      panel = null;
+    [open, setOpenHint]
+  );
+  const placeTrigger = useCallback(
+    (anchor: HTMLSpanElement) => {
+      const field = anchor.closest('[data-feature-hint-field]');
+
+      field?.insertBefore(triggerHost, field.querySelector(':scope > [data-feature-hint-body]'));
+
+      return () => triggerHost.remove();
     },
-    setCard: (element: HTMLElement | null) => {
-      card = element;
-    },
-    /** Keeps the card open while the pointer nears it within each `CORRIDOR_GRACE_MS`; false without a corridor. */
-    startCorridor: (exit: Point, trigger: HTMLElement, close: () => void): boolean => {
-      cancelCorridor();
-
-      const cardRect = card?.getBoundingClientRect();
-      const isInCorridor = cardRect ? createGraceCorridor(exit, trigger.getBoundingClientRect(), cardRect) : null;
-
-      if (!card || !cardRect || !isInCorridor) {
-        return false;
-      }
-
-      const openCard = card;
-      const session = new AbortController();
-      const listen = { capture: true, signal: session.signal };
-      const giveUp = () => {
-        session.abort();
-        close();
-      };
-      // The arrow lies outside the content rect, so the event target counts as well as the point.
-      const isOverCard = (x: number, y: number, target: EventTarget | null) =>
-        (x >= cardRect.left && x <= cardRect.right && y >= cardRect.top && y <= cardRect.bottom) ||
-        (target instanceof Node && openCard.contains(target));
-      const distanceToCard = (x: number) => Math.min(Math.abs(x - cardRect.left), Math.abs(x - cardRect.right));
-      let closest = distanceToCard(exit.x);
-      let graceTimer = globalThis.setTimeout(giveUp, CORRIDOR_GRACE_MS);
-
-      corridor = session;
-      session.signal.addEventListener('abort', () => globalThis.clearTimeout(graceTimer));
-      document.addEventListener(
-        'pointermove',
-        ({ clientX: x, clientY: y, target }) => {
-          if (!openCard.isConnected || isOverCard(x, y, target)) {
-            session.abort();
-          } else if (!isInCorridor({ x, y })) {
-            giveUp();
-          } else if (distanceToCard(x) < closest) {
-            closest = distanceToCard(x);
-            globalThis.clearTimeout(graceTimer);
-            graceTimer = globalThis.setTimeout(giveUp, CORRIDOR_GRACE_MS);
-          }
-        },
-        listen
-      );
-      // Another hint's label takes over, so only one card is ever open.
-      document.addEventListener(
-        'pointerover',
-        ({ target }) => {
-          const otherTrigger = target instanceof Element ? target.closest(HINT_TRIGGER_SELECTOR) : null;
-
-          if (otherTrigger && otherTrigger !== trigger) {
-            giveUp();
-          }
-        },
-        listen
-      );
-      // The card's rect is fixed for the trip; a scroll moves it.
-      window.addEventListener('scroll', giveUp, listen);
-      window.addEventListener('blur', giveUp, listen);
-      // Not in capture: there, every descendant's pointerleave would pass through.
-      document.documentElement.addEventListener('pointerleave', giveUp, { signal: session.signal });
-
-      return true;
-    },
-  };
-};
-
-type HintCorridor = Pick<ReturnType<typeof createHintSession>, 'cancelCorridor' | 'startCorridor'>;
-
-/** The card opens out of reach of the close delay, so an open card's pointer leave goes to the grace corridor. */
-const HintTrigger = ({ cancelCorridor, children, startCorridor }: HintCorridor & { children: ReactElement }) => {
-  const hoverCard = useHoverCardContext();
-  const triggerProps = hoverCard.getTriggerProps();
-  const { onPointerEnter, onPointerLeave } = triggerProps;
-
-  const handlePointerEnter = (event: PointerEvent<HTMLElement>) => {
-    cancelCorridor();
-    onPointerEnter?.(event);
-  };
-  const handlePointerLeave = (event: PointerEvent<HTMLElement>) => {
-    const close = () => onPointerLeave?.(event);
-    // A held button is a drag, such as a scrubber taking pointer capture, not a trip to the card.
-    const isHeld =
-      hoverCard.open &&
-      event.pointerType !== 'touch' &&
-      event.buttons === 0 &&
-      startCorridor({ x: event.clientX, y: event.clientY }, event.currentTarget, close);
-
-    if (!isHeld) {
-      close();
+    [triggerHost]
+  );
+  const handleTriggerFocus = useCallback((event: FocusEvent<HTMLElement>) => {
+    hideFromReactAncestors(event);
+    setIsTriggerFocusVisible(event.currentTarget.matches(':focus-visible'));
+  }, []);
+  const handleTriggerBlur = useCallback((event: FocusEvent<HTMLElement>) => {
+    hideFromReactAncestors(event);
+    setIsTriggerFocusVisible(false);
+  }, []);
+  const disable = useCallback(() => {
+    if (openedByTrigger) {
+      // Turning hints off removes the card and the trigger; Tab then goes on from the trigger's place in the field.
+      trigger.current?.focus({ preventScroll: true });
     }
-  };
+    onDisable?.();
+  }, [onDisable, openedByTrigger]);
 
-  return cloneElement(
-    children,
-    mergeProps(
-      { ...triggerProps, onPointerEnter: handlePointerEnter, onPointerLeave: handlePointerLeave },
-      children.props as Record<string, unknown>
-    )
+  useMountEffect(() => () => {
+    if (openHintCloser === close) {
+      openHintCloser = null;
+    }
+  });
+
+  return (
+    <Popover.Root
+      lazyMount
+      open={open}
+      persistentElements={persistentElements}
+      positioning={HINT_POSITIONING}
+      unmountOnExit
+      onEscapeKeyDown={claimEscape}
+      onOpenChange={handleOpenChange}
+      {...(openedByTrigger ? MOVES_FOCUS : KEEPS_FOCUS)}
+    >
+      {/* Inline in text; a flex item where the label is one, so the anchor keeps a text baseline to sit on. */}
+      <span ref={placeTrigger} aria-hidden data-feature-hint-anchor="">
+        <chakra.span css={ANCHOR_CSS}>
+          <Popover.Anchor asChild>
+            <chakra.span
+              ref={button}
+              css={BUTTON_CSS}
+              data-feature-hint-button=""
+              data-focus-visible={isTriggerFocusVisible ? '' : undefined}
+              data-state={open ? 'open' : 'closed'}
+              {...BUTTON_EVENT_BOUNDARY}
+              onClick={toggle}
+            >
+              <Icon as={CircleHelpIcon} boxSize="3" />
+            </chakra.span>
+          </Popover.Anchor>
+        </chakra.span>
+      </span>
+      {createPortal(
+        <Popover.Trigger
+          ref={trigger}
+          aria-label={t('common.aboutFeature', { feature: t(`hints.${hint}.heading`) })}
+          tabIndex={triggerTabIndex}
+          {...PORTAL_EVENT_BOUNDARY}
+          onBlur={handleTriggerBlur}
+          onFocus={handleTriggerFocus}
+        />,
+        triggerHost
+      )}
+      <Portal>
+        <Popover.Positioner>
+          <PopoverContent css={HINT_CARD_CSS} data-feature-hint-card="" p="3" {...PORTAL_EVENT_BOUNDARY}>
+            <HintCard hint={hint} onDisable={onDisable && disable} />
+          </PopoverContent>
+        </Popover.Positioner>
+      </Portal>
+    </Popover.Root>
   );
 };
 
 export interface FeatureHintProps {
   hint: FeatureHintId;
-  children: ReactElement;
+  children: ReactNode;
+  /** In a roving-focus widget, 0 only on the item that holds the widget's tab stop. */
+  triggerTabIndex?: 0 | -1;
 }
 
-/** No button roles or tabindex, so labels keep their semantics. */
-export const FeatureHint = ({ children, hint }: FeatureHintProps) => {
+/**
+ * Renders `children` untouched, then a help button that takes no layout space. Its parent must lay the button out right
+ * after `children` without clipping it: inline text, or a flex row without gap in the label's font. A clipping label
+ * goes in `children`.
+ */
+export const FeatureHint = ({ children, hint, triggerTabIndex = 0 }: FeatureHintProps) => {
   const { enabled, onDisable } = useFeatureHints();
-  const [{ cancelCorridor, getAnchorRect, resetPanel, setCard, startCorridor }] = useState(createHintSession);
-  const positioning = useMemo<HintPositioning>(
-    () => ({
-      getAnchorRect,
-      gutter: HINT_GUTTER_PX,
-      overflowPadding: HINT_VIEWPORT_PADDING_PX,
-      placement: getFeatureHint(hint).placement ?? DEFAULT_HINT_PLACEMENT,
-    }),
-    [getAnchorRect, hint]
-  );
-  // The panel around a label can change between openings, never during one.
-  const handleOpenChange = useCallback(
-    ({ open }: { open: boolean }) => {
-      if (open) {
-        resetPanel();
-      } else {
-        cancelCorridor();
-      }
-    },
-    [cancelCorridor, resetPanel]
-  );
-
-  useMountEffect(() => cancelCorridor);
 
   if (!enabled) {
     return children;
   }
 
   return (
-    <HoverCard.Root
-      closeDelay={CLOSE_DELAY}
-      lazyMount
-      openDelay={OPEN_DELAY}
-      positioning={positioning}
-      unmountOnExit
-      onOpenChange={handleOpenChange}
-    >
-      <ExclusionProvider>
-        <HintTrigger cancelCorridor={cancelCorridor} startCorridor={startCorridor}>
-          {children}
-        </HintTrigger>
-      </ExclusionProvider>
-      <Portal>
-        <HoverCard.Positioner>
-          <HoverCard.Content ref={setCard} {...CARD_EVENT_BOUNDARY}>
-            <HoverCard.Arrow>
-              <HoverCard.ArrowTip />
-            </HoverCard.Arrow>
-            <HintCard hint={hint} onDisable={onDisable} />
-          </HoverCard.Content>
-        </HoverCard.Positioner>
-      </Portal>
-    </HoverCard.Root>
+    <>
+      {children}
+      <HintButton hint={hint} triggerTabIndex={triggerTabIndex} onDisable={onDisable} />
+    </>
   );
 };

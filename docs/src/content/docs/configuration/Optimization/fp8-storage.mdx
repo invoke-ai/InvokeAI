@@ -6,7 +6,7 @@ sidebar:
   order: 3
 ---
 
-The Model Manager's per-model **Weight Storage** choice controls which representation is installed when a supported
+The Models page's per-model **Weight Storage** choice controls which representation is installed when a supported
 model loads. It is independent of global compute switches, which choose how eligible installed weights execute.
 **Default** is the normal choice and keeps dense weights dense while preserving supported published quantized weights.
 
@@ -215,7 +215,7 @@ pass. This roughly halves the space those weights take in VRAM and can slow infe
 TI2V-5B's FP16 transformer went from 9.5 to 4.9 GB in VRAM and from 18.4 to 21.4 s per video (512², 20 steps).
 [Low-VRAM mode](/configuration/optimization/low-vram-mode/) can also stream the smaller layers between RAM and VRAM.
 
-In Model Manager, select the model, enable **Legacy FP8 storage** under **Default Settings**, and click **Save Defaults**.
+On the Models page, select the model, enable **Legacy FP8 storage** under **Default Settings**, and click **Save Defaults**.
 The change applies on the next load. If the model is in use, InvokeAI waits for the generation to finish before evicting it.
 
 ### By model

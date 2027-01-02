@@ -30,7 +30,7 @@ Anima, **CircleStone Labs Non-Commercial License** के तहत रिली
 
 ## इंस्टॉल करना
 
-Model Manager के Starter Models से **Anima** bundle इंस्टॉल करें। इसमें ये हैं:
+Models पेज के Starter Models से **Anima** bundle इंस्टॉल करें। इसमें ये हैं:
 
 - **Anima Base 1.0** — main model (single-file checkpoint, ~4.5 GB)
 - **Anima Qwen3 0.6B Text Encoder** (~1.2 GB)
@@ -183,7 +183,7 @@ LuciferTC का **Anima IP-Adapter (Character Reference)** starter model (~500 
 **SigLIP2** इमेज encoder भी इंस्टॉल होता है जिससे यह reference पढ़ता है (google/siglip2-base-patch16-512, ~1.5 GB)। अगर
 adapter कहीं और से आया था, तो Invoke पहली बार reference इस्तेमाल होने पर encoder इंस्टॉल करता है;
 multi-user मोड में सिर्फ़ administrator की जनरेशन ऐसा करती है, और बाकी सभी से इसे
-Model Manager से इंस्टॉल करवाने को कहा जाता है।
+Models पेज से इंस्टॉल करवाने को कहा जाता है।
 
 इसका उपयोग करने के लिए, कोई Anima model चुनें और **Guidance** सेक्शन में एक reference इमेज जोड़ें; पहला इंस्टॉल किया गया
 Anima IP-Adapter उसके लिए चुन लिया जाता है। Reference की row में एक मुख्य control है, **Strength**, 0 से 2 तक
@@ -233,7 +233,7 @@ transformer को किसी इमेज पर condition करते ह�
   हर एक अलग model इस्तेमाल करे। **Model** सूची में control adapters (Sketch, Depth, Scribble,
   Lineart, Pose) होते हैं; Inpainting adapter को control इमेज के बजाय inpaint mask चाहिए, इसलिए वह
   वहाँ नहीं दिया जाता। जो adapter, Invoke द्वारा उसका प्रकार रिकॉर्ड किए जाने से पहले इंस्टॉल हुआ था, वह **Needs re-identify** के निशान वाली
-  disabled प्रविष्टि के रूप में दिखता है। Model Manager में उसका पेज यह समझाता है और **Re-identify model** देता है;
+  disabled प्रविष्टि के रूप में दिखता है। **Models** में उसका पेज यह समझाता है और **Re-identify model** देता है;
   आपकी पुष्टि के बाद, Invoke फ़ाइल को फिर से probe करता है और adapter इस्तेमाल लायक हो जाता है (या छिप जाता है, अगर वह
   Inpainting adapter है)। Re-identify करने से model का custom variant और डिफ़ॉल्ट सेटिंग्स रीसेट हो जाती हैं। जो users
   models मैनेज नहीं कर सकते, उन्हें यह स्पष्टीकरण दिखता है और उनसे किसी administrator से संपर्क करने को कहा जाता है।

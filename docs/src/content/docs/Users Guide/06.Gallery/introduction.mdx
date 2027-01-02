@@ -23,7 +23,7 @@ The **Gallery** holds every image and video you generate or upload. It is organi
 The Gallery has three parts:
 
 * **The header** shows the selected board after *Gallery /*. Click the board name to hide or show the board list. The gear button opens the [Gallery settings](/users-guide/gallery/gallery-reference/#gallery-settings).
-* **The board list** has a search field (**Search or create boards**), a **Filter & sort boards** button, and the boards themselves, grouped under the open project's name, **Library** and, when turned on, **Other projects**, **By Date** and **Archived**. Each group can be collapsed; the project group shows how many boards it has, its Inbox included, the **Library** how many it has besides **Uncategorized**, and **Other projects** how many projects it lists.
+* **The board list** has a search field (**Search or create boards**), a **Filter & sort boards** button, and the boards themselves, grouped under the open project's name, **Library** and, when turned on, **Other projects**, **By date** and **Archived**. Each group can be collapsed; the project group shows how many boards it has, its Inbox included, the **Library** how many it has besides **Uncategorized**, and **Other projects** how many projects it lists.
 * **The media area** shows the contents of the selected board, on two tabs:
   * **Media** — images and videos generated in InvokeAI.
   * **Uploads** — images, videos and audio you have uploaded.
@@ -62,10 +62,10 @@ Typing in **Search or create boards** narrows the list to boards whose names con
 
 The **Filter & sort boards** button beside the search field controls which boards are listed and in what order:
 
-<Image src={boardFilters} alt="The Filter & sort boards menu with Board visibility options (Date boards, Archived boards, Other projects' boards) and Sort by options." width={420} />
+<Image src={boardFilters} alt="The Filter & sort boards menu with Board visibility options (Boards by date, Archived boards, Other projects' boards) and Sort by options." width={420} />
 
 * **Board visibility**
-  * **Date boards** — adds a **By Date** group with one board per day on which you created media. Date boards are read-only views: you cannot upload to them, drop media on them, or rename or delete them.
+  * **Boards by date** — adds a **By date** group with one board per day on which you created media. These boards are read-only views: you cannot upload to them, drop media on them, or rename or delete them.
   * **Archived boards** — adds an **Archived** group listing the boards you have archived.
   * **Other projects' boards** — adds an **Other projects** group with your other projects' boards, grouped by project. They are hidden by default to keep the list focused; the open project's boards are always shown. Click a project's name, or focus it and press **Enter** or **Space**, to collapse or expand that project's boards on their own. While you search the boards, every project with a matching board is shown expanded, and collapsed projects stay collapsed afterwards. You can still drag a board onto a collapsed project's name to move it there.
 * **Sort by** — **Created** (the default) or **Name**, in descending or ascending order. Each project's **Inbox** and the Library's **Uncategorized** always stay at the top of their group.
@@ -108,7 +108,9 @@ Delete the `semantic:` filter or switch tabs to keep just the metadata and date 
 
 To **search by image**, drag a Gallery thumbnail, a Preview image, a local file or an image from another browser tab onto the search field. This replaces the text search with **Similar to …**.
 
-The Gallery shows up to 500 matches in order of similarity from the selected board or [All boards](#searching-all-boards). The Media and Uploads tabs and the usual sort order do not affect this ranking. Archived boards are excluded. If the index model is missing, the Gallery tells you when you search.
+The Gallery shows up to 500 matches in order of similarity from the selected board or [All boards](#searching-all-boards). The Media and Uploads tabs and the usual sort order do not affect this ranking. Archived boards are excluded.
+
+While the index model is not installed, the sparkle button is dimmed and marked with a dot. Click it to see which model is needed and how to get it. Images dropped on the search field are not searched until then. A `semantic:` filter you type waits and runs once the model is installed; meanwhile the grid follows only the rest of your search.
 
 ### Searching all boards
 
@@ -167,7 +169,7 @@ Drag items onto a board in the board list; if the list is hidden, it opens while
 
 ### Deleting media
 
-Press **Delete** (or **Backspace**), choose **Delete image**, **Delete video** or **Delete selection** from the menu, or use the delete button in the selection bar. Deleting permanently removes the items from every board and from disk, and cannot be undone. A confirmation asks first, counting the images and videos and showing their thumbnails. When you delete a single item you can see, you can tick **Don't ask again when deleting one item** and confirm to stop asking for those (cancelling leaves it on); deleting several items, or an item that is not on screen, always asks. You can turn the confirmation back on, or off, with **Confirm image deletion** in Settings under Gallery.
+Press **Delete** (or **Backspace**), choose **Delete image**, **Delete video** or **Delete selection** from the menu, or use the delete button in the selection bar. Deleting permanently removes the items from every board and from disk, and cannot be undone. A confirmation asks first, counting the images and videos and showing their thumbnails. When you delete a single item you can see, you can tick **Don't ask again when deleting one item** and confirm to stop asking for those (cancelling leaves it on); deleting several items, or an item that is not on screen, always asks. You can turn the confirmation back on, or off, with **Confirm image deletion** in Preferences under Gallery.
 
 Before deleting, InvokeAI checks what still uses the items, and the confirmation shows **Checking where this media is used…** until it knows. It then says how many of the items are in use, such as **3 of these 5 images are still in use**, and lists where:
 

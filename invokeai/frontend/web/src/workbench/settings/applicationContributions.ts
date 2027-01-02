@@ -93,7 +93,7 @@ export const behaviorSettings = section('behavior', 'Behavior', [
   preference('showPromptSyntaxHighlighting', 'Highlight prompt syntax', 'generate prompt editor'),
 ]);
 export const hotkeysSettings = section('hotkeys', 'Keyboard shortcuts', [
-  custom('hotkeys', 'Keyboard shortcuts', 'preference', { fill: true }),
+  { ...custom('hotkeys', 'Keyboard shortcuts', 'preference', { fill: true }), keywords: 'hotkeys keybindings' },
 ]);
 export const galleryPreferenceSettings = section('gallery', 'Gallery', [
   preference('confirmImageDeletion', 'Confirm image deletion', 'delete safety'),

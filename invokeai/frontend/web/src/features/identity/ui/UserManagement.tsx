@@ -137,19 +137,19 @@ const UsersDirectory = ({
             <Table.Root minW="48rem">
               <Table.Header>
                 <Table.Row bg="bg.muted">
-                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" ps="4">
+                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" fontSize="md" ps="4">
                     {t('users.username')}
                   </Table.ColumnHeader>
-                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted">
+                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" fontSize="md">
                     {t('users.email')}
                   </Table.ColumnHeader>
-                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted">
+                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" fontSize="md">
                     {t('users.role')}
                   </Table.ColumnHeader>
-                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted">
+                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" fontSize="md">
                     {t('users.lastSignIn')}
                   </Table.ColumnHeader>
-                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted">
+                  <Table.ColumnHeader borderColor="border.subtle" color="fg.muted" fontSize="md">
                     {t('common.active')}
                   </Table.ColumnHeader>
                   <Table.ColumnHeader borderColor="border.subtle" pe="4" />
@@ -247,7 +247,7 @@ const UserRow = ({
         </Text>
       </Table.Cell>
       <Table.Cell borderColor="border.subtle">
-        <Badge colorPalette={user.is_admin ? 'purple' : 'gray'} fontSize="xs" variant="surface">
+        <Badge fontSize="xs" variant="surface">
           {user.is_admin ? t('users.admin') : t('users.user')}
         </Badge>
       </Table.Cell>

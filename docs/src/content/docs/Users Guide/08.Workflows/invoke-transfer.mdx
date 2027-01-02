@@ -44,7 +44,7 @@ The ZIP is unencrypted. Check prompts, notes and other workflow inputs for priva
 
 Repeating an identical import reuses the same workflow copies. If a copy has changed, the import stops to preserve your edits.
 
-If the transfer stops, completed imports remain in Invoke. Check the Model Manager and workflow library before retrying. If the tool reports an uncertain installation and displays a temporary folder path, keep that folder until Invoke has finished using it.
+If the transfer stops, completed imports remain in Invoke. Check the Models page and workflow library before retrying. If the tool reports an uncertain installation and displays a temporary folder path, keep that folder until Invoke has finished using it.
 
 ### When a model is already installed
 
@@ -57,7 +57,7 @@ If the hashes cannot be compared because they are random or use different algori
 
 ## ZIP contents and limits
 
-- **Models.** The ZIP includes names, `.safetensors` or `.gguf` weights and supported configuration and tokenizer files, including chat templates. Model Manager edits to descriptions, trigger phrases, default settings and previews stay behind. Invoke may recover some metadata from the weights.
+- **Models.** The ZIP includes names, `.safetensors` or `.gguf` weights and supported configuration and tokenizer files, including chat templates. Edits made on the Models page to descriptions, trigger phrases, default settings and previews stay behind. Invoke may recover some metadata from the weights.
 - **Excluded files.** The tool skips external providers and symlinked models. Visible symbolic links, Python source files and pickled weights inside a model folder cause a warning and the tool skips that model. Unrelated sidecar files are silently ignored.
 - **Media and custom nodes.** The ZIP omits both. Install custom nodes separately and reconnect missing inputs before running a workflow. To move a whole project with its media, use [project export and import](/users-guide/projects/introduction/#exporting-and-importing) with an `.invk` file.
 

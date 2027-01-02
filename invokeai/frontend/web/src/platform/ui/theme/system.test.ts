@@ -112,7 +112,7 @@ describe('brand palette derives from its two seeds (like accent)', () => {
       const surface = resolveToken(sys, theme, 'bg.subtle');
       // Darken brand.fg on light backgrounds to preserve contrast.
       expect(resolveToken(sys, theme, 'brand.fg')).toBe(
-        theme === 'light' ? `color-mix(in oklab, ${solid} 50%, oklch(22.5% 0.013 264))` : solid
+        theme === 'light' ? `color-mix(in oklab, ${solid} 50%, oklch(22.5% 0 0))` : solid
       );
       expect(resolveToken(sys, theme, 'brand.border')).toBe(solid);
       for (const [key, pct] of [

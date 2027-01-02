@@ -2,7 +2,7 @@ import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent } from 'react
 
 import { Box, HStack, Icon, Input, Text } from '@chakra-ui/react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { isOverlayStack } from '@workbench/canvas-engine/api';
 import {
@@ -12,7 +12,6 @@ import {
   DropletIcon,
   EyeIcon,
   EyeOffIcon,
-  FilmIcon,
   FingerprintPatternIcon,
   FocusIcon,
   GaugeIcon,
@@ -24,6 +23,7 @@ import {
   SunMediumIcon,
   WavesIcon,
   type LucideIcon,
+  ChartScatterIcon,
 } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -49,7 +49,7 @@ const CHILD_ROW_GLYPHS: Record<LayerChildRowKind, LucideIcon> = {
   'adjustment-hue': RainbowIcon,
   'adjustment-invert': ContrastIcon,
   'adjustment-levels': SlidersVerticalIcon,
-  'adjustment-noise': FilmIcon,
+  'adjustment-noise': ChartScatterIcon,
   'adjustment-texture': FingerprintPatternIcon,
   'layer-region': WandSparklesIcon,
   'mask-denoise': GaugeIcon,
@@ -164,6 +164,10 @@ const LayerChildRowComponent = ({
   );
   const handleContextMenu = useCallback(
     (event: MouseEvent<HTMLElement>) => {
+      // The rename field keeps the browser's own menu, for paste and spelling.
+      if (event.target === nameInput.current) {
+        return;
+      }
       event.preventDefault();
       if (!selected) {
         commands.selectChild(child, { reveal: false });
@@ -265,7 +269,7 @@ const LayerChildRowComponent = ({
       onFocus={handleFocus}
       onKeyDown={handleKeyDown}
     >
-      <LayerRowSurface active={selected ? 'emphasized' : undefined} depth={child.depth}>
+      <LayerRowSurface active={selected ? 'active' : undefined} depth={child.depth}>
         <Box
           alignItems="center"
           bg="bg.muted"
@@ -308,8 +312,7 @@ const LayerChildRowComponent = ({
             {detail}
           </Text>
         ) : null}
-        {/* The layer rows' trailing cluster: the eye shares their eye column, and the blank slot holds the lock column
-            a child row has no use for. */}
+        {/* The eye ends the row, sharing the layer rows' eye column. */}
         <HStack flexShrink="0" gap={LAYER_PANEL_CONTROL_GAP} onClick={stopPropagation} onMouseDown={keepRowFocus}>
           <Tooltip
             content={
@@ -321,11 +324,11 @@ const LayerChildRowComponent = ({
             }
           >
             <IconButton
+              {...INSET_BUTTON_PROPS}
               aria-label={t('widgets.layers.modifiers.toggleActive')}
               aria-pressed={child.isEnabled}
               color={muted ? 'fg.subtle' : 'fg.muted'}
               disabled={editingLocked}
-              size="sm"
               tabIndex={-1}
               variant="ghost"
               onClick={handleToggle}
@@ -334,7 +337,6 @@ const LayerChildRowComponent = ({
               {child.isEnabled ? <EyeIcon /> : <EyeOffIcon />}
             </IconButton>
           </Tooltip>
-          <Box boxSize="6" flexShrink={0} />
         </HStack>
       </LayerRowSurface>
     </Box>

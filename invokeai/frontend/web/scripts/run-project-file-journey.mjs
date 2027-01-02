@@ -845,7 +845,7 @@ const runUnloadRecovery = async ({ browser, contexts, errors, imported }) => {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await page.getByRole('button', { exact: true, name: 'Open menu' }).click();
-  await page.getByRole('menuitem', { exact: true, name: 'Launchpad' }).click();
+  await page.getByRole('menuitem', { exact: true, name: 'Home' }).click();
   await page.waitForURL(/#\/$/);
   await withBrowserNavigation(page, () => page.reload({ waitUntil: 'domcontentloaded' }));
   await page.getByRole('heading', { exact: true, name: 'Welcome to Invoke' }).waitFor();

@@ -88,7 +88,6 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
           <ExternalProviderKeyCard
             config={config}
             key={config.provider_id}
-            description={t('models.externalProviderKeyDescription')}
             icon={presentation.icon}
             isHighlighted={config.provider_id === highlightProviderId}
             placeholder={placeholder}
@@ -103,7 +102,6 @@ export const ExternalProviderKeyCards = ({ onError }: { onError: (title: string,
 
 const ExternalProviderKeyCard = ({
   config,
-  description,
   icon,
   isHighlighted,
   onError,
@@ -111,7 +109,6 @@ const ExternalProviderKeyCard = ({
   title,
 }: {
   config: ExternalProviderConfig;
-  description: string;
   icon: ElementType;
   isHighlighted: boolean;
   onError: (message: string) => void;
@@ -199,7 +196,6 @@ const ExternalProviderKeyCard = ({
   return (
     <KeyCardShell
       ref={revealRef}
-      description={description}
       icon={icon}
       isHighlighted={isRevealed}
       status={{
@@ -224,6 +220,24 @@ const ExternalProviderKeyCard = ({
               }
             }}
           />
+          <Button
+            disabled={(!hasApiKeyDraft && !hasBaseUrlChange) || isBusy}
+            loading={isBusy}
+            variant="solid"
+            onClick={() => void handleSave()}
+          >
+            {t('common.save')}
+          </Button>
+          {canClear ? (
+            <Button
+              disabled={isBusy}
+              variant="ghost"
+              onClick={() => void runProviderAction(() => clearExternalProviderConfig(config.provider_id))}
+            >
+              {/* It drops the base URL too, which sits a row below the key. */}
+              {config.base_url === null ? t('common.clear') : t('common.clearAll')}
+            </Button>
+          ) : null}
         </HStack>
         <Switch.Root
           checked={overrideBaseUrl}
@@ -262,27 +276,6 @@ const ExternalProviderKeyCard = ({
           />
         ) : null}
       </Stack>
-
-      <HStack gap="1.5">
-        <Button
-          disabled={(!hasApiKeyDraft && !hasBaseUrlChange) || isBusy}
-          loading={isBusy}
-          variant="solid"
-          onClick={() => void handleSave()}
-        >
-          {t('common.save')}
-        </Button>
-        {canClear ? (
-          <Button
-            disabled={isBusy}
-            size="lg"
-            variant="ghost"
-            onClick={() => void runProviderAction(() => clearExternalProviderConfig(config.provider_id))}
-          >
-            {t('common.clear')}
-          </Button>
-        ) : null}
-      </HStack>
     </KeyCardShell>
   );
 };

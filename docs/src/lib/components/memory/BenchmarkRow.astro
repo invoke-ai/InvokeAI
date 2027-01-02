@@ -71,7 +71,7 @@ const ratio = formatMeasure(speedup(before, after), lang);
   .bench-row__speedup {
     grid-area: speedup;
     margin: 0;
-    color: var(--docs-accent-text);
+    color: var(--docs-text-strong);
     font-size: var(--sl-text-sm);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -95,7 +95,7 @@ const ratio = formatMeasure(speedup(before, after), lang);
   .bench-row__bar {
     flex: none;
     height: 100%;
-    border-radius: 3px;
+    border-radius: var(--docs-radius-xs);
   }
 
   .bench-row__bar--before {

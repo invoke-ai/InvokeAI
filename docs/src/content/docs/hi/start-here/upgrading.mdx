@@ -53,7 +53,7 @@ Export का इस्तेमाल ऐसे release के साथ ही
 uv run --no-sync python scripts/export_model_records_for_downgrade.py --database "/path/to/root/databases/invokeai.db" --config "/path/to/root/invokeai.yaml" --output "/path/to/new-export" --dry-run
 ```
 
-**Krea-2 और Z-Image के प्रकाशित scaled FP8 checkpoints।** मौजूदा model records में स्पष्ट `weight_storage` चयन न हो और `fp8_storage` मौजूद न हो, `null` हो या `false` हो, तो **Default** लागू होता है। FP8 storage की जाँच पास करने वाले devices पर **Default** अब प्रकाशित weights और scales को packed रखता है, भले ही `fp8_compute` बंद हो। पुराने releases दोनों FP8 settings बंद होने पर इन्हें load के समय expand करते थे। पहले जैसा load behavior रखने के लिए Model Manager में **Weight Storage** → **Dense** चुनें। स्पष्ट `weight_storage` चयन को प्राथमिकता मिलती है। उसके बिना `fp8_storage: true` अब भी योग्य dense weights के लिए पुराने unscaled FP8 cast का अनुरोध करता है। [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8) देखें।
+**Krea-2 और Z-Image के प्रकाशित scaled FP8 checkpoints।** मौजूदा model records में स्पष्ट `weight_storage` चयन न हो और `fp8_storage` मौजूद न हो, `null` हो या `false` हो, तो **Default** लागू होता है। FP8 storage की जाँच पास करने वाले devices पर **Default** अब प्रकाशित weights और scales को packed रखता है, भले ही `fp8_compute` बंद हो। पुराने releases दोनों FP8 settings बंद होने पर इन्हें load के समय expand करते थे। पहले जैसा load behavior रखने के लिए Models पेज पर **Weight Storage** → **Dense** चुनें। स्पष्ट `weight_storage` चयन को प्राथमिकता मिलती है। उसके बिना `fp8_storage: true` अब भी योग्य dense weights के लिए पुराने unscaled FP8 cast का अनुरोध करता है। [Weight Storage](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8) देखें।
 
 **FP16 inference के साथ rotated INT8।** [FP16 weight decoding](/configuration/optimization/int8-compute/#what-stays-on-the-default-path) अधिक सटीक weights के लिए rows को समूहों में FP32 पर process करता है। समान seed पर output बदल सकता है, भले ही `int8_compute: false` हो।
 
@@ -200,7 +200,7 @@ v7 की पहली शुरुआत से पहले उसे उस�
 - **मैन्युअल इंस्टॉल:** v7 को एक नई डायरेक्टरी में इंस्टॉल करें, जैसा [मैन्युअल इंस्टॉलेशन](/start-here/manual/) में बताया गया है, और उसे उस डायरेक्टरी पर सेट `--root` के साथ शुरू करें, या `INVOKEAI_ROOT` environment variable सेट करें। `--root` को `INVOKEAI_ROOT` पर प्राथमिकता मिलती है, और `INVOKEAI_ROOT` को सक्रिय virtual environment की डायरेक्टरी पर; [InvokeAI Root डायरेक्टरी](/configuration/invokeai-yaml/#invokeai-root-directory) देखें।
 
 :::caution[Models फ़ोल्डर अलग रखें]
-दोनों इंस्टॉल के `models_dir` को एक ही फ़ोल्डर की ओर इंगित न करें। हर इंस्टॉल केवल उन्हीं models को जानता है जो उसने खुद इंस्टॉल किए, इसलिए एक इंस्टॉल के Model Manager में **Clean up orphaned models** दूसरे इंस्टॉल के models को orphaned के रूप में सूचीबद्ध करता है और उन्हें डिलीट करने का विकल्प देता है।
+दोनों इंस्टॉल के `models_dir` को एक ही फ़ोल्डर की ओर इंगित न करें। हर इंस्टॉल केवल उन्हीं models को जानता है जो उसने खुद इंस्टॉल किए, इसलिए एक इंस्टॉल के Models पेज पर **Clean up orphaned models** दूसरे इंस्टॉल के models को orphaned के रूप में सूचीबद्ध करता है और उन्हें डिलीट करने का विकल्प देता है।
 :::
 
 [v7 को निजी रूप से शुरू करें और उसका पहला administrator सेट अप करें](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode)। Startup log में v7 का root और डेटाबेस जाँचें, फिर नेटवर्क एक्सेस सक्षम करने से पहले administrator साइन-इन और नई, खाली gallery की पुष्टि करें।

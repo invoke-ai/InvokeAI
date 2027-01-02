@@ -53,6 +53,8 @@ export interface WorkflowProjectSnapshot {
   autoBoardId: string | null;
   galleryValues: ResolvedValues;
   id: string;
+  /** Whether the node editor is on screen; absent where the host has no layout to answer from. */
+  isEditorShown?: boolean;
   isWorkflowRunning: boolean;
   /** Queue items owned by this project, used by live queue session selectors. */
   queueItems: readonly QueueItem[];

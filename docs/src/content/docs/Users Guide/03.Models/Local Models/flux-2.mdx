@@ -22,7 +22,7 @@ Every variant can take reference images for image editing (see [Reference images
 :::note[Klein vs. Klein Base]
 A Klein model and its Base model have identical architectures, so InvokeAI tells them apart by the file or
 repository name: a name containing "base" (and not "distilled") is identified as Base. If a model was
-identified wrongly, change its **Variant** in the model's edit form in the Model Manager. It matters:
+identified wrongly, change its **Variant** in the model's edit form on the Models page. It matters:
 Base models need 28 steps, distilled ones 4.
 :::
 
@@ -58,7 +58,7 @@ quantization](/configuration/optimization/sdnq-quantization/).
 
 ## Installing
 
-The **FLUX.2** bundle in the Model Manager is the quickest start. It installs *FLUX.2 Klein 4B (GGUF Q4)*
+The **FLUX.2** bundle on the Models page is the quickest start. It installs *FLUX.2 Klein 4B (GGUF Q4)*
 together with the FLUX.2 VAE and the Qwen3 4B encoder, about 11 GB. All three are Apache 2.0 and ungated, so
 the bundle needs no HuggingFace token. Klein 9B and FLUX.2 [dev] (non-commercial, gated on Black Forest
 Labs' repositories; see [License](#license)) and the [PiD decoders](#pid-super-resolution-decode)
@@ -129,7 +129,7 @@ and installs as unknown.
 :::caution[License and access]
 FLUX.2 [dev] is released under a non-commercial license. Some Black Forest Labs repositories are gated on
 HuggingFace: if a download asks for an access token, accept the license on the model's HuggingFace page and
-add your HuggingFace token under **API Keys** in the Model Manager.
+add your HuggingFace token under **API Keys** on the Models page.
 :::
 
 ## Generation settings

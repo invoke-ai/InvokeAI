@@ -102,7 +102,8 @@ export interface GalleryCommandsPort {
   setSearchTerm(searchTerm: string): void;
   setStarredOnly(starredOnly: boolean): void;
   setSemanticSearchText(text: string): void;
-  commitSemanticSearch(text: string): void;
+  /** With `isRankingHeld`, applies only the ordinary filters and leaves the description in the field. */
+  commitSemanticSearch(text: string, isRankingHeld?: boolean): void;
   clearSearch(): void;
   setView(view: GalleryView): void;
   /** The grid page of whichever item becomes primary. */
@@ -116,6 +117,18 @@ export interface GalleryNotificationsPort {
   reportError(error: { area: string; message: string; namespace: 'gallery' }): void;
   /** The Undo may run minutes later; a newer Undo with the same `supersedes` key withdraws the older one. */
   undoable?(title: string, notice: { message?: string; onUndo: () => void; supersedes?: string }): void;
+}
+
+/** How this session can get a model the gallery needs installed. */
+export type GalleryModelInstallStep =
+  | { kind: 'ask-admin' }
+  | { kind: 'manual' }
+  | { kind: 'installing' }
+  | { kind: 'install'; open: () => void };
+
+export interface GalleryModelInstallStepProps {
+  children: (step: GalleryModelInstallStep) => ReactNode;
+  modelName: string;
 }
 
 export interface GalleryWidgetRuntime {
@@ -173,6 +186,8 @@ export interface GalleryUiAdapter {
   /** An arrow step must not move the layout, so only a tile click reveals Preview. */
   followProgressSession(sessionId: string, options: { revealPreview: boolean }): void;
   liveFollowEnabled: boolean;
+  /** Absent where the host has no Model Manager; the gallery then names the missing model alone. */
+  ModelInstallStep?: ComponentType<GalleryModelInstallStepProps>;
   widgets: {
     /** False when no region can host it. */
     openGallery(): boolean;

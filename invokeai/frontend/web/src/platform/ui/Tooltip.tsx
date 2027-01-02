@@ -109,23 +109,69 @@ type TooltipPositioning = NonNullable<ChakraTooltip.RootProps['positioning']>;
 type TooltipPlacement = NonNullable<TooltipPositioning['placement']>;
 type UpdatePosition = NonNullable<TooltipPositioning['updatePosition']>;
 
+/** What Zag writes on a positioner whose z-index it copies from the content. */
+const ZAG_MANAGED_Z_INDEX = 'var(--z-index)';
+
+/** A control whose popup is open, or a row or tab whose context menu is. */
+const OPEN_ORIGIN_SELECTOR = ':is([aria-haspopup][aria-expanded="true"], [data-menu-open])';
+
+const OPEN_OVERLAY_SELECTOR =
+  '[data-part="positioner"]:not([data-scope="tooltip"]) > [data-part="content"][data-state="open"]';
+
+interface TipStacking {
+  /** Call before each placement; autoUpdate repeats it, with the overlays' final layer indices, a frame after opening. */
+  place: (tip: HTMLElement | null) => void;
+  /** The tip closed, so its next opening is measured against the overlays open by then. */
+  release: () => void;
+}
+
 /**
- * A tip takes the z-index of the overlay holding its trigger (the recipe's page value otherwise), plus one when it
- * precedes that overlay in the DOM. A placement can run before Zag assigns the overlay's layer index; autoUpdate's
- * first observer callback, a frame later, places it again with the final value.
+ * The latest to open is on top: a tip paints over its trigger's own overlay and every overlay already open when it
+ * opened, and beneath one opened after it, so a lingering tip never covers the menu raised from it. With no overlay
+ * it keeps the recipe's page value. While the trigger's own popup is open the tip stays out of sight: it would cover
+ * what the trigger just opened to say what it is for.
  */
-const stackInTriggerLayer = (tip: HTMLElement | null, tooltipId: string): void => {
-  // Zag marks the trigger with its tooltip's id, ref or not; a shared menu or popover trigger lists both owners and may
-  // carry the other's data-scope, so only the owner word is matched.
-  const owned = `[data-ownedby~="${CSS.escape(tooltipId)}"]`;
-  const layer = tip && (tip.getRootNode() as ParentNode).querySelector(owned)?.closest('[data-part="positioner"]');
-  const layerContent = layer?.firstElementChild;
-  const zIndex = layerContent ? Number(getComputedStyle(layerContent).zIndex) : Number.NaN;
-  if (tip && layer && Number.isFinite(zIndex)) {
-    const precedesLayer = layer.compareDocumentPosition(tip) & Node.DOCUMENT_POSITION_PRECEDING;
-    // An inline value of its own keeps Zag from copying the content's.
-    tip.style.zIndex = String(precedesLayer ? zIndex + 1 : zIndex);
-  }
+export const createTipStacking = (tooltipId: string): TipStacking => {
+  let overlaysAtOpening: HTMLElement[] | null = null;
+
+  return {
+    place: (tip) => {
+      if (!tip) {
+        return;
+      }
+
+      const root = tip.getRootNode() as ParentNode;
+      // Zag marks the trigger with its tooltip's id, ref or not; a shared menu or popover trigger lists both owners and
+      // may carry the other's data-scope, so only the owner word is matched.
+      const trigger = root.querySelector(`[data-ownedby~="${CSS.escape(tooltipId)}"]`);
+      overlaysAtOpening ??= [...root.querySelectorAll<HTMLElement>(OPEN_OVERLAY_SELECTOR)];
+
+      const ownOverlay = trigger?.closest('[data-part="positioner"]')?.firstElementChild;
+      const layers = [...(ownOverlay ? [ownOverlay] : []), ...overlaysAtOpening.filter((layer) => layer.isConnected)]
+        .map((layer) => ({ layer, zIndex: Number(getComputedStyle(layer).zIndex) }))
+        .filter(({ zIndex }) => Number.isFinite(zIndex));
+      const top = Math.max(...layers.map(({ zIndex }) => zIndex));
+      // At an equal z-index the later element paints on top.
+      const isCoveredAtTop = layers.some(
+        ({ layer, zIndex }) =>
+          zIndex === top && Boolean(layer.compareDocumentPosition(tip) & Node.DOCUMENT_POSITION_PRECEDING)
+      );
+
+      if (layers.length > 0) {
+        // An inline value of its own keeps Zag from copying the content's.
+        tip.style.zIndex = String(isCoveredAtTop ? top + 1 : top);
+      } else if (tip.style.zIndex !== ZAG_MANAGED_Z_INDEX) {
+        tip.style.removeProperty('z-index');
+      }
+
+      // A tip's trigger can wrap the control that opens the popup, as the status bar's and the rails' do.
+      tip.style.visibility =
+        trigger?.closest(OPEN_ORIGIN_SELECTOR) || trigger?.querySelector(OPEN_ORIGIN_SELECTOR) ? 'hidden' : '';
+    },
+    release: () => {
+      overlaysAtOpening = null;
+    },
+  };
 };
 
 export interface TooltipProps extends ChakraTooltip.RootProps {
@@ -168,12 +214,25 @@ export const Tooltip = (props: TooltipProps) => {
   } = props;
   const { rootProps, triggerProps: triggerPassthroughProps } = splitTooltipProps(rest);
   const tooltipId = useId();
+  const { onOpenChange, open } = props;
+  // Shutting a tip through its props goes unreported, so reopening it stacks anew.
+  const isForcedShut = open === false || !!disabled;
+  const stacking = useMemo(() => (isForcedShut ? null : createTipStacking(tooltipId)), [isForcedShut, tooltipId]);
+  const handleOpenChange = useCallback<NonNullable<ChakraTooltip.RootProps['onOpenChange']>>(
+    (details) => {
+      if (!details.open) {
+        stacking?.release();
+      }
+      onOpenChange?.(details);
+    },
+    [onOpenChange, stacking]
+  );
   const updatePosition = useCallback<UpdatePosition>(
     (details) => {
-      stackInTriggerLayer(details.floatingElement, tooltipId);
+      stacking?.place(details.floatingElement);
       return callerPositioning?.updatePosition ? callerPositioning.updatePosition(details) : details.updatePosition();
     },
-    [callerPositioning, tooltipId]
+    [callerPositioning, stacking]
   );
   const positioning = useMemo(
     () => ({ ...(placement ? { placement } : {}), ...callerPositioning, updatePosition }),
@@ -212,6 +271,7 @@ export const Tooltip = (props: TooltipProps) => {
       {...(rootProps as ChakraTooltip.RootProps)}
       id={tooltipId}
       positioning={positioning}
+      onOpenChange={handleOpenChange}
       {...(isKeptShut ? { open: false } : {})}
     >
       <ChakraTooltip.Trigger asChild>{triggerChild}</ChakraTooltip.Trigger>
@@ -336,14 +396,15 @@ const TooltipGroupRoot = ({
   const ids = useMemo(() => ({ trigger: (triggerValue?: string) => getTriggerId(triggerValue ?? '') }), [getTriggerId]);
   const tooltipId = useId();
   // All triggers share one layer, so whichever the lookup finds places the tip.
+  const stacking = useMemo(() => (isShown ? createTipStacking(tooltipId) : null), [isShown, tooltipId]);
   const positioning = useMemo<TooltipPositioning>(
     () => ({
       updatePosition: (details) => {
-        stackInTriggerLayer(details.floatingElement, tooltipId);
+        stacking?.place(details.floatingElement);
         return details.updatePosition();
       },
     }),
-    [tooltipId]
+    [stacking]
   );
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => dispatch({ type: details.open ? 'open' : 'close' }),

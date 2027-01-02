@@ -6,8 +6,8 @@ import type {
   ReactNode,
 } from 'react';
 
-import { Box, ScrollArea, Textarea } from '@chakra-ui/react';
-import { useCallback, useState } from 'react';
+import { Box, ScrollArea, Textarea, useFieldContext } from '@chakra-ui/react';
+import { useCallback, useMemo, useState } from 'react';
 
 type TextareaProps = ComponentProps<typeof Textarea>;
 
@@ -48,7 +48,7 @@ const resizeHandleAfter = {
 const resizeHandleFade = {
   maskImage: [
     'linear-gradient(to bottom, black calc(100% - 1rem), transparent calc(100% - 0.25rem), transparent calc(100% - 1px), black calc(100% - 1px))',
-    'linear-gradient(to right, black {radii.control}, transparent {radii.control}, transparent calc(100% - {radii.control}), black calc(100% - {radii.control}))',
+    'linear-gradient(to right, black {radii.sm}, transparent {radii.sm}, transparent calc(100% - {radii.sm}), black calc(100% - {radii.sm}))',
   ].join(', '),
   '[data-control-well] &': { maskImage: 'none' },
 } as const;
@@ -58,7 +58,7 @@ const resizeHandleFade = {
 // states (`formControlInteraction` in the theme recipes), later entries winning as they do there.
 const wellFade = {
   backgroundImage: 'linear-gradient(to bottom, transparent, var(--wb-control-well) calc(100% - 0.25rem))',
-  borderBottomRadius: 'control',
+  borderBottomRadius: 'sm',
   bottom: '0',
   display: 'none',
   h: '1rem',
@@ -117,6 +117,10 @@ export const ResizableTextarea = ({
   const [heightPx, setHeightPx] = useState(initialHeightPx);
   const [dragHeightPx, setDragHeightPx] = useState<number | null>(null);
   const displayHeightPx = dragHeightPx ?? heightPx;
+  // The viewport's id replaces the textarea's own, so it must be the one the field's label points at.
+  const field = useFieldContext();
+  const textareaId = textareaProps.id ?? field?.ids.control;
+  const scrollAreaIds = useMemo(() => (textareaId ? { viewport: textareaId } : undefined), [textareaId]);
 
   const commitHeight = useCallback(
     (nextHeightPx: number) => {
@@ -187,7 +191,8 @@ export const ResizableTextarea = ({
       <Box position="relative" css={resizeHandleFade}>
         {underlay}
         <ScrollArea.Root
-          borderRadius="control"
+          ids={scrollAreaIds}
+          borderRadius="sm"
           h={`${displayHeightPx}px`}
           variant="hover"
           zIndex={underlay ? 1 : undefined}

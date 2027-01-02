@@ -93,6 +93,9 @@ const LoadedSetting = ({
 export const isFillSettingsEntry = (entry: SettingsEntry, surface: 'quick' | 'dialog'): boolean =>
   surface === 'dialog' && entry.field.kind === 'custom' && entry.field.fill === true;
 
+/** A divider separates entries, so the last has none. */
+const LAST_ENTRY_STYLE = { borderBottomWidth: '0' } as const;
+
 export const SettingsEntryView = ({
   entry,
   section,
@@ -152,6 +155,7 @@ export const SettingsEntryView = ({
         py={surface === 'quick' ? '1.5' : '4'}
         borderBottomWidth={fill || framed ? '0' : '1px'}
         borderColor="border.subtle"
+        _last={LAST_ENTRY_STYLE}
         {...(fill ? FILL_PROPS : undefined)}
       >
         {isDestination ? (

@@ -64,7 +64,7 @@ export const ModelFilterBar = ({
     [filters.missingOnly, handleMissingFilterToggle, missingCount, t]
   );
   return (
-    <HStack gap="1.5" w="full" px="3" pt="3">
+    <HStack gap="1.5" w="full" px="2" pt="2">
       <ManagerSearchField
         label={t('models.searchModels')}
         placeholder={t('models.searchModelsPlaceholder')}

@@ -1,6 +1,6 @@
 import type { WidgetManifest } from '@workbench/widgetContracts';
 
-import { Settings2Icon } from 'lucide-react';
+import { ImageSparklesIcon } from 'lucide-react';
 
 const SETTING_KEYWORDS = {
   applyModelDefaultsOnSwitch: 'model switch defaults steps guidance cfg scheduler',
@@ -14,7 +14,7 @@ export const generateWidgetManifest: WidgetManifest = {
   allowedRegions: ['left'],
   failurePolicy: { isolateRenderFailure: true, onRegistrationFailure: 'disable' },
   graphBearing: { defaultGraphId: 'generate-graph', sourceId: 'generate', surfaces: ['left'] },
-  icon: Settings2Icon,
+  icon: ImageSparklesIcon,
   id: 'generate',
   label: (t) => t('widgets.labels.generate'),
   // Project settings rather than this widget's values (see `PROJECT_SETTINGS_OWNER`): the generation flags apply to every

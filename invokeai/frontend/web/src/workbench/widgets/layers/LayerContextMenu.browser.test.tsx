@@ -256,7 +256,7 @@ describe('Layers context menu over a real engine', () => {
     const tool = engine.stores.activeTool.get();
 
     await openMenu('mask');
-    await act(() => item('Select pixels').click());
+    await act(() => page.getByRole('menuitem', { exact: false, name: 'Select pixels' }).click());
 
     await vi.waitFor(() =>
       expect(engine.selection.getSelectionMaskRect()).toEqual({ height: 8, width: 8, x: 4, y: 6 })
@@ -388,6 +388,7 @@ describe('generation and canvas visibility in the layer menus', () => {
               group={nodeOf(document_, 'G') as CanvasGroupContract}
               stack={stack}
               onClose={() => undefined}
+              onRename={() => undefined}
             />
           </ChakraProvider>
         </I18nextProvider>
@@ -419,6 +420,7 @@ describe('group menu commands follow the document model', () => {
               group={group}
               stack="raster"
               onClose={() => undefined}
+              onRename={() => undefined}
             />
           </ChakraProvider>
         </I18nextProvider>

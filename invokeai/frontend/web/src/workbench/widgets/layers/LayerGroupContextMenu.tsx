@@ -10,7 +10,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps } from 'react';
 
 import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
-import { MenuActionItem, MenuContent, RenameDialog } from '@platform/ui';
+import { MenuActionItem, MenuContent } from '@platform/ui';
 import { pointMenuPositioning } from '@platform/ui/Menu';
 import { getDocumentIndex, isOverlayStack } from '@workbench/canvas-engine/api';
 import { useLayerPanelState } from '@workbench/layerPanelState';
@@ -32,15 +32,16 @@ import {
   LockOpenIcon,
   PaletteIcon,
   PencilIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
   UngroupIcon,
+  SunMediumIcon,
 } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { COLOR_LABEL_ITEMS } from './colorLabels';
 import {
+  addAdjustment,
   deleteLayers,
   duplicateLayers,
   groupLayers,
@@ -51,7 +52,6 @@ import {
   useLayerCommandDeps,
 } from './layerCommands';
 import { ADJUSTMENT_ADD_ITEMS, adjustmentAddActionId, enabledToggleLabel } from './layerContextActions';
-import { createAdjustmentEntry } from './layerOps';
 
 const SUBMENU_POSITIONING = { placement: 'right-start' } as const;
 
@@ -76,6 +76,8 @@ interface LayerGroupContextMenuProps {
   group: CanvasGroupContract;
   stack: LayerStackKind;
   onClose: () => void;
+  /** Starts the row's inline rename. */
+  onRename: (groupId: string) => void;
 }
 
 /** The group menu the panel host opens for one group at a time: naming, grouping, arrangement, and state edits. */
@@ -85,6 +87,7 @@ export const LayerGroupContextMenu = ({
   engine,
   group,
   onClose,
+  onRename,
   stack,
 }: LayerGroupContextMenuProps) => {
   const { t } = useTranslation();
@@ -93,18 +96,6 @@ export const LayerGroupContextMenu = ({
   const projectId = useActiveProjectId();
   const document = useActiveProjectSelector((project) => project.canvas.document);
   const { selectedIds } = useLayerPanelState(projectId, document.selectedLayerId);
-  const [menuOpen, setMenuOpen] = useState(true);
-  const [renaming, setRenaming] = useState(false);
-  // Choosing Rename closes the menu; the host's surface must outlive it until the rename dialog has animated out.
-  const renameChosen = useRef(false);
-  // Every request brings a new anchor. One for this same group while its rename animates out keeps this instance
-  // mounted, so it must reopen the menu here.
-  const [requestAnchor, setRequestAnchor] = useState(anchor);
-  if (anchor !== requestAnchor) {
-    setRequestAnchor(anchor);
-    setMenuOpen(true);
-  }
-
   const targets = layerCommandTargets(selectedIds, group.id);
   const available = useLayerCommandAvailability(engine, targets);
   const duplicateLabel = layerCommandLabel(document, 'duplicate', targets);
@@ -114,11 +105,7 @@ export const LayerGroupContextMenu = ({
   const positioning = useMemo<MenuPositioning>(() => pointMenuPositioning(() => anchor), [anchor]);
   const handleOpenChange = useCallback(
     (details: { open: boolean }) => {
-      if (details.open) {
-        return;
-      }
-      setMenuOpen(false);
-      if (!renameChosen.current) {
+      if (!details.open) {
         onClose();
       }
     },
@@ -126,29 +113,12 @@ export const LayerGroupContextMenu = ({
   );
 
   const patch = useCallback(
-    (label: string, forward: Partial<Pick<CanvasGroupContract, 'name' | 'isEnabled' | 'isLocked'>>) =>
+    (label: string, forward: Partial<Pick<CanvasGroupContract, 'isEnabled' | 'isLocked'>>) =>
       commitPrepared(label, (model) => model.prepare({ id: group.id, patch: forward, type: 'patch' })),
     [commitPrepared, group.id]
   );
 
-  const handleRename = useCallback(
-    (name: string) => {
-      patch(t('widgets.layers.actions.rename'), { name });
-    },
-    [patch, t]
-  );
-  const openRename = useCallback(() => {
-    renameChosen.current = true;
-    setRenaming(true);
-  }, []);
-  const closeRename = useCallback(() => setRenaming(false), []);
-  // A menu reopened while the rename animated out now owns the surface and closes it itself.
-  const handleRenameExitComplete = useCallback(() => {
-    renameChosen.current = false;
-    if (!menuOpen) {
-      onClose();
-    }
-  }, [menuOpen, onClose]);
+  const handleRename = useCallback(() => onRename(group.id), [group.id, onRename]);
   const hideable = isOverlayStack(stack);
   const enabledLabel = enabledToggleLabel(document, [group.id], group.isEnabled);
   const handleToggleEnabled = useCallback(
@@ -181,19 +151,8 @@ export const LayerGroupContextMenu = ({
   const adjustable = stack === 'raster';
 
   const handleAddAdjustment = useCallback(
-    (type: CanvasAdjustmentEntry['type']) => () => {
-      const entry = createAdjustmentEntry(type);
-      const before = group.adjustments ?? [];
-      commitPrepared(t('widgets.layers.menu.addAdjustment'), (model) =>
-        model.prepare({
-          before: { adjustments: [...before], layerType: 'group' },
-          config: { adjustments: [...before, entry], layerType: 'group' },
-          id: group.id,
-          type: 'patch-config',
-        })
-      );
-    },
-    [commitPrepared, group.adjustments, group.id, t]
+    (type: CanvasAdjustmentEntry['type']) => () => addAdjustment(commitPrepared, t, group.id, type),
+    [commitPrepared, group.id, t]
   );
 
   const handleSetColorLabel = useCallback(
@@ -222,7 +181,7 @@ export const LayerGroupContextMenu = ({
         icon={PencilIcon}
         label={t('widgets.layers.actions.rename')}
         value="rename"
-        onSelect={openRename}
+        onSelect={handleRename}
       />
       <MenuActionItem
         disabled={locked || !available.duplicate}
@@ -249,7 +208,7 @@ export const LayerGroupContextMenu = ({
         locked || frozen || group.isLocked ? (
           <MenuActionItem
             disabled
-            icon={SlidersHorizontalIcon}
+            icon={SunMediumIcon}
             label={t('widgets.layers.menu.addAdjustment')}
             value="add-adjustment"
             onSelect={noop}
@@ -258,7 +217,7 @@ export const LayerGroupContextMenu = ({
           <Menu.Root positioning={SUBMENU_POSITIONING}>
             <Menu.TriggerItem aria-label={t('widgets.layers.menu.addAdjustment')}>
               <HStack gap="2" minW="0" w="full">
-                <Icon as={SlidersHorizontalIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
+                <Icon as={SunMediumIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
                 <Text flex="1" fontSize="md">
                   {t('widgets.layers.menu.addAdjustment')}
                 </Text>
@@ -366,22 +325,10 @@ export const LayerGroupContextMenu = ({
   );
 
   return (
-    <>
-      <Menu.Root lazyMount open={menuOpen} positioning={positioning} unmountOnExit onOpenChange={handleOpenChange}>
-        <Portal>
-          <Menu.Positioner>{items}</Menu.Positioner>
-        </Portal>
-      </Menu.Root>
-      <RenameDialog
-        initialName={group.name}
-        isOpen={renaming}
-        label={t('widgets.layers.actions.rename')}
-        submitLabel={t('widgets.layers.actions.rename')}
-        title={t('widgets.layers.actions.rename')}
-        onClose={closeRename}
-        onExitComplete={handleRenameExitComplete}
-        onSubmit={handleRename}
-      />
-    </>
+    <Menu.Root lazyMount open positioning={positioning} unmountOnExit onOpenChange={handleOpenChange}>
+      <Portal>
+        <Menu.Positioner>{items}</Menu.Positioner>
+      </Portal>
+    </Menu.Root>
   );
 };

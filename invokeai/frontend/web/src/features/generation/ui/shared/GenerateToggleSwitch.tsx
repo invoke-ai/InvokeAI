@@ -1,8 +1,8 @@
 import type { FeatureHintId } from '@platform/ui/hints';
 import type { ReactNode } from 'react';
 
-import { Box, chakra, Flex, Grid, Switch, Text, useRecipe } from '@chakra-ui/react';
-import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
+import { Box, Flex, Grid, Switch, Text, useRecipe } from '@chakra-ui/react';
+import { FEATURE_HINT_FIELD_BODY_PROPS, FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
 import { fieldLabelRecipe } from '@theme/recipes';
 import { useCallback, useId, useMemo } from 'react';
 
@@ -57,7 +57,7 @@ interface GenerateToggleSwitchProps {
   label: string;
   /** Under the label, wrapping with it; also the switch's description. */
   helpText?: string;
-  /** Opens an informational hint card when the label is hovered. */
+  /** Adds a help button after the label that opens an informational hint card. */
   hint?: FeatureHintId;
   /** Before the switch, outside its label so a click on it never toggles: a preview of what the switch turns on. */
   preview?: ReactNode;
@@ -114,13 +114,7 @@ export const GenerateToggleSwitch = ({
           overflowWrap="anywhere"
           _disabled={DISABLED_CURSOR}
         >
-          {hint ? (
-            <FeatureHint hint={hint}>
-              <chakra.span>{label}</chakra.span>
-            </FeatureHint>
-          ) : (
-            label
-          )}
+          {hint ? <FeatureHint hint={hint}>{label}</FeatureHint> : label}
         </Switch.Label>
         <Flex alignSelf="start" gridColumn="-2" gridRow="1">
           <SwitchControl />
@@ -138,7 +132,7 @@ export const GenerateToggleSwitch = ({
         </Text>
       ) : null}
       {children ? (
-        <Box gridColumn="1 / -1" mt="0.5">
+        <Box gridColumn="1 / -1" mt="0.5" {...FEATURE_HINT_FIELD_BODY_PROPS}>
           {children}
         </Box>
       ) : null}

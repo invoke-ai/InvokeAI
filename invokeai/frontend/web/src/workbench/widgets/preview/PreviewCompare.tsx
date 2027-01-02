@@ -18,9 +18,9 @@ import { useTranslation } from 'react-i18next';
 
 import type { PreviewComparisonMode } from './previewSettings';
 
-import { getPreviewDockBarHeight, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
+import { getPreviewDockBarSize, PREVIEW_DOCK_BAR_PROPS } from './previewDockBar';
 import { previewStageStore, usePreviewStageDensity } from './previewHeaderStore';
-import { getFittedFrameCss, getPreviewStagePadding, PreviewStage } from './PreviewStage';
+import { FittedFrame, getPreviewStagePadding, PreviewStage } from './PreviewStage';
 import { useCompareLoupe, type CompareLoupePane } from './useCompareLoupe';
 
 const { setStageElement } = previewStageStore;
@@ -164,15 +164,11 @@ export const PreviewCompare = ({
       {/* Details pins to this stage, above the mode controls, as it pins to the single item's. */}
       <PreviewStage ref={setStageElement} fill="flex" padding={getPreviewStagePadding(density)}>
         {mode === 'slider' ? (
-          // Use a plain frame for capture/drag behavior without introducing FittedFrame's shadow.
-          <Box
+          <FittedFrame
             ref={containerRef}
-            borderColor="border.emphasized"
-            borderWidth="1px"
             cursor="ew-resize"
-            css={getFittedFrameCss(baseImage.width, baseImage.height)}
-            overflow="hidden"
-            position="relative"
+            frameHeight={baseImage.height}
+            frameWidth={baseImage.width}
             style={sliderTouchStyle}
             onLostPointerCapture={endDrag}
             onPointerCancel={endDrag}
@@ -209,7 +205,7 @@ export const PreviewCompare = ({
               w="2px"
             />
             <ComparisonBadges compareLabel={t('widgets.preview.compare')} viewingLabel={t('widgets.preview.viewing')} />
-          </Box>
+          </FittedFrame>
         ) : mode === 'hover' ? (
           <HoverCompareFrame baseImage={baseImage} compareImage={compareImage} />
         ) : (
@@ -237,9 +233,8 @@ export const PreviewCompare = ({
         columnGap="1"
         flexWrap="wrap"
         justify="safe center"
-        minH={getPreviewDockBarHeight(density)}
+        minH={getPreviewDockBarSize(density)}
         overflowX="auto"
-        py="1"
         rowGap="1"
       >
         <SegmentGroup.Root value={mode} onValueChange={handleModeChange}>
@@ -363,13 +358,10 @@ const HoverCompareFrame = ({
   );
 
   return (
-    <Box
+    <FittedFrame
       aria-label={t('widgets.preview.hoverComparisonAriaLabel')}
-      borderColor="border.emphasized"
-      borderWidth="1px"
-      css={getFittedFrameCss(baseImage.width, baseImage.height)}
-      overflow="hidden"
-      position="relative"
+      frameHeight={baseImage.height}
+      frameWidth={baseImage.width}
       role="region"
       tabIndex={0}
       touchAction="none"
@@ -409,7 +401,7 @@ const HoverCompareFrame = ({
         />
       </Box>
       <ComparisonBadges compareLabel={t('widgets.preview.compare')} viewingLabel={t('widgets.preview.viewing')} />
-    </Box>
+    </FittedFrame>
   );
 };
 
@@ -437,14 +429,11 @@ const CompareSidePane = ({
   pane?: CompareLoupePane | null;
 }) => (
   <Flex align="center" containerType="size" flex="1" h="full" justify="center" minW="0" overflow="hidden">
-    <Box
+    <FittedFrame
       ref={pane?.frameRefCallback}
-      borderColor="border.emphasized"
-      borderWidth="1px"
-      css={getFittedFrameCss(image.width, image.height)}
+      frameHeight={image.height}
+      frameWidth={image.width}
       cursor={isZoomed ? 'grab' : undefined}
-      overflow="hidden"
-      position="relative"
       // Suppress native pan/pinch only when the shared loupe replaces them.
       touchAction={pane ? 'none' : undefined}
       {...pane?.frameProps}
@@ -462,6 +451,6 @@ const CompareSidePane = ({
       <Badge left="2" pointerEvents="none" position="absolute" top="2" variant="solid">
         {label}
       </Badge>
-    </Box>
+    </FittedFrame>
   </Flex>
 );

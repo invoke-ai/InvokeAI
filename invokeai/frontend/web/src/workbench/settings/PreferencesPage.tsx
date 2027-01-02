@@ -179,7 +179,7 @@ export const PreferencesPage = () => {
         isDetailOpen={isDetailOpen}
         library={
           <ManagerColumn title={t('launchpad.sections.preferences')}>
-            <Box p="3">
+            <Box p="2">
               <SettingsSearchField size="md" value={query} onChange={changeQuery} />
             </Box>
             <List

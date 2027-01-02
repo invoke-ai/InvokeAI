@@ -65,7 +65,7 @@ Fahren Sie mit der Maus über einen nummerierten Kreis oder tippen Sie auf einem
 
 ### Das Wichtigste
 
-* **Fügen Sie einen Node hinzu**, indem Sie im Editor **Shift+A** oder **Space** drücken oder die Schaltfläche **+** in seinem Header verwenden, und suchen Sie ihn dann nach Namen.
+* **Fügen Sie einen Node hinzu**, indem Sie im Editor **Shift+A** drücken oder die Schaltfläche **+** in seinem Header verwenden, und suchen Sie ihn dann nach Namen.
 * **Verbinden Sie Nodes**, indem Sie von einem Ausgang rechts an einem Node zu einem Eingang links an einem anderen ziehen.
 * **Wählen Sie, welche Bilder behalten werden.** Nur Nodes, bei denen **Save to Gallery** aktiviert ist (unten an Bild-Nodes), senden ihre Bilder in die Galerie.
 * **Wechseln Sie Workflows** über den Namen des Workflows im Header des Editors: Sein Menü listet die Workflows des Projekts auf. **New workflow** unten in diesem Menü fügt einen leeren hinzu, und **Workflow library…** öffnet die Bibliothek **Workflows**, um sie zu verwalten.
@@ -76,7 +76,7 @@ Die [Workflow-Editor-Referenz](/users-guide/workflows/editor-reference/) behande
 
 Das Generate-Panel kann ein Bild eines Fuchses erstellen, den Fuchs anschließend aber nicht freistellen und auf ein Foto Ihrer Wahl setzen. Diese Anleitung erstellt einen Workflow, der beides erledigt: Er generiert mit SDXL ein Motiv vor einem einfachen weißen Hintergrund und verwendet dann den Node **Image Compositor**, um das Weiß zu entfernen und das Motiv auf ein Hintergrundbild zu montieren. Zum Schluss erhält der Workflow ein einfaches Formular.
 
-Sie benötigen ein SDXL-Modell und ein SDXL-VAE, etwa das Starter-Modell *sdxl-vae-fp16-fix*, installiert über den Model Manager, sowie ein Hintergrundbild in der Galerie.
+Sie benötigen ein SDXL-Modell und ein SDXL-VAE, etwa das Starter-Modell *sdxl-vae-fp16-fix*, installiert über die Seite Models, sowie ein Hintergrundbild in der Galerie.
 
 ### 1. Mit dem SDXL-Text-zu-Bild-Workflow beginnen
 
@@ -98,7 +98,7 @@ Dieser Workflow enthält bereits die SDXL-Text-zu-Bild-Kette: den Model Loader, 
 
 <Steps>
 
-1. Drücken Sie **Space** und geben Sie *compositor* ein, und klicken Sie dann auf **Image Compositor**, um ihn hinzuzufügen. Ziehen Sie ihn rechts neben **Latents to Image**.
+1. Drücken Sie **Shift+A** und geben Sie *compositor* ein, und klicken Sie dann auf **Image Compositor**, um ihn hinzuzufügen. Ziehen Sie ihn rechts neben **Latents to Image**.
 
 2. Verbinden Sie den Ausgang **Image** von **Latents to Image** mit dem Eingang **Image Subject** von **Image Compositor**.
 
@@ -151,7 +151,7 @@ Um eine Einstellung zum Formular hinzuzufügen, zeigen Sie auf ihre Zeile im Nod
 
 </Steps>
 
-<Image src={formEdit} alt="Das Workflow-Panel im Edit-Modus, mit dem Tab Form, der die zum Formular hinzugefügten Einstellungen als Karten auflistet, und dem Node Inspector darunter." width={380} />
+<Image src={formEdit} alt="Das Workflow-Panel im Edit-Modus, mit dem Tab Form, der die zum Formular hinzugefügten Einstellungen als Karten auflistet, und dem Node inspector darunter." width={380} />
 
 In **View** funktioniert das Formular wie jedes Generierungs-Panel: Ändern Sie den Prompt oder den Hintergrund und drücken Sie **Invoke**. Das Formular ist Teil des Workflows; es wird also mit ihm gespeichert, mit ihm exportiert und allen angezeigt, die Ihren Workflow öffnen.
 

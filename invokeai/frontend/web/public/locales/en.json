@@ -17,8 +17,8 @@
     "actions": {
       "backToAll": "Back to all results",
       "closeScope": "Close {{label}} — back to all results",
-      "openInSettings": "Open in Settings",
-      "openModelManager": "Open in Model Manager",
+      "openInSettings": "Open in Preferences",
+      "openModelManager": "Open in Models",
       "revealInGallery": "Reveal in Gallery"
     },
     "footer": {
@@ -82,21 +82,22 @@
       "queue": "Queue",
       "queueItems": "Queue items",
       "recent": "Recent",
-      "settings": "Settings",
+      "settings": "Preferences",
       "viewer": "Viewer",
       "workflows": "Workflows"
     },
     "launchpad": {
       "goToFonts": "Go to Fonts",
+      "goToHome": "Go to Home",
       "goToModels": "Go to Models",
       "goToNodes": "Go to Nodes",
       "goToProjects": "Go to Projects",
       "goToUsers": "Go to Users",
-      "openEditor": "Open Editor"
+      "openEditor": "Open editor"
     },
     "appEntries": {
-      "keyboardShortcuts": "Keyboard Shortcuts",
-      "openSettings": "Open Settings"
+      "keyboardShortcuts": "Keyboard shortcuts",
+      "openSettings": "Open Preferences"
     },
     "providers": {
       "boardSubtitle": "Board · {{count}} image",
@@ -130,13 +131,13 @@
         "appearance": "Appearance",
         "behavior": "Behavior",
         "developer": "Developer",
-        "hotkeys": "Hotkeys",
+        "hotkeys": "Keyboard shortcuts",
         "project": "Project",
         "queue": "Queue",
         "workflow": "Workflow",
         "workspace": "Workspace"
       },
-      "settingsSection": "Settings: {{section}}",
+      "settingsSection": "Preferences: {{section}}",
       "toggles": {
         "confirmImageDeletion": "Confirm Image Deletion",
         "developerLogEnabled": "Developer Logging",
@@ -169,11 +170,13 @@
   "common": {
     "requestTimedOut": "The request timed out. Retry the operation.",
     "donateToInvokeAI": "Donate to Invoke",
+    "aboutFeature": "About {{feature}}",
     "actions": "Actions",
     "active": "Active",
     "activeFilterCount_one": "{{count}} filter active",
     "activeFilterCount_other": "{{count}} filters active",
     "add": "Add",
+    "back": "Back",
     "all": "All",
     "apply": "Apply",
     "archived": "Archived",
@@ -184,6 +187,7 @@
     "cancelFailed": "Cancel failed",
     "canceled": "Canceled",
     "clear": "Clear",
+    "clearAll": "Clear all",
     "clearSearch": "Clear search",
     "dismissNotification": "Dismiss notification",
     "dontShowMeThese": "Don't show me these",
@@ -209,6 +213,10 @@
     "scrubber": {
       "editValue": "Edit {{label}}: {{value}}"
     },
+    "xyPad": {
+      "label": "{{x}} and {{y}}",
+      "valueAtPoint": "{{value}}, {{point}}"
+    },
     "list": {
       "reorderCancelled": "Reorder cancelled. {{name}} is back at position {{position}} of {{count}}.",
       "reorderDropped": "{{name}} dropped at position {{position}} of {{count}}.",
@@ -216,7 +224,8 @@
       "reorderMoved": "{{name}} moved to position {{position}} of {{count}}.",
       "reorderPickedUp": "Picked up {{name}} at position {{position}} of {{count}}.",
       "reorderRole": "sortable",
-      "selectItem": "Select {{name}}"
+      "selectItem": "Select {{name}}",
+      "undoDelete": "Undo delete: {{name}}"
     },
     "configure": "Configure",
     "copy": "Copy",
@@ -275,7 +284,7 @@
     "saved": "Saved",
     "save": "Save",
     "seed": "Seed",
-    "settings": "Settings",
+    "settings": "Preferences",
     "nextPage": "Next page",
     "somethingWentWrong": "Something went wrong.",
     "swap": "Swap",
@@ -345,9 +354,6 @@
       "volume": "Volume"
     }
   },
-  "app": {
-    "name": "Invoke"
-  },
   "errorScreen": {
     "copied": "Details copied.",
     "copyDetails": "Copy details",
@@ -390,7 +396,7 @@
     "setupEarlierWorkGuide": "What is transferred",
     "setupEarlierWorkTitle": "Your earlier work comes with you",
     "setupEmailHelp": "Optional. We recommend adding one for future password recovery and passkey support.",
-    "setupFooter": "You can add more users later from Users in the Launchpad.",
+    "setupFooter": "You can add more users later from the Users page.",
     "setupLocalAccount": "The administrator account lets you share your Invoke instance securely with other users. Your username, email and password are kept in Invoke's own database and never sent anywhere else.",
     "setupLocalAccountGuide": "Sign-in FAQ",
     "setupSubtitle": "Create the administrator account to get started.",
@@ -412,10 +418,10 @@
     "loadingApplication": "Loading Application",
     "loadingWorkspace": "Loading workspace",
     "openingProject": "Opening project",
-    "stayOnLaunchpad": "Stay on the Launchpad",
-    "launchSkippedTitle": "Opened the Launchpad instead",
+    "stayOnLaunchpad": "Stay on Home",
+    "launchSkippedTitle": "Opened Home instead",
     "launchSkippedDescription": "Your last work didn't finish opening the last time Invoke started, so it wasn't reopened. Open it from Home when you're ready.",
-    "tagline": "Image Generation for Creatives"
+    "tagline": "Generate and edit visual media with full control"
   },
   "notifications": {
     "empty": "Successful operations, errors, and system messages appear here.",
@@ -428,7 +434,9 @@
     "kind": {
       "error": "Error",
       "info": "Info",
-      "success": "Success"
+      "loading": "In progress",
+      "success": "Success",
+      "warning": "Warning"
     },
     "markRead": "Mark read",
     "unread": "Unread",
@@ -478,14 +486,14 @@
   "topbar": {
     "appMenu": {
       "documentation": "Documentation",
-      "launchpad": "Launchpad",
+      "launchpad": "Home",
       "manage": "Manage",
       "open": "Open menu"
     },
     "invoke": {
       "actions": {
         "addWidget": "Add {{label}}",
-        "openModelManager": "Open Model Manager",
+        "openModelManager": "Open Models",
         "sendToGallery": "Send to Gallery",
         "show": "Show",
         "showLayer": "Show layer",
@@ -534,7 +542,7 @@
       "generatorFailed": "The batch generator could not be resolved"
     },
     "iterations": {
-      "fixedModelOnly": "Model only runs once: the upscaler gives the same image every time.",
+      "fixedModelOnly": "Enlarge mode runs once: the upscaler gives the same image every time.",
       "label": "Iterations",
       "tooltip_one": "{{count}} iteration per invoke",
       "tooltip_other": "{{count}} iterations per invoke"
@@ -872,7 +880,6 @@
   },
   "fonts": {
     "title": "Fonts",
-    "description": "Browse fonts available to this Invoke workspace and add your own files.",
     "filterLabel": "Font library scope",
     "filterMenu": "Filter fonts",
     "library": "Font library",
@@ -937,12 +944,11 @@
       "catalogError": "Unable to load the font library. Retry to reconnect.",
       "failed": "The font could not be replaced. Finish the current Canvas operation and retry."
     },
-    "addFonts": "Add Fonts",
+    "addFonts": "Add fonts",
     "backToList": "Back to fonts",
     "details": "Details",
     "selectFont": "Select a font",
-    "selectFontDescription": "Choose a font from your library to preview it and view its details.",
-    "uploadDescription": "Upload TTF, OTF, WOFF or WOFF2 files. My fonts are private to your account; shared fonts are available to everyone on this server.",
+    "uploadDescription": "TTF, OTF, WOFF or WOFF2. My fonts are private to you; shared fonts are available to everyone on this server.",
     "axesTitle": "Variation axes",
     "axisDefault": "Default {{value}}",
     "instancesTitle": "Named instances"
@@ -1003,9 +1009,9 @@
     "destination": "Destination"
   },
   "hotkeys": {
-    "addHotkey": "Add hotkey",
-    "bindings": "Hotkey bindings",
-    "cancelEdit": "Cancel hotkey edit",
+    "addHotkey": "Add shortcut",
+    "bindings": "Shortcut bindings",
+    "cancelEdit": "Cancel shortcut edit",
     "categories": {
       "app": "App",
       "canvas": "Canvas",
@@ -1016,23 +1022,23 @@
     },
     "conflictsWith": "Conflicts with {{title}}",
     "custom": "Custom",
-    "deleteHotkey": "Delete hotkey",
+    "deleteHotkey": "Delete shortcut",
     "description": "Shortcuts follow your account into every project. A bare Space or Enter on a focused button or tile always presses it, whatever the shortcut.",
     "disable": "Disable",
     "disabled": "Disabled",
-    "duplicateBinding": "Duplicate binding in this hotkey",
-    "noMatches": "No hotkeys match your search",
+    "duplicateBinding": "Duplicate binding in this shortcut",
+    "noMatches": "No shortcuts match your search",
     "pressKeys": "Press keys",
     "resetAll": "Reset all",
-    "resetHotkey": "Reset hotkey",
-    "saveEdit": "Save hotkey edit",
+    "resetHotkey": "Reset shortcut",
+    "saveEdit": "Save shortcut edit",
     "scopes": {
       "focusedPanel": "the focused panel"
     },
-    "searchPlaceholder": "Search hotkeys",
+    "searchPlaceholder": "Search shortcuts",
     "shadowedBy": "{{title}} takes this key while {{scope}} has focus",
     "shadows": "Takes this key from {{title}} while {{scope}} has focus",
-    "title": "Hotkeys"
+    "title": "Keyboard shortcuts"
   },
   "hints": {
     "cfgRescale": {
@@ -1096,13 +1102,13 @@
     "guidance": {
       "heading": "Guidance",
       "paragraphs": [
-        "Controls how much the prompt influences the generation process.",
-        "High guidance values can result in over-saturation and high or low guidance may result in distorted generation results. Guidance only applies to FLUX DEV models."
+        "Controls how strongly the prompt steers the generation.",
+        "High values can over-saturate or distort the result; low values drift from the prompt."
       ]
     },
     "height": {
       "heading": "Height",
-      "paragraphs": ["Height of the generated image. Must be a multiple of 8."]
+      "paragraphs": ["Height of the generated image, snapped to the size step the model requires."]
     },
     "dypePreset": {
       "heading": "DyPE (High-Resolution)",
@@ -1127,10 +1133,8 @@
     "krea2ReferenceMode": {
       "heading": "Reference Mode",
       "paragraphs": [
-        "Style transfers one reference's look (palette, texture, rendering) while the prompt keeps driving the content. It needs no LoRA.",
-        "Edit is for Krea-2 edit LoRAs, such as the pose and depth LoRAs: the model reads up to three enabled references in card order and the prompt describes what to make of them. Without such a LoRA in Concepts the model copies the references. Edit references cannot be combined with a style reference or with regional guidance.",
-        "A single reference starts as Style. For an edit LoRA that takes one reference, such as a pose skeleton, switch it to Edit. Adding a second image turns a Style reference still at its default strength into Edit as well.",
-        "Some edit LoRAs, such as pose LoRAs trained with isolated references, also need Reference K/V cache under Advanced. Check the LoRA's model card."
+        "Style transfers one reference's look (palette, texture, rendering) while the prompt drives the content. It needs no LoRA.",
+        "Edit is for Krea-2 edit LoRAs such as pose or depth: the model reads up to three enabled references in card order, and the prompt says what to make of them. Without an edit LoRA in Concepts it copies the references. Edit can't be combined with a style reference or regional guidance, and some edit LoRAs also need Reference K/V cache under Advanced; check the LoRA's model card."
       ]
     },
     "krea2ReferenceKvCache": {
@@ -1275,10 +1279,9 @@
     "pidMode": {
       "heading": "PiD Decode (Super-Resolution Decoder)",
       "paragraphs": [
-        "PiD replaces the standard VAE decode with NVIDIA's Pixel Diffusion Decoder, a diffusion-based 4x super-resolution decoder. It requires a PiD decoder model and a Gemma-2 caption encoder.",
-        "Fit: generate at your chosen resolution, PiD decodes it 4x, then downscales back to that size - extra detail at the same output size, and it composites onto the canvas (works for Image to Image too).",
-        "Native (4x): your dimensions are the 4x target. Generation runs at a quarter of them (e.g. 512 -> 2048) and PiD's full 4x output is used directly. The PiD decoders are trained for 2K output (512px sources), with 2K-to-4K variants for 4K.",
-        "Because PiD's diffusion decode reconstructs detail, you can usually lower the generation Steps to save time. 'Scale Before Processing' must be set to None while PiD is enabled."
+        "Replaces the VAE decode with NVIDIA's Pixel Diffusion Decoder, a 4× super-resolution decode. It needs a PiD decoder model and a Gemma-2 caption encoder.",
+        "Fit generates at your size, decodes 4× and scales back down, adding detail at the same output size; it also works for Image to Image and the Canvas. Native treats your size as the 4× target and generates at a quarter of it.",
+        "You can usually lower Steps. Scale Before Processing must be None while PiD is on."
       ]
     },
     "positivePrompt": {
@@ -1430,7 +1433,7 @@
     },
     "width": {
       "heading": "Width",
-      "paragraphs": ["Width of the generated image. Must be a multiple of 8."]
+      "paragraphs": ["Width of the generated image, snapped to the size step the model requires."]
     },
     "refinerModel": {
       "heading": "Refiner model",
@@ -1464,17 +1467,71 @@
       "paragraphs": [
         "The refiner was trained with an aesthetic rating from 1 to 10. The positive score steers the result toward images rated that highly; the negative score steers it away from images rated that low."
       ]
+    },
+    "flux3PromptUpsampler": {
+      "heading": "Prompt upsampler",
+      "paragraphs": [
+        "Expands your prompt into a detailed caption, reading reference images and regions.",
+        "It runs a 9B model, chosen under Components, for every new prompt."
+      ]
+    },
+    "ideogram4Mu": {
+      "heading": "Mu",
+      "paragraphs": [
+        "Timestep shift. Higher values spend more of the schedule at high noise.",
+        "Off uses the sampler preset’s value."
+      ]
+    },
+    "mossImageSkipLayers": {
+      "heading": "Skip layers (negative branch)",
+      "paragraphs": [
+        "Transformer blocks the negative pass skips. Used only with CFG above 1, which runs the negative pass."
+      ]
+    },
+    "videoHybridStartBlock": {
+      "heading": "Ref2VA AdaLN from block",
+      "paragraphs": [
+        "Blocks from here through 49 keep this Ref2VA model's AdaLN projections; earlier blocks use the FL2VA base.",
+        "Lower values follow references more closely, at more of Ref2VA's quality cost. 25 is the recommended balance."
+      ]
+    },
+    "videoModality": {
+      "heading": "Modality guidance",
+      "paragraphs": [
+        "How tightly the picture and its soundtrack are held to each other.",
+        "1 turns it off and saves a forward pass per step."
+      ]
+    },
+    "videoReferences": {
+      "heading": "References",
+      "paragraphs": [
+        "Up to 3 videos and 9 images condition the generation. A video can contribute its picture, its soundtrack, or both.",
+        "Refer to them in the prompt as <Picture 1>, <Video 1>, <Audio 1> and so on."
+      ]
+    },
+    "videoStg": {
+      "heading": "STG",
+      "paragraphs": [
+        "Spatio-temporal guidance sharpens motion by steering away from a pass that skips one attention block.",
+        "0 turns it off and saves a forward pass per step."
+      ]
+    },
+    "videoTargetResolution": {
+      "heading": "Target resolution",
+      "paragraphs": [
+        "Two-stage presets generate at half size, then upscale and refine. The refine pass runs at 4× the tokens, so it dominates render time."
+      ]
     }
   },
   "models": {
-    "accessToken": "Access Token",
+    "accessToken": "Access token",
     "accessTokenForDownload": "Access token for this download",
-    "accessTokenHelp": "Attached to the next Pull only. For saved HuggingFace, Civitai, and provider keys, use the API Keys tab.",
+    "accessTokenHelp": "Attached to the next Pull only. For saved Hugging Face, Civitai, and provider keys, use the API keys tab.",
     "accessTokenPlaceholder": "Only needed for protected sources",
     "accessTokenRequiredMessage": "This source needs an access token. Add one to continue.",
     "actions": "Model actions",
     "adapterTypeUnknown": "Adapter type unknown: this adapter was installed before Invoke recorded its type, so control layers can't use it yet.",
-    "addModels": "Add Models",
+    "addModels": "Add models",
     "addModelsResults": "Add models results",
     "addToken": "Add token",
     "addTriggerPhrase": "Add a trigger phrase...",
@@ -1485,12 +1542,12 @@
     "apiKey": "API key",
     "apiKeyConfigured": "API key configured",
     "apiKeyFor": "{{title}} API key",
-    "apiKeys": "API Keys",
-    "apiKeysDescription": "Keys are used when installing protected models and when generating with external API models.",
+    "apiKeys": "API keys",
+    "apiKeysDescription": "Used to download protected models and to generate with external providers. Provider keys are stored on the server.",
     "backendDisconnectedProgressStale": "Backend disconnected. Progress may be stale.",
     "backToList": "Back to models",
     "base": "Base",
-    "baseArchitecture": "Base Architecture",
+    "baseArchitecture": "Base architecture",
     "baseUrlFor": "{{title}} base URL",
     "bulkDeleteBody_one": "Delete {{count}} selected model? Database records are removed, and files inside the Invoke models directory are deleted.",
     "bulkDeleteBody_other": "Delete {{count}} selected models? Database records are removed, and files inside the Invoke models directory are deleted.",
@@ -1535,7 +1592,7 @@
     "clearSelectedModel": "Clear selected model",
     "clearSelection": "Clear selection",
     "compactRows": "Compact rows",
-    "configPath": "Config Path",
+    "configPath": "Config path",
     "configPathHelp": "Path to the .yaml config file for legacy checkpoints.",
     "conversionFailed": "Conversion failed",
     "convert": "Convert",
@@ -1570,8 +1627,8 @@
       "width": "App default: 1024"
     },
     "defaultFields": {
-      "cfgRescale": "CFG Rescale",
-      "cfgScale": "CFG Scale",
+      "cfgRescale": "CFG rescale",
+      "cfgScale": "CFG scale",
       "fp8Storage": "Legacy FP8 storage",
       "weightStorage": "Weight storage",
       "guidance": "Guidance",
@@ -1580,17 +1637,17 @@
       "scheduler": "Scheduler",
       "steps": "Steps",
       "vae": "VAE",
-      "vaePrecision": "VAE Precision",
+      "vaePrecision": "VAE precision",
       "weight": "Weight",
-      "weightMax": "Weight Max",
-      "weightMin": "Weight Min",
+      "weightMax": "Max weight",
+      "weightMin": "Min weight",
       "width": "Width"
     },
-    "defaultComponents": "Default Components",
-    "defaultComponentsHelp": "Filled in when you switch to this model; a component that already fits stays. Apply model defaults and Reset everything to defaults use them over your picks.",
+    "defaultComponents": "Default components",
+    "defaultComponentsHelp": "Filled in when you switch to this model, unless the current component already fits. Apply model defaults uses them regardless.",
     "defaultComponentsNone": "No default",
     "missingModelKey": "Missing model: {{key}}",
-    "defaultSettings": "Default Settings",
+    "defaultSettings": "Default settings",
     "defaultVae": "Default VAE",
     "defaultSettingsHelp": "Default components and the VAE fill in when this model is selected, unless one that fits is already picked. The other settings apply with Apply model defaults in Generate, or, except the size, when you switch to this model with \"Apply model defaults when switching models\" on. Off = use the app default.",
     "defaultSettingsSaved": "Default settings saved",
@@ -1603,7 +1660,7 @@
     "deletedDescription_one": "{{count}} model deleted.",
     "deletedDescription_other": "{{count}} models deleted.",
     "description": "Description",
-    "details": "Model Details",
+    "details": "Model details",
     "dismissResults": "Dismiss results",
     "dismissScanResults": "Dismiss scan results",
     "downloadProgress": "Download progress",
@@ -1614,7 +1671,6 @@
       "minutes": "~{{count}} min left",
       "seconds": "~{{count}}s left"
     },
-    "externalProviderKeyDescription": "Stored server-side and used for every request to this provider.",
     "externalProviderKeysUnavailable": "Could not load external provider keys",
     "exportSettings": "Export settings…",
     "externalProvidersUnavailable": "External providers are unavailable: {{error}}",
@@ -1633,7 +1689,7 @@
     "fileCount_one": "{{count}} file",
     "fileCount_other": "{{count}} files",
     "fileNotFoundOnDisk": "The file for this model was not found on disk.",
-    "fileSize": "File Size",
+    "fileSize": "File size",
     "filesInRepo_one": "{{count}} file in {{repo}}",
     "filesInRepo_other": "{{count}} files in {{repo}}",
     "filterAndSort": "Filter and sort models",
@@ -1646,9 +1702,9 @@
     "gatedRepoAccessMessage": "Your token can't open this gated repo yet. Request access on the model page and wait for approval. If access was already granted, check that your token may read gated repos.",
     "gatedRepoMessage": "This repo is gated. Add a Hugging Face token to continue.",
     "hash": "Hash",
-    "huggingFaceKeyDescription": "For gated repos like FLUX. Stored on the Invoke server and verified with HuggingFace.",
-    "huggingFaceRejectedToken": "HuggingFace rejected this token. Check that it has read access.",
-    "huggingFaceToken": "HuggingFace token",
+    "huggingFaceKeyDescription": "For gated repos like FLUX. Stored on the Invoke server and verified with Hugging Face.",
+    "huggingFaceRejectedToken": "Hugging Face rejected this token. Check that it has read access.",
+    "huggingFaceToken": "Hugging Face token",
     "install": "Install",
     "installNamed": "Install {{name}}",
     "installAllCount": "Install all ({{count}})",
@@ -1704,7 +1760,7 @@
     "installJobSummary_one": "{{count}} job · no active installs",
     "installJobSummary_other": "{{count}} jobs · no active installs",
     "installJobs": "Install jobs",
-    "installQueue": "Install Queue",
+    "installQueue": "Install queue",
     "installed": "Installed",
     "installing": "Installing",
     "installsDependencies_one": " (installs {{count}} dependency)",
@@ -1761,7 +1817,7 @@
       "openQueue": "Open queue",
       "reviewInstalls": "Review",
       "installsCheckFailed": "Couldn't check which installs need attention.",
-      "noModelsDescription": "Invoke needs at least one model to generate. Install the recommended starter bundle here, or pick another in the Model Manager.",
+      "noModelsDescription": "Invoke needs at least one model to generate. Install the recommended starter bundle here, or pick another in Models.",
       "noModelsAskAdmin": "Ask an administrator to add some. Until then, nothing can be generated.",
       "noModelsTitle": "No models installed yet",
       "hardwareRequirements": "Hardware requirements",
@@ -1807,10 +1863,10 @@
     "nativeScale": "Native scale",
     "nativeScaleUnknown": "Native scale unknown: this upscaler was installed before Invoke recorded how much it enlarges, so Upscale can't show how it will run it.",
     "nativeScaleValue": "{{scale}}×",
-    "modelType": "Model Type",
+    "modelType": "Model type",
     "modelUpdated": "Model updated",
     "moreQueueActions": "More queue actions",
-    "noInstallableModelFiles": "This HuggingFace repo has no installable model files.",
+    "noInstallableModelFiles": "This Hugging Face repo has no installable model files.",
     "noInstallsDescription": "Model installs appear here while they download and import.",
     "noExternalProviders": "No external model providers are available on this server.",
     "noInstallsYet": "No installs yet",
@@ -1822,9 +1878,8 @@
     "noRelatedModels": "No related models linked yet.",
     "noStarterModelsPull": "No starter models match - press Pull to install the source you entered.",
     "noStarterModelsSearch": "No starter models match your search.",
-    "noTriggerPhrasesYet": "No trigger phrases yet.",
     "noneInstalled": "No models installed",
-    "noneInstalledDescription": "Use Add Models to install your first model.",
+    "noneInstalledDescription": "Use Add models to install your first model.",
     "noneMatchFilters": "No models match your filters",
     "noneMatchFiltersDescription": "Try clearing the search or filters.",
     "openModel": "Open model",
@@ -1835,7 +1890,7 @@
     "orphanedDeletedDescription_one": "{{count}} orphaned model folder deleted.",
     "orphanedDeletedDescription_other": "{{count}} orphaned model folders deleted.",
     "orphanedDescription": "Folders in the models directory with no database record — usually leftovers from failed installs or external deletes.",
-    "orphanedTitle": "Orphaned Models",
+    "orphanedTitle": "Orphaned models",
     "overrideBaseUrl": "Override base URL",
     "path": "Path",
     "pathUpdateFailed": "Failed to update path",
@@ -1843,7 +1898,7 @@
     "pauseAll": "Pause all",
     "pauseDownload": "Pause download",
     "pauseFailed": "Pause failed",
-    "predictionType": "Prediction Type",
+    "predictionType": "Prediction type",
     "press": "Press",
     "progressNotStarted": "Not started",
     "progressStopped": "Stopped",
@@ -1852,12 +1907,12 @@
     "emptyCacheConfirmBody": "Unloads all models from RAM and VRAM. The next generation reloads them from disk.",
     "emptyCacheConfirmTitle": "Empty model cache?",
     "providerId": "Provider",
-    "providerIdHelp": "Every registered provider, configured or not, plus this record's saved provider. Configure the provider's API key before generating.",
-    "providerModelId": "Provider Model ID",
+    "providerIdHelp": "Set the provider's API key before generating.",
+    "providerModelId": "Provider model ID",
     "providerModelIdHelp": "The model name the provider expects in requests.",
-    "externalProvider": "External Provider",
-    "externalProviderHelp": "Where requests for this model go, what the provider accepts, and the size and count it is asked for by default.",
-    "saveExternalSettings": "Save Provider Settings",
+    "externalProvider": "External provider",
+    "externalProviderHelp": "Where this model's requests go and what they ask for by default.",
+    "saveExternalSettings": "Save provider settings",
     "externalSettingsSaved": "Provider settings saved",
     "failedToSaveExternalSettings": "Failed to save provider settings.",
     "externalModes": {
@@ -1916,9 +1971,9 @@
     "reidentifyFailed": "Re-identify failed",
     "reidentifySelected": "Re-identify",
     "removeFromList": "Remove from list",
-    "repoVariant": "Repo Variant",
-    "relatedModels": "Related Models",
-    "relatedModelsHelp": "Link the models that pair well with this one - they are suggested together elsewhere in the app.",
+    "repoVariant": "Repo variant",
+    "relatedModels": "Related models",
+    "relatedModelsHelp": "Suggested alongside this model elsewhere in the app.",
     "removeTriggerPhrase": "Remove trigger phrase {{phrase}}",
     "resetBaseFilters": "Reset base filters",
     "restartFileFailed": "Restart file failed",
@@ -1934,10 +1989,10 @@
     "runOnCpu": "Run on CPU",
     "runOnCpuHelp": "Run this encoder on CPU only to reduce VRAM usage. This may be slower.",
     "runTaeOnCpu": "Decode previews on CPU",
-    "runTaeOnCpuHelp": "When Tiny AutoEncoder previews are enabled, decode them on the CPU so they also work when the generation model fills the VRAM. Each preview takes longer on the CPU, so previews update less often.",
+    "runTaeOnCpuHelp": "Decode previews on the CPU so they still work when the model fills VRAM. Previews update less often.",
     "runVaeOnCpu": "Run on CPU",
     "runVaeOnCpuHelp": "Run this VAE on CPU only to reduce VRAM usage. This may be slower.",
-    "saveDefaults": "Save Defaults",
+    "saveDefaults": "Save defaults",
     "scan": "Scan",
     "schedulerListLoading": "Loading the schedulers for this model…",
     "schedulerListRetrying": "Retrying…",
@@ -1973,7 +2028,6 @@
     "selectAll": "Select all",
     "selectAllCount": "Select all ({{count}})",
     "selectModel": "Select a model",
-    "selectModelDescription": "Pick a model from the library to view details, edit metadata, set per-model defaults, and manage trigger phrases.",
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected",
     "settingsExported": "Settings exported",
@@ -1995,7 +2049,7 @@
       "size": "Size",
       "type": "Type"
     },
-    "sortBy": "Sort By",
+    "sortBy": "Sort by",
     "source": "Source",
     "sourceKind": {
       "filePath": "file path",
@@ -2018,7 +2072,7 @@
     "toInstallFrom": "to install from {{source}}.",
     "transferRate": "{{rate}}/s",
     "triggerPhraseDuplicate": "That trigger phrase is already on this model.",
-    "triggerPhrases": "Trigger Phrases",
+    "triggerPhrases": "Trigger phrases",
     "triggerPhrasesHelp": "Phrases that activate this model, surfaced in the prompt editor.",
     "type": "Type",
     "unlink": "Unlink",
@@ -2132,7 +2186,7 @@
     }
   },
   "nodes": {
-    "addNodes": "Add Nodes",
+    "addNodes": "Add nodes",
     "alreadyInstalledError": "'{{name}}' is already installed. Uninstall it first to reinstall.",
     "backToList": "Back to node packs",
     "copyPath": "Copy path",
@@ -2182,7 +2236,7 @@
     "unknownNodeType": "Unknown node type. Select the node for details.",
     "unknownNodeTypeOnBackend": "Unknown node type \"{{type}}\". It cannot run on this backend.",
     "unknownNodeTypeAskAdmin": "Ask an administrator to install the node pack that provides it.",
-    "openNodesManager": "Open Nodes Manager",
+    "openNodesManager": "Open Nodes",
     "loadingNode": "Loading node…",
     "nodeDefinitionsUnavailable": "Node definitions could not be loaded.",
     "unknownFieldType": "Unknown field type",
@@ -2208,7 +2262,7 @@
     "installJobSummary_other": "{{count}} jobs · no active installs",
     "installManually": "Install manually",
     "installProgress": "Install progress",
-    "installQueue": "Install Queue",
+    "installQueue": "Install queue",
     "installed": "Installed",
     "installing": "Installing",
     "installedPacks": "Installed custom node packs",
@@ -2218,7 +2272,7 @@
     "nodeCount_one": "{{count}} node",
     "nodeCount_other": "{{count}} nodes",
     "nodePack": "node pack",
-    "nodePacks": "Node Packs",
+    "nodePacks": "Node packs",
     "nodeType": "Type: {{type}}",
     "nodeVersion": "Version: {{version}}",
     "seedModeTooltip": "Applies between queued runs of the workflow; a loop inside one run reuses that run's seed.",
@@ -2405,7 +2459,7 @@
     },
     "nodeDetailsAria": "Details for {{title}}",
     "nodePackLabel": "Node pack: {{name}}",
-    "nodesDirectory": "Nodes Directory",
+    "nodesDirectory": "Nodes directory",
     "nodesInPack": "Nodes in this pack",
     "noExposedFields": "No exposed fields.",
     "noNodesRegistered": "No nodes registered",
@@ -2448,8 +2502,7 @@
       "nodeCount": "Node count",
       "path": "Path"
     },
-    "sortBy": "Sort By",
-    "selectPackDescription": "Choose a pack from the library to see its path, manage it, and preview every node it adds.",
+    "sortBy": "Sort by",
     "trustWarning": "Custom nodes execute Python code. Only install packs from authors you trust.",
     "tryDifferentSearch": "Try a different search.",
     "uninstall": "Uninstall",
@@ -2548,11 +2601,11 @@
       "fonts": "Fonts",
       "preferences": "Preferences"
     },
-    "sectionsLabel": "Launchpad sections"
+    "sectionsLabel": "App sections"
   },
   "settings": {
     "informationalPopoversDisabled": "Informational popovers disabled",
-    "informationalPopoversDisabledDesc": "Re-enable them under Settings, in the Behavior section.",
+    "informationalPopoversDisabledDesc": "Re-enable them under Preferences, in the Behavior section.",
     "revertLayout": "Revert layout to saved preset",
     "clearData": {
       "action": "Clear saved data…",
@@ -2573,7 +2626,7 @@
       "projectsFailed": "Saved projects could not all be deleted. Reloading to restore a consistent workspace.",
       "settingsFailed": "Projects were deleted, but some preferences could not be reset. Reloading the workspace."
     },
-    "title": "Settings",
+    "title": "Preferences",
     "descriptionGlobal": "Global preferences for this single-user install. Project settings apply only to the active project.",
     "descriptionUser": "Preferences for the signed-in user. Project settings apply only to the active project.",
     "enableHighlightFocusedRegions": "Highlight focused region",
@@ -2584,7 +2637,7 @@
       "appearance": "Appearance",
       "behavior": "Behavior",
       "developer": "Developer",
-      "hotkeys": "Hotkeys",
+      "hotkeys": "Keyboard shortcuts",
       "project": "Project",
       "queue": "Queue",
       "workflow": "Workflow",
@@ -2641,7 +2694,7 @@
     "imageStorage": {
       "adminOnly": "Only an administrator can change where images are stored.",
       "layoutLabel": "Folder layout for new images",
-      "layoutHelp": "Applies to images saved from now on. Existing images stay where they are until you run Start Move.",
+      "layoutHelp": "Applies to images saved from now on. Existing images stay where they are until you run Start move.",
       "layoutLoadFailed": "The storage layout could not be loaded.",
       "layoutSaveFailed": "The storage layout could not be saved.",
       "layouts": {
@@ -2668,7 +2721,7 @@
         "committed": "completed",
         "error": "failed"
       },
-      "startMove": "Start Move",
+      "startMove": "Start move",
       "startConfirmTitle": "Move all images into the current layout?",
       "startConfirmBody": "Invoke pauses image reads, uploads, deletions and generation for everyone on this server until the move finishes. It cannot start while queue work is active.",
       "startFailed": "The image move could not be started.",
@@ -2676,9 +2729,9 @@
       "recoverConfirmTitle": "Recover the image move journal?",
       "recoverConfirmBody": "Recovery finishes moves that were recorded before the server stopped. Items in an ambiguous state are left for manual repair and reported here.",
       "recoverFailed": "Image move recovery could not be started.",
-      "unavailableStatus": "Start Move and Recover become available once the move status has loaded.",
-      "unavailableRunning": "Start Move and Recover become available again when the current job finishes.",
-      "unavailableSavingLayout": "Start Move and Recover become available once the new layout is saved.",
+      "unavailableStatus": "Start move and Recover become available once the move status has loaded.",
+      "unavailableRunning": "Start move and Recover become available again when the current job finishes.",
+      "unavailableSavingLayout": "Start move and Recover become available once the new layout is saved.",
       "recoverNotNeeded": "Recover is only needed after a move is interrupted.",
       "nothingToDo": "Nothing to move, and no interrupted move to recover."
     },
@@ -2763,7 +2816,7 @@
       },
       "notifyOnSuccess": {
         "label": "Notify when actions succeed",
-        "description": "Show a toast when an action completes. Errors and warnings always show, and in a project the notification center still lists every notice, Undo included."
+        "description": "Show a toast when an action completes. Errors and warnings always show."
       },
       "preferNumericAttentionStyle": {
         "label": "Prefer numeric attention style",
@@ -2779,15 +2832,15 @@
       },
       "useCpuNoise": {
         "label": "Use CPU noise",
-        "description": "Use CPU noise for deterministic, legacy-compatible outputs. Applies to every generation in this project, Canvas and Upscale included."
+        "description": "Use CPU noise for deterministic, legacy-compatible results."
       },
       "useNsfwChecker": {
         "label": "NSFW checker",
-        "description": "Blur results the checker flags as explicit before they are saved. Applies to every Generate and Canvas generation in this project."
+        "description": "Blur results the checker flags as explicit before they're saved."
       },
       "useWatermark": {
         "label": "Invisible watermark",
-        "description": "Stamp an invisible watermark into every result. Applies to every Generate and Canvas generation in this project."
+        "description": "Stamp an invisible watermark into every result."
       },
       "applyModelDefaultsOnSwitch": {
         "label": "Apply model defaults when switching models",
@@ -2795,7 +2848,7 @@
       },
       "confirmImageDeletion": {
         "label": "Confirm image deletion",
-        "description": "Ask before permanently deleting a single image or video you can see. Deleting several items, an item off screen, or media the project still uses always asks."
+        "description": "Ask before deleting a single visible item. Bulk, off-screen and in-use deletes always ask."
       },
       "antialiasProgressImages": {
         "label": "Antialias progress images",
@@ -2851,7 +2904,7 @@
       },
       "workspaceActions": {
         "label": "Data & workspace",
-        "description": "Revert the layout or manage intermediates. Administrators can also run database maintenance."
+        "description": "Manage intermediates and, in the editor, revert the layout. Administrators can also run database maintenance."
       },
       "clearSavedData": {
         "label": "Clear saved data",
@@ -2863,7 +2916,7 @@
       },
       "language": {
         "label": "Language",
-        "description": "Unavailable and incomplete translations display English content. Your language choice is kept.",
+        "description": "Missing translations show in English.",
         "incomplete": "{{label}} — Incomplete; English content",
         "unavailable": "{{label}} — Unavailable; English content"
       },
@@ -2884,7 +2937,7 @@
         "square": "Square",
         "activeProject": "Active project",
         "all": "All projects",
-        "launchpad": "Launchpad",
+        "launchpad": "Home",
         "recentProject": "Most recent project",
         "trace": "Trace",
         "debug": "Debug",
@@ -2895,7 +2948,7 @@
       },
       "startupDestination": {
         "label": "On startup, open",
-        "description": "What opening Invoke shows. The most recent project restores your open tabs, or opens the project you edited last. Links to a specific page still open that page."
+        "description": "What Invoke opens to. Links to a specific page still open that page."
       },
       "queueJobsScope": {
         "label": "Show jobs from",
@@ -3101,7 +3154,7 @@
       "close": "Close window",
       "closeNamed": "Close {{label}} window",
       "dockTo": "Dock to {{destination}}",
-      "floatWindow": "Float Window",
+      "floatWindow": "Float window",
       "maximize": "Maximize",
       "move": "Move {{label}} window",
       "railMarker": "{{label}}, floating window",
@@ -3179,10 +3232,10 @@
       "preparingProgress": "Preparing transform…",
       "applyFailed": "Transform could not be applied. Try again.",
       "smoothing": "Smoothing",
-      "resampleMode": "Resample Mode",
+      "resampleMode": "Resample mode",
       "resampling": "Resampling",
-      "fitMode": "Fit Mode",
-      "fitToBbox": "Fit to Frame",
+      "fitMode": "Fit mode",
+      "fitToBbox": "Fit to frame",
       "contain": "Contain",
       "cover": "Cover",
       "fill": "Fill",
@@ -3226,7 +3279,7 @@
       "preview": "Preview",
       "queue": "Queue",
       "queueStatus": "Queue status",
-      "serverStatus": "Server Status",
+      "serverStatus": "Server status",
       "upscale": "Upscale",
       "workflow": "Workflow",
       "video": "Video",
@@ -3239,29 +3292,24 @@
       "activeCount_one": "{{count}} active",
       "activeCount_other": "{{count}} active",
       "activeOfTotal": "{{active}}/{{total}} active",
-      "activeSteps": "Active steps",
+      "activeStepsEnd": "End step",
       "activeStepsShort": "Steps",
-      "addConceptsHelp": "Add LoRAs/concepts here to blend them into this generation.",
+      "activeStepsStart": "Start step",
       "addPromptTrigger": "Add prompt trigger",
       "addReferenceImage": "Add reference image",
       "advanced": "Advanced",
       "aspectRatio": "Aspect ratio",
       "aspectRatioAdd": "Add ratio",
       "aspectRatioBuiltIns": "Ratios",
-      "aspectRatioDeleteNamed": "Delete ratio {{name}} ({{ratio}})",
       "aspectRatioEdit": "Edit ratio",
-      "aspectRatioEditNamed": "Edit ratio {{name}} ({{ratio}})",
       "aspectRatioFree": "Free",
       "aspectRatioHeightTerm": "Ratio height",
       "aspectRatioListFull": "You can keep up to {{count}} ratios. Delete one to add another.",
-      "aspectRatioListFullNotice": "Your ratios list is full.",
       "aspectRatioLocked": "Aspect ratio locked",
       "aspectRatioName": "Ratio name",
       "aspectRatioNameRequired": "Enter a name.",
       "aspectRatioOutOfRange": "Use a ratio between 1:8 and 8:1.",
-      "aspectRatioPresetDeleted": "Deleted ratio {{name}}",
       "aspectRatioPresetOption": "{{name}}, {{ratio}}, {{size}}",
-      "aspectRatioRestoreFailed": "Couldn't bring back ratio {{name}}",
       "aspectRatioTermDecimals": "Use up to two decimals.",
       "aspectRatioTermsInvalid": "Enter two numbers above 0.",
       "aspectRatioWidthTerm": "Ratio width",
@@ -3305,7 +3353,7 @@
         "clearExpertTarget": "Clear expert target",
         "disable": "Disable",
         "enable": "Enable",
-        "openInModelManager": "Open in Model Manager",
+        "openInModelManager": "Open in Models",
         "remove": "Remove",
         "useSingleWeight": "Use single weight"
       },
@@ -3327,7 +3375,6 @@
       "cropSavedToAssets": "The crop was saved to Uploads.",
       "cropZoomIn": "Zoom in",
       "cropZoomOut": "Zoom out",
-      "deletePresetNamed": "Delete preset {{name}}",
       "deletePromptHistoryItem": "Delete prompt history item",
       "denoisingStrength": "Denoising strength",
       "disableConcept": "Disable {{name}}",
@@ -3379,8 +3426,6 @@
         "insertWildcard": "Insert into the prompt",
         "couldNotSaveWildcard": "Could not save this wildcard",
         "couldNotDeleteWildcard": "Could not delete this wildcard",
-        "deleteWildcardTitle": "Delete wildcard",
-        "deleteWildcardBody": "Delete __{{name}}__ and its values? This cannot be undone.",
         "resizeWildcardValues": "Resize wildcard values",
         "mode": "Mode",
         "newSeedPerImage": "New seed for every generation",
@@ -3441,7 +3486,7 @@
       "expandUseSuggestedModel": "Use it",
       "expandUseSuggestedModelLabel": "Use {{model}}",
       "expandSuggestedModelMissing": "{{model}}, the prompt enhancer recommended for this model, isn't installed. It is among the starter models.",
-      "generatePrompt": "Generate Prompt",
+      "generatePrompt": "Generate prompt",
       "guidance": "Guidance",
       "height": "Height",
       "hiDiffusion": "HiDiffusion",
@@ -3455,7 +3500,6 @@
       "ideogram4ColorPalette": "Color palette",
       "ideogram4GuidanceScale": "Guidance",
       "ideogram4Mu": "Mu",
-      "ideogram4MuHelp": "Timestep shift. Higher values spend more of the schedule at high noise. The sampler preset sets it unless overridden; 0 uses the preset value.",
       "ideogram4PresetDerived": "Set by the sampler preset unless overridden.",
       "ideogram4SamplerPreset": "Sampler preset",
       "ideogram4Steps": "Steps",
@@ -3468,7 +3512,6 @@
       "krea2RebalanceAxisDeep": "deep",
       "krea2RebalanceAxisShallow": "shallow",
       "krea2RebalanceGain": "Gain",
-      "krea2RebalanceHelp": "Scales conditioning toward the prompt before denoising.",
       "krea2RebalancePreset": "Rebalance preset",
       "krea2RebalancePresetActions": "Preset actions",
       "krea2RebalancePresetCustom": "Custom",
@@ -3485,7 +3528,7 @@
       "krea2RebalanceWeightsHelp": "{{count}} comma-separated numbers, one per tap.",
       "krea2RebalanceWeightsInvalid": "Enter exactly {{count}} comma-separated numbers.",
       "mossImageSkipLayers": "Skip layers (negative branch)",
-      "mossImageSkipLayersHelp": "Transformer blocks the negative pass skips, comma-separated from 0 to {{max}}. Default: {{defaultLayers}}. Empty skips none.",
+      "mossImageSkipLayersHelp": "Comma-separated, 0–{{max}}. Default {{defaultLayers}}; empty skips none.",
       "mossImageSkipLayersCfgOff": "Takes effect with CFG above 1, which runs the negative pass.",
       "mossImageSkipLayersInvalid": "Enter comma-separated whole numbers from 0 to {{max}}.",
       "dypePreset": "DyPE",
@@ -3497,7 +3540,6 @@
       "dypeScale": "DyPE scale (λs)",
       "dypeExponent": "DyPE exponent (λt)",
       "encoderQuantization": "Encoder quantization",
-      "encoderQuantizationHelp": "Quantizes the Qwen VL encoder on load to save VRAM, but reloads it from disk for every generation.",
       "encoderQuantizationNone": "None (bf16)",
       "encoderQuantizationInt8": "8-bit (int8)",
       "encoderQuantizationNf4": "4-bit (nf4)",
@@ -3509,11 +3551,8 @@
       "canvasReferenceImageBudgetHint": "When the frame contains visible content, it uses one image slot. Remove a reference image to stay within this model’s limit.",
       "styleStrength": "Style strength",
       "timestepShift": "Shift",
-      "timestepShiftHelp": "Auto derives the schedule shift from the image size.",
       "sensenovaTimestepShiftHelp": "Adjusts the SenseNova flow-matching timestep schedule. The reference default is 3.",
-      "qwenImageShiftHelp": "Auto derives the schedule shift from the image size; Lightning LoRAs expect 3.",
       "seedVariance": "Seed variance",
-      "seedVarianceHelp": "Perturbs conditioning so nearby seeds diverge more.",
       "seedVarianceRandomize": "Randomized channels",
       "seedVarianceStrength": "Variance strength",
       "llmTaskGenerating": "Generating",
@@ -3542,9 +3581,8 @@
       "noSupportedModels": "No compatible generation model was found on the backend.",
       "offCount_one": "{{count}} off",
       "offCount_other": "{{count}} off",
-      "openModelManager": "Open Model Manager",
+      "openModelManager": "Open Models",
       "positivePrompt": "Positive prompt",
-      "presetDeleted": "Deleted preset {{name}}",
       "presetModelMissing": "This preset's model is not installed.",
       "presetName": "Preset name",
       "presets": "Presets",
@@ -3557,8 +3595,6 @@
       "promptHistoryKeyboardHelp": "Alt+Up/Down switches between prompts while focused.",
       "recentSeeds": "Recent seeds",
       "seedSummary": "{{mode}} · {{seed}}",
-      "renamePresetNamed": "Rename preset {{name}}",
-      "renamePresetTitle": "Rename preset",
       "renderSize": {
         "description": "Scale before processing: generate at this size, then resize the result to fit the frame.",
         "height": "Render height",
@@ -3584,6 +3620,7 @@
       "searchPresets": "Search presets",
       "updatePreset": "Update the loaded preset with the current settings",
       "updatePresetNamed": "Update preset {{name}} with the current settings",
+      "updatePresetFromCurrent": "Update from current settings",
       "secondsPerRun": "~{{value}}s/run",
       "sectionChanged": "Changed from defaults",
       "sectionMenu": {
@@ -3628,8 +3665,6 @@
         "shared": "Shared",
         "duplicate": "Duplicate",
         "sharedEditWarning": "Shared with everyone. Changes apply to all users.",
-        "deleteTitle": "Delete system prompt",
-        "deleteBody": "“{{name}}” will be deleted. This cannot be undone.",
         "couldNotSave": "Could not save this system prompt.",
         "couldNotDelete": "Could not delete this system prompt."
       },
@@ -3673,8 +3708,6 @@
         "couldNotDelete": "Could not delete this template",
         "couldNotImport": "Could not import templates",
         "couldNotExport": "Could not export templates",
-        "deleteTitle": "Delete template",
-        "deleteBody": "Delete “{{name}}”? This cannot be undone.",
         "viewMerged": "Show the merged prompt",
         "editAuthored": "Back to editing your prompt",
         "preview": "Preview",
@@ -3736,7 +3769,7 @@
       "modelDefaultsOnlyMissing_other": "{{name}} sets only {{list}}, which are missing, not installed or do not fit it, so nothing is applied.",
       "modelDefaultsAppliedExceptMissing_one": "Already using {{name}}'s defaults, except {{list}}, which is missing, not installed or does not fit it.",
       "modelDefaultsAppliedExceptMissing_other": "Already using {{name}}'s defaults, except {{list}}, which are missing, not installed or do not fit it.",
-      "modelDefaultsNoneSet": "{{name}} has no default settings of its own. Add them in the Model Manager.",
+      "modelDefaultsNoneSet": "{{name}} has no default settings of its own. Add them in Models.",
       "modelDefaultsAlreadyApplied": "Already using {{name}}'s defaults.",
       "resetSettings": "Reset settings",
       "resetEverythingToDefaults": "Reset everything to defaults",
@@ -3801,9 +3834,6 @@
       "pidFit": "Fit to size",
       "pidNative": "Native 4x",
       "pidSteps": "PiD steps",
-      "pidHelp": "Replaces the VAE decode with a 4x super-resolution decode.",
-      "pidFitHelp": "Generates at the requested size, then decodes 4x and scales back down.",
-      "pidNativeHelp": "The requested size is the 4x target; generation runs at a quarter of it.",
       "providerSize": "Provider size",
       "providerSizeCanvasCropHelp": "The Canvas generates {{width}}×{{height}}, then fits it to the frame: text to image is cropped at the edges, edits are resized.",
       "providerSizeCanvasCropTextHelp": "The Canvas generates {{width}}×{{height}}, then crops it to the frame.",
@@ -3861,7 +3891,6 @@
       "animaInpaintAdapterEnabled": "Use inpaint adapter",
       "animaInpaintAdapterOffHelp": "Off: inpainting runs without the adapter. Your selection is kept.",
       "flux3PromptUpsampler": "Prompt upsampler",
-      "flux3PromptUpsamplerHelp": "Expands the prompt into a detailed caption, reading reference images and regions; pick its 9B model under Components.",
       "switchedModel": "Switched to {{name}}",
       "modelMissingPlaceholder": "{{name}} (not installed)",
       "chooseAnotherModel": "Choose another model",
@@ -3994,7 +4023,7 @@
       "stopWaiting": "Stop waiting",
       "undoStale": "Nothing to undo: those settings changed since.",
       "linkedToCanvasFrame": "Linked to the canvas frame",
-      "linkedToCanvasFrameHelp": "Width, height and the aspect lock follow the canvas frame. Changing them resizes the frame around its center, and canvas undo puts it back."
+      "linkedToCanvasFrameHelp": "Size and aspect lock follow the canvas frame. Changing them resizes the frame around its center."
     },
     "upscale": {
       "concepts": "Concepts",
@@ -4006,7 +4035,6 @@
       "controlNetChanged": "Tile ControlNet changed to {{name}}.",
       "controlNetCleared": "The incompatible Tile ControlNet was cleared.",
       "creativity": "Creativity",
-      "creativityHelp": "Higher values invent more detail and increase prompt influence.",
       "detailGuidance": "Detail guidance",
       "enableNegativePrompt": "Enable negative prompt",
       "generation": "Generation",
@@ -4016,7 +4044,6 @@
       "lorasRemoved": "Removed {{count}} incompatible concept(s).",
       "mainModel": "Main model",
       "mainModelRequired": "Select a supported main model.",
-      "mainModelNotInstalled": "No supported main model is installed.",
       "negativePrompt": "Negative prompt",
       "negativePromptAdd": "Negative prompt…",
       "negativePromptHide": "Turn off negative prompt",
@@ -4045,12 +4072,12 @@
       "ready": "Ready",
       "readyDescription": "The upscale graph is ready to queue.",
       "scale": "Scale",
-      "scaleHelp": "Output dimensions are the source dimensions multiplied by this value.",
       "mode": "Mode",
-      "modeRefine": "Refine",
-      "modeModelOnly": "Model only",
+      "modeRefine": "Add detail",
+      "modeModelOnly": "Enlarge",
       "inputChanged": "The input image changed while the upscale was being prepared, so nothing was queued. Invoke again.",
-      "modeHelp": "Model only runs the upscaler alone: no main model, prompt or detail pass.",
+      "modeHelpModelOnly": "Runs the upscaler only. Fast, and gives the same result every time.",
+      "modeHelpRefine": "Upscales, then paints in fine detail with the main model and your prompt.",
       "nativeScale": "Native scale",
       "nativeScaleValue": "{{scale}}×",
       "nativeScalePasses_one": "Runs {{native}}× once",
@@ -4058,25 +4085,23 @@
       "nativeScalePassesResize_one": "Runs {{native}}× once, then resizes to {{target}}×",
       "nativeScalePassesResize_other": "Runs {{native}}× {{count}} times, then resizes to {{target}}×",
       "nativeScaleNoEnlarge": "This model keeps the input size, so Scale has no effect.",
-      "nativeScaleUnknown": "Native scale unknown – re-identify the model in the Model Manager.",
-      "openInModelManager": "Open in Model Manager",
+      "nativeScaleUnknown": "Native scale unknown – re-identify the model in Models.",
+      "openInModelManager": "Open in Models",
       "scheduler": "Scheduler",
       "seed": "Seed",
       "searchCompatibleConcepts": "Search compatible concepts…",
       "selectMainModel": "Select a supported model…",
-      "selectSpandrelModel": "Select a Spandrel model…",
+      "selectSpandrelModel": "Select an upscaler…",
       "selectTileControlNet": "Select a Tile or Union ControlNet…",
       "settingsAdjusted": "Adjusted incompatible settings",
       "shared": "Shared",
-      "sharedPromptDescription": "This is the project prompt shared with Generate. For upscaling, describe medium, texture, and style rather than new scene content.",
+      "sharedPromptDescription": "Shared with Generate. Describe medium, texture and style, not new content.",
       "sourceAndTreatment": "Source & treatment",
-      "spandrelModel": "Spandrel model",
-      "spandrelModelHelp": "The first-pass upscaler. Choose a model suited to photography, illustration, or linework.",
-      "spandrelModelRequired": "Select a Spandrel image-to-image model.",
-      "spandrelModelNotInstalled": "No Spandrel image-to-image model is installed.",
+      "spandrelModel": "Upscaler",
+      "spandrelModelRequired": "Select an upscaler.",
+      "spandrelModelsScope": "upscalers",
       "steps": "Steps",
       "structure": "Structure",
-      "structureHelp": "Higher values preserve the source composition more strictly.",
       "clipEmbed": "CLIP Embed",
       "clipEmbedRequired": "This model needs a CLIP Embed model selected.",
       "selectClipEmbed": "Select a CLIP Embed model",
@@ -4102,15 +4127,12 @@
       "negativePromptCfgGated": "Used only when CFG is greater than 1.",
       "vaeRequired": "This model needs a VAE selected.",
       "tileControlNet": "Tile ControlNet",
-      "tileControlNetHelp": "Guides detail generation with the source image and must match the main model architecture.",
       "tileControlNetRequired": "Select a compatible Tile or Union ControlNet.",
-      "tileControlNetNotInstalled": "No compatible Tile or Union ControlNet is installed.",
-      "tileControlNetOptionalHelp": "Optional. Holds the result to the source image; Structure sets how firmly.",
+      "tileControlNetsScope": "Tile or Union ControlNets",
+      "tileControlNetOptionalHelp": "Optional.",
       "selectOptionalTileControlNet": "None (Creativity alone anchors the pass)",
       "tileOverlap": "Tile overlap",
-      "tileOverlapHelp": "More overlap reduces seams but increases processing and memory use.",
       "tileSize": "Tile size",
-      "tileSizeHelp": "Larger tiles may improve continuity but require more VRAM.",
       "upscale": "Upscale",
       "vae": "VAE",
       "vaeCleared": "The incompatible VAE was cleared.",
@@ -4168,7 +4190,7 @@
       "framesPerSecond": "{{count}} fps",
       "graph": "Graph",
       "graphJsonLabel": "Video graph JSON",
-      "exitCompare": "Exit Compare",
+      "exitCompare": "Exit compare",
       "imageCount_one": "{{count}} image",
       "imageCount_other": "{{count}} images",
       "itemCount_one": "{{count}} item",
@@ -4806,6 +4828,11 @@
         "render": "Render",
         "size": "{{width}}×{{height}}"
       },
+      "paintReadout": {
+        "hardness": "Hardness {{value}}%",
+        "opacity": "Opacity {{value}}%",
+        "size": "Size {{value}}px"
+      },
       "hideStagedResultPreview": "Hide staged result preview",
       "hideStagingThumbnails": "Hide staging thumbnails",
       "import": {
@@ -4861,9 +4888,10 @@
         "clipToBbox": "Clip strokes to frame",
         "clearCaches": "Clear caches",
         "grid": "Show grid",
-        "invertBrushScroll": "Invert scroll for brush size",
+        "invertBrushScroll": "Invert scroll for brush settings",
         "label": "Canvas settings",
         "logDebugInfo": "Log debug info",
+        "neutralSurround": "Neutral gray surround",
         "outputOnlyMaskedRegions": "Output only generated regions",
         "ruleOfThirds": "Rule of thirds",
         "scrollInput": "Scroll input",
@@ -5057,17 +5085,17 @@
         "gradient": "Gradient",
         "label": "Tools",
         "lasso": "Lasso select",
-        "lassoHelp": "Draw a freehand or polygon outline to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.",
+        "lassoHelp": "Select pixels on the active layer with a freehand or polygon outline, then fill, erase or lift them onto a new layer.",
         "marquee": "Marquee select",
-        "marqueeHelp": "Drag a rectangle or ellipse to select pixels on the active layer. Fill, erase, or move them to a new layer. Doesn't change the generation frame.",
+        "marqueeHelp": "Select pixels on the active layer with a rectangle or ellipse, then fill, erase or lift them onto a new layer.",
         "move": "Move",
         "sam": "Select object",
         "shape": "Shape",
         "text": "Text",
         "transform": "Transform",
         "view": "Pan",
-        "withHotkey": "{{label}} ({{hotkey}})",
-        "bboxHoldHelp": "Hold C to use it until you let go; tap C to stay on it."
+        "bboxHoldHelp": "Hold C to use it until you let go; tap C to stay on it.",
+        "paintHoldHelp": "Hold A and scroll to change opacity; hold R and scroll to change hardness."
       },
       "controlHint": {
         "title": "Add an image",
@@ -5162,8 +5190,7 @@
         "notesTitle": "Notes",
         "results": "Node search results",
         "search": "Search for nodes",
-        "searchCompatiblePlaceholder": "Search nodes compatible with {{type}}…",
-        "searchCompatiblePlaceholderAnyType": "Search compatible nodes…",
+        "searchCompatiblePlaceholder": "Search compatible nodes…",
         "searchPlaceholder": "Search for nodes…",
         "utilityCategory": "Utility"
       },
@@ -5171,11 +5198,15 @@
       "class": "Class",
       "commands": {
         "addNode": "Add workflow node",
+        "boxSelectTool": "Select workflow box select tool",
         "copySelection": "Copy workflow selection",
         "deleteSelection": "Delete workflow selection",
         "duplicateSelection": "Duplicate workflow selection",
+        "eraserTool": "Select workflow eraser tool",
+        "lassoTool": "Select workflow lasso tool",
         "fitView": "Fit workflow to view",
         "pasteSelection": "Paste workflow selection",
+        "panTool": "Select workflow pan tool",
         "pasteSelectionWithEdges": "Paste workflow selection with connections",
         "redo": "Redo workflow edit",
         "selectAll": "Select all workflow nodes",
@@ -5262,6 +5293,7 @@
         "switchToRow": "Switch container to row layout",
         "textLabel": "Form text",
         "textPlaceholder": "Text",
+        "resizeText": "Resize text",
         "zoomToNode": "Zoom to node in the workflow editor"
       },
       "formView": {
@@ -5298,7 +5330,7 @@
       "noRunRecorded": "This node has not run in this session.",
       "noTemplateKnown": "No template is known for \"{{type}}\" on this backend.",
       "nodeData": "Node data",
-      "nodeInspector": "Node Inspector",
+      "nodeInspector": "Node inspector",
       "nodeNotes": "Node notes",
       "nodeNotesPlaceholder": "Notes about this node…",
       "nodeTemplate": "Node template",
@@ -5318,7 +5350,9 @@
       "persistenceSaved": "Project saved to the server",
       "persistenceSaving": "Saving project…",
       "preparingGraph": "Preparing workflow graph",
+      "resizeDescription": "Resize description",
       "resizeNodeInspector": "Resize node inspector",
+      "resizeNotes": "Resize notes",
       "runStatus": {
         "completed": "Completed",
         "failed": "Failed",
@@ -5344,13 +5378,16 @@
         "ungroup": "Ungroup {{name}}",
         "moveGroup": "Move {{name}}",
         "arrangeSelectedNodes": "Arrange selected nodes",
-        "boxSelect": "Box select (drag to select nodes; middle or right drag pans)",
-        "eraser": "Eraser (click nodes or edges to delete; middle or right drag pans)",
+        "boxSelect": "Box select",
+        "boxSelectHelp": "Drag to select nodes. Middle or right drag pans.",
+        "eraser": "Eraser",
+        "eraserHelp": "Click nodes or edges to delete them. Middle or right drag pans.",
         "fitView": "Fit view",
-        "lasso": "Lasso select (draw around nodes; middle or right drag pans)",
+        "lasso": "Lasso select",
+        "lassoHelp": "Draw around nodes to select them. Middle or right drag pans.",
         "nodeOpacity": "Node opacity",
-        "nodeOpacityValue": "Node opacity · {{value}}%",
-        "pan": "Pan (drag to move the viewport)",
+        "pan": "Pan",
+        "panHelp": "Drag to move the viewport.",
         "redo": "Redo",
         "zoomIn": "Zoom in",
         "zoomOut": "Zoom out",
@@ -5398,7 +5435,6 @@
         "disableTransparencyEffect": "Disable transparent preview",
         "disabled": "Enable the layer before using this action.",
         "duplicate": "Duplicate layer",
-        "duplicateSelected": "Duplicate selected layers",
         "empty": "This layer has no content.",
         "enableAutoNegative": "Enable auto-negative",
         "enableTransparencyEffect": "Enable transparent preview",
@@ -5420,7 +5456,6 @@
         "moveToFront": "Move to front",
         "notReady": "The layer content is still loading. Try again shortly.",
         "opacity": "Opacity",
-        "opacitySlider": "Opacity slider",
         "operationFailed": "The canvas could not apply this change, so nothing was changed.",
         "overBudget": "There is not enough canvas memory for this change, so nothing was changed.",
         "stale": "The layer changed before this action finished, so nothing was changed. Try again.",
@@ -5436,7 +5471,6 @@
         "selectObject": "Select object",
         "selectPixels": "Select pixels",
         "selectPixelsEmpty": "Nothing to select in “{{name}}”",
-        "selectPixelsDescription": "On the thumbnail. Shift adds, Alt subtracts.",
         "selectPixelsEmptyMessage": "This layer has no pixels to select.",
         "selectPixelsNoSelection": "Nothing to subtract “{{name}}” from",
         "selectPixelsNoSelectionMessage": "Make a selection first, then subtract this layer from it.",
@@ -5613,7 +5647,7 @@
           "spandrel_filter": "Spandrel"
         },
         "hiddenModels": {
-          "lllite_channels_unknown": "ControlNet-LLLite models marked \"Needs re-identify\" can't be used yet. Re-identify them from their page in the Model Manager.",
+          "lllite_channels_unknown": "ControlNet-LLLite models marked \"Needs re-identify\" can't be used yet. Re-identify them from their page in Models.",
           "lllite_inpaint_adapter": "Inpainting ControlNet-LLLite adapters are hidden: they need an inpaint mask, not a control image."
         },
         "invalidLayer": "Control layer \"{{name}}\": {{reason}}",
@@ -5642,7 +5676,7 @@
           "incompatible_adapter": "The selected model does not match this adapter type.",
           "incompatible_base": "The control model is incompatible with the selected base model.",
           "invalid_adapter_values": "Control weight and step range must be valid before generating.",
-          "lllite_channels_unknown": "This ControlNet-LLLite model's adapter type is unknown. Re-identify it in the Model Manager.",
+          "lllite_channels_unknown": "This ControlNet-LLLite model's adapter type is unknown. Re-identify it in Models.",
           "lllite_inpaint_adapter": "This is an inpainting ControlNet-LLLite adapter; a control layer needs a control adapter.",
           "missing_model": "Select a control model before generating.",
           "missing_type": "Choose what this layer should control.",
@@ -5774,7 +5808,6 @@
           "uploadPending": "An image is still uploading to this layer.",
           "changedDuringUpload": "The layer changed while the image uploaded, so the image was not used."
         },
-        "stepsReadout": "{{begin}}–{{end}}%",
         "summary": {
           "noImage": "No image",
           "noType": "Choose a type"
@@ -5965,7 +5998,7 @@
         "outputWhite": "Output white point",
         "hue": "Hue",
         "invert": "Invert",
-        "invertHint": "Inverts the layer’s colors. This adjustment has no options.",
+        "invertHint": "No options.",
         "noise": "Noise",
         "noiseAmount": "Amount",
         "noiseDistribution": "Distribution",
@@ -6224,8 +6257,16 @@
         "noise": "Noise {{value}}%"
       },
       "footer": {
-        "filter": "Filter layers",
-        "degraded": "Large document: thumbnails and drag reordering are off."
+        "adjustmentTarget": "Select one unlocked raster layer or raster group.",
+        "degraded": "Large document: thumbnails and drag reordering are off.",
+        "newControlLayer": "New control layer",
+        "newInpaintMask": "New inpaint mask",
+        "newRasterLayer": "New raster layer",
+        "newRegionalGuidance": "New regional guidance"
+      },
+      "nameFilter": {
+        "label": "Filter layers",
+        "clear": "Clear filter"
       },
       "dropRefused": "Can't drop here: {{reason}}",
       "panes": {
@@ -6301,7 +6342,7 @@
         "noise": "Noise",
         "regenerateRegion": "Regenerate region",
         "removeRegion": "Remove regenerate region",
-        "regionHint": "Shows this layer's content as a live inpaint mask: everything on the layer, now and as you keep editing it, marks its area to regenerate while enabled.",
+        "regionHint": "Uses this layer's content as a live inpaint mask while enabled.",
         "noiseHelp": "Adds noise inside the masked area before generation.",
         "removeDenoise": "Remove denoise limit",
         "removeNoise": "Remove noise",
@@ -6334,12 +6375,13 @@
       "assetCount_other": "{{count}} uploads",
       "boardActionsForBoard": "Board actions for {{name}}",
       "boardArchived": "Archived board \"{{name}}\"",
+      "boardArchivePreparing_zero": "Preparing an image archive of \"{{name}}\".",
       "boardArchivePreparing_one": "Preparing an image archive of \"{{name}}\". {{count}} video will be omitted.",
       "boardArchivePreparing_other": "Preparing an image archive of \"{{name}}\". {{count}} videos will be omitted.",
       "boardCountsBreakdown": "Media: {{media}} · Uploads: {{uploads}}",
       "boardCreated": "Created board \"{{name}}\"",
       "boardGroups": {
-        "byDate": "By Date",
+        "byDate": "By date",
         "library": "Library",
         "otherProjects": "Other projects",
         "otherUsers": "Other users' boards",
@@ -6384,9 +6426,9 @@
       "createBoardNamedIn": "Create board \"{{name}}\" in {{destination}}",
       "inbox": "Inbox",
       "inboxOf": "{{project}} / Inbox",
-      "libraryBoardsHint": "Boards here are available in every project.",
       "moveBoard": "Move to…",
-      "projectBoardsHint": "Boards you create here belong to this project.",
+      "newLibraryBoard": "New library board",
+      "newProjectBoard": "New project board",
       "removeFromBoard": "Move to Uncategorized",
       "unknownProject": "Another project",
       "boardName": "Board name",
@@ -6421,7 +6463,7 @@
       "clearClusterSearch": "Clear cluster filter",
       "clearImageSearch": "Clear image similarity search",
       "createBoard": "Create board",
-      "dateBoards": "Date boards",
+      "dateBoards": "Boards by date",
       "dateFilterDay": "{{date}}",
       "dateFilterFrom": "From {{date}}",
       "dateFilterInvalid": "Unrecognized date “{{value}}” — use YYYY-MM-DD, today, yesterday, 7d, 2w, 1m",
@@ -6443,7 +6485,7 @@
       "deleteBoardSuccessTitle": "Deleted board \"{{name}}\"",
       "deleteConfirmLabel": "Delete",
       "deleteConfirmSkip": "Don’t ask again when deleting one item",
-      "deleteConfirmSkipHint": "You can turn this confirmation back on in Settings under Gallery.",
+      "deleteConfirmSkipHint": "You can turn this confirmation back on in Preferences under Gallery.",
       "deleteInUse": {
         "checking": "Checking where this media is used…",
         "failed": "Couldn’t check where this media is used. Retry, or delete anyway.",
@@ -6510,11 +6552,10 @@
       "deleteItemsConfirmTitle_other": "Delete {{count}} items?",
       "deleteSelection": "Delete selection",
       "downloadBoard": "Download board",
+      "downloadBoardImages": "Download images",
       "downloadBoardConfirm": "Download",
       "downloadBoardConfirmDescription": "\"{{name}}\" has {{media}}. Preparing a ZIP this large can take a while.",
       "downloadBoardConfirmTitle": "Download board?",
-      "downloadBoardWithOmission_one": "Download board ({{count}} video omitted)",
-      "downloadBoardWithOmission_other": "Download board ({{count}} videos omitted)",
       "downloadReady": "Download ready",
       "downloadSelection": "Download selection",
       "dropMediaToUploadToBoard": "Drop images, videos, or audio to upload to {{name}}",
@@ -6716,7 +6757,7 @@
         "upscale": {
           "label": "Upscale",
           "sendTo": "Send to Upscale",
-          "modelOnlyGroup": "Upscale now, model only",
+          "modelOnlyGroup": "Enlarge now",
           "noUpscalers": "Needs an installed upscale model",
           "scaleSuffix": "{{scale}}×",
           "factorNative": "{{scale}}× (native)",
@@ -6792,8 +6833,8 @@
       "retryRefreshingStarredItems": "Retry refreshing starred items",
       "searchHelpDate": "A single day.",
       "searchHelpFrom": "On or after this day.",
-      "searchHelpIntro": "Type words to find items whose prompt or other metadata contains them.",
-      "searchHelpRelative": "Relative: days (d), weeks (w), or months (m) ago.",
+      "searchHelpIntro": "Words match prompts and other metadata.",
+      "searchHelpRelative": "Days (d), weeks (w) or months (m) ago.",
       "searchHelpSemantic": "With indexing enabled, rank matches by what they show. Use quotes for phrases.",
       "searchHelpTitle": "Search syntax",
       "searchHelpTo": "On or before this day.",
@@ -6807,9 +6848,12 @@
       "semanticSearchArchivedBoard": "Archived boards aren't indexed, so semantic search finds nothing here.",
       "semanticSearchAriaLabel": "Semantic filter",
       "semanticSearchDisabled": "Image indexing is disabled.",
-      "semanticSearchInstallModel": "Install the “{{model}}” model to build the image index and enable semantic search.",
-      "semanticSearchModelMissing": "Semantic search needs the embedding model “{{model}}”, which is not installed.",
+      "semanticSearchModelAskAdmin": "Ask an administrator to install it.",
+      "semanticSearchModelInstalling": "It is being installed now. Semantic search turns on once it is ready.",
+      "semanticSearchModelManual": "Install it from Models.",
+      "semanticSearchModelMissing": "Semantic search needs the embedding model “{{model}}”.",
       "semanticSearchModelMissingTitle": "Embedding model not installed",
+      "semanticSearchOpenAddModels": "Open in Add models",
       "semanticSearchSpacing": "Use semantic:dog (no space).",
       "semanticWebImage": "web image",
       "missingFile": {
@@ -6840,9 +6884,9 @@
       "settingsThumbnails": "Thumbnails",
       "showMedia": "Show",
       "showPendingItems": "Show in-progress section",
-      "sortBoardsAscending": "Sort boards ascending",
+      "sortBoardsAscending": "Ascending",
       "sortBoardsBy": "Sort by",
-      "sortBoardsDescending": "Sort boards descending",
+      "sortBoardsDescending": "Descending",
       "sortBy": "Sort by",
       "starImage": "Star {{name}}",
       "showAllStarred": "Show all",
@@ -6854,9 +6898,9 @@
       "starredOnlyTooltip": "Show only starred items",
       "starredOnlyUnavailable": "The starred filter does not apply to image or cluster searches",
       "mediaFilter": "Media type",
-      "mediaFilterAll": "Both",
-      "mediaFilterImages": "Images only",
-      "mediaFilterVideos": "Videos only",
+      "mediaFilterAll": "All",
+      "mediaFilterImages": "Images",
+      "mediaFilterVideos": "Videos",
       "mediaFilterTooltip": "Showing: {{option}}",
       "mediaFilterTrigger": "Media type: {{option}}",
       "noMatchingImages": "No images match this board, tab, or search.",
@@ -6929,8 +6973,8 @@
       "deleteBoardMediaFailed": "{{media}} could not be deleted.",
       "uploadFailedCount_one": "{{count}} file failed.",
       "uploadFailedCount_other": "{{count}} files failed.",
-      "searchHelpDates": "Add date tokens to narrow by day. Values accept YYYY-MM-DD, today, yesterday, or relative values such as 7d, 2w, and 1m.",
-      "searchHelpDrop": "Drop an image on the search box to find similar images.",
+      "searchHelpDates": "Date tokens narrow by day: YYYY-MM-DD, today, yesterday, or a span ago.",
+      "searchHelpDrop": "Drop an image on the search box to find similar ones.",
       "itemMenu": {
         "addToCanvasAs": "Add to Canvas as…",
         "addToCanvasAsHint": "Image, control, mask or reference layer",
@@ -7000,8 +7044,8 @@
       "accelerator": "{{label}} (fast)",
       "acceleratorHelp": "Runs the {{label}} distillation LoRA at {{steps}} steps. Slower but sometimes higher-quality results with it off.",
       "acceleratorMissing": "Accelerator LoRA not installed",
-      "acceleratorMissingDescription": "Install the {{label}} LoRA from Model Manager to enable the fast path.",
-      "aspectRatio": "Aspect Ratio",
+      "acceleratorMissingDescription": "Install the {{label}} LoRA from Models to enable the fast path.",
+      "aspectRatio": "Aspect ratio",
       "cfg": "CFG",
       "cfgLowNoise": "CFG (low noise)",
       "cfgLowNoiseHelp": "Guidance for the low-noise half of the A14B expert schedule.",
@@ -7010,11 +7054,11 @@
       "derivedSizeUnavailable": "Output size unavailable for the current settings.",
       "dimensions": "Dimensions",
       "dropFirstFrame": "Drop first frame",
-      "dropInitialVideo": "Drop Initial Video",
+      "dropInitialVideo": "Drop initial video",
       "dropLastFrame": "Drop last frame",
       "fixedFps": "This model generates at a fixed {{fps}} FPS.",
       "fps": "FPS",
-      "extendContext": "Context Frames",
+      "extendContext": "Context frames",
       "extendContextHelp": "Frames of the initial video carried in. Adds {{frames}} new frames ({{seconds}}s).",
       "extendContextHelpAuto": "Frames of the initial video carried in. Adds up to {{frames}} new frames ({{seconds}}s).",
       "frames": "Frames",
@@ -7022,7 +7066,7 @@
       "framesDuration": "{{seconds}} s at the current frame rate",
       "mainModel": "Model",
       "modelRequired": "Select a Wan 2.2, LTX-2 or MiniMax H3 model.",
-      "modelNotInstalled": "No Wan 2.2, LTX-2 or MiniMax H3 model is installed.",
+      "modelsScope": "Wan 2.2, LTX-2 or MiniMax H3 models",
       "render": "Render",
       "seed": "Seed",
       "selectModel": "Select a video model…",
@@ -7062,8 +7106,8 @@
       "h3TurboRemoved": "Turbo was removed and sampling steps were reset for the selected mode.",
       "h3ClearModeInputs": "Clear mode-specific inputs first",
       "h3ClearModeInputsDescription": "Remove reference media, frames, initial video, and hybrid quality base before switching modes.",
-      "targetResolution": "Target Resolution",
-      "twoStageHelp": "Two passes: generates at {{baseWidth}}×{{baseHeight}}, then upscales and refines to {{width}}×{{height}}. The refine pass runs at 4× the tokens, so it dominates the render time.",
+      "targetResolution": "Target resolution",
+      "twoStageHelp": "Renders at {{baseWidth}}×{{baseHeight}}, then refines to {{width}}×{{height}}.",
       "dimensionSource": {
         "aspect-ratio": "from the aspect-ratio preset",
         "first-frame": "from the first frame",
@@ -7077,7 +7121,7 @@
         "source-video": "From the initial video",
         "conditioning-clip": "From the conditioning clip"
       },
-      "firstFrame": "First Frame",
+      "firstFrame": "First frame",
       "firstFrameBlocked": "Clear the initial video to start from a frame instead.",
       "firstFrameHelp": "The video starts on this image.",
       "frameWithReferencesHelp": "Used together with References; frames alone are not generated on this model. Not combined with an initial video.",
@@ -7085,21 +7129,22 @@
       "frameClearsConditioningClip": "Setting a frame removes the conditioning clip, whose picture supplies every frame. Use its soundtrack instead to keep both.",
       "fpsExtendLocked": "The extension inherits the source clip's frame rate.",
       "initialFrames": "Start & end images",
-      "initialVideo": "Initial Video",
+      "initialVideo": "Initial video",
       "initialVideoBlocked": "Clear the first frame to extend a video instead.",
       "initialVideoCapBlocked": "All 3 video reference slots are in use, so there is no room for the continuity reference this clip needs. Remove a video reference first.",
-      "lastFrame": "Last Frame",
+      "lastFrame": "Last frame",
       "lastFrameExtendHelp": "Optional destination: the extension ends on this image.",
       "lastFrameHelp": "Optional: the video ends on this image. With a first frame set, it interpolates between the two.",
       "pauseSelection": "Pause selection in Preview",
       "playSelection": "Play selection in Preview",
-      "sampleLength": "Sample length (frames)",
-      "sampleLengthWithSeconds": "Sample Length · {{seconds}}s",
       "trim": "Trim",
-      "trimEnd": "End Frame",
+      "trimEnd": "End frame",
       "trimEndShort": "End",
       "trimHelp": "The kept range of the source clip. The extension continues from the end frame.",
-      "trimStart": "Start Frame",
+      "trimLengthFrames_one": "{{count, number}} frame",
+      "trimLengthFrames_other": "{{count, number}} frames",
+      "trimLengthSeconds": "{{seconds}} s",
+      "trimStart": "Start frame",
       "trimStartShort": "Start",
       "uploadImageReference": "Upload image",
       "clearStaleMedia": "Clear",
@@ -7107,12 +7152,12 @@
       "staleLastFrame": "A last frame is set, but this model does not support ending on one.",
       "staleSourceVideo": "An initial video is set, but this model does not support extending videos.",
       "addLora": "Search compatible concepts…",
-      "components": "Model Components",
+      "components": "Model components",
       "componentRequired": "Required for this model.",
       "componentSlots": {
         "h3ComponentSourceHelp": "Required: a Diffusers MiniMax H3 install (full or components-only) provides the tokenizer, processor, and VAEs the single-file transformer does not carry.",
         "h3HybridBaseHelp": "Optional: an FL2VA transformer to run with this Ref2VA model’s AdaLN projections. This improves the video quality at the cost of some loss of reference fidelity. ",
-        "h3TextEncoderCheckpointHelp": "Required when the Model Components install is components-only (no text-encoder weights); a full install provides its own.",
+        "h3TextEncoderCheckpointHelp": "Required when the model components install is components-only (no text-encoder weights); a full install provides its own.",
         "h3TextEncoderOptionalHelp": "Optional single-file Qwen3-VL encoder used in place of the main model’s text encoder.",
         "h3TextEncoderRequiredHelp": "Required: this install has no text-encoder weights, so the text encoder must come from a single-file Qwen3-VL checkpoint.",
         "ltx2ComponentSourceHelp": "The LTX-2 components install supplying the VAEs, vocoder and text connectors.",
@@ -7127,7 +7172,6 @@
       "noLoras": "No concepts added. Compatible LoRAs adjust style and motion.",
       "selectComponent": "Select a component model…",
       "hybridStartBlock": "Ref2VA AdaLN from block",
-      "hybridStartBlockHelp": "Blocks from here through 49 keep this Ref2VA model’s AdaLN projections; earlier blocks use the FL2VA base. Lower values follow references more closely at more of Ref2VA’s quality cost; 25 is the recommended balance.",
       "acceleratorBroken": "Accelerator turned off",
       "acceleratorBrokenDescription": "One of its LoRAs was removed or disabled, so steps and CFG were restored to the model's defaults.",
       "acceleratorSwitched": "{{label}} now running on a different LoRA",
@@ -7141,7 +7185,7 @@
         "swapped": "The filename tags suggest these two experts are swapped. The wiring is authoritative — swap if unintended."
       },
       "addReference": "Add reference",
-      "dropReference": "Drop Reference",
+      "dropReference": "Drop reference",
       "moveReferenceDown": "Move reference down",
       "moveReferenceUp": "Move reference up",
       "referenceConditioningAudio": "Audio only",
@@ -7176,24 +7220,23 @@
         "nothingApplied": "Nothing recalled",
         "nothingAppliedDescription": "None of the recalled settings apply to the Video panel's model."
       },
-      "referenceExtendHelp": "The generated video is appended to this clip at its End Frame, and samples the last ~5 seconds before the cutpoint to achieve video continuity.",
+      "referenceExtendHelp": "The new video continues this clip from its end frame, using the ~5 seconds before it for continuity.",
       "referenceImageCapRace": "All {{max}} image reference slots filled while this one was loading, so it was not added.",
       "referenceImageCost": "{{width}}×{{height}} · {{rows}} rows per step",
       "referenceVideoCapRace": "All {{max}} video or audio reference slots filled while this one was loading, so it was not added.",
       "referenceFromInitialVideo": "Initial video",
       "references": "References",
-      "referencesHelp": "Add up to 3 videos and 9 images to condition the generation. A video reference can contribute its image track, its soundtrack, or both. In the text prompt, refer to the conditionings as <Picture 1>, <Video 1>, <Audio 1> and so forth.",
       "removeReference": "Remove reference",
       "staleReferences": "References are set but the selected model cannot use them.",
       "staleConditioningClip": "A conditioning clip is set, but this model cannot generate from one.",
-      "conditioningClip": "Conditioning Clip",
-      "conditioningClipHelp": "Drop a clip to generate the other half of it: a picture for its soundtrack, or a soundtrack for its picture. A soundtrack can be combined with a First Frame and Last Frame.",
-      "conditioningClipBlocked": "Clear the Initial Video and References to use a conditioning clip.",
+      "conditioningClip": "Conditioning clip",
+      "conditioningClipHelp": "Drop a clip to generate its missing half: a picture for its soundtrack, or a soundtrack for its picture.",
+      "conditioningClipBlocked": "Clear the initial video and references to use a conditioning clip.",
       "twoStageConditioningBlocked": "A conditioning clip cannot run a two-stage resolution. Pick a single-stage one.",
       "conditioningRole": "Use from this clip",
       "conditioningRoleAudio": "Its soundtrack — generate the picture",
       "conditioningRoleVideo": "Its picture — generate the soundtrack",
-      "conditioningRoleVideoBlocked": "Clear the First Frame and Last Frame to use this clip's picture.",
+      "conditioningRoleVideoBlocked": "Clear the first frame and last frame to use this clip's picture.",
       "conditioningRoleVideoHelp": "The clip is re-encoded at the generation's canvas, so the picture comes back cropped and recompressed.",
       "conditioningDerivedAudio": "{{frames}} frames at {{fps}} FPS, from the soundtrack's length.",
       "conditioningDerivedVideo": "{{frames}} frames at {{fps}} FPS, from the clip itself.",
@@ -7210,9 +7253,7 @@
       "audioCfg": "Audio CFG",
       "audioCfgHelp": "How hard the soundtrack follows the prompt. LTX-2 guides audio far harder than picture.",
       "stg": "STG",
-      "stgHelp": "Spatio-temporal guidance sharpens motion by steering away from a pass with one attention block skipped. 0 turns it off and saves a forward per step.",
       "modality": "Modality guidance",
-      "modalityHelp": "How tightly the picture and its soundtrack are held to each other. 1 turns it off and saves a forward per step.",
       "stepsFixed": "This checkpoint samples a fixed schedule of {{steps}} steps."
     },
     "diagnostics": {
@@ -7291,7 +7332,7 @@
       "mediaPoints_one": "{{formatted}} media point",
       "mediaPoints_other": "{{formatted}} media points",
       "modelInstalling": "{{name}} (installing…)",
-      "modelMissingAdmin": "To enable image indexing, install the image encoder model <model /> from the Model Manager to build a semantic index of your gallery.",
+      "modelMissingAdmin": "To enable image indexing, install the image encoder model <model /> from Models to build a semantic index of your gallery.",
       "modelMissingMember": "Image indexing needs the image encoder model {{name}}. Ask an administrator to install it.",
       "modelMissingTitle": "Embedding model not installed",
       "pointCount_one": "{{formatted}} point",
@@ -7350,7 +7391,7 @@
     "emptyShared": "Nothing shared yet. Public workflows on this server appear here.",
     "emptyUser": "No saved workflows yet. Use Save to library… in the editor to keep one here.",
     "fetching": "Fetching workflow…",
-    "findModel": "Find {{name}} in the model manager",
+    "findModel": "Find {{name}} in Models",
     "forkIntoProject": "Fork into new project",
     "installModels_one": "Install 1 model",
     "installModels_other": "Install {{count}} models",
@@ -7682,7 +7723,7 @@
   },
   "intermediates": {
     "title": "Intermediates",
-    "description": "Temporary images and videos that generation leaves behind. Delete the ones nothing needs to reclaim disk space.",
+    "description": "Temporary files left by generation. Delete unused ones to free space.",
     "refresh": "Refresh",
     "searchLabel": "Search projects",
     "searchPlaceholder": "Search projects…",
@@ -7853,7 +7894,7 @@
       "Public boards are now Everyone can contribute: others can add media and remove only what they added."
     ],
     "readReleaseNotes": "Read release notes",
-    "readTheDocs": "Read the Docs",
+    "readTheDocs": "Read the docs",
     "whatsNewInInvoke": "What's New in Invoke"
   },
   "workbench": {
@@ -7869,7 +7910,6 @@
         "scroll": "Scroll",
         "point": "Click point",
         "handleDrag": "Drag handle",
-        "middleOrRightDrag": "Middle or right drag",
         "rightDrag": "Right drag"
       },
       "actions": {
@@ -7899,6 +7939,9 @@
         "cutOutShape": "Cut out of the selected layer",
         "smaller": "Smaller brush",
         "larger": "Larger brush",
+        "paintHardness": "Hardness",
+        "paintOpacity": "Opacity",
+        "paintSize": "Brush size",
         "deselect": "Deselect",
         "undo": "Undo",
         "commandPalette": "Command palette",
