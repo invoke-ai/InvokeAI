@@ -431,7 +431,6 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         import json
 
         import accelerate
-        from safetensors.torch import load_file
         from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
 
         from invokeai.backend.minimax_h3.text_conditioning import MINIMAX_H3_TEXT_ENCODER_LAYER
@@ -440,8 +439,9 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         )
         from invokeai.backend.quantization.compute_report import packed_storage_line
         from invokeai.backend.quantization.dense_decode import require_finite_dense_weight
+        from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
         from invokeai.backend.quantization.int8_convrot import INT8_TENSORWISE_FORMAT
-        from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT
+        from invokeai.backend.quantization.nvfp4 import NVFP4_FORMAT, NVFP4Linear
         from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 
         model_path = Path(config.path)
@@ -457,9 +457,15 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
             {INT8_TENSORWISE_FORMAT, NVFP4_FORMAT},
             supported_note,
         )
-        # Always read with mmap to stay consistent with `_safetensors_readers` and the admission
-        # policy; undeclared float8 weights are rejected before any tensor is widened or installed.
-        sd = load_file(model_path)
+        # Reject files whose header contains float8 weights before reading any tensors (including
+        # FNUZ and E8M0 variants that reject_float8_weights misses), keeping accepted files on mmap
+        # to match `_safetensors_readers` and the admission policy.
+        if safetensors_backend(model_path) == "pread":
+            raise ValueError(
+                f"MiniMax H3 text encoder '{model_path.name}' contains float8 weights, which are not supported. "
+                f"{supported_note}"
+            )
+        sd = load_safetensors_checkpoint(model_path)
         # Check for undeclared float8 weights before recover() so scaled-fp8 files are diagnosed as
         # float8 rather than hitting recover()'s generic side-channel refusal. Exclude nvfp4's
         # float8_e4m3fn block scales (`<layer>.weight_scale` paired with `<layer>.weight_scale_2`);
@@ -513,8 +519,8 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         # for this Identity before accepting a truncated encoder.
         model.model.language_model.norm = torch.nn.Identity()
 
-        embed_path = "model.language_model.embed_tokens"
-        int8_embed = embed_path in checkpoint.int8_layers
+        int8_paths = tuple(checkpoint.int8_layers)
+        nvfp4_paths = tuple(checkpoint.nvfp4_payloads)
         model_dtype = self._decision(config, SubModelType.TextEncoder).dtype
 
         def load(state_dict: dict[str, Any]) -> None:
@@ -537,17 +543,29 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
             source_tensors_mapped=True,
         )
 
-        # The shared INT8 decoder only checks finiteness when `dense=True`. In mixed checkpoints,
-        # `embed_tokens` is widened to `model_dtype` while projections stay packed, so validate the
-        # decoded embedding here to reject NaN/inf/overflowing scales before the model can run.
-        if int8_embed:
-            require_finite_dense_weight(
-                model.model.language_model.embed_tokens.weight,
-                architecture="MiniMax H3 text encoder",
-                path=embed_path,
-                source="int8",
-                dtype=model_dtype,
-            )
+        # The shared decoders only check finiteness when `dense=True`. In mixed checkpoints,
+        # non-linear layers (such as embeddings or norms) are widened to `model_dtype` while
+        # projections stay packed, so validate every widened weight here to reject
+        # NaN/inf/overflowing scales before the model can run.
+        for path in int8_paths:
+            if path not in installed.int8_layers:
+                require_finite_dense_weight(
+                    model.get_submodule(path).weight,
+                    architecture="MiniMax H3 text encoder",
+                    path=path,
+                    source="int8",
+                    dtype=model_dtype,
+                )
+        for path in nvfp4_paths:
+            module = model.get_submodule(path)
+            if not isinstance(module, NVFP4Linear):
+                require_finite_dense_weight(
+                    module.weight,
+                    architecture="MiniMax H3 text encoder",
+                    path=path,
+                    source="nvfp4",
+                    dtype=model_dtype,
+                )
 
         # Re-tie now that embed_tokens holds the loaded tensor (assign=True replaced the meta
         # parameter the original tie pointed at). The head is never run; tying keeps the module

@@ -19,7 +19,8 @@ from invokeai.backend.model_manager.load.model_loaders.minimax_h3_state_dict_uti
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear, NVFP4Payload
 from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
-from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_codes, nvfp4_signed_tensors, nvfp4_tensors
+from tests.fixtures.safetensors_files import record_reads
 
 HIDDEN = 128
 INTERMEDIATE = 256
@@ -37,7 +38,7 @@ PROJECTIONS = {
 }
 
 
-def _tiny_config_dict() -> dict:
+def _tiny_config_dict(*, vocab_size: int = VOCAB) -> dict:
     return {
         "architectures": ["Qwen3VLForConditionalGeneration"],
         "model_type": "qwen3_vl",
@@ -53,7 +54,7 @@ def _tiny_config_dict() -> dict:
             "num_key_value_heads": 4,
             "rms_norm_eps": 1e-6,
             "rope_scaling": {"rope_type": "default", "mrope_section": [8, 4, 4], "mrope_interleaved": True},
-            "vocab_size": VOCAB,
+            "vocab_size": vocab_size,
         },
         "tie_word_embeddings": True,
         "vision_config": {
@@ -86,10 +87,15 @@ def _build_mixed_fixture(
     *,
     embed_scale_value: float = 0.01,
     embed_codes_value: int | None = None,
+    embed_format: str = "int8_tensorwise",
+    embed_block_scale: float = 2.0,
+    embed_global_scale: float = 0.25,
+    input_norm_scale_value: float | None = None,
+    vocab_size: int = VOCAB,
     filename: str = "qwen3vl_32b_minimax_h3_nvfp4.safetensors",
 ) -> tuple[Path, dict, torch.Tensor, torch.Tensor, dict[str, torch.Tensor]]:
     torch.manual_seed(0)
-    cfg_dict = _tiny_config_dict()
+    cfg_dict = _tiny_config_dict(vocab_size=vocab_size)
     te_cfg = Qwen3VLConfig.from_dict(cfg_dict)
     ref_sd = Qwen3VLForConditionalGeneration(te_cfg).state_dict()
 
@@ -107,15 +113,40 @@ def _build_mixed_fixture(
             ckpt_key = key
         ckpt_sd[ckpt_key] = value.to(torch.bfloat16)
 
-    # Quantize embed_tokens as int8_tensorwise with a 0-D scalar scale (matches Heretic repacks).
-    if embed_codes_value is None:
-        embed_codes = torch.randint(-100, 100, (VOCAB, HIDDEN), dtype=torch.int8)
+    if embed_format == "int8_tensorwise":
+        # Quantize embed_tokens as int8_tensorwise with a 0-D scalar scale (matches Heretic repacks).
+        if embed_codes_value is None:
+            embed_codes = torch.randint(-100, 100, (vocab_size, HIDDEN), dtype=torch.int8)
+        else:
+            embed_codes = torch.full((vocab_size, HIDDEN), embed_codes_value, dtype=torch.int8)
+        embed_scale = torch.tensor(embed_scale_value, dtype=torch.float32)
+        ckpt_sd["model.embed_tokens.weight"] = embed_codes
+        ckpt_sd["model.embed_tokens.weight_scale"] = embed_scale
+        ckpt_sd["model.embed_tokens.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+    elif embed_format == "nvfp4":
+        ckpt_sd.pop("model.embed_tokens.weight")
+        positive = torch.ones((vocab_size, HIDDEN), dtype=torch.bool)
+        codes = nvfp4_codes(positive)
+        ckpt_sd.update(
+            nvfp4_tensors(
+                "model.embed_tokens",
+                codes,
+                block_scale=embed_block_scale,
+                global_scale=embed_global_scale,
+            )
+        )
+        ckpt_sd["model.embed_tokens.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
+        embed_codes = codes
+        embed_scale = torch.tensor(embed_global_scale, dtype=torch.float32)
     else:
-        embed_codes = torch.full((VOCAB, HIDDEN), embed_codes_value, dtype=torch.int8)
-    embed_scale = torch.tensor(embed_scale_value, dtype=torch.float32)
-    ckpt_sd["model.embed_tokens.weight"] = embed_codes
-    ckpt_sd["model.embed_tokens.weight_scale"] = embed_scale
-    ckpt_sd["model.embed_tokens.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+        raise ValueError(f"Unsupported embed_format: {embed_format}")
+
+    if input_norm_scale_value is not None:
+        ckpt_sd["model.layers.0.input_layernorm.weight"] = torch.full((HIDDEN,), 2, dtype=torch.int8)
+        ckpt_sd["model.layers.0.input_layernorm.weight_scale"] = torch.tensor(
+            input_norm_scale_value, dtype=torch.float32
+        )
+        ckpt_sd["model.layers.0.input_layernorm.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
 
     # Quantize all 7 language-layer projections as nvfp4.
     expected_weights: dict[str, torch.Tensor] = {}
@@ -228,10 +259,14 @@ def test_loads_mixed_nvfp4_and_int8_embedding_checkpoint(tmp_path: Path, monkeyp
     ckpt_path, cfg_dict, embed_codes, embed_scale, expected_weights = _build_mixed_fixture(tmp_path)
     _patch_tiny_config(monkeypatch, cfg_dict)
     monkeypatch.setattr(minimax_h3.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.bfloat16)
+    reads = record_reads(monkeypatch)
 
     config = Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(path=str(ckpt_path))
     loader = _make_loader(device=torch.device("cpu"), dtype=torch.bfloat16)
     model = loader._load_text_encoder_from_singlefile(config)
+
+    assert reads.backends == ["mmap"]
+    assert len(reads.tensors) > 0
 
     nvfp4_modules = {name: mod for name, mod in model.named_modules() if isinstance(mod, NVFP4Linear)}
     assert len(nvfp4_modules) == len(PROJECTIONS)
@@ -271,8 +306,72 @@ def test_rejects_non_finite_int8_embedding_in_mixed_nvfp4_checkpoint(
 
     config = Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(path=str(ckpt_path))
     loader = _make_loader(device=torch.device("cpu"), dtype=torch.float32)
-    with pytest.raises(ValueError, match=r"embed_tokens.*does not decode to finite dense values"):
+    with pytest.raises(ValueError, match=r"embed_tokens.*(?:non-finite|does not decode to finite)"):
         loader._load_text_encoder_from_singlefile(config)
+
+
+def test_rejects_overflowing_nvfp4_embedding_and_accepts_valid_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_tiny_config(monkeypatch, _tiny_config_dict(vocab_size=128))
+    monkeypatch.setattr(minimax_h3.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.bfloat16)
+    loader = _make_loader(device=torch.device("cpu"), dtype=torch.bfloat16)
+
+    bad_path, _, _, _, _ = _build_mixed_fixture(
+        tmp_path,
+        embed_format="nvfp4",
+        embed_block_scale=2.0,
+        embed_global_scale=3e38,
+        vocab_size=128,
+        filename="bad_nvfp4_embed.safetensors",
+    )
+    with pytest.raises(ValueError, match=r"embed_tokens.*(?:non-finite|does not decode to finite)"):
+        loader._load_text_encoder_from_singlefile(
+            Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(path=str(bad_path))
+        )
+
+    good_path, _, _, _, _ = _build_mixed_fixture(
+        tmp_path,
+        embed_format="nvfp4",
+        embed_block_scale=2.0,
+        embed_global_scale=0.25,
+        vocab_size=128,
+        filename="good_nvfp4_embed.safetensors",
+    )
+    model = loader._load_text_encoder_from_singlefile(
+        Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(path=str(good_path))
+    )
+    assert torch.isfinite(model.model.language_model.embed_tokens.weight).all()
+    assert sum(1 for mod in model.modules() if isinstance(mod, NVFP4Linear)) == len(PROJECTIONS)
+
+
+def test_rejects_nan_int8_input_norm_and_accepts_valid_control(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_tiny_config(monkeypatch, _tiny_config_dict())
+    monkeypatch.setattr(minimax_h3.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.bfloat16)
+    loader = _make_loader(device=torch.device("cpu"), dtype=torch.bfloat16)
+
+    bad_path, _, _, _, _ = _build_mixed_fixture(
+        tmp_path,
+        input_norm_scale_value=float("nan"),
+        filename="bad_int8_input_norm.safetensors",
+    )
+    with pytest.raises(ValueError, match=r"input_layernorm.*(?:non-finite|does not decode to finite)"):
+        loader._load_text_encoder_from_singlefile(
+            Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(path=str(bad_path))
+        )
+
+    good_path, _, _, _, _ = _build_mixed_fixture(
+        tmp_path,
+        input_norm_scale_value=0.125,
+        filename="good_int8_input_norm.safetensors",
+    )
+    model = loader._load_text_encoder_from_singlefile(
+        Qwen3VLEncoder_Checkpoint_MiniMaxH3_Config.model_construct(path=str(good_path))
+    )
+    norm_weight = model.model.language_model.layers[0].input_layernorm.weight
+    assert torch.isfinite(norm_weight).all()
+    assert torch.allclose(norm_weight, torch.full((HIDDEN,), 0.25, dtype=torch.bfloat16))
+    assert sum(1 for mod in model.modules() if isinstance(mod, NVFP4Linear)) == len(PROJECTIONS)
 
 
 def test_cpu_only_honors_cpu_dtype_and_distinct_cache_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -302,34 +401,28 @@ def test_cpu_only_honors_cpu_dtype_and_distinct_cache_keys(tmp_path: Path, monke
     assert model.model.language_model.embed_tokens.weight.dtype == torch.float32
 
 
-def test_refuses_undeclared_fp8_alongside_nvfp4_using_mmap_reader(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "fp8_dtype",
+    [
+        torch.float8_e4m3fn,
+        torch.float8_e4m3fnuz,
+        torch.float8_e8m0fnu,
+    ],
+    ids=["e4m3fn", "e4m3fnuz", "e8m0fnu"],
+)
+def test_refuses_undeclared_fp8_alongside_nvfp4_without_reading_tensors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fp8_dtype: torch.dtype
 ) -> None:
     positive = torch.ones((HIDDEN, HIDDEN), dtype=torch.bool)
     sd, _ = nvfp4_signed_tensors("model.layers.0.self_attn.q_proj", positive)
     sd["model.layers.0.self_attn.q_proj.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
-    sd["model.layers.0.mlp.down_proj.weight"] = torch.zeros((4, 4), dtype=torch.float8_e4m3fn)
+    sd["model.layers.0.mlp.down_proj.weight"] = torch.zeros((4, 4), dtype=fp8_dtype)
 
-    ckpt_path = tmp_path / "mixed_nvfp4_undeclared_fp8.safetensors"
+    ckpt_path = tmp_path / f"mixed_nvfp4_undeclared_{fp8_dtype}.safetensors"
     safetensors.torch.save_file(sd, str(ckpt_path))
 
-    # Track which reader actually runs: must stay on mmap (safetensors.torch.load_file),
-    # matching `_safetensors_readers = {SubModelType.TextEncoder: "mmap"}`.
-    readers_used: list[str] = []
-    orig_load_file = safetensors.torch.load_file
-
-    def tracked_load_file(*args, **kwargs):
-        readers_used.append("mmap")
-        return orig_load_file(*args, **kwargs)
-
-    def forbidden_pread(*args, **kwargs):
-        readers_used.append("pread")
-        raise AssertionError("Unexpected pread reader on mmap-declared MiniMax H3 text encoder loader")
-
-    monkeypatch.setattr(safetensors.torch, "load_file", tracked_load_file)
-    monkeypatch.setattr("invokeai.backend.quantization.fp8_scaled.load_safetensors_checkpoint", forbidden_pread)
-
+    reads = record_reads(monkeypatch)
     loader = _make_loader()
-    with pytest.raises(ValueError, match=r"float8 weight"):
+    with pytest.raises(ValueError, match=r"MiniMax H3 text encoder.*float8 weight"):
         loader._load_text_encoder_from_singlefile(SimpleNamespace(path=str(ckpt_path)))
-    assert readers_used == ["mmap"]
+    assert reads.events == []
