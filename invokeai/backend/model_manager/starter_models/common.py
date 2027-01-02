@@ -309,6 +309,47 @@ sam3 = StarterModel(
     format=ModelFormat.Diffusers,
 )
 # endregion
+# region BiRefNet (background removal)
+birefnet = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet"],
+    name="BiRefNet",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet",
+    description="General-purpose background removal, the default choice. 1024 px. MIT license. (~0.4GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_hr = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet_HR"],
+    name="BiRefNet HR",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet_HR",
+    description="Large images with fine detail, at 2048 px. MIT license. (~0.4GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_matting = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet-matting"],
+    name="BiRefNet Matting",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet-matting",
+    description="Soft edges such as hair, fur and glass. 1024 px, stored in full precision. MIT license. (~0.9GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_lite = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet_lite"],
+    name="BiRefNet Lite",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet_lite",
+    description="Smaller and faster. 1024 px, Swin-T backbone. MIT license. (~0.2GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+# endregion
 
 # region LlavaOnevisionModel (vision-language models for Image-to-Prompt)
 llava_onevision = StarterModel(

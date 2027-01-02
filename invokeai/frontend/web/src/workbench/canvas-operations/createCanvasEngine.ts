@@ -7,6 +7,7 @@ import type { GenerationCompositeHost } from '@workbench/canvas-operations/gener
 import type { BackendGraphContract } from '@workbench/graphContracts';
 
 import { galleryDurability } from '@features/gallery';
+import { getModelsSnapshot, subscribeModels } from '@features/models';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -19,6 +20,7 @@ import { isUploadProjectNotFound } from '@workbench/canvas-operations/backend/ca
 import { createBoundedCompositeDedupeCache } from '@workbench/canvas-operations/compositeForGeneration';
 import { createControlDetectionCoordinator } from '@workbench/canvas-operations/ControlDetectionCoordinator';
 import { composeForGeneration } from '@workbench/canvas-operations/generationComposite';
+import { pickDefaultBirefnetModel } from '@workbench/canvas-operations/samGraph';
 import { controlTypeForDetector } from '@workbench/controlTypes';
 
 import type { CanvasOperationCapability, CanvasOperationImplementation, CanvasUtilityGraphResult } from './contracts';
@@ -45,6 +47,7 @@ export interface CanvasEngineOptions extends Omit<
     runGraph(options: {
       graph: BackendGraphContract;
       outputNodeId?: string;
+      prepend?: boolean;
       signal?: AbortSignal;
     }): Promise<CanvasUtilityGraphResult>;
   };
@@ -229,6 +232,8 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     isSamToolActive: host.isSamToolActive,
     prepareStart: host.prepareSelectObjectStart,
     projectId: options.projectId,
+    defaultBirefnetModel: () => pickDefaultBirefnetModel(getModelsSnapshot().models),
+    subscribeModels,
     readAutoUpdatePreference: readSelectObjectAutoUpdate,
     publishPreview: (preview) => host.publishSamPreview(preview),
     replaceSelection: (preview, signal) => host.replaceSelection(preview.guard, preview.image, preview.rect, signal),

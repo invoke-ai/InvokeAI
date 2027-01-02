@@ -23,6 +23,9 @@ class StrippedModelOnDisk(ModelOnDisk):
     def header_state_dict(self, path: Optional[Path] = None) -> StateDict:
         return self.load_state_dict(path)
 
+    def raise_if_safetensors_incomplete(self, path: Path) -> None:
+        """A stripped fixture declares tensors it does not hold."""
+
     def metadata(self, path: Optional[Path] = None) -> dict[str, Any]:
         path = self.resolve_weight_file(path)
         with open(path, "r") as f:

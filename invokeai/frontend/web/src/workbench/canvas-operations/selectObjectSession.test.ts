@@ -228,6 +228,29 @@ describe('createSelectObjectSession', () => {
     expect(harness.deps.runGraph).toHaveBeenCalledTimes(2);
   });
 
+  it('processes automatic input once a model is set, without points or a prompt, and keeps it across mode switches', async () => {
+    vi.useFakeTimers();
+    const harness = createHarness({}, { initialAutoProcess: true });
+    const model = { base: 'any', hash: 'h1', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' as const };
+
+    harness.session.update({ inputType: 'automatic' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(harness.deps.runGraph).not.toHaveBeenCalled();
+    await expect(harness.session.process()).resolves.toBe('invalid');
+    expect(harness.session.getSnapshot().error).toEqual({ code: 'no-model' });
+
+    harness.session.update({ input: { model, type: 'automatic' } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(harness.deps.runGraph).toHaveBeenCalledOnce());
+    expect(harness.deps.runGraph).toHaveBeenCalledWith(expect.objectContaining({ prepend: true }));
+    expect(harness.session.getSnapshot()).toMatchObject({ error: null, status: 'ready' });
+    await expect(harness.session.process()).resolves.toBe('deduped');
+
+    harness.session.update({ inputType: 'prompt' });
+    harness.session.update({ inputType: 'automatic' });
+    expect(harness.session.getSnapshot().input).toEqual({ model, type: 'automatic' });
+  });
+
   it('deduplicates an identical stable input hash after publication', async () => {
     const harness = createHarness();
 

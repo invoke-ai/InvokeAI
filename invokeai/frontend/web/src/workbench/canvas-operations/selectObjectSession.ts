@@ -59,6 +59,7 @@ const SAM_ERROR_FROM_RUN: Record<SamSessionErrorCode, boolean> = {
   empty: true,
   invalid: true,
   locked: false,
+  'no-model': true,
   'no-output': true,
   'not-ready': true,
   'output-dimension': true,
@@ -80,7 +81,9 @@ export interface SelectObjectSessionDeps<T> {
   controller: CanvasOperationController;
   exportSource(): Promise<ExportBakedLayerBlobResult>;
   uploadIntermediate(blob: Blob, signal?: AbortSignal): Promise<{ height: number; imageName: string; width: number }>;
-  runGraph(options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'signal'>): Promise<UtilityGraphResult>;
+  runGraph(
+    options: Pick<RunUtilityGraphOptions, 'graph' | 'outputNodeId' | 'prepend' | 'signal'>
+  ): Promise<UtilityGraphResult>;
   decodePreview(result: SelectObjectReadyResult, signal: AbortSignal): Promise<T>;
   publishPreview(preview: SelectObjectSessionPreview<T>): undefined;
   cleanupPreview(): void;
@@ -103,7 +106,7 @@ export type SelectObjectSessionChanges<T> = Partial<
   >
 > & {
   /**
-   * Switches between visual and prompt input: the current input is kept aside and the requested type's last input (or
+   * Switches between visual, prompt and automatic input: the current input is kept aside and the requested type's last input (or
    * an empty one) comes back. An explicit `input` in the same update wins; one of the other type is a switch too.
    */
   inputType?: SamInput['type'];
@@ -123,6 +126,7 @@ export interface SelectObjectSession<T> {
 type StashedSamInputs = { [K in SamInput['type']]?: Extract<SamInput, { type: K }> };
 
 const EMPTY_INPUTS: Required<StashedSamInputs> = {
+  automatic: { model: null, type: 'automatic' },
   prompt: { prompt: '', type: 'prompt' },
   visual: { bbox: null, excludePoints: [], includePoints: [], type: 'visual' },
 };
@@ -142,6 +146,10 @@ const defaultState = <T>(autoProcess: boolean): SelectObjectSessionState<T> => (
 });
 
 const stableInputHash = <T>(state: SelectObjectSessionState<T>): string => {
+  if (state.input.type === 'automatic') {
+    // Invert and refinement belong to the Segment Anything modes and do not reach this graph.
+    return JSON.stringify(['automatic', state.input.model?.key ?? null]);
+  }
   const input =
     state.input.type === 'prompt'
       ? ['prompt', state.input.prompt.trim()]
@@ -452,7 +460,11 @@ export const createSelectObjectSession = <T>(options: CreateSelectObjectSessionO
       return Promise.resolve('stale');
     }
     if (!isSamDocumentInputValid(state.input)) {
-      publishState({ ...state, error: { code: 'invalid' }, status: 'error' });
+      publishState({
+        ...state,
+        error: { code: state.input.type === 'automatic' ? 'no-model' : 'invalid' },
+        status: 'error',
+      });
       return Promise.resolve('invalid');
     }
     if (state.sourceGuard && !isGuardCurrent(state.sourceGuard)) {

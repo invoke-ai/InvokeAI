@@ -1,5 +1,5 @@
 import type { Rect, Vec2 } from '@workbench/canvas-engine/api';
-import type { SamInput, SamModel } from '@workbench/canvas-operations/api';
+import type { BirefnetModelIdentifier, SamInput, SamModel } from '@workbench/canvas-operations/api';
 import type { BackendGraphContract } from '@workbench/graphContracts';
 export type { SamInput, SamModel } from '@workbench/canvas-operations/api';
 
@@ -42,8 +42,29 @@ const isIntegerBox = (bbox: Rect): boolean =>
   Number.isInteger(bbox.width) &&
   Number.isInteger(bbox.height);
 
+export const toBirefnetModelIdentifier = (model: Omit<BirefnetModelIdentifier, 'type'>): BirefnetModelIdentifier => ({
+  base: model.base,
+  hash: model.hash,
+  key: model.key,
+  name: model.name,
+  type: 'birefnet',
+});
+
+/** The first BiRefNet model by name; a code-point comparison keeps the pick the same in every locale. */
+export const pickDefaultBirefnetModel = (
+  models: readonly (Omit<BirefnetModelIdentifier, 'type'> & { type: string })[]
+): BirefnetModelIdentifier | null => {
+  const [first] = models
+    .filter((model) => model.type === 'birefnet')
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return first ? toBirefnetModelIdentifier(first) : null;
+};
+
 /** Validates document-space inputs before scheduling or stable hashing. */
 export const isSamDocumentInputValid = (input: SamInput): boolean => {
+  if (input.type === 'automatic') {
+    return input.model !== null;
+  }
   if (input.type === 'prompt') {
     return input.prompt.trim().length > 0;
   }
@@ -54,6 +75,9 @@ export const isSamDocumentInputValid = (input: SamInput): boolean => {
 };
 
 export const isSamInputValid = (input: SamInput): boolean => {
+  if (input.type === 'automatic') {
+    return input.model !== null;
+  }
   if (input.type === 'prompt') {
     return input.prompt.trim().length > 0;
   }
@@ -65,7 +89,7 @@ export const isSamInputValid = (input: SamInput): boolean => {
 
 /** Converts document-space visual prompts to the pixel coordinates of a bounded layer export. */
 export const documentToExportLocalSamInput = (input: SamInput, exportRect: Rect): SamInput => {
-  if (input.type === 'prompt') {
+  if (input.type !== 'visual') {
     return input;
   }
 
@@ -104,7 +128,25 @@ export const documentToExportLocalSamInput = (input: SamInput, exportRect: Rect)
   };
 };
 
+const buildBirefnetGraph = (imageName: string, model: BirefnetModelIdentifier): BuiltSamGraph => {
+  const graph: BackendGraphContract = { edges: [], id: 'select-object-birefnet', nodes: {} };
+  const source = addNode(graph, { id: 'birefnet-source', image: { image_name: imageName }, type: 'image' });
+  // Resolution 0 runs the model at its own resolution; the node's `image` output is the cut-out with its soft alpha.
+  const output = addNode(graph, { id: 'birefnet-output', model, resolution: 0, type: 'birefnet_remove_background' });
+  addEdge(graph, source, 'image', output, 'image');
+  return { graph, outputNodeId: output.id };
+};
+
 export const buildSamGraph = (options: BuildSamGraphOptions): BuiltSamGraph => {
+  if (options.input.type === 'automatic') {
+    if (!options.input.model) {
+      throw new Error('A BiRefNet model is required.');
+    }
+    if (options.invert) {
+      throw new Error('Background removal cannot invert its result.');
+    }
+    return buildBirefnetGraph(options.imageName, options.input.model);
+  }
   if (!isSamInputValid(options.input)) {
     throw new Error(
       options.input.type === 'prompt'
