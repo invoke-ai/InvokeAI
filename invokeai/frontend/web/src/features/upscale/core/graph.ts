@@ -30,9 +30,11 @@ import {
   activeUpscaleComponents,
   coerceUpscaleScheduler,
   effectiveUpscaleCfgRescale,
+  effectiveUpscaleClipSkip,
   getSpandrelNativeScale,
   getUpscaleValidationReasons,
   upscaleArchitectureFor,
+  upscaleClipSkipMax,
   upscaleDenoiseDimension,
   upscaleDenoiseGrid,
   upscaleNegativePromptUsage,
@@ -127,6 +129,7 @@ const addUpscaleMetadata = (
   const metadata = addNode(graph, {
     ...guidanceField,
     ...(upscaleShowsCfgRescale(settings.model) ? { cfg_rescale_multiplier: settings.cfgRescaleMultiplier } : {}),
+    ...(upscaleClipSkipMax(settings.model) !== null ? { clip_skip: settings.clipSkip } : {}),
     // The loaders hold the encoders and the VAE, under the keys Generate records them with.
     ...getRecordedComponents(graph),
     ...getRecordedVaePrecision(graph),
@@ -190,7 +193,7 @@ const toPipelineSettings = (settings: UpscaleWidgetValues, model: MainModelConfi
     cfgRescaleMultiplier: effectiveUpscaleCfgRescale(settings),
     cfgScale: settings.cfgScale,
     clipEmbedModel: components.clipEmbedModel,
-    clipSkip: settings.clipSkip,
+    clipSkip: effectiveUpscaleClipSkip(settings),
     componentSourceModel: null,
     loras: settings.loras,
     mistralEncoderModel: components.mistralEncoderModel,

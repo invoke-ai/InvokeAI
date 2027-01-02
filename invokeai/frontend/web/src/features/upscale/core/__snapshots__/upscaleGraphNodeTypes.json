@@ -491,7 +491,7 @@
           true
         ],
         "skipped_layers": [
-          0
+          2
         ],
         "use_cache": [
           true
@@ -591,6 +591,9 @@
           6
         ],
         "clip_embed_model": [],
+        "clip_skip": [
+          2
+        ],
         "creativity": [
           0
         ],
