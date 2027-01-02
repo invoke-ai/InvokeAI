@@ -66,6 +66,7 @@ export type ModelTaxonomyType =
   | 'spandrel_image_to_image'
   | 'kandinsky_image_sr'
   | 'sam3'
+  | 'birefnet'
   | 'flux_redux'
   | 'llava_onevision'
   | 'text_llm'

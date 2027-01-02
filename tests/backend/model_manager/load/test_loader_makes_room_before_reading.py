@@ -26,6 +26,7 @@ from safetensors.torch import save_file
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.model_load.model_load_default import ModelLoadService
+from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
 from invokeai.backend.model_manager.configs.clip_embed import CLIPEmbed_Checkpoint_L_Config
 from invokeai.backend.model_manager.configs.gemma4_encoder import Gemma4Encoder_Gemma4Encoder_LTX2_Config
 from invokeai.backend.model_manager.configs.kandinsky_image_sr import KandinskyImageSR_Checkpoint_Config
@@ -68,6 +69,7 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache import memory_manager
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
+from invokeai.backend.model_manager.load.model_loaders.birefnet import BiRefNetLoader
 from invokeai.backend.model_manager.load.model_loaders.ernie_image import ErnieImageCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     CLIPSingleFileLoader,
@@ -404,6 +406,8 @@ _COVERED_LOADS = [
     (LTX2CheckpointModel, Main_Checkpoint_LTX2_Config, SubModelType.Transformer, "mmap"),
     (LTX2FolderModel, Main_Diffusers_LTX2_Config, SubModelType.Transformer, "mmap"),
     (LTX2Gemma4EncoderModel, Gemma4Encoder_Gemma4Encoder_LTX2_Config, SubModelType.TextEncoder, "mmap"),
+    (BiRefNetLoader, BiRefNet_Checkpoint_Config, None, "mmap"),
+    (BiRefNetLoader, BiRefNet_Diffusers_Config, None, "mmap"),
 ]
 # The declared load of a loader that takes an unnamed submodel for its only one, asked for the way its node asks.
 _UNNAMED_SUBMODEL_LOADS = [
@@ -416,6 +420,7 @@ _TEXT_LLM_QWEN3_VL_LOAD = (TextLLMQwen3VLLoader, None, "auto")
 _FOLDER_CONFIG_FIELDS = {
     Main_Diffusers_LTX2_Config: {"components": {"transformer": "weights.safetensors"}},
     Gemma4Encoder_Gemma4Encoder_LTX2_Config: {"subfolder": "", "weight_file": "weights.safetensors"},
+    BiRefNet_Diffusers_Config: {},
 }
 
 
