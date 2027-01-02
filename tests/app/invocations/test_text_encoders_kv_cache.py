@@ -12,6 +12,8 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 from transformers import (
+    Gemma2Config,
+    Gemma2Model,
     Gemma4TextConfig,
     Gemma4TextModel,
     GlmConfig,
@@ -23,12 +25,14 @@ from transformers import (
     Qwen3Config,
     Qwen3ForCausalLM,
 )
+from transformers.utils import ModelOutput
 
 from invokeai.app.invocations.text_encoder.anima_text_encoder import AnimaTextEncoderInvocation
 from invokeai.app.invocations.text_encoder.cogview4_text_encoder import CogView4TextEncoderInvocation
 from invokeai.app.invocations.text_encoder.ernie_image_text_encoder import ErnieImageTextEncoderInvocation
 from invokeai.app.invocations.text_encoder.z_image_text_encoder import ZImageTextEncoderInvocation
 from invokeai.backend.ltx2.text_conditioning import encode_hidden_states
+from invokeai.backend.pid.decode import encode_caption_for_pid
 
 CPU = torch.device("cpu")
 PROMPT = "a fox jumps"
@@ -104,6 +108,22 @@ def _ltx2(encoder: PreTrainedModel) -> None:
     encode_hidden_states(encoder, _tokenizer(), PROMPT, max_sequence_length=MAX_TOKENS, device=CPU)
 
 
+def _pid(encoder: PreTrainedModel) -> None:
+    encode_caption_for_pid(
+        [PROMPT],
+        tokenizer=_tokenizer(),
+        encoder=encoder,
+        device=CPU,
+        chi_prompt="",
+        model_max_length=MAX_TOKENS,
+    )
+
+
+def _states(output: ModelOutput) -> tuple[torch.Tensor, ...]:
+    # PiD reads the last state only and does not ask for the others.
+    return output.hidden_states or (output.last_hidden_state,)
+
+
 @pytest.mark.parametrize(
     ("build_encoder", "encode"),
     [
@@ -124,6 +144,7 @@ def _ltx2(encoder: PreTrainedModel) -> None:
             _ltx2,
             id="ltx2",
         ),
+        pytest.param(lambda: Gemma2Model(Gemma2Config(**TINY)), _pid, id="pid"),
     ],
 )
 def test_encodes_without_a_kv_cache_and_to_the_same_hidden_states(
@@ -144,5 +165,5 @@ def test_encodes_without_a_kv_cache_and_to_the_same_hidden_states(
 
     assert by_default.past_key_values is not None
     assert output.past_key_values is None
-    for states, expected in zip(output.hidden_states, by_default.hidden_states, strict=True):
+    for states, expected in zip(_states(output), _states(by_default), strict=True):
         torch.testing.assert_close(states, expected)

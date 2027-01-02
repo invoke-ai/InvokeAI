@@ -747,7 +747,7 @@ def encode_caption_for_pid(
         ).to(device)
     finally:
         tokenizer.padding_side = old_padding_side
-    hidden = encoder(toks.input_ids, toks.attention_mask)[0]
+    hidden = encoder(toks.input_ids, toks.attention_mask, use_cache=False)[0]
     select_idx = [0] + list(range(-(model_max_length - 1), 0))
     caption_embs = hidden[:, select_idx].to(dtype=dtype)
     # Cast to bool: HF tokenizers emit attention_mask as int64, but PidNet's
