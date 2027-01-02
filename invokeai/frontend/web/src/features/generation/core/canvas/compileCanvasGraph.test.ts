@@ -1705,6 +1705,16 @@ describe('SenseNova Canvas editing', () => {
     expect(metadata).not.toHaveProperty('strength');
   });
 
+  it('records a composite-only edit as img2img without adding an authored reference', () => {
+    const { backendGraph } = compile(senseNovaModel, 'img2img', { settings: { referenceImages: [] }, strength: 0 });
+    expect(backendGraph.nodes.pos_cond.reference_images).toEqual([{ image_name: 'canvas-composite.png' }]);
+    expect(backendGraph.nodes.canvas_i2l).toBeUndefined();
+    const metadata = getNodeByType(backendGraph, 'core_metadata');
+    expect(metadata?.generation_mode).toBe('sensenova_img2img');
+    expect(metadata?.ref_images ?? []).toEqual([]);
+    expect(metadata).not.toHaveProperty('strength');
+  });
+
   it('reserves one reference slot only when editing the canvas source', () => {
     const referenceImages = Array.from({ length: 4 }, (_, i) => reference(`ref-${i}.png`));
 

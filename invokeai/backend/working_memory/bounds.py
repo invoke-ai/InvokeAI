@@ -40,15 +40,6 @@ cannot change the bound."""
 
 UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
     {
-        # SenseNova editing: measured eager-prefix coefficient with conservative phase/activation
-        # headroom; measured on one CUDA card, used in the bounded native-allocator regime.
-        "denoise.sensenova_editing-1024x1024-pos4360-img4107-uncond0-ref4096-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 1.59,
-        "denoise.sensenova_editing-2048x2048-pos4385-img4113-uncond9-ref4096-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 1.59,
-        "denoise.sensenova_editing-1024x1024-pos4360-img0-uncond0-ref4096-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 1.72,
-        "denoise.sensenova_editing-1536x1536-pos4325-img0-uncond9-ref4050-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 1.72,
-        "denoise.sensenova_editing-1536x1536-pos2323-img2061-uncond9-ref2048-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 2.13,
-        "denoise.sensenova_editing-1024x1024-pos4552-img4107-uncond0-ref4096-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 1.78,
-        "denoise.sensenova_editing-2048x2048-pos2982-img2715-uncond9-ref2700-NVIDIAGeForceRTX5090LaptopGPU-demand_peak": 1.90,
         # Untiled demand, concave under MIOpen's native allocator on Windows.
         "vae.flux-miopen,native,windows-decode-bf16-512x512-scores-RX9060XT-demand_peak": 1.45,
         "vae.flux2-miopen,native,windows-decode-bf16-512x512-scores-RX9060XT-demand_peak": 1.45,

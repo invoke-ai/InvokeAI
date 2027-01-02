@@ -1172,11 +1172,8 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
 
   let inpaint: CanvasInpaintSources | undefined;
   if (mode === 'img2img') {
-    if (model.base === 'sensenova') {
-      const prompt = family.canvasReferencePrompt;
-      if (!prompt) {
-        throw new Error('SenseNova Canvas editing requires a native reference-conditioning node.');
-      }
+    const prompt = family.canvasReferencePrompt;
+    if (prompt) {
       const references = prompt.reference_images;
       // Keep the composite out of the authored reference list so Recall All cannot duplicate it.
       prompt.reference_images = [
@@ -1184,8 +1181,8 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
         ...(Array.isArray(references) ? references : []),
       ];
       const metadata = findMetadataNode(backendGraph);
-      if (metadata) {
-        metadata.generation_mode = 'sensenova_img2img';
+      if (metadata && typeof metadata.generation_mode === 'string') {
+        metadata.generation_mode = metadata.generation_mode.replace('txt2img', 'img2img');
       }
     } else {
       graftImageToImage(family, model, settings, compositeImageName as string, strength, bbox);

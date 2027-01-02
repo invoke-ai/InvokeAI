@@ -5,13 +5,11 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 import torch
-from torch.nn.attention import SDPBackend
 
 from invokeai.backend.util.attention import (
     SDPA_MATH_BYTES_PER_SCORE_ELEMENT,
     sdpa_score_matrix_bytes,
 )
-from invokeai.backend.util.sdpa_scope import DEFAULT_SDPA_PRIORITY, sdpa_priority_order
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import Line
 from invokeai.backend.working_memory.platform import platform_for
@@ -103,7 +101,23 @@ def estimate_working_memory_bytes(
         has_attn_mask=False,
     )
 
-    # Unmeasured regimes retain the original conservative estimate.
+    if reference_tokens or image_conditioned_tokens:
+        # Prefix forwards finish before the denoising buffers are allocated.
+        # Keep the unmeasured fallback's conservative fixed, activation and
+        # score allowances, but do not charge future image KV in the prefix phase.
+        prefix_phase = (
+            2**30
+            + bytes_per_cached_token * prefix_tokens
+            + longest_prefix * 512 * 1024
+            + reference_bytes
+            + prefix_attention_bytes
+        )
+        generation_phase = (
+            2**30 + kv_bytes + migration_bytes + activation_bytes + reference_bytes + generation_attention_bytes
+        )
+        return max(4 * 2**30, prefix_phase, generation_phase)
+
+    # Preserve the existing text-to-image fallback as well as its calibrated fit.
     attention_bytes = max(prefix_attention_bytes, generation_attention_bytes)
 
     return max(
@@ -277,38 +291,18 @@ def _matches_measured_editing_runtime(device: torch.device) -> bool:
     Native BF16 tensor storage and the fixed model geometry determine the retained
     buffers; the eager score allowance covers the measured allocator overhead.
     Transfer to other CUDA cards in this regime is an analytic extrapolation, not
-    cross-device calibration. Keep the conservative fallback for unknown policies.
+    cross-device calibration. The shared SDPA probe separately checks generation.
     """
     if device.type != "cuda" or torch.version.hip is not None:
         return False
     try:
         platform = platform_for(device)
-        if (platform.conv_backend, platform.allocator, platform.os) != ("cudnn", "native", "windows"):
+        if (platform.conv_backend, platform.allocator) != ("cudnn", "native"):
             return False
-        # Pre-Ampere cards do not have native BF16 arithmetic. Do not infer
-        # their workspace demand from the BF16 CUDA measurements.
-        if torch.cuda.get_device_capability(device) < (8, 0):
-            return False
-        order = sdpa_priority_order()
-        return (
-            torch.backends.cuda.cudnn_sdp_enabled()
-            and torch.backends.cuda.flash_sdp_enabled()
-            and torch.backends.cuda.mem_efficient_sdp_enabled()
-            and torch.backends.cuda.math_sdp_enabled()
-            and order is not None
-            and tuple(backend for backend in dict.fromkeys(order) if backend in DEFAULT_SDPA_PRIORITY)
-            in (
-                DEFAULT_SDPA_PRIORITY,
-                (
-                    SDPBackend.CUDNN_ATTENTION,
-                    SDPBackend.FLASH_ATTENTION,
-                    SDPBackend.EFFICIENT_ATTENTION,
-                    SDPBackend.MATH,
-                ),
-            )
-        )
+        # Native BF16 arithmetic on Ampere or newer.
+        return torch.cuda.get_device_capability(device) >= (8, 0)
     except (AttributeError, AssertionError, RuntimeError, ValueError):
-        # A failed device or dispatch query is not qualification evidence.
+        # A failed device query is not qualification evidence.
         return False
 
 
@@ -323,15 +317,16 @@ def _supports_measured_editing_reservation(
     reference_tokens: int,
     device: torch.device,
 ) -> bool:
-    # Use only measured output sides and the observed prefix/branch bounds.
+    # Match the text estimator's aligned output envelope and retain observed prefix/branch bounds.
     # Positive and image-only prefix overheads are at most 456 and 17 tokens
     # respectively in the measured workloads.
-    # Intermediate token counts use the same monotone tensor-size accounting,
-    # with the original fixed and per-token activation allowances retained.
+    # Intermediate token counts use the same tensor-size accounting.
     return (
         1024 <= reference_tokens <= 4096
-        and width == height
-        and width in (1024, 1536, 2048)
+        and 512 <= width <= 2048
+        and 512 <= height <= 2048
+        and width % 32 == 0
+        and height % 32 == 0
         and reference_tokens <= positive_tokens <= reference_tokens + 456
         and (image_conditioned_tokens == 0 or reference_tokens <= image_conditioned_tokens <= reference_tokens + 17)
         and unconditional_tokens in (0, 9)
@@ -348,27 +343,23 @@ def _editing_terms(features: Mapping[str, FeatureValue], values: Mapping[str, fl
     image = cast(int, features["image_conditioned_tokens"])
     unconditional = cast(int, features["unconditional_tokens"])
     references = cast(int, features["reference_tokens"])
-    generation_attention = cast(int, features["generation_attention_bytes"])
     image_tokens = (width // 32) * (height // 32)
     branches = 1 + int(unconditional > 0) + int(image > 0)
     longest_prefix = max(positive, image, unconditional)
     bytes_per_cached_token = 2 * 42 * 8 * 128 * 2
     prefix_kv = bytes_per_cached_token * (positive + image + unconditional)
     reference_bytes = references * 4096 * 2
-    base = 2**30
     # The serial prefix forwards retain all earlier prefixes, but not future
     # image K/V. The per-score allowance comes from the shipped measurements.
-    prefix_other = base + prefix_kv + longest_prefix * 512 * 1024 + reference_bytes
+    prefix_other = prefix_kv + reference_bytes
     scores = WorkingMemoryTerm.fitted("prefix_scores", "k_prefix_score", 32 * longest_prefix**2, values)
     prefix = prefix_other + scores.bytes
     generation = (
-        base
-        + prefix_kv
+        prefix_kv
         + bytes_per_cached_token * branches * image_tokens
         + longest_prefix * 8 * 128 * 2
-        + (image_tokens + longest_prefix) * 512 * 1024
+        + image_tokens * 512 * 1024
         + reference_bytes
-        + generation_attention
     )
     minimum = 4 * 2**30
     prefix_wins = prefix >= max(generation, minimum)
@@ -417,14 +408,14 @@ def estimate_sensenova_editing_working_memory(
     image_conditioned_tokens: int = 0,
     reference_tokens: int = 0,
 ) -> WorkingMemoryEstimate | None:
-    """Return a measured analytic editing estimate, or leave the legacy fallback in force.
+    """Return a measured analytic editing estimate, or use the conservative fallback.
 
-    The initial optimization is limited to Windows CUDA with the native allocator,
-    native BF16, the measured geometry and square output sizes. The shared SDPA
-    probe must report fused attention. Actual unequal Q/K layouts were measured
-    on one GPU under normal cache admission; other qualifying CUDA cards use
-    the same tensor-size accounting and conservative allowances, not a separate
-    device-specific fit. Unknown policies or unmeasured shapes keep the fallback.
+    Qualified native BF16 CUDA workloads use the same aligned resolution envelope
+    as the text-only fit, on any OS with cuDNN and the native allocator. The
+    shared SDPA probe must report fused generation attention. The coefficient
+    and phase accounting are bounded by the shipped CUDA measurements; other
+    qualifying devices and aspect ratios are analytic extrapolations. Unqualified
+    editing uses the conservative phase-aware fallback.
     """
     if not _supports_measured_editing_reservation(
         model,
@@ -454,6 +445,5 @@ def estimate_sensenova_editing_working_memory(
         "image_conditioned_tokens": image_conditioned_tokens,
         "unconditional_tokens": unconditional_tokens,
         "reference_tokens": reference_tokens,
-        "generation_attention_bytes": scores,
     }
     return SENSENOVA_EDITING_SPEC.estimate(features, device)
