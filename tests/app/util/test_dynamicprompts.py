@@ -196,6 +196,27 @@ def test_combinatorial_rejects_unknown_wildcards_reached_in_immediate_values(pro
     assert result == ExpandedPrompts(prompts=[prompt], error="No values found for wildcard(s): nope")
 
 
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        # A cyclical variant repeats "red" forever and the two-pick dedupes every repeat away, so the
+        # immediate value never produces a result and the sampler never reaches "__nope__".
+        "${c=!{2$$${x:{@red}}|red}} __nope__",
+        # A cyclical multi-pick with fewer distinct options than picks has no combination to cycle over.
+        "${c=!{@2$$red|red}} __nope__",
+        "{@2$$red|red} __nope__",
+        # These reached the client as a 500 (StopIteration / KeyError) instead of the missing-wildcard message.
+        "{2$$red|red} __nope__",
+        "${x} __nope__",
+    ],
+)
+def test_combinatorial_reports_top_level_unknown_wildcard_without_hanging(prompt: str) -> None:
+    result = expand_dynamic_prompt(prompt, max_prompts=1, combinatorial=True)
+
+    assert result == ExpandedPrompts(prompts=[prompt], error="No values found for wildcard(s): nope")
+
+
 def test_random_generator_leaves_unknown_wildcards_as_literal_text() -> None:
     result = expand_dynamic_prompt("a __nope__ ball", max_prompts=2, combinatorial=False, seed=0)
 

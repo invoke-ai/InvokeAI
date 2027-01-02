@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import cast
 
+from dynamicprompts.commands import SequenceCommand, WildcardCommand
 from dynamicprompts.generators import CombinatorialPromptGenerator, RandomPromptGenerator
+from dynamicprompts.parser.parse import parse
 from dynamicprompts.wildcards import WildcardManager
 from dynamicprompts.wildcards.values import WildcardValues
 from pyparsing import ParseException
@@ -69,6 +71,13 @@ def expand_dynamic_prompt(
     try:
         if combinatorial:
             strict_manager = _StrictWildcardManager(wildcard_manager or WildcardManager())
+            # A wildcard that is a direct token of the top-level sequence appears in every output, so
+            # check it before generating. Otherwise a construct that loops before the sampler reaches
+            # it (for example a cyclical variant with no combination) can hang instead of reporting it.
+            tree = parse(prompt)
+            for token in tree.tokens if isinstance(tree, SequenceCommand) else [tree]:
+                if isinstance(token, WildcardCommand) and isinstance(token.wildcard, str):
+                    strict_manager.get_values(token.wildcard)
             prompts = CombinatorialPromptGenerator(cast(WildcardManager, strict_manager)).generate(
                 prompt, max_prompts=max_prompts
             )
