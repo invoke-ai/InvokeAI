@@ -280,6 +280,10 @@ def are_connection_types_compatible(from_type: Any, to_type: Any) -> bool:
     if not from_type or not to_type:
         return False
 
+    # `is_any` accepts both `list[Any]` and `dict[str, Any]`, but a list never validates as a dictionary.
+    if get_origin(from_type) is list and get_origin(to_type) is dict:
+        return False
+
     # Ports are compatible
     if from_type == to_type or is_any(from_type) or is_any(to_type):
         return True
@@ -1650,7 +1654,11 @@ class Graph(BaseModel):
     ) -> bool:
         """Checks each known branch of an If output against a target while preserving compatibility hooks."""
         if not isinstance(source_node, IfInvocation) or source_field != "value":
-            return are_connections_compatible(source_node, source_field, destination_node, destination_field)
+            return are_connections_compatible(
+                source_node, source_field, destination_node, destination_field
+            ) and self._are_iterated_items_compatible(
+                source_node, destination_node, destination_field, collector_input_types_cache
+            )
         sources = self._get_effective_output_connections(source_node.id, source_field)
         if sources is None:
             return are_connections_compatible(source_node, source_field, destination_node, destination_field)
@@ -1661,7 +1669,9 @@ class Graph(BaseModel):
         check_collector_roots = bool(destination_item_types) and Any not in destination_item_types
         for source in sources:
             branch_node = self.get_node(source.node_id)
-            if not are_connections_compatible(branch_node, source.field, destination_node, destination_field):
+            if not self._are_effective_connections_compatible(
+                branch_node, source.field, destination_node, destination_field, collector_input_types_cache
+            ):
                 return False
             if (
                 check_collector_roots
@@ -1674,6 +1684,60 @@ class Graph(BaseModel):
                 ):
                     return False
         return True
+
+    def _are_iterated_items_compatible(
+        self,
+        source_node: BaseInvocation,
+        destination_node: BaseInvocation,
+        destination_field: str,
+        collector_input_types_cache: _CollectorInputTypesCache | None = None,
+    ) -> bool:
+        """Checks items that reach a collector through Iterate, whose `item` is declared as Any, against a target.
+
+        Item types that may still fit, such as a union, a generic or a base class, are accepted.
+        """
+        if not isinstance(source_node, CollectInvocation):
+            return True
+        target_type = get_input_field_type(destination_node, destination_field)
+        target_item_types = self._resolve_item_input_types(list(extract_collection_item_types(target_type)))
+        if not target_item_types or Any in target_item_types:
+            return True
+        return all(
+            get_origin(item_type) is not None
+            or any(
+                are_connection_types_compatible(item_type, target_item_type) or _is_subtype(target_item_type, item_type)
+                for target_item_type in target_item_types
+            )
+            for item_type in self._resolve_iterated_item_types(source_node.id, collector_input_types_cache)
+        )
+
+    def _resolve_iterated_item_types(
+        self, collector_id: str, collector_input_types_cache: _CollectorInputTypesCache | None = None
+    ) -> set[Any]:
+        """Resolves the item types of the collections that are iterated into a collector."""
+        item_types: set[Any] = set()
+        pending = [(edge.source, edge.destination.field) for edge in self._get_input_edges(collector_id)]
+        visited: set[tuple[str, str, str]] = set()
+        while pending:
+            source, field = pending.pop()
+            key = (source.node_id, source.field, field)
+            if key in visited:
+                continue
+            visited.add(key)
+
+            node = self.get_node(source.node_id)
+            if isinstance(node, IfInvocation):
+                branches = self._get_effective_output_connections(source.node_id, source.field) or []
+                pending.extend((branch, field) for branch in branches)
+            elif isinstance(node, CollectInvocation) and field == COLLECTION_FIELD:
+                pending.extend((edge.source, edge.destination.field) for edge in self._get_input_edges(node.id))
+            elif isinstance(node, IterateInvocation) and source.field == ITEM_FIELD and field == ITEM_FIELD:
+                collections = [edge.source for edge in self._get_input_edges(node.id, COLLECTION_FIELD)]
+                item_types |= self._resolve_collection_input_types(
+                    collections, collector_input_types_cache=collector_input_types_cache
+                )
+                pending.extend((collection, COLLECTION_FIELD) for collection in collections)
+        return item_types
 
     def _resolve_collector_input_types(
         self,
